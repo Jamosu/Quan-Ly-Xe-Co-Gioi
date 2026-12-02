@@ -10,6 +10,16 @@
   cursor: grabbing;
 }
 
+.dispatch-report-excel .data-table[data-layout="table"][data-view="primary"] .data-table-grid {
+  border-collapse: collapse;
+}
+
+.dispatch-report-excel .data-table[data-layout="table"][data-view="primary"] .data-table-grid :is(th, td):not([hidden]),
+.dispatch-report-excel .data-table[data-view="all"] .data-table-grid :is(th, td),
+.dispatch-report-excel .data-table[data-layout="stacked"][data-view="primary"] .data-table-row td:not([hidden]) {
+  border: 1px solid #94a38c;
+}
+
 .dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid {
   display: table;
   width: 100% !important;
@@ -45,7 +55,6 @@
   display: table-cell !important;
   width: auto !important;
   min-width: 0 !important;
-  border: 1px solid #94a38c;
   padding: 10px 8px;
   text-align: center;
   vertical-align: middle;
