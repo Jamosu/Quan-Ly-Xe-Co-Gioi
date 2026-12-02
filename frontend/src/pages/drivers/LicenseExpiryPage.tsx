@@ -1,3 +1,5 @@
+import { useScopeCatalog } from '../../hooks/useScopeCatalog';
+import { SelectText } from '../../components/common/SelectText';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import {
@@ -75,12 +77,7 @@ const STATUS_LABELS: Record<ComplianceStatus, string> = {
   EXPIRING_60: 'Còn 31–60 ngày', VALID: 'Còn hạn hợp lệ',
 };
 
-const KLH_OPTIONS = [
-  { value: 'ALL', label: 'Tất cả Khu liên hợp' },
-  { value: 'KOUN_MOM', label: 'Khu liên hợp Koun Mom' },
-  { value: 'SNOUL', label: 'Khu liên hợp Snoul' },
-  { value: 'NAM_LAO', label: 'Khu liên hợp Nam Lào' },
-];
+
 
 const VALID_STATUSES = new Set<string>([
   'ALL', 'EXPIRED', 'EXPIRING_LE_60', 'EXPIRING_30', 'EXPIRING_60', 'VALID', 'MISSING',
@@ -163,6 +160,7 @@ const statusBadge = (status: ComplianceStatus) => {
 };
 
 export const LicenseExpiryPage: React.FC = () => {
+  const complexCatalog = useScopeCatalog('COMPLEX');
   const { selectedKLH, setSelectedKLH, currentUser, setHeaderAlert } = useAppStore();
   const { searchTerm, setSearchTerm, selectedStatus, setSelectedStatus } = useFilterStore();
   const [selectedEnterprise, setSelectedEnterprise] = useState('ALL');
@@ -252,16 +250,16 @@ export const LicenseExpiryPage: React.FC = () => {
         subLabel: `${unassignedCount.toLocaleString('vi-VN')} hồ sơ`,
       });
     }
-    KLH_OPTIONS.forEach((opt) => {
-      const count = licenses.filter((item) => getRecordComplex(item) === opt.value).length;
+    (complexCatalog || []).forEach((opt) => {
+      const count = licenses.filter((item) => getRecordComplex(item) === opt.code).length;
       list.push({
-        value: opt.value,
-        label: opt.label,
+        value: opt.code,
+        label: opt.name,
         subLabel: `${count.toLocaleString('vi-VN')} hồ sơ`,
       });
     });
     return list;
-  }, [licenses]);
+  }, [licenses, complexCatalog]);
 
   // Chỉ dùng danh mục đơn vị chủ quản hồ sơ đã được xác minh trên máy chủ.
   const unitSelectOptions = useMemo<SelectOption[]>(() => {
@@ -829,7 +827,7 @@ export const LicenseExpiryPage: React.FC = () => {
 
         {/* HÀNG 3: CÁC Ô SELECT TEXT (SEARCHABLE SELECT 5 CỘT THEO ĐẶC THÙ TRANG) */}
         {showAdvancedFilters && (
-          <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="advanced-filter-grid gap-3 border-t border-slate-100 pt-3">
             {/* 1. KHU LIÊN HỢP */}
             <div>
               <label className="mb-1 block text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
@@ -1036,9 +1034,9 @@ export const LicenseExpiryPage: React.FC = () => {
         <div className="space-y-4 text-xs">
           <label className="block font-bold text-slate-700">
             Tài xế
-            <select
+            <SelectText
               value={form.driverId}
-              onChange={(event) => setEditorDriver(licenses.find((item) => item.id === Number(event.target.value)))}
+              onChange={value => setEditorDriver(licenses.find((item) => item.id === Number(value)))}
               className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5"
             >
               <option value="">Chọn tài xế</option>
@@ -1070,14 +1068,14 @@ export const LicenseExpiryPage: React.FC = () => {
                   </option>
                 ))
               )}
-            </select>
+            </SelectText>
           </label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="font-bold text-slate-700">Hạng GPLX
-              <select value={form.licenseClass} onChange={(event) => setForm((current) => ({ ...current, licenseClass: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+              <SelectText value={form.licenseClass} onChange={value => setForm((current) => ({ ...current, licenseClass: value }))} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5">
                 <option value="">Chọn hạng GPLX</option>
                 {Object.entries(LICENSE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
+              </SelectText>
             </label>
             <label className="font-bold text-slate-700">Số GPLX
               <input value={form.licenseNumber} onChange={(event) => setForm((current) => ({ ...current, licenseNumber: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 font-mono" placeholder="Nhập số GPLX" />

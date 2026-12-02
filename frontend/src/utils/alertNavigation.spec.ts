@@ -1,4 +1,4 @@
-import { compareOperationalAlerts, resolveAlertTarget } from './alertNavigation';
+import { alertPurpose, compareOperationalAlerts, resolveAlertTarget } from './alertNavigation';
 import type { AlertItem } from '../store/useAppStore';
 
 const alert = (values: Partial<AlertItem>): AlertItem => ({
@@ -23,6 +23,13 @@ describe('alert navigation', () => {
   it('routes SOS to GPS using its source id', () => {
     expect(resolveAlertTarget(alert({ id: 9, category: 'SOS', sourceId: '42', targetUrl: '/doi-xe/quan-ly-sos' })))
       .toBe('/gps/realtime?sosId=42');
+  });
+
+  it('routes legacy Fleet dispatch links to the active report and groups diary notices', () => {
+    expect(resolveAlertTarget(alert({ category: 'DISPATCH', targetUrl: '/lenh-dieu-xe/chi-tiet/21',
+      vehicle: { id: 17, code: 'XE 17', plate: '' } }))).toBe('/bao-cao/danh-sach-lenh-dieu-xe?source=production&equipmentCode=XE+17');
+    for (const sourceType of ['FLEET_DIARY_REVIEW', 'FLEET_DIARY_REMINDER', 'FLEET_COMPLIANCE'])
+      expect(alertPurpose(alert({ sourceType }))).toBe('DIARY');
   });
 
   it('keeps valid internal domain targets and rejects external targets', () => {

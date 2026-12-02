@@ -10,9 +10,15 @@ import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
+import { HeaderViewScopeInterceptor } from './common/interceptors/header-view-scope.interceptor';
+import { PrismaService } from './prisma/prisma.service';
+import { backendApplication } from './common/utils/backend-application';
+import { jsonCompression } from './common/middleware/json-compression';
 
 async function bootstrap() {
+  const application = backendApplication();
   const app = await NestFactory.create(AppModule);
+  app.use(jsonCompression);
 
   // Increase payload size limit for large catalog bulk-sync and Excel imports (>500MB)
   app.use(json({ limit: '1000mb' }));
@@ -24,16 +30,13 @@ async function bootstrap() {
   // CORS Configuration
   app.enableCors({
     origin: (origin, callback) => {
-      // Cho phép localhost, Vercel deploy, Render và mọi origin trong môi trường demo/prod
-      if (!origin || origin.includes('localhost') || origin.includes('127.0.0.1') || origin.includes('vercel.app') || origin.includes('onrender.com')) {
-        callback(null, true);
-      } else {
-        callback(null, true);
-      }
+      const allowed = (process.env.CORS_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173').split(',').map(value => value.trim());
+      callback(null, !origin || allowed.includes('*') || allowed.includes(origin));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With'],
+    exposedHeaders: ['Content-Disposition', 'X-Drive-File-Type'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With', 'X-Fleet-Complex', 'X-Fleet-Region', 'X-Fleet-Unit'],
   });
 
   // Global Prefix
@@ -53,7 +56,7 @@ async function bootstrap() {
 
   // Global Filters & Interceptors
   app.useGlobalFilters(new HttpExceptionFilter());
-  app.useGlobalInterceptors(new LoggingInterceptor(), new TransformInterceptor());
+  app.useGlobalInterceptors(new HeaderViewScopeInterceptor(app.get(PrismaService)), new LoggingInterceptor(app.get(PrismaService)), new TransformInterceptor());
 
   // Swagger Documentation Setup
   const config = new DocumentBuilder()
@@ -99,7 +102,7 @@ async function bootstrap() {
   await app.listen(port, '0.0.0.0');
 
   console.log(`=======================================================`);
-  console.log(`🚀 THACO AGRI Backend API Server: http://localhost:${port}/api`);
+  console.log(`🚀 THACO AGRI ${application || ''} Backend API Server: http://localhost:${port}/api`);
   console.log(`📚 Swagger OpenAPI Documentation: http://localhost:${port}/api/docs`);
   console.log(`=======================================================`);
 }

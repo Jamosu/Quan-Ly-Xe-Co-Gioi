@@ -1,0 +1,33 @@
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { PaginationDto } from '../common/dto/pagination.dto';
+
+export class ExplanationFilterDto extends PaginationDto {
+  @IsOptional() @IsIn(['WAITING', 'SUBMITTED', 'SUPPLEMENT', 'CLOSED']) status?: string;
+  @IsOptional() @IsString() @MaxLength(60) complexCode?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) managementUnitId?: number;
+  @IsOptional() @IsIn(['asc', 'desc']) direction?: 'asc' | 'desc';
+  @IsOptional() @IsIn(['UC19', 'UC20']) source?: 'UC19' | 'UC20';
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) sourceId?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit = 10;
+}
+export class CreateExplanationDto {
+  @IsIn(['UC19', 'UC20']) source: 'UC19' | 'UC20';
+  @IsInt() @Min(1) sourceId: number;
+  @IsString() @MaxLength(4000) requestText: string;
+  @IsOptional() @IsDateString() dueAt?: string;
+}
+export class ExplanationVersionDto {
+  @IsInt() @Min(0) expectedVersion: number;
+}
+export class SaveExplanationDto extends ExplanationVersionDto {
+  @IsString() @MaxLength(4000) cause: string;
+  @IsString() @MaxLength(4000) result: string;
+  @IsOptional() @IsArray() @ArrayUnique() @ArrayMaxSize(5) @IsInt({ each: true }) @Min(1, { each: true }) documentIds?: number[];
+  @IsOptional() @IsArray() @ArrayMaxSize(5) @IsString({ each: true }) @MaxLength(2000, { each: true }) documentUrls?: string[];
+}
+export class ReviewExplanationDto extends ExplanationVersionDto {
+  @IsIn(['SUPPLEMENT', 'CLOSED']) decision: 'SUPPLEMENT' | 'CLOSED';
+  @IsString() @MaxLength(4000) note: string;
+  @IsOptional() @IsBoolean() closeInspection?: boolean;
+}

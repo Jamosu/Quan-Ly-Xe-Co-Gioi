@@ -198,11 +198,11 @@ export class MobileSyncService {
     }
 
     const vehicleId = Number(event.payload.vehicleId || order?.vehicleId || 0);
-    if (vehicleId && event.eventType === 'JOB_PAUSED') await tx.vehicle.update({ where: { id: vehicleId }, data: { status: VehicleStatus.TAM_DUNG } });
-    if (vehicleId && ['JOB_STARTED', 'JOB_RESUMED'].includes(event.eventType)) await tx.vehicle.update({ where: { id: vehicleId }, data: { status: VehicleStatus.HOAT_DONG, lastGpsUpdate: occurredAt } });
+    if (vehicleId && event.eventType === 'JOB_PAUSED') await tx.vehicle.updateMany({ where: { id: vehicleId, status: { not: VehicleStatus.DANG_XU_LY_XUONG } }, data: { status: VehicleStatus.TAM_DUNG } });
+    if (vehicleId && ['JOB_STARTED', 'JOB_RESUMED'].includes(event.eventType)) await tx.vehicle.updateMany({ where: { id: vehicleId, status: { not: VehicleStatus.DANG_XU_LY_XUONG } }, data: { status: VehicleStatus.HOAT_DONG, lastGpsUpdate: occurredAt } });
     if (vehicleId && event.eventType === 'JOB_COMPLETED') {
       const finishOdoKm = Number(event.payload.finishOdoKm);
-      await tx.vehicle.update({ where: { id: vehicleId }, data: { status: VehicleStatus.CHO_PHAN_CONG, ...(Number.isFinite(finishOdoKm) ? { odoKm: finishOdoKm } : {}), lastGpsUpdate: occurredAt } });
+      await tx.vehicle.updateMany({ where: { id: vehicleId, status: { not: VehicleStatus.DANG_XU_LY_XUONG } }, data: { status: VehicleStatus.CHO_PHAN_CONG, ...(Number.isFinite(finishOdoKm) ? { odoKm: finishOdoKm } : {}), lastGpsUpdate: occurredAt } });
     }
 
     if (event.orderType !== 'FEED' && event.orderId) {
@@ -236,7 +236,7 @@ export class MobileSyncService {
     const repair = await tx.repairTicket.create({
       data: { code: `SC-SOS-${event.eventId.slice(0, 8).toUpperCase()}`, vehicleId, reportedByDriverId: driverId, repairTier: RepairTier.SOS_CUU_HO, issueDescription: `[SOS ${lotLocation}]: ${description}`, status: RepairStatus.RECEIVED, estimatedCostVnd: 0, createdAt: occurredAt },
     });
-    await tx.vehicle.update({ where: { id: vehicleId }, data: { status: VehicleStatus.SUA_CHUA, currentLat: lat, currentLng: lng, currentLocationName: lotLocation, lastGpsUpdate: occurredAt } });
+    await tx.vehicle.updateMany({ where: { id: vehicleId, status: { not: VehicleStatus.DANG_XU_LY_XUONG } }, data: { status: VehicleStatus.SUA_CHUA, currentLat: lat, currentLng: lng, currentLocationName: lotLocation, lastGpsUpdate: occurredAt } });
     return { alertId: alert.id, repairTicketCode: repair.code, acknowledgedByServer: true, eventTime: occurredAt.toISOString() };
   }
 

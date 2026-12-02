@@ -1,115 +1,70 @@
-import React, { useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { MainLayout } from './layouts/MainLayout';
-import { unifiedSchedulingEnabled } from './config/features';
-import { LoginPage } from './pages/auth/LoginPage';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
-import { useAppStore } from './store/useAppStore';
 import { apiClient, getSessionToken } from './api/client';
 import { connectOperationalRealtime } from './realtime/operationalRealtime';
 import { WORKSHOP_ROUTES } from './config/workshopRoutes';
+import { useAppStore } from './store/useAppStore';
 
-// Module A: Dashboard
-import { DashboardPage } from './pages/dashboard/DashboardPage';
+function LegacyWorkDiaryRedirect() { const location = useLocation(); const params = new URLSearchParams(location.search); params.set('view', 'assignments'); return <Navigate replace to={`/nhap-bao-cao-ngay?${params}`} />; }
 
-// Module B: GPS Realtime & Playback
-import { GPSRealtimePage } from './pages/gps/GPSRealtimePage';
-import { GPSPlaybackPage } from './pages/gps/GPSPlaybackPage';
-import { GeofencePage } from './pages/gps/GeofencePage';
-import { SpeedAlertPage } from './pages/gps/SpeedAlertPage';
-import { OfflineLogsPage } from './pages/gps/OfflineLogsPage';
+const LoginPage = lazy(() => import('./pages/auth/LoginPage').then(m => ({ default: m.LoginPage })));
+const DiaryCompliancePage = lazy(() => import('./pages/reports/DiaryCompliancePage').then(m => ({ default: m.DiaryCompliancePage })));
+const VehicleDayPage = lazy(() => import('./pages/reports/VehicleDayPage').then(m => ({ default: m.VehicleDayPage })));
+const WorkplacePage = lazy(() => import('./pages/dashboard/WorkplacePage').then(m => ({ default: m.WorkplacePage })));
+const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage').then(m => ({ default: m.DashboardPage })));
+const WorkPlansPage = lazy(() => import('./pages/reports/WorkPlansPage').then(m => ({ default: m.WorkPlansPage })));
+const WorkExceptionsPage = lazy(() => import('./pages/reports/WorkExceptionsPage').then(m => ({ default: m.WorkExceptionsPage })));
+const ExceptionExplanationsPage = lazy(() => import('./pages/reports/ExceptionExplanationsPage').then(m => ({ default: m.ExceptionExplanationsPage })));
+const DiaryControlsPage = lazy(() => import('./pages/reports/DiaryControlsPage').then(m => ({ default: m.DiaryControlsPage })));
+const OperationalInsightsPage = lazy(() => import('./pages/reports/OperationalInsightsPage').then(m => ({ default: m.OperationalInsightsPage })));
+const GPSRealtimePage = lazy(() => import('./pages/gps/GPSRealtimePage').then(m => ({ default: m.GPSRealtimePage })));
+const GPSPlaybackPage = lazy(() => import('./pages/gps/GPSPlaybackPage').then(m => ({ default: m.GPSPlaybackPage })));
+const GeofencePage = lazy(() => import('./pages/gps/GeofencePage').then(m => ({ default: m.GeofencePage })));
+const SpeedAlertPage = lazy(() => import('./pages/gps/SpeedAlertPage').then(m => ({ default: m.SpeedAlertPage })));
+const OfflineLogsPage = lazy(() => import('./pages/gps/OfflineLogsPage').then(m => ({ default: m.OfflineLogsPage })));
+const FleetAssetsPage = lazy(() => import('./pages/fleet/FleetAssetsPage').then(m => ({ default: m.FleetAssetsPage })));
+const VehicleRequestsPage = lazy(() => import('./pages/fleet/VehicleRequestsPage').then(m => ({ default: m.VehicleRequestsPage })));
+const AllocationHistoryPage = lazy(() => import('./pages/fleet/AllocationHistoryPage').then(m => ({ default: m.AllocationHistoryPage })));
+const AllocationDecisionsPage = lazy(() => import('./pages/fleet/AllocationDecisionsPage').then(m => ({ default: m.AllocationDecisionsPage })));
+const UnitAssignmentPage = lazy(() => import('./pages/fleet/UnitAssignmentPage').then(m => ({ default: m.UnitAssignmentPage })));
+const FleetBorrowingPage = lazy(() => import('./pages/fleet/FleetBorrowingPage').then(m => ({ default: m.FleetBorrowingPage })));
+const GPSSensorsPage = lazy(() => import('./pages/fleet/GPSSensorsPage').then(m => ({ default: m.GPSSensorsPage })));
+const FleetHistoryPage = lazy(() => import('./pages/fleet/FleetHistoryPage').then(m => ({ default: m.FleetHistoryPage })));
+const InspectionInsurancePage = lazy(() => import('./pages/workshop/InspectionInsurancePage').then(m => ({ default: m.InspectionInsurancePage })));
+const WorkshopRequestsPage = lazy(() => import('./pages/workshop/WorkshopRequestsPage'));
+const DamagedAssetsPage = lazy(() => import('./pages/workshop/DamagedAssetsPage').then(m => ({ default: m.DamagedAssetsPage })));
+const MaintenancePlanPage = lazy(() => import('./pages/workshop/MaintenancePlanPage').then(m => ({ default: m.MaintenancePlanPage })));
+const UnresolvedAlertsPage = lazy(() => import('./pages/alerts/UnresolvedAlertsPage').then(m => ({ default: m.UnresolvedAlertsPage })));
+const AlertHistoryPage = lazy(() => import('./pages/alerts/AlertHistoryPage').then(m => ({ default: m.AlertHistoryPage })));
+const AlertThresholdsPage = lazy(() => import('./pages/alerts/AlertThresholdsPage').then(m => ({ default: m.AlertThresholdsPage })));
+const ViolationStatsPage = lazy(() => import('./pages/alerts/ViolationStatsPage').then(m => ({ default: m.ViolationStatsPage })));
+const CrossKLHReportPage = lazy(() => import('./pages/reports/CrossKLHReportPage').then(m => ({ default: m.CrossKLHReportPage })));
+const DispatchOrderReportPage = lazy(() => import('./pages/reports/DispatchOrderReportPage').then(m => ({ default: m.DispatchOrderReportPage })));
+const DailyReportEntryPage = lazy(() => import('./pages/reports/DailyReportEntryPage').then(m => ({ default: m.DailyReportEntryPage })));
+const WorkDailyReportsPage = lazy(() => import('./pages/reports/WorkDailyReportsPage').then(m => ({ default: m.WorkDailyReportsPage })));
+const FleetWorkAssignmentPage = lazy(() => import('./pages/reports/FleetWorkAssignmentPage').then(m => ({ default: m.FleetWorkAssignmentPage })));
+const FleetWorkBatchesPage = lazy(() => import('./pages/reports/FleetWorkBatchesPage').then(m => ({ default: m.FleetWorkBatchesPage })));
+const DailyReportCreatePage = lazy(() => import('./pages/reports/DailyReportCreatePage').then(m => ({ default: m.DailyReportCreatePage })));
+const FleetWorkCatalogPage = lazy(() => import('./pages/master-data/FleetWorkCatalogPage').then(m => ({ default: m.FleetWorkCatalogPage })));
+const FleetCatalogsPage = lazy(() => import('./pages/master-data/FleetCatalogsPage').then(m => ({ default: m.FleetCatalogsPage })));
+const GpsSettingsPage = lazy(() => import('./pages/master-data/GpsSettingsPage').then(m => ({ default: m.GpsSettingsPage })));
+const FleetReferenceCatalogPage = lazy(() => import('./pages/master-data/FleetReferenceCatalogPage').then(m => ({ default: m.FleetReferenceCatalogPage })));
+const MaintenanceStandardsCatalogPage = lazy(() => import('./pages/master-data/MaintenanceStandardsCatalogPage').then(m => ({ default: m.MaintenanceStandardsCatalogPage })));
+const VehicleCatalogManagementPage = lazy(() => import('./pages/master-data/VehicleCatalogManagementPage').then(m => ({ default: m.VehicleCatalogManagementPage })));
+const CGManagersManagementPage = lazy(() => import('./pages/master-data/CGManagersManagementPage').then(m => ({ default: m.CGManagersManagementPage })));
+const OrganizationCatalogPage = lazy(() => import('./pages/master-data/OrganizationCatalogPage').then(m => ({ default: m.OrganizationCatalogPage })));
+const EmployeesManagementPage = lazy(() => import('./pages/permissions/EmployeesManagementPage').then(m => ({ default: m.EmployeesManagementPage })));
+const UsersManagementPage = lazy(() => import('./pages/permissions/UsersManagementPage').then(m => ({ default: m.UsersManagementPage })));
+const PermissionGroupsPage = lazy(() => import('./pages/permissions/PermissionGroupsPage').then(m => ({ default: m.PermissionGroupsPage })));
+const AuditLogsPage = lazy(() => import('./pages/permissions/AuditLogsPage').then(m => ({ default: m.AuditLogsPage })));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then(m => ({ default: m.NotFoundPage })));
 
-// Module C: Fleet Management
-import { VehiclesPage } from './pages/fleet/VehiclesPage';
-import { EquipmentPage } from './pages/fleet/EquipmentPage';
-import { UnitAssignmentPage } from './pages/fleet/UnitAssignmentPage';
-import { OtherAssetsPage } from './pages/fleet/OtherAssetsPage';
-import { GPSSensorsPage } from './pages/fleet/GPSSensorsPage';
-import { FleetHistoryPage } from './pages/fleet/FleetHistoryPage';
-import { SosManagementPage } from './pages/fleet/SosManagementPage';
-
-// Module D: Dispatch Orders & Operations
-import { ProductionPlanPage } from './pages/dispatch/ProductionPlanPage';
-import { CreateProductionPlanPage } from './pages/dispatch/CreateProductionPlanPage';
-import { DispatchOrdersPage } from './pages/dispatch/DispatchOrdersPage';
-import { DispatchOrderDetailPage } from './pages/dispatch/DispatchOrderDetailPage';
-import { CreateDispatchOrderPage } from './pages/dispatch/CreateDispatchOrderPage';
-import { InternalTransportPage } from './pages/dispatch/InternalTransportPage';
-import { WeightTicketsPage } from './pages/dispatch/WeightTicketsPage';
-import { ConstructionDispatchPage } from './pages/dispatch/ConstructionDispatchPage';
-import { SpecializedPlansPage } from './pages/dispatch/SpecializedPlansPage';
-import { CreateSpecializedPlanPage } from './pages/dispatch/CreateSpecializedPlanPage';
-import { ResourceSchedulingPage } from './pages/dispatch/ResourceSchedulingPage';
-import { AcceptanceQueuePage } from './pages/dispatch/AcceptanceQueuePage';
-import { CompletedOrdersPage } from './pages/dispatch/CompletedOrdersPage';
-
-// Module I: Drivers Management
-import { DriversListPage } from './pages/drivers/DriversListPage';
-import { ShiftAssignmentPage } from './pages/drivers/ShiftAssignmentPage';
-import { LicenseExpiryPage } from './pages/drivers/LicenseExpiryPage';
-import { DriverViolationsPage } from './pages/drivers/DriverViolationsPage';
-import { DriverKPIRankingPage } from './pages/drivers/DriverKPIRankingPage';
-import { DriverMobileWorkPage } from './pages/drivers/DriverMobileWorkPage';
-
-// Module E: Workshop & Maintenance (BTSC)
-import { MaintenancePlanPage } from './pages/workshop/MaintenancePlanPage';
-import { DamagedAssetsPage } from './pages/workshop/DamagedAssetsPage';
-import { WorkshopRequestsPage } from './pages/workshop/WorkshopRequestsPage';
-import { InspectionInsurancePage } from './pages/workshop/InspectionInsurancePage';
-
-// Module J: Fuel Management
-import { FuelQuotasPage } from './pages/fuel/FuelQuotasPage';
-import { FuelReconciliationPage } from './pages/fuel/FuelReconciliationPage';
-import { FuelTanksInventoryPage } from './pages/fuel/FuelTanksInventoryPage';
-import { FuelDropAlertsPage } from './pages/fuel/FuelDropAlertsPage';
-
-// Module K: Alerts & SOS
-import { UnresolvedAlertsPage } from './pages/alerts/UnresolvedAlertsPage';
-import { AlertHistoryPage } from './pages/alerts/AlertHistoryPage';
-import { AlertThresholdsPage } from './pages/alerts/AlertThresholdsPage';
-import { ViolationStatsPage } from './pages/alerts/ViolationStatsPage';
-
-// Module F: Reports
-import { VehicleProductivityReportPage } from './pages/reports/VehicleProductivityReportPage';
-import { TripViolationReportPage } from './pages/reports/TripViolationReportPage';
-import { DriverKPIReportPage } from './pages/reports/DriverKPIReportPage';
-import { FuelConsumptionReportPage } from './pages/reports/FuelConsumptionReportPage';
-import { MaintenanceCostReportPage } from './pages/reports/MaintenanceCostReportPage';
-import { CrossKLHReportPage } from './pages/reports/CrossKLHReportPage';
-
-import { ProjectCatalogsDashboardPage } from './pages/master-data/ProjectCatalogsDashboardPage';
-import { DriverProfileCatalogPage } from './pages/master-data/DriverProfileCatalogPage';
-import { VehicleTypesPage } from './pages/master-data/VehicleTypesPage';
-import { CGManagersManagementPage } from './pages/master-data/CGManagersManagementPage';
-import { JobTypesPage } from './pages/master-data/JobTypesPage';
-import { SparePartsPage } from './pages/master-data/SparePartsPage';
-import { TechnicalQuotasPage } from './pages/master-data/TechnicalQuotasPage';
-
-// Module G: Permissions & Audit
-import { EmployeesManagementPage } from './pages/permissions/EmployeesManagementPage';
-import { UsersManagementPage } from './pages/permissions/UsersManagementPage';
-import { RolesMatrixPage } from './pages/permissions/RolesMatrixPage';
-import { UnitPermissionsPage } from './pages/permissions/UnitPermissionsPage';
-import { AuditLogsPage } from './pages/permissions/AuditLogsPage';
+const FieldInspectionsPage = lazy(() => import('./pages/fleet/FieldInspectionsPage').then(m => ({ default: m.FieldInspectionsPage })));
 
 export const App: React.FC = () => {
-  const isAreaManager = useAppStore((state) => state.currentUser?.role === 'FARM_MANAGER');
   useEffect(() => {
-    const marker = 'thaco_plan_dispatch_api_migration_v1';
-    if (!localStorage.getItem(marker)) {
-      [
-        'thaco_weekly_agri_plans_v7',
-        'thaco_weekly_construction_plans_v3',
-        'thaco_weekly_transport_plans_v3',
-        'thaco_all_dispatch_orders_master_v4',
-        'thaco_agriculture_dispatch_orders_v1',
-        'thaco_construction_shifts_v1',
-        'thaco_transport_orders_v2',
-        'thaco_transport_orders_v4',
-      ].forEach((key) => localStorage.removeItem(key));
-      localStorage.setItem(marker, new Date().toISOString());
-    }
-
     // Real-time Heartbeat: Send ping to backend every 30s when authenticated
     const sendHeartbeat = () => {
       const token = sessionStorage.getItem('thaco_agri_jwt_token') || localStorage.getItem('thaco_agri_jwt_token');
@@ -126,7 +81,7 @@ export const App: React.FC = () => {
     let disconnect: (() => void) | undefined;
     const reconnect = () => {
       disconnect?.();
-      disconnect = getSessionToken() ? connectOperationalRealtime() : undefined;
+      disconnect = getSessionToken() && useAppStore.getState().currentUser?.role !== 'DRIVER' ? connectOperationalRealtime() : undefined;
     };
     reconnect();
     window.addEventListener('auth-session-updated', reconnect);
@@ -138,12 +93,13 @@ export const App: React.FC = () => {
 
   return (
     <BrowserRouter>
+      <Suspense fallback={<div className="flex min-h-[40vh] items-center justify-center text-sm text-slate-500" role="status">Đang tải màn hình...</div>}>
       <Routes>
         {/* Public Login Route */}
         <Route path="/login" element={<LoginPage />} />
 
-        {/* Standalone Driver Mobile App Route */}
-        {unifiedSchedulingEnabled && <Route path="/mobile/driver" element={<DriverMobileWorkPage />} />}
+        <Route path="/mobile/driver" element={<ProtectedRoute><WorkDailyReportsPage /></ProtectedRoute>} />
+        <Route path="/mobile/driver/tinh-trang-xe" element={<ProtectedRoute><DiaryControlsPage /></ProtectedRoute>} />
 
         {/* Protected Application Routes */}
         <Route
@@ -159,8 +115,21 @@ export const App: React.FC = () => {
 
           {/* Module A: Dashboard */}
           <Route path="dashboard" element={<DashboardPage />} />
+          <Route path="workplace" element={<WorkplacePage />} />
+          <Route path="ngoai-le-van-hanh" element={<WorkExceptionsPage />} />
+          <Route path="giai-trinh-ngoai-le" element={<ExceptionExplanationsPage />} />
+          <Route path="kiem-tra-hien-truong" element={<FieldInspectionsPage />} />
+          <Route path="danh-muc/dinh-muc-ky-thuat" element={<Navigate to="/doi-xe/ho-so-xe" replace />} />
+          <Route path="danh-muc/tai-xe" element={<Navigate to="/danh-muc/nhan-vien" replace />} />
+          <Route path="ke-hoach-xi-nghiep" element={<WorkPlansPage />} />
+          <Route path="ke-hoach-xi-nghiep/:id" element={<WorkPlansPage />} />
+          <Route path="nhap-bao-cao-ngay/tinh-trang-xe" element={<Navigate to="/nhap-bao-cao-ngay" replace />} />
+          <Route path="nhap-bao-cao-ngay/mo-lai-qua-han" element={<Navigate to="/nhap-bao-cao-ngay" replace />} />
+          <Route path="nhap-bao-cao-ngay/thay-dong-ho" element={<Navigate to="/doi-xe" replace />} />
+          <Route path="bao-cao/hieu-qua-van-hanh" element={<OperationalInsightsPage />} />
 
           {/* Module B: GPS & Realtime */}
+          <Route path="gps" element={<Navigate to="/gps/realtime" replace />} />
           <Route path="gps/realtime" element={<GPSRealtimePage />} />
           <Route path="gps/playback" element={<GPSPlaybackPage />} />
           <Route path="gps/geofence" element={<GeofencePage />} />
@@ -168,70 +137,40 @@ export const App: React.FC = () => {
           <Route path="gps/offline-logs" element={<OfflineLogsPage />} />
 
           {/* Module C: Fleet */}
-          <Route path="doi-xe/ho-so-xe" element={<VehiclesPage assetScope="FLEET" />} />
-          <Route path="doi-xe/thiet-bi" element={<EquipmentPage />} />
-          <Route path="doi-xe/phan-xe" element={isAreaManager ? <Navigate to="/doi-xe/ho-so-xe" replace /> : <UnitAssignmentPage />} />
+          <Route path="doi-xe" element={<FleetAssetsPage />} />
+          <Route path="doi-xe/xe-thue" element={<FleetAssetsPage />} />
+          <Route path="doi-xe/mau" element={<Navigate to="/doi-xe/ho-so-xe" replace />} />
+          <Route path="doi-xe/ho-so-xe" element={<FleetAssetsPage />} />
+          <Route path="doi-xe/mmtb" element={<FleetAssetsPage />} />
+          <Route path="doi-xe/tiep-nhan" element={<FleetBorrowingPage />} />
+          <Route path="doi-xe/giao-nhan" element={<Navigate to="/doi-xe/phan-xe" replace />} />
+          <Route path="doi-xe/thiet-bi" element={<FleetAssetsPage />} />
+          <Route path="doi-xe/nhu-cau-bo-sung" element={<VehicleRequestsPage />} />
+          <Route path="doi-xe/lich-su-phan-xe" element={<AllocationHistoryPage />} />
+          <Route path="doi-xe/quyet-dinh-tgd" element={<AllocationDecisionsPage />} />
+          <Route path="doi-xe/phan-xe" element={<UnitAssignmentPage />} />
           <Route path="doi-xe/gps-cam-bien" element={<GPSSensorsPage />} />
-          <Route path="doi-xe/lich-su" element={<FleetHistoryPage />} />
-          <Route path="doi-xe/quan-li-sos" element={<SosManagementPage />} />
-          <Route path="doi-xe/quan-ly-sos" element={<SosManagementPage />} />
-          {/* Máy phụ trợ & Khác: trang chuyên biệt OtherAssetsPage */}
-          <Route path="doi-xe/tai-san-khac" element={<OtherAssetsPage />} />
+          <Route path="doi-xe/lich-su" element={<AllocationHistoryPage />} />
+          <Route path="doi-xe/ho-so-xe/bien-dong" element={<FleetHistoryPage />} />
+          <Route path="doi-xe/tai-san-khac" element={<FleetAssetsPage />} />
           <Route path="doi-xe/tai-san-khac/may-thiet-bi" element={<Navigate to="/doi-xe/tai-san-khac" replace />} />
           <Route path="doi-xe/tai-san-khac/thiet-bi" element={<Navigate to="/doi-xe/tai-san-khac" replace />} />
           <Route path="tai-san-khac/*" element={<Navigate to="/doi-xe/tai-san-khac" replace />} />
 
-          {/* Module D: Dispatch Orders */}
-          <Route path="lenh-dieu-xe" element={<Navigate to="/lenh-dieu-xe/danh-sach" replace />} />
-          <Route path="lenh-dieu-xe/danh-sach" element={<DispatchOrdersPage />} />
-          <Route path="lenh-dieu-xe/chi-tiet/:id" element={<DispatchOrderDetailPage />} />
-          <Route path="lenh-dieu-xe/tao-moi" element={<CreateDispatchOrderPage />} />
-          <Route path="lenh-dieu-xe/ke-hoach" element={<Navigate to="/lenh-dieu-xe/ke-hoach/nong-nghiep" replace />} />
-          <Route path="lenh-dieu-xe/ke-hoach/nong-nghiep" element={<ProductionPlanPage />} />
-          <Route path="lenh-dieu-xe/ke-hoach/cong-trinh" element={<SpecializedPlansPage key="CONSTRUCTION" kind="CONSTRUCTION" />} />
-          <Route path="lenh-dieu-xe/ke-hoach/cong-trinh/tao-moi" element={<CreateSpecializedPlanPage key="CONSTRUCTION_CREATE" kind="CONSTRUCTION" />} />
-          <Route path="lenh-dieu-xe/ke-hoach/van-chuyen-noi-bo" element={<SpecializedPlansPage key="TRANSPORT" kind="TRANSPORT" />} />
-          <Route path="lenh-dieu-xe/ke-hoach/van-chuyen-noi-bo/tao-moi" element={<CreateSpecializedPlanPage key="TRANSPORT_CREATE" kind="TRANSPORT" />} />
-          <Route path="lenh-dieu-xe/ke-hoach/tao-moi" element={<CreateProductionPlanPage />} />
-          <Route path="lenh-dieu-xe/ke-hoach/nong-nghiep/tao-moi" element={<CreateProductionPlanPage />} />
-          <Route path="lenh-dieu-xe/ke-hoach/chinh-sua" element={<CreateProductionPlanPage />} />
-          <Route path="lenh-dieu-xe/lenh-nong-nghiep" element={<DispatchOrdersPage />} />
-          <Route path="lenh-dieu-xe/lenh-cong-trinh" element={<ConstructionDispatchPage />} />
-          <Route path="lenh-dieu-xe/lenh-noi-bo" element={<InternalTransportPage />} />
-          <Route path="lenh-dieu-xe/van-chuyen" element={<InternalTransportPage />} />
-          <Route path="lenh-dieu-xe/ca-may" element={<Navigate to="/lenh-dieu-xe/lenh-cong-trinh" replace />} />
-          <Route path="lenh-dieu-xe/hoan-tat" element={<CompletedOrdersPage key="ALL" initialScope="ALL" />} />
-          <Route path="lenh-dieu-xe/hoan-tat/nong-nghiep" element={<CompletedOrdersPage key="NONG_NGHIEP" initialScope="NONG_NGHIEP" />} />
-          <Route path="lenh-dieu-xe/hoan-tat/cong-trinh" element={<CompletedOrdersPage key="CONG_TRINH" initialScope="CONG_TRINH" />} />
-          <Route path="lenh-dieu-xe/hoan-tat/van-hanh" element={<CompletedOrdersPage key="VAN_CHUYEN" initialScope="VAN_CHUYEN" />} />
-          <Route path="lenh-dieu-xe/hoan-tat/van-chuyen" element={<Navigate to="/lenh-dieu-xe/hoan-tat/van-hanh" replace />} />
-          <Route path="lenh-dieu-xe/lich-tai-nguyen" element={<Navigate to="/lenh-dieu-xe/hoan-tat" replace />} />
-          <Route path="lenh-dieu-xe/phieu-can" element={<WeightTicketsPage />} />
-          {unifiedSchedulingEnabled && <Route path="lenh-dieu-xe/nghiem-thu" element={<AcceptanceQueuePage />} />}
-
-          {/* Module I: Drivers */}
-          <Route path="lai-xe" element={<Navigate to="/lai-xe/ho-so" replace />} />
-          <Route path="lai-xe/ho-so" element={<DriversListPage />} />
-          <Route path="lai-xe/phan-cong" element={<ShiftAssignmentPage />} />
-          <Route path="lai-xe/quan-ly-gplx" element={<LicenseExpiryPage />} />
-          <Route path="lai-xe/vi-pham" element={<DriverViolationsPage />} />
-          <Route path="lai-xe/kpi" element={<DriverKPIRankingPage />} />
-
+          {/* Operational software is outside the mechanical-fleet navigation. */}
+          <Route path="lenh-dieu-xe/*" element={<Navigate to="/danh-muc" replace />} />
+          <Route path="lai-xe/*" element={<Navigate to="/danh-muc" replace />} />
           {/* Module E: Workshop & Maintenance */}
-          <Route path={WORKSHOP_ROUTES.root} element={<Navigate to={WORKSHOP_ROUTES.maintenancePlan} replace />} />
-          <Route path={WORKSHOP_ROUTES.maintenancePlan} element={<MaintenancePlanPage />} />
-          <Route path={`${WORKSHOP_ROUTES.damagedAssets}/*`} element={<DamagedAssetsPage />} />
-          <Route path={WORKSHOP_ROUTES.requests} element={<WorkshopRequestsPage />} />
-          <Route path="xuong-btsc/phieu-sua-chua" element={<WorkshopRequestsPage />} />
-          <Route path="xuong-btsc/tien-do" element={<WorkshopRequestsPage />} />
+          <Route path={WORKSHOP_ROUTES.root} element={<Navigate to={WORKSHOP_ROUTES.inspection} replace />} />
           <Route path={WORKSHOP_ROUTES.inspection} element={<InspectionInsurancePage />} />
+          <Route path={WORKSHOP_ROUTES.repairTracking} element={<WorkshopRequestsPage domain="REPAIR" />} />
+          <Route path={WORKSHOP_ROUTES.maintenanceTracking} element={<WorkshopRequestsPage domain="MAINTENANCE" />} />
+          <Route path={WORKSHOP_ROUTES.requests} element={<WorkshopRequestsPage />} />
+          <Route path={WORKSHOP_ROUTES.damagedAssets} element={<DamagedAssetsPage />} />
+          <Route path={WORKSHOP_ROUTES.maintenancePlan} element={<MaintenancePlanPage />} />
 
-          {/* Module J: Fuel */}
-          <Route path="nhien-lieu" element={<Navigate to="/nhien-lieu/ton-kho" replace />} />
-          <Route path="nhien-lieu/dinh-muc" element={<FuelQuotasPage />} />
-          <Route path="nhien-lieu/doi-chieu" element={<FuelReconciliationPage />} />
-          <Route path="nhien-lieu/ton-kho" element={<FuelTanksInventoryPage />} />
-          <Route path="nhien-lieu/canh-bao-sut-dau" element={<FuelDropAlertsPage />} />
+          <Route path="xuong-btsc/*" element={<Navigate to="/doi-xe" replace />} />
+          <Route path="nhien-lieu/*" element={<Navigate to="/doi-xe" replace />} />
 
           {/* Module K: Alerts & SOS */}
           <Route path="canh-bao" element={<Navigate to="/canh-bao/chua-xu-ly" replace />} />
@@ -241,48 +180,57 @@ export const App: React.FC = () => {
           <Route path="canh-bao/thong-ke" element={<ViolationStatsPage />} />
 
           {/* Module F: Reports */}
-          <Route path="bao-cao" element={<Navigate to="/bao-cao/nang-suat" replace />} />
-          <Route path="bao-cao/nang-suat" element={<VehicleProductivityReportPage />} />
-          <Route path="bao-cao/hanh-trinh-vi-pham" element={<TripViolationReportPage />} />
-          <Route path="bao-cao/kpi-lai-xe" element={<DriverKPIReportPage />} />
-          <Route path="bao-cao/nhien-lieu" element={<FuelConsumptionReportPage />} />
-          <Route path="bao-cao/chi-phi-btsc" element={<MaintenanceCostReportPage />} />
+          <Route path="bao-cao" element={<Navigate to="/bao-cao/so-sanh-klh" replace />} />
+          <Route path="nhap-bao-cao-ngay" element={<DailyReportEntryPage />} />
+          <Route path="nhap-bao-cao-ngay/theo-cong-viec" element={<LegacyWorkDiaryRedirect />} />
+          <Route path="giao-cong-viec" element={<FleetWorkAssignmentPage />} />
+          <Route path="giao-cong-viec/dot-cong-viec" element={<FleetWorkBatchesPage />} />
+          <Route path="nhap-bao-cao-ngay/tao-moi" element={<DailyReportCreatePage />} />
+          <Route path="bao-cao/danh-sach-lenh-dieu-xe" element={<DispatchOrderReportPage />} />
+          <Route path="bao-cao/tuan-thu-nhap-lieu" element={<DiaryCompliancePage />} />
+          <Route path="bao-cao/xe-ngay" element={<VehicleDayPage />} />
+          <Route path="bao-cao/lich-su-xe" element={<FleetHistoryPage singleVehicle />} />
+          <Route path="bao-cao/nhien-lieu-theo-xe" element={<VehicleDayPage fuel />} />
+          <Route path="bao-cao/hanh-trinh-vi-pham" element={<Navigate to="/bao-cao/hieu-qua-van-hanh?report=gps" replace />} />
           <Route path="bao-cao/so-sanh-klh" element={<CrossKLHReportPage />} />
 
-          {/* Module H: Master Data */}
-          <Route path="danh-muc" element={<Navigate to="/danh-muc/quan-ly-du-an" replace />} />
-          <Route path="danh-muc/don-vi" element={<Navigate to="/danh-muc/quan-ly-du-an" replace />} />
-          <Route path="danh-muc/quan-ly-du-an" element={<ProjectCatalogsDashboardPage />} />
-          <Route path="danh-muc/danh-muc-ho-so" element={<DriverProfileCatalogPage />} />
-          <Route path="danh-muc/chuc-danh" element={<Navigate to="/danh-muc/danh-muc-ho-so?tab=positions" replace />} />
-          <Route path="danh-muc/loai-xe" element={<VehicleTypesPage />} />
+          {/* Shared mechanical-fleet catalogs */}
+          <Route path="phan-quyen/nhom-quyen" element={<PermissionGroupsPage />} />
+          <Route path="phan-quyen/dau-moi-nhap-lieu" element={<Navigate to="/phan-quyen/nguoi-dung" replace />} />
+          <Route path="danh-muc/cong-viec" element={<FleetWorkCatalogPage />} />
+          <Route path="danh-muc" element={<FleetCatalogsPage />} />
+          <Route path="danh-muc/nhom-xe" element={<Navigate to="/danh-muc/loai-xe?view=groups" replace />} />
+          <Route path="danh-muc/trang-thai" element={<FleetReferenceCatalogPage key="statuses" type="ASSET_STATUS" />} />
+          <Route path="danh-muc/loai-dang-kiem" element={<FleetReferenceCatalogPage key="inspection-types" type="INSPECTION_TYPE" />} />
+          <Route path="danh-muc/dinh-muc-bao-duong" element={<MaintenanceStandardsCatalogPage />} />
+          <Route path="danh-muc/cau-hinh-gps" element={<GpsSettingsPage />} />
+          <Route path="danh-muc/bieu-tuong-gps" element={<Navigate to="/danh-muc/cau-hinh-gps?tab=icons" replace />} />
+          <Route path="danh-muc/ban-do-gps" element={<Navigate to="/danh-muc/cau-hinh-gps?tab=map" replace />} />
+          <Route path="danh-muc/co-cau-don-vi" element={<CGManagersManagementPage />} />
+          <Route path="danh-muc/co-cau-don-vi/nhan-su" element={<Navigate to="/danh-muc/nhan-vien" replace />} />
+          <Route path="danh-muc/nhan-vien" element={<EmployeesManagementPage />} />
+          <Route path="danh-muc/co-cau-cong-ty" element={<OrganizationCatalogPage />} />
+          <Route path="danh-muc/co-cau-to-chuc" element={<OrganizationCatalogPage />} />
+          <Route path="danh-muc/don-vi" element={<Navigate to="/danh-muc/co-cau-to-chuc" replace />} />
+          <Route path="danh-muc/quan-ly-du-an" element={<OrganizationCatalogPage />} />
+          <Route path="danh-muc/loai-xe" element={<VehicleCatalogManagementPage />} />
           <Route path="danh-muc/quan-ly-co-gioi" element={<CGManagersManagementPage />} />
-          <Route path="danh-muc/quan-ly-khu-vuc" element={<Navigate to="/danh-muc/quan-ly-co-gioi" replace />} />
-          <Route path="danh-muc/loai-cong-viec" element={<Navigate to="/danh-muc/loai-cong-viec/nong-nghiep" replace />} />
-          <Route path="danh-muc/loai-cong-viec/nong-nghiep" element={<JobTypesPage defaultDomain="NONG_NGHIEP" />} />
-          <Route path="danh-muc/loai-cong-viec/cong-trinh" element={<JobTypesPage defaultDomain="CONG_TRINH" />} />
-          <Route path="danh-muc/loai-cong-viec/van-chuyen" element={<JobTypesPage defaultDomain="VAN_CHUYEN" />} />
-          <Route path="danh-muc/lo-thua-tuyen-duong" element={<Navigate to="/danh-muc/loai-cong-viec/nong-nghiep?tab=plots" replace />} />
-          <Route path="danh-muc/lo-thua-tuyen-duong/nong-nghiep" element={<Navigate to="/danh-muc/loai-cong-viec/nong-nghiep?tab=plots" replace />} />
-          <Route path="danh-muc/lo-thua-tuyen-duong/cong-trinh" element={<Navigate to="/danh-muc/loai-cong-viec/cong-trinh?tab=sites" replace />} />
-          <Route path="danh-muc/lo-thua-tuyen-duong/van-chuyen" element={<Navigate to="/danh-muc/loai-cong-viec/van-chuyen?tab=jobs" replace />} />
-          <Route path="danh-muc/dia-ban-tuyen-duong" element={<Navigate to="/danh-muc/loai-cong-viec/nong-nghiep?tab=plots" replace />} />
-          <Route path="danh-muc/vat-tu-phu-tung" element={<SparePartsPage />} />
-          <Route path="danh-muc/dinh-muc-ky-thuat" element={<TechnicalQuotasPage />} />
-
+          <Route path="danh-muc/quan-ly-khu-vuc" element={<Navigate to="/danh-muc/quan-ly-co-gioi?tab=areas" replace />} />
+          <Route path="danh-muc/cau-hinh-canh-bao" element={<Navigate to="/danh-muc/cau-hinh-gps" replace />} />
+          <Route path="danh-muc/*" element={<Navigate to="/danh-muc" replace />} />
           {/* Module G: Permissions */}
-          <Route path="phan-quyen" element={<Navigate to="/phan-quyen/nhan-vien" replace />} />
-          <Route path="phan-quyen/nhan-vien" element={<EmployeesManagementPage />} />
-          <Route path="phan-quyen/quan-ly-nhan-vien" element={<EmployeesManagementPage />} />
+          <Route path="phan-quyen" element={<Navigate to="/danh-muc/nhan-vien" replace />} />
+          <Route path="phan-quyen/nhan-vien" element={<Navigate to="/danh-muc/nhan-vien" replace />} />
+          <Route path="phan-quyen/quan-ly-nhan-vien" element={<Navigate to="/danh-muc/nhan-vien" replace />} />
           <Route path="phan-quyen/nguoi-dung" element={<UsersManagementPage />} />
-          <Route path="phan-quyen/vai-tro" element={<RolesMatrixPage />} />
-          <Route path="phan-quyen/don-vi" element={<UnitPermissionsPage />} />
+          <Route path="phan-quyen/vai-tro" element={<Navigate to="/phan-quyen/nguoi-dung" replace />} />
+              <Route path="phan-quyen/don-vi" element={<Navigate to="/phan-quyen/nguoi-dung" replace />} />
           <Route path="phan-quyen/audit" element={<AuditLogsPage />} />
 
-          {/* Fallback */}
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Route>
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 };

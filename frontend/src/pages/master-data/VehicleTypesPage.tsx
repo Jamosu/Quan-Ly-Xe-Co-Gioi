@@ -1,3 +1,5 @@
+import { catalogDisplayCode } from '../../../../backend/src/common/utils/catalog-code';
+import { SelectText } from '../../components/common/SelectText';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -8,14 +10,13 @@ import {
   Download,
   Edit2,
   ExternalLink,
-  Fuel,
+  Filter,
+  ArrowRightLeft,
   Globe,
   Layers,
   MapPin,
   Plus,
-  RefreshCw,
   Search,
-  Settings2,
   ShoppingCart,
   Square,
   Table,
@@ -36,8 +37,16 @@ import { Column, DataTable } from '../../components/data-display/DataTable';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { VehicleTypeMaster } from '../../types';
 import { schedulingApi } from '../../api/scheduling';
+import { useScopeCatalog } from '../../hooks/useScopeCatalog';
 import { catalogsApi } from '../../api/catalogsApi';
+import { canEditCatalog, isCatalogAdmin, fleetGroups } from '../../config/fleetCatalogs';
+import { canUseScreen, usePermissions } from '../../store/usePermissions';
+import { CatalogItem } from '../../data/catalogData';
+import { FLEET_ATTRIBUTE_CATALOGS, FleetAttributeKey } from '../../config/fleetAttributeCatalogs';
+import { FleetReferenceCatalogPage } from './FleetReferenceCatalogPage';
 import { mechanicalCatalogRedirect } from '../../utils/masterDataRedirect';
+import { UnifiedVehicleType, unifiedVehicleTypes } from '../../utils/unifiedVehicleTypes';
+import { VehicleTypeExcelTools } from './VehicleTypeExcelTools';
 
 interface CGManagerItem {
   id: string; assignmentId?: number; legacyCatalogId?: string; managerUserId?: number; managementUnitId?: number;
@@ -64,13 +73,10 @@ const INITIAL_CG_MANAGERS: CGManagerItem[] = [];
 const INITIAL_MASTER_LOCATIONS: MasterLocationItem[] = [];
 const INITIAL_MANAGEMENT_AREAS: ManagementAreaItem[] = [];
 import { driverManagementApi } from '../../api/driverManagementApi';
-import {
-  IMPLEMENT_CATEGORIES_CATALOG,
-  ImplementCategoryDefinition,
-} from '../../data/implementCategoriesData';
 import { normalizeMasterDataKey } from '../../utils/masterDataNormalization';
 
 type CatalogTab =
+  | FleetAttributeKey
   | 'types'
   | 'implements'
   | 'manufacturers'
@@ -81,99 +87,16 @@ type CatalogTab =
   | 'locations'
   | 'cgManagers'
   | 'purchaseConditions'
+  | 'rentalContractors'
+  | 'mmtbCodes'
   | 'suppliers'
   | 'companyOwners';
 
-export type { ImplementCategoryDefinition };
-
-export type VehicleSubsystem = 'FLEET' | 'EQUIPMENT' | 'OTHER_ASSETS';
-
-export const getVehicleTypeSubsystem = (item: VehicleTypeMaster | { code: string; category?: string; assetGroup?: string }): VehicleSubsystem => {
-  const code = (item.code || '').toUpperCase();
-  const cat = (item.category || '').toUpperCase();
-  const group = (item.assetGroup || '').toUpperCase();
-
-  // 1. Phân hệ 2: Thiết bị & Nông cụ phụ trợ (/doi-xe/thiet-bi)
-  if (
-    code === 'THIET_BI_NONG_CU' ||
-    cat === 'THIET_BI_NONG_CU' ||
-    code.startsWith('TB-') ||
-    code.includes('DAN_CAY') ||
-    code.includes('DAN_BUA') ||
-    code.includes('DAN_XOI') ||
-    code.includes('DAN_RAI_PHAN') ||
-    code.includes('RO_MOOC') ||
-    code.includes('DAN_PHUN_THUOC')
-  ) {
-    return 'EQUIPMENT';
-  }
-
-  // 2. Phân hệ 3: Máy phụ trợ & Tài sản khác (/doi-xe/tai-san-khac)
-  if (
-    code === 'MAY_PHAT_CO' ||
-    code === 'XE_MAY_2_BANH' ||
-    code === 'XE_NANG' ||
-    code === 'MAY_PHAT_DIEN' ||
-    code === 'MAY_CUA' ||
-    code === 'MAY_BOM' ||
-    cat === 'MAY_PHAT_CO' ||
-    cat === 'XE_MAY_2_BANH' ||
-    cat === 'XE_NANG' ||
-    cat === 'MAY_PHAT_DIEN' ||
-    cat === 'MAY_CUA' ||
-    cat === 'MAY_BOM'
-  ) {
-    return 'OTHER_ASSETS';
-  }
-
-  // 3. Phân hệ 1: Xe cơ giới tự hành (Hồ sơ xe)
-  return 'FLEET';
+const REFERENCE_TYPES: Partial<Record<CatalogTab, string>> = {
+  origins: 'VEHICLE_ORIGIN',
+  purchaseConditions: 'PURCHASE_CONDITION', suppliers: 'SUPPLIER', companyOwners: 'COMPANY_OWNER', rentalContractors: 'RENTAL_CONTRACTOR',
 };
-
-export const SUBSYSTEM_META: Record<VehicleSubsystem, {
-  label: string;
-  shortLabel: string;
-  badge: string;
-  route: string;
-  targetPage: string;
-  icon: any;
-  description: string;
-}> = {
-  FLEET: {
-    label: 'Xe cơ giới tự hành (Hồ sơ xe)',
-    shortLabel: 'Hồ sơ xe',
-    badge: 'bg-blue-50 text-blue-700 border-blue-200',
-    route: '/doi-xe/ho-so-xe',
-    targetPage: 'Hồ sơ xe',
-    icon: Tractor,
-    description: 'Máy công trình, máy nông nghiệp tự hành, xe tải, xe ben, xe bồn, xe container có động cơ & GPS',
-  },
-  EQUIPMENT: {
-    label: 'Thiết bị & Nông cụ phụ trợ',
-    shortLabel: 'Thiết bị phụ trợ',
-    badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    route: '/doi-xe/thiet-bi',
-    targetPage: 'Thiết bị phụ trợ',
-    icon: Combine,
-    description: 'Dàn cày, dàn bừa, dàn xới, dàn rải phân, dàn phun thuốc, rơ-moóc thùng ben, gàu máy đào, búa đục',
-  },
-  OTHER_ASSETS: {
-    label: 'Máy phụ trợ & Tài sản độc lập',
-    shortLabel: 'Tài sản khác',
-    badge: 'bg-purple-50 text-purple-700 border-purple-200',
-    route: '/doi-xe/tai-san-khac',
-    targetPage: 'Tài sản khác',
-    icon: Boxes,
-    description: 'Máy phát cỏ cầm tay, xe máy 2 bánh, xe nâng xưởng chuối, máy phát điện, máy cưa, máy bơm dã chiến',
-  },
-};
-
-const GROUP_LABELS: Record<string, string> = {
-  MAY_CONG_TRINH: 'Máy công trình',
-  MAY_NONG_NGHIEP: 'Máy nông nghiệp',
-  XE_VAN_TAI_CONG_VU: 'Xe vận tải & Công vụ',
-  THIET_BI_PHU_TRO: 'Thiết bị phụ trợ',
-};
+type SimpleCatalogRow = Partial<CatalogItem> & { name: string; lat?: number; lng?: number; geofenceRadiusM?: number };
 
 const FUEL_UNIT_LABELS: Record<string, string> = {
   L_PER_HOUR: 'Lít/giờ máy (L/h)',
@@ -181,152 +104,8 @@ const FUEL_UNIT_LABELS: Record<string, string> = {
   L_PER_HA: 'Lít/ha',
 };
 
-export interface TechnicalAttributeItem {
-  fuelType: string;
-  specs: string;
-  operationMode: string;
-  application: string;
-}
-
-export const TECHNICAL_ATTRIBUTES_MAP: Record<string, TechnicalAttributeItem> = {
-  // 1. MÁY PHỤ TRỢ & TÀI SẢN KHÁC (THUỘC TÍNH CHI TIẾT)
-  MAY_PHAT_CO: {
-    fuelType: 'Xăng pha nhớt 2T (1:50)',
-    specs: 'Động cơ 40 - 50cc • Công suất 1.5 - 2.2 HP • Cần cắt hợp kim nhôm • Lưỡi thép sắc bén',
-    operationMode: 'Cầm tay đeo vai • Khoán định mức 0.8 - 1.2 L/h (6 - 8 Lít/ca) • Không lập lệnh điều xe',
-    application: 'Công nhân cắt dọn cỏ gốc chuối, phát quang mép bờ lô, kênh mương nội đồng',
-  },
-  XE_MAY_2_BANH: {
-    fuelType: 'Xăng RON 95',
-    specs: 'Động cơ 110cc • 4 thì làm mát gió • Hộp số 4 cấp • Quản lý tem/biển số nội bộ',
-    operationMode: 'Theo dõi ODO (km) & Sổ cấp xăng • Khoán định mức 2.0 Lít / 100km',
-    application: 'Kỹ thuật viên nông học kiểm tra sâu bệnh, bảo vệ tuần tra ranh giới, kéo ròng rọc chuối',
-  },
-  MAY_PHAT_DIEN: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Công suất 15 - 500 kVA • 3 Pha 380V/220V 50Hz • Vỏ cách âm chống ồn',
-    operationMode: 'Theo dõi đồng hồ giờ nổ máy thực tế • Định mức 18.0 - 45.0 L/h • Cấp phát tại trạm',
-    application: 'Nguồn điện dự phòng cho Trạm bơm tưới tự động, Xưởng đóng gói chuối, Kho lạnh khi mất lưới',
-  },
-  XE_NANG: {
-    fuelType: 'Dầu Diesel (DO) / Điện',
-    specs: 'Tải nâng 2.5 - 3.5 tấn • Chiều cao nâng 3.0 - 4.5m • Khung nâng 2-3 tầng • Nĩa nâng 1.2m',
-    operationMode: 'Theo dõi đồng hồ giờ máy nổ • Định mức 3.5 - 4.8 L/h • Vận hành nội bộ xưởng',
-    application: 'Bốc dỡ vật tư nông nghiệp, nâng pallet chuối đóng thùng đưa vào container lạnh xuất khẩu',
-  },
-  MAY_CUA: {
-    fuelType: 'Xăng pha nhớt 2T (1:50)',
-    specs: 'Động cơ 50 - 72cc • Chiều dài lam xích 20 - 25 inch (50 - 63cm) • Xích hợp kim chịu mài mòn',
-    operationMode: 'Cầm tay di động • Khoán định mức 1.2 - 1.6 L/h • Bàn giao theo phiếu mượn tổ đội',
-    application: 'Tỉa cành cây che bóng đồn điền chuối, cắt dọn chướng ngại vật gỗ, giải phóng luồng máy cày',
-  },
-  MAY_BOM: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Động cơ Diesel D200/D300 • Đường kính họng xả 200 - 300mm • Lưu lượng 250 - 500 m³/h',
-    operationMode: 'Theo dõi đồng hồ giờ chạy bơm • Định mức 4.5 - 8.0 L/h • Vận hành tại hồ/kênh',
-    application: 'Bơm dã chiến chống úng ngập mùa lũ, bơm tiếp nước hồ chứa tưới nhỏ giọt mùa khô hạn',
-  },
-  THIET_BI_NONG_CU: {
-    fuelType: 'Không tiêu hao trực tiếp (dùng lực kéo)',
-    specs: 'Dàn cày 3-6 chảo, Dàn bừa đĩa 20-28 chảo, Dàn xới 2.0m, Dàn rải phân, Rơ-moóc ben 8-10T',
-    operationMode: 'Đính kèm máy kéo qua 3 điểm Cat 2/3 hoặc trục PTO • Đo mòn cơ học (đường kính chảo đĩa mm)',
-    application: 'Gắn máy kéo làm đất sâu, băm đất tơi xốp, bón lót phân vi sinh, vận chuyển nông sản nội đồng',
-  },
-
-  // 2. XE CƠ GIỚI TỰ HÀNH (THUỘC TÍNH VẬN HÀNH)
-  MAY_DAO: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Gàu 0.2 - 1.2 m³ • Bánh xích sắt / bánh lốp • Cần vươn 5 - 9m',
-    operationMode: 'GPS Live Tracking • Giờ máy (Hour meter) • Lệnh điều xe',
-    application: 'Đào đắp mương thủy lợi, san bờ bao, đào hố trồng chuối',
-  },
-  MAY_UI: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Lưỡi ủi rộng 3.2 - 3.8m • Bánh xích bản rộng đầm lầy',
-    operationMode: 'GPS Live Tracking • Giờ máy • Lệnh điều xe',
-    application: 'San ủi mặt bằng thi công, khai hoang mở rộng diện tích trồng chuối',
-  },
-  MAY_LU: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Tải trọng 10 - 14 tấn • Lực rung 260 - 320 kN • Lu rung / lu tĩnh',
-    operationMode: 'GPS Live Tracking • Giờ máy • Lệnh điều xe',
-    application: 'Đầm nén nền đường nội bộ, gia cố bờ bao và đê ngăn lũ',
-  },
-  MAY_SAN: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Lưỡi san 3.7m • 6 bánh lốp • Động cơ 140 - 180 HP',
-    operationMode: 'GPS Live Tracking • Giờ máy • Lệnh điều xe',
-    application: 'Gạt phẳng mặt đường giao thông nông trường, tạo mái dốc thoát nước',
-  },
-  MAY_XUC_LAT: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Gàu xúc 1.8 - 3.0 m³ • Tải nâng 3.0 - 5.0 tấn • 4WD bánh lốp',
-    operationMode: 'GPS Live Tracking • Giờ máy • Lệnh điều xe',
-    application: 'Xúc cát đá, phân bón hữu cơ, bốc dỡ vật liệu lên xe ben',
-  },
-  MAY_CAY: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Công suất 70 - 110 HP • 4WD • Treo 3 điểm Cat 2 • Trục PTO 540/1000 rpm',
-    operationMode: 'Giờ máy & GPS • Định mức L/ha • Lệnh điều xe nông nghiệp',
-    application: 'Kéo dàn cày 3-4 chảo, dàn bừa đĩa, dàn xới đất, dàn rải phân vi sinh',
-  },
-  MAY_KEO: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Công suất 130 - 140 HP • 4WD • Trục PTO chịu lực cao • Ben thủy lực',
-    operationMode: 'Giờ máy & GPS • Định mức L/ha • Lệnh điều xe nông nghiệp',
-    application: 'Kéo cày ngầm phá tầng đất cứng, kéo rơ-moóc ben 8-10 tấn',
-  },
-  XE_BEN: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Tải trọng 15 tấn • Thùng ben 10 - 12 m³ • 3 chân (6x4)',
-    operationMode: 'GPS & Cảm biến dầu • Odometer (km) • Lệnh điều xe logistics',
-    application: 'Chở đất tôn nền, vận chuyển phân hữu cơ bón lót nông trường',
-  },
-  XE_TAI: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Tải trọng 8 - 18 tấn • Thùng mui bạt 9.6m • 4 chân (8x4)',
-    operationMode: 'GPS & Cảm biến hành trình • Odometer (km) • Lệnh điều xe',
-    application: 'Vận chuyển buồng chuối thu hoạch về xưởng đóng gói, chở vật tư phân bón',
-  },
-  XE_CONTAINER: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Đầu kéo 420 HP • Sơ-mi rơ-moóc 40 feet • Tải trọng 30 tấn',
-    operationMode: 'GPS hành trình • Odometer (km) • Lệnh vận chuyển xuất khẩu',
-    application: 'Kéo container lạnh chuối thành phẩm xuất khẩu sang cảng biển/cửa khẩu',
-  },
-  XE_CONG_VU: {
-    fuelType: 'Xăng / Dầu Diesel',
-    specs: '7 - 29 chỗ • Điều hòa công suất lớn • Gầm cao vượt địa hình',
-    operationMode: 'Odometer (km) • Nhật trình xe • Cấp lệnh công vụ',
-    application: 'Đưa đón Ban giám đốc, chuyên gia, kỹ sư và cán bộ công nhân viên',
-  },
-  XE_BON: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Xi-téc 15 m³ • Bơm xả cánh quạt thủy lực • Vòi phun dập bụi',
-    operationMode: 'Odometer & Giờ bơm • GPS • Lệnh điều xe',
-    application: 'Cấp dầu DO lưu động cho máy công trình tại lô, tưới nước dập bụi mặt đường',
-  },
-  XE_BAN_TAI: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: '5 chỗ • Tải trọng thùng 800 kg • 4x4 gài cầu điện tử',
-    operationMode: 'Odometer (km) • Nhật trình công vụ',
-    application: 'Tuần tra an ninh nông trường, cơ động xử lý sự cố kỹ thuật',
-  },
-  XE_CHO_NGUOI: {
-    fuelType: 'Dầu Diesel (DO)',
-    specs: 'Xe buýt nông trường 29 chỗ • Khung gầm chịu lực',
-    operationMode: 'Odometer (km) • Chạy tuyến cố định',
-    application: 'Trung chuyển công nhân thu hoạch giữa khu cư xá và các lô chuối',
-  },
-  XE_CHUYEN_DUNG: {
-    fuelType: 'Dầu Diesel / Xăng',
-    specs: 'Thiết bị chuyên biệt (Xe phun thuốc tự hành, xe Clethon điện/xăng, xe cẩu)',
-    operationMode: 'Giờ máy • Lệnh công tác chuyên dụng',
-    application: 'Phun thuốc bảo vệ thực vật, đẩy cáp chuối thu hoạch',
-  },
-};
-
 const EMPTY_TYPE_FORM = {
+  allowedWorkIds: [] as string[],
   code: '',
   name: '',
   assetGroup: 'MAY_CONG_TRINH',
@@ -339,8 +118,8 @@ const EMPTY_TYPE_FORM = {
 
 const EMPTY_MANUFACTURER_FORM = {
   name: '',
-  countryName: 'VIỆT NAM',
-  countryCode: 'VN',
+  countryName: '',
+  countryCode: '',
 };
 
 const EMPTY_MODEL_FORM = {
@@ -352,32 +131,8 @@ const EMPTY_MODEL_FORM = {
 const EMPTY_SIMPLE_FORM = {
   name: '',
   description: '',
+  status: 'HOAT_DONG' as 'HOAT_DONG' | 'TAM_DUNG',
 };
-
-const POPULAR_COUNTRIES = [
-  { name: 'VIỆT NAM', code: 'VN' },
-  { name: 'NHẬT BẢN', code: 'JP' },
-  { name: 'HÀN QUỐC', code: 'KR' },
-  { name: 'TRUNG QUỐC', code: 'CN' },
-  { name: 'MỸ', code: 'US' },
-  { name: 'ĐỨC', code: 'DE' },
-  { name: 'THÁI LAN', code: 'TH' },
-  { name: 'ẤN ĐỘ', code: 'IN' },
-  { name: 'CAMPUCHIA', code: 'KH' },
-  { name: 'BELARUS', code: 'BY' },
-  { name: 'NGA', code: 'RU' },
-  { name: 'ITALIA', code: 'IT' },
-  { name: 'BRAZIL', code: 'BR' },
-  { name: 'ĐÀI LOAN', code: 'TW' },
-  { name: 'ANH', code: 'GB' },
-  { name: 'PHÁP', code: 'FR' },
-  { name: 'TÂY BAN NHA', code: 'ES' },
-  { name: 'THỤY ĐIỂN', code: 'SE' },
-  { name: 'CANADA', code: 'CA' },
-  { name: 'BA LAN', code: 'PL' },
-  { name: 'INDONESIA', code: 'ID' },
-  { name: 'MALAYSIA', code: 'MY' },
-];
 
 const inputClassName =
   'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15';
@@ -395,11 +150,32 @@ const renderMasterDataStatusBadge = (status?: string | boolean) => {
   );
 };
 
-export const VehicleTypesPage: React.FC = () => {
+export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: boolean }> = ({ hideTitle = false, reportCatalog = false }) => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (searchParams.get('tab') as CatalogTab) || 'types';
+
+  const [groupCatalog, setGroupCatalog] = useState<CatalogItem[]>([]);
+  const GROUP_CARDS = fleetGroups(groupCatalog);
+  const GROUP_LABELS = Object.fromEntries(GROUP_CARDS.map(item => [item.code, item.name]));
+  useEffect(() => { let alive = true; apiClient.get('/catalogs', { params: { type: 'VEHICLE_GROUP' } }).then(response => { if (alive) setGroupCatalog(response.data?.data || response.data); }).catch(() => { if (alive) setFormError('Không tải được danh mục nhóm xe.'); }); return () => { alive = false; }; }, []);
+  const requestedTab = (searchParams.get('tab') as CatalogTab) || 'types';
+  const initialTab = requestedTab === 'implements' ? 'types' : ['contractStatus', 'purchaseConditions'].includes(requestedTab) ? 'ownership' : requestedTab;
   const [activeTab, setActiveTab] = useState<CatalogTab>(initialTab);
+  const attributeCatalog = activeTab === 'mmtbCodes' ? { type: 'MMTB_CODE' as const } : activeTab === 'rentalContractors' ? { type: 'RENTAL_CONTRACTOR' as const } : FLEET_ATTRIBUTE_CATALOGS.find((field) => field.key !== 'work' && field.key === activeTab);
+  const user = useAppStore((state) => state.currentUser);
+  usePermissions();
+  const canEdit = canEditCatalog(user, activeTab === 'types') && canUseScreen('catalogs', 'edit');
+  const canCreate = canEditCatalog(user, activeTab === 'types') && canUseScreen('catalogs', 'create');
+  const [readOnly, setReadOnly] = useState(false);
+  const [referenceItems, setReferenceItems] = useState<CatalogItem[]>([]);
+  useEffect(() => { setActiveTab(initialTab); }, [initialTab]);
+  useEffect(() => {
+    if (['contractStatus', 'purchaseConditions'].includes(requestedTab)) {
+      const next = new URLSearchParams(searchParams);
+      next.set('tab', 'ownership');
+      setSearchParams(next, { replace: true });
+    }
+  }, [requestedTab, searchParams, setSearchParams]);
 
   useEffect(() => {
     const target = mechanicalCatalogRedirect(initialTab);
@@ -408,32 +184,29 @@ export const VehicleTypesPage: React.FC = () => {
 
   // 1. Vehicle Types Data
   const [types, setTypes] = useState<VehicleTypeMaster[]>([]);
+  const [equipmentTypes, setEquipmentTypes] = useState<CatalogItem[]>([]);
+  const [equipmentEditor, setEquipmentEditor] = useState<{ item: CatalogItem; readOnly: boolean } | undefined>();
+  const allTypes = useMemo(() => unifiedVehicleTypes(types, equipmentTypes), [types, equipmentTypes]);
   const [typesLoading, setTypesLoading] = useState(true);
   const [showAddTypeModal, setShowAddTypeModal] = useState(false);
   const [editingType, setEditingType] = useState<VehicleTypeMaster | null>(null);
   const [typeForm, setTypeForm] = useState(EMPTY_TYPE_FORM);
-  const [maintenanceType, setMaintenanceType] = useState<VehicleTypeMaster | null>(null);
-  const [maintenanceStandards, setMaintenanceStandards] = useState<any[]>([]);
-  const [maintenanceMetric, setMaintenanceMetric] = useState<'ENGINE_HOUR' | 'ODOMETER_KM'>('ENGINE_HOUR');
-  const [maintenanceMilestones, setMaintenanceMilestones] = useState('50, 250, 500, 750, 1000, 1250, 1500, 1750, 2000');
-  const [maintenanceName, setMaintenanceName] = useState('Định mức BDC2 giờ máy');
-  const [maintenanceSaving, setMaintenanceSaving] = useState(false);
+  const [workItems, setWorkItems] = useState<CatalogItem[]>([]);
+  useEffect(() => {
+    let alive = true;
+    apiClient.get('/catalogs/work').then(response => {
+      const data = response.data?.data || response.data;
+      if (alive) setWorkItems((data.jobs || []).filter((job: CatalogItem) => job.status === 'HOAT_DONG'));
+    }).catch(() => { if (alive) setFormError('Không tải được danh mục công việc theo công năng.'); });
+    return () => { alive = false; };
+  }, []);
+  const [typeReferenceId, setTypeReferenceId] = useState('');
+  useEffect(() => { if (showAddTypeModal && !editingType) setTypeReferenceId(''); }, [showAddTypeModal, editingType]);
+  const [movingType, setMovingType] = useState<VehicleTypeMaster | null>(null);
+  const [moveTargetGroup, setMoveTargetGroup] = useState('');
+  const [movingGroup, setMovingGroup] = useState(false);
+  const movingSummary = movingType?.code.startsWith('KM_TH_');
 
-  // 1.5 Implements Categories Data
-  const [implementCategories, setImplementCategories] = useState<ImplementCategoryDefinition[]>(IMPLEMENT_CATEGORIES_CATALOG);
-  const [implementsLoading, setImplementsLoading] = useState(false);
-  const [editingImplement, setEditingImplement] = useState<ImplementCategoryDefinition | null>(null);
-  const [showImplementModal, setShowImplementModal] = useState(false);
-  const [implementForm, setImplementForm] = useState({
-    code: '',
-    name: '',
-    functionalGroup: '',
-    compatibleVehicles: '',
-    defaultMaintenanceHours: '250',
-    description: '',
-  });
-
-  // 2. Manufacturers Data
   const [manufacturers, setManufacturers] = useState<Array<{
     id: number;
     name: string;
@@ -445,7 +218,7 @@ export const VehicleTypesPage: React.FC = () => {
   }>>([]);
   const [mfLoading, setMfLoading] = useState(false);
   const [showAddMfModal, setShowAddMfModal] = useState(false);
-  const [editingMf, setEditingMf] = useState<{ id: number; name: string; countryName?: string; countryCode?: string } | null>(null);
+  const [editingMf, setEditingMf] = useState<{ id: number; name: string; countryName?: string; countryCode?: string; active?: boolean } | null>(null);
   const [mfForm, setMfForm] = useState(EMPTY_MANUFACTURER_FORM);
 
   // 3. Models Data
@@ -462,13 +235,17 @@ export const VehicleTypesPage: React.FC = () => {
   const [modelsLoading, setModelsLoading] = useState(false);
   const [selectedMfFilter, setSelectedMfFilter] = useState<string>('ALL');
   const [showAddModelModal, setShowAddModelModal] = useState(false);
-  const [editingModel, setEditingModel] = useState<{ id: number; name: string; manufacturerId: number; categoryHint?: string } | null>(null);
+  const [editingModel, setEditingModel] = useState<{ id: number; name: string; manufacturerId: number; categoryHint?: string; active?: boolean } | null>(null);
   const [modelForm, setModelForm] = useState(EMPTY_MODEL_FORM);
 
   // 4. Units Data
   const [units, setUnits] = useState<string[]>([]);
 
   const globalKLH = useAppStore((state) => state.selectedKLH);
+  const complexCatalog = useScopeCatalog('COMPLEX', ['locations', 'managementAreas', 'cgManagers'].includes(activeTab));
+  const complexNames = useMemo(() => new Map(complexCatalog?.map(({ code, name }) => [code, name])), [complexCatalog]);
+  const defaultComplex = complexCatalog?.find(({ code }) => code === globalKLH)
+    || (complexCatalog?.length === 1 ? complexCatalog[0] : undefined);
   const [selectedLocationKlh, setSelectedLocationKlh] = useState<string>('ALL');
 
   const [masterLocations, setMasterLocations] = useState<MasterLocationItem[]>(INITIAL_MASTER_LOCATIONS);
@@ -482,8 +259,8 @@ export const VehicleTypesPage: React.FC = () => {
       if (!active || !items.length) return;
       const mapped: MasterLocationItem[] = items.map((item) => ({
         id: String(item.id), backendId: item.id, code: item.code, name: item.name, type: item.type,
-        complexCode: item.complexCode || 'KOUN_MOM',
-        complexName: item.complexCode === 'SNOUL' ? 'Khu liên hợp Snoul' : item.complexCode === 'NAM_LAO' ? 'Khu liên hợp Nam Lào' : 'Khu liên hợp Koun Mom',
+        complexCode: item.complexCode || '',
+        complexName: '',
         regionName: item.regionName, address: item.address, status: item.active ? 'HOAT_DONG' : 'TAM_DUNG', lat: item.lat, lng: item.lng, geofenceRadiusM: item.geofenceRadiusM,
       }));
       setMasterLocations(mapped);
@@ -505,8 +282,8 @@ export const VehicleTypesPage: React.FC = () => {
     geofenceRadiusM: string;
   }>({
     name: '',
-    complexCode: 'KOUN_MOM',
-    complexName: 'Khu liên hợp Koun Mom',
+    complexCode: '',
+    complexName: '',
     regionName: '',
     address: '',
     lat: '',
@@ -516,17 +293,10 @@ export const VehicleTypesPage: React.FC = () => {
 
   const openAddLocationModal = () => {
     setEditingLocation(null);
-    const defaultCode = globalKLH && globalKLH !== 'ALL' ? globalKLH : 'KOUN_MOM';
-    const defaultName =
-      defaultCode === 'SNOUL'
-        ? 'Khu liên hợp Snoul'
-        : defaultCode === 'NAM_LAO'
-        ? 'Khu liên hợp Nam Lào'
-        : 'Khu liên hợp Koun Mom';
     setLocationForm({
       name: '',
-      complexCode: defaultCode,
-      complexName: defaultName,
+      complexCode: defaultComplex?.code || '',
+      complexName: defaultComplex?.name || '',
       regionName: '',
       address: '',
       lat: '',
@@ -552,6 +322,10 @@ export const VehicleTypesPage: React.FC = () => {
   };
 
   const handleSaveLocation = async () => {
+    if (!locationForm.complexCode) {
+      setFormError('Vui lòng chọn Khu liên hợp');
+      return;
+    }
     if (!locationForm.name.trim()) {
       setFormError('Vui lòng nhập tên Bãi / Nơi tập kết');
       return;
@@ -599,35 +373,13 @@ export const VehicleTypesPage: React.FC = () => {
 
   // 6. Purchase Conditions Data
   const [origins, setOrigins] = useState<string[]>([]);
-  const [purchaseConditions, setPurchaseConditions] = useState<string[]>([
-    'Mua mới 100%',
-    'Đã qua sử dụng (ĐQSD)',
-    'Điều chuyển nội bộ',
-    'Thuê ngoài',
-  ]);
+  const [purchaseConditions, setPurchaseConditions] = useState<string[]>([]);
 
   // 7. Suppliers & Owners Data
-  const [suppliers, setSuppliers] = useState<string[]>([
-    'THACO AGRI',
-    'THACO INDUSTRIES',
-    'CATERPILLAR VN',
-    'KOBELCO VN',
-    'KOMATSU VN',
-    'TÂN PHÁT',
-    'LOVOL',
-    'PHƯỚC LỘC',
-    'CƯỜNG CƠ GIỚI',
-  ]);
+  const [suppliers, setSuppliers] = useState<string[]>([]);
+  const [rentalContractorCount, setRentalContractorCount] = useState<number | null>(null);
 
-  const [companyOwners, setCompanyOwners] = useState<string[]>([
-    'THACO AGRI',
-    'CÔNG TY CP NÔNG NGHIỆP DP',
-    'CÔNG TY TNHH BÒ AD',
-    'CÔNG TY CP NÔNG NGHIỆP LP',
-    'DP',
-    'ADM',
-    'LP',
-  ]);
+  const [companyOwners, setCompanyOwners] = useState<string[]>([]);
 
   // 7.5. Management Areas Data (Khu vực quản lý riêng biệt với Xí nghiệp)
   const [managementAreas, setManagementAreas] = useState<ManagementAreaItem[]>(() => {
@@ -647,8 +399,8 @@ export const VehicleTypesPage: React.FC = () => {
     code: '',
     name: '',
     region: 'Khu vực Daun Penh (DP)',
-    complexCode: 'KOUN_MOM',
-    complexName: 'Khu liên hợp Koun Mom',
+    complexCode: '',
+    complexName: '',
     headOfficer: '',
     phone: '',
     depotLocation: '',
@@ -662,8 +414,8 @@ export const VehicleTypesPage: React.FC = () => {
       code: `MA-${Date.now().toString().slice(-4)}`,
       name: '',
       region: 'Khu vực Daun Penh (DP)',
-      complexCode: globalKLH && globalKLH !== 'ALL' ? globalKLH : 'KOUN_MOM',
-      complexName: globalKLH === 'SNOUL' ? 'Khu liên hợp Snoul' : globalKLH === 'NAM_LAO' ? 'Khu liên hợp Nam Lào' : 'Khu liên hợp Koun Mom',
+      complexCode: defaultComplex?.code || '',
+      complexName: defaultComplex?.name || '',
       headOfficer: '',
       phone: '',
       depotLocation: '',
@@ -774,7 +526,7 @@ export const VehicleTypesPage: React.FC = () => {
           managerName: item.manager?.fullName || legacy?.managerName || 'Chưa xác định',
           phone: item.manager?.phone || legacy?.phone || '',
           location: item.legacyCatalog?.address || legacy?.location || '',
-          klhCode: item.managementUnit?.complexCode || 'KOUN_MOM',
+          klhCode: item.managementUnit?.complexCode,
           managerType: item.managerType,
           effectiveFrom: item.effectiveFrom,
           effectiveTo: item.effectiveTo,
@@ -800,7 +552,7 @@ export const VehicleTypesPage: React.FC = () => {
 
   useEffect(() => {
     void loadCgManagers();
-    Promise.all([driverManagementApi.getUnits({ level: 'OWNER', status: 'ACTIVE' }), apiService.getUsers({ role: 'FARM_MANAGER' })])
+    Promise.all([driverManagementApi.getUnits({ level: 'OWNER', status: 'ACTIVE' }), Promise.resolve([])])
       .then(([unitsData, usersData]: [any[], any[]]) => {
         setCgManagementUnits(unitsData.map((item) => ({ id: item.id, code: item.code, name: item.name })));
         setFarmManagerUsers(usersData.map((item) => ({ id: item.id, code: item.code, fullName: item.fullName })));
@@ -903,7 +655,7 @@ export const VehicleTypesPage: React.FC = () => {
             managerName: cgManagerForm.managerName,
             phone: cgManagerForm.phone,
             location: cgManagerForm.location,
-            klhCode: 'KOUN_MOM',
+            klhCode: defaultComplex?.code,
             roleScope: 'Quản lý toàn bộ xe, tài xế & Lập lệnh điều xe',
             status: 'ACTIVE',
           };
@@ -939,11 +691,21 @@ export const VehicleTypesPage: React.FC = () => {
 
   // Common UI State
   const [search, setSearch] = useState('');
-  const [assetGroupFilter, setAssetGroupFilter] = useState('ALL');
-  const [subsystemFilter, setSubsystemFilter] = useState<'ALL' | 'FLEET' | 'EQUIPMENT' | 'OTHER_ASSETS'>('ALL');
+
+
+  const [assetGroupFilter, setAssetGroupFilter] = useState(searchParams.get('group') || (requestedTab === 'implements' ? 'THIET_BI_PHU_TRO' : 'ALL'));
+  useEffect(() => { setAssetGroupFilter(searchParams.get('group') || (requestedTab === 'implements' ? 'THIET_BI_PHU_TRO' : 'ALL')); }, [searchParams, requestedTab]);
+  useEffect(() => { if (requestedTab === 'implements') setSearchParams({ tab: 'types', group: searchParams.get('group') || 'THIET_BI_PHU_TRO' }, { replace: true }); }, [requestedTab, searchParams, setSearchParams]);
   const [typeStatusFilter, setTypeStatusFilter] = useState('ALL');
   const [modelStatusFilter, setModelStatusFilter] = useState('ALL');
-  const [functionalGroupFilter, setFunctionalGroupFilter] = useState('ALL');
+  const activeFilterCount = (
+    activeTab === 'types'
+      ? (assetGroupFilter !== 'ALL' ? 1 : 0) + (typeStatusFilter !== 'ALL' ? 1 : 0)
+      : activeTab === 'models'
+      ? (selectedMfFilter !== 'ALL' ? 1 : 0) + (modelStatusFilter !== 'ALL' ? 1 : 0)
+      : 0
+  );
+
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -954,7 +716,24 @@ export const VehicleTypesPage: React.FC = () => {
     setSelectedItems([]);
     setTypeStatusFilter('ALL');
     setModelStatusFilter('ALL');
-    setFunctionalGroupFilter('ALL');
+    setAssetGroupFilter('ALL');
+  };
+
+  const resetFilters = () => {
+    handleTabChange(activeTab);
+    setSelectedMfFilter('ALL');
+  };
+
+  const selectGroup = (group: string) => {
+    const isCurrentlySelected = activeTab === 'types' && assetGroupFilter === group;
+    const nextGroup = isCurrentlySelected ? 'ALL' : group;
+    setActiveTab('types');
+    setSearch('');
+    setSelectedItems([]);
+    setTypeStatusFilter('ALL');
+    setModelStatusFilter('ALL');
+    setAssetGroupFilter(nextGroup);
+    setSearchParams({ tab: 'types', ...(nextGroup === 'ALL' ? {} : { group: nextGroup }) });
   };
 
   const toggleSelectItem = (name: string) => {
@@ -968,12 +747,22 @@ export const VehicleTypesPage: React.FC = () => {
   // --------------------------------------------------------------------------
   const loadTypes = async () => {
     setTypesLoading(true);
+    setFormError('');
     try {
-      const data = await apiService.getVehicleTypes({ active: true });
+      const [data, categories] = await Promise.all([
+        reportCatalog ? apiService.getVehicleTypes({ catalogSource: 'LP_DP_REPORT', active: true }) : apiService.getVehicleTypes(),
+        reportCatalog ? Promise.resolve(null) : apiClient.get('/catalogs', { params: { type: 'VEHICLE_CATEGORY' } }),
+      ]);
+      if (!Array.isArray(data)) throw new Error('Danh mục chủng loại không hợp lệ.');
       setTypes(data);
+      const equipment = categories ? categories.data.data ?? categories.data : [];
+      if (!Array.isArray(equipment)) throw new Error('Danh mục chủng loại không hợp lệ.');
+      setEquipmentTypes(equipment);
     } catch (err) {
       console.error('Không thể tải chủng loại xe', err);
       setTypes([]);
+      setEquipmentTypes([]);
+      setFormError('Không tải đủ danh mục chủng loại. Dùng Làm mới trên header để thử lại.');
     } finally {
       setTypesLoading(false);
     }
@@ -1012,49 +801,43 @@ export const VehicleTypesPage: React.FC = () => {
         setUnits(opts.assignedUnits.map((item: any) => typeof item === 'string' ? item : item.name));
       }
       if (opts?.locations) setLocations(opts.locations.map((item: any) => typeof item === 'string' ? item : item.name));
-      if (opts?.origins) setOrigins(opts.origins.map((item: any) => typeof item === 'string' ? item : item.name));
-      if (opts?.purchaseConditions) setPurchaseConditions(opts.purchaseConditions);
-      if (opts?.suppliers) setSuppliers(opts.suppliers);
-      if (opts?.companyOwners) setCompanyOwners(opts.companyOwners);
-      catalogsApi.getCatalogs('COMPANY_OWNER', 'catalogs_company_owners').then((dbOwners) => {
-        if (Array.isArray(dbOwners) && dbOwners.length > 0) {
-          const names = dbOwners.map((i) => i.name || i.code).filter(Boolean);
-          setCompanyOwners((prev) => Array.from(new Set([...prev, ...names])));
-        }
-      });
+      const referenceLists = await Promise.all(Object.values(REFERENCE_TYPES).map(async (type) => {
+        const response = await apiClient.get('/catalogs', { params: { type } });
+        const data = response.data?.data || response.data;
+        if (!Array.isArray(data)) throw new Error('Không tải được danh mục tham chiếu.');
+        return data as CatalogItem[];
+      }));
+      const items = referenceLists.flat();
+      setReferenceItems(items);
+      const names = (type: string) => items.filter((item) => item.type === type).map((item) => item.name);
+      setOrigins(names('VEHICLE_ORIGIN')); setPurchaseConditions(items.filter(item => item.type === 'PURCHASE_CONDITION' && item.status === 'HOAT_DONG').map(item => item.name));
+      setSuppliers(names('SUPPLIER')); setCompanyOwners(names('COMPANY_OWNER'));
+      setRentalContractorCount(names('RENTAL_CONTRACTOR').length);
     } catch (err) {
-      console.error('Không thể tải metadata bộ lọc xe', err);
+      setFormError('Không tải được danh mục tham chiếu. Vui lòng thử lại.');
     }
   };
 
-  const loadImplementsSummary = async () => {
-    setImplementsLoading(true);
+  const deactivateEditing = async (operation: () => Promise<unknown>, close: () => void, reload: () => Promise<void>) => {
+    if (!canEdit || readOnly || saving) return;
+    setSaving(true); setFormError('');
+    try { await operation(); close(); await reload(); }
+    catch (error: any) { setFormError(error.response?.data?.message || 'Không ngưng hoạt động được danh mục.'); }
+    finally { setSaving(false); }
+  };
+
+  const deleteReference = async (target: CatalogTab, name: string) => {
+    if (!isCatalogAdmin(user)) return;
+    const item = referenceItems.find((row) => row.type === REFERENCE_TYPES[target] && row.name === name);
+    if (!item || !window.confirm(`Xóa "${name}"?`)) return;
     try {
-      const res = await apiService.getAllImplements();
-      if (res && Array.isArray(res.items)) {
-        const counts: Record<string, number> = {};
-        res.items.forEach((item: any) => {
-          if (item.category) {
-            counts[item.category] = (counts[item.category] || 0) + 1;
-          }
-        });
-        setImplementCategories((prev) =>
-          prev.map((cat) => ({
-            ...cat,
-            totalCount: counts[cat.categoryKey] ?? cat.totalCount,
-          }))
-        );
-      }
-    } catch (err) {
-      console.error('Không thể tải tổng hợp nông cụ:', err);
-    } finally {
-      setImplementsLoading(false);
-    }
+      await apiClient.delete('/catalogs/' + item.id);
+      await loadFilterOptions();
+    } catch (error: any) { setFormError(error.response?.data?.message || 'Không cập nhật được danh mục.'); }
   };
 
   useEffect(() => {
     void loadTypes();
-    void loadImplementsSummary();
     void loadManufacturers();
     void loadModels();
     void loadFilterOptions();
@@ -1094,6 +877,7 @@ export const VehicleTypesPage: React.FC = () => {
   };
 
   const handleExecuteMerge = async () => {
+    if (!isCatalogAdmin(user)) return;
     if (selectedItems.length < 2) {
       alert('Vui lòng chọn ít nhất 2 mục để gộp.');
       return;
@@ -1148,37 +932,49 @@ export const VehicleTypesPage: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    const refresh = () => {
+      void loadTypes(); void loadManufacturers(); void loadModels(); void loadFilterOptions(); setSelectedItems([]);
+      void apiClient.get('/catalogs', { params: { type: 'VEHICLE_GROUP' } }).then(response => setGroupCatalog(response.data?.data || response.data)).catch(() => setFormError('Không tải được danh mục nhóm xe.'));
+    };
+    window.addEventListener('thaco_refresh_current_page', refresh);
+    return () => window.removeEventListener('thaco_refresh_current_page', refresh);
+  }, []);
+
   // --------------------------------------------------------------------------
   // ACTIONS: TYPE
   // --------------------------------------------------------------------------
   const handleSaveType = async () => {
-    if (!typeForm.code.trim() || !typeForm.name.trim()) {
-      setFormError('Mã và tên chủng loại là bắt buộc.');
+    if (!(editingType ? canEdit : canCreate) || readOnly || saving) return;
+    if (!typeForm.code.trim() || !typeForm.name.trim() || (!editingType && !typeForm.category)) {
+      setFormError('Mã, tên và phân loại nghiệp vụ là bắt buộc.');
       return;
     }
     setSaving(true);
     setFormError('');
     try {
       const payload = {
+        allowedWorkIds: typeForm.allowedWorkIds,
         code: typeForm.code.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_'),
         name: typeForm.name.trim(),
         assetGroup: typeForm.assetGroup,
-        ...(typeForm.category ? { category: typeForm.category } : {}),
-        defaultMaintenanceHours: Number(typeForm.defaultMaintenanceHours),
-        ...(typeForm.defaultFuelQuotaRate ? { defaultFuelQuotaRate: Number(typeForm.defaultFuelQuotaRate) } : {}),
-        defaultFuelQuotaUnit: typeForm.defaultFuelQuotaUnit,
+        ...(typeForm.category.startsWith('IMPLEMENT:') ? { implementCategory: typeForm.category.slice(10) } : typeForm.category ? { category: typeForm.category } : {}),
+        ...(!typeForm.category.startsWith('IMPLEMENT:') ? { defaultMaintenanceHours: Number(typeForm.defaultMaintenanceHours) } : {}),
+        defaultFuelQuotaRate: typeForm.defaultFuelQuotaRate !== '' ? Number(typeForm.defaultFuelQuotaRate) : null,
+        defaultFuelQuotaUnit: typeForm.defaultFuelQuotaRate !== '' ? typeForm.defaultFuelQuotaUnit : null,
         ...(typeForm.description.trim() ? { description: typeForm.description.trim() } : {}),
-        active: true,
+        active: editingType?.active ?? true,
       };
 
       if (editingType) {
         await apiService.updateVehicleType(editingType.id, payload);
       } else {
-        await apiService.createVehicleType(payload);
+        await apiService.createVehicleType({ ...payload, isAssignable: !['THIET_BI_PHU_TRO', 'TAI_SAN_KHAC'].includes(payload.assetGroup) });
       }
       setShowAddTypeModal(false);
+      setReadOnly(false);
       setEditingType(null);
-      setTypeForm(EMPTY_TYPE_FORM);
+      setTypeForm({ ...EMPTY_TYPE_FORM, assetGroup: assetGroupFilter === 'ALL' ? EMPTY_TYPE_FORM.assetGroup : assetGroupFilter });
       await loadTypes();
     } catch (err) {
       console.error(err);
@@ -1188,59 +984,21 @@ export const VehicleTypesPage: React.FC = () => {
     }
   };
 
-  const openMaintenanceStandard = async (item: VehicleTypeMaster) => {
-    setMaintenanceType(item);
-    const response = await apiClient.get('/maintenance/standards', { params: { vehicleTypeId: item.id } });
-    const payload = response.data?.data || response.data;
-    setMaintenanceStandards(Array.isArray(payload) ? payload : []);
-  };
-
-  const changeMaintenanceMetric = (metric: 'ENGINE_HOUR' | 'ODOMETER_KM') => {
-    setMaintenanceMetric(metric);
-    if (metric === 'ENGINE_HOUR') {
-      setMaintenanceMilestones('50, 250, 500, 750, 1000, 1250, 1500, 1750, 2000');
-      setMaintenanceName('Định mức BDC2 giờ máy');
-    } else {
-      setMaintenanceMilestones('500, 5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000');
-      setMaintenanceName('Định mức BDC2 ODO km');
-    }
-  };
-
-  const createAndActivateMaintenanceStandard = async () => {
-    if (!maintenanceType) return;
-    const values = maintenanceMilestones.split(/[,;\s]+/).map(Number).filter((value) => Number.isFinite(value) && value > 0);
-    if (!values.length) {
-      setFormError('Phải nhập ít nhất một mốc bảo dưỡng hợp lệ.');
-      return;
-    }
-    setMaintenanceSaving(true);
-    setFormError('');
+  const handleMoveTypeGroup = async () => {
+    if (!movingType || !canEdit || movingGroup || !moveTargetGroup || moveTargetGroup === movingType.assetGroup) return;
+    setMovingGroup(true);
     try {
-      const createdResponse = await apiClient.post('/maintenance/standards', {
-        code: `${maintenanceType.code}-${maintenanceMetric}-${Date.now()}`,
-        name: maintenanceName,
-        vehicleTypeId: maintenanceType.id,
-        metric: maintenanceMetric,
-        warningPercent: 80,
-        explanationPercent: 110,
-        repeatAfterMax: true,
-        bdc1ChecklistJson: {
-          clean_vehicle: false,
-          inspect_general_condition: false,
-          lubricate_required_points: false,
-          tighten_bolts: false,
-        },
-        milestones: [...new Set(values)].sort((a, b) => a - b).map((meterValue) => ({
-          meterValue,
-          label: `BDC2 ${meterValue.toLocaleString('vi-VN')} ${maintenanceMetric === 'ENGINE_HOUR' ? 'giờ' : 'km'}`,
-        })),
+      await apiService.updateVehicleType(movingType.id, {
+        assetGroup: moveTargetGroup,
+        ...(movingSummary ? {} : { linkedAssetMove: 'ALL_LINKED' }),
       });
-      const created = createdResponse.data?.data || createdResponse.data;
-      await apiClient.post(`/maintenance/standards/${created.id}/activate`);
-      const listResponse = await apiClient.get('/maintenance/standards', { params: { vehicleTypeId: maintenanceType.id } });
-      setMaintenanceStandards(listResponse.data?.data || listResponse.data || []);
+      setMovingType(null);
+      await loadTypes();
+    } catch (error) {
+      const apiError = error as { response?: { data?: { message?: string } } };
+      alert(apiError.response?.data?.message || 'Không thể điều chuyển nhóm loại xe.');
     } finally {
-      setMaintenanceSaving(false);
+      setMovingGroup(false);
     }
   };
 
@@ -1248,6 +1006,7 @@ export const VehicleTypesPage: React.FC = () => {
   // ACTIONS: MANUFACTURER
   // --------------------------------------------------------------------------
   const handleSaveManufacturer = async () => {
+    if (!canEdit || readOnly) return;
     if (!mfForm.name.trim()) {
       setFormError('Tên thương hiệu / hãng sản xuất là bắt buộc.');
       return;
@@ -1257,6 +1016,7 @@ export const VehicleTypesPage: React.FC = () => {
     try {
       if (editingMf) {
         await apiService.updateManufacturer(editingMf.id, {
+          active: editingMf.active ?? true,
           name: mfForm.name.trim(),
           countryName: mfForm.countryName,
           countryCode: mfForm.countryCode,
@@ -1269,7 +1029,8 @@ export const VehicleTypesPage: React.FC = () => {
         });
       }
       setShowAddMfModal(false);
-      setEditingMf(null);
+      setReadOnly(false);
+                    setEditingMf(null);
       setMfForm(EMPTY_MANUFACTURER_FORM);
       await loadManufacturers();
     } catch (err) {
@@ -1294,6 +1055,7 @@ export const VehicleTypesPage: React.FC = () => {
   // ACTIONS: MODEL
   // --------------------------------------------------------------------------
   const handleSaveModel = async () => {
+    if (!canEdit || readOnly) return;
     if (!modelForm.name.trim() || !modelForm.manufacturerId) {
       setFormError('Vui lòng nhập tên Model và chọn Hãng sản xuất.');
       return;
@@ -1303,6 +1065,7 @@ export const VehicleTypesPage: React.FC = () => {
     try {
       if (editingModel) {
         await apiService.updateModel(editingModel.id, {
+          active: editingModel.active ?? true,
           name: modelForm.name.trim(),
           manufacturerId: modelForm.manufacturerId,
           categoryHint: modelForm.categoryHint || undefined,
@@ -1315,7 +1078,8 @@ export const VehicleTypesPage: React.FC = () => {
         });
       }
       setShowAddModelModal(false);
-      setEditingModel(null);
+      setReadOnly(false);
+                    setEditingModel(null);
       setModelForm(EMPTY_MODEL_FORM);
       await loadModels();
     } catch (err) {
@@ -1340,6 +1104,7 @@ export const VehicleTypesPage: React.FC = () => {
   // ACTIONS: GENERIC SIMPLE CATALOG (Units, Locations, Conditions, Suppliers)
   // --------------------------------------------------------------------------
   const openSimpleAddModal = (target: CatalogTab, title: string) => {
+    setReadOnly(false);
     setSimpleTarget(target);
     setSimpleModalTitle(title);
     setEditingSimpleItem(null);
@@ -1352,106 +1117,59 @@ export const VehicleTypesPage: React.FC = () => {
     setSimpleTarget(target);
     setSimpleModalTitle(title);
     setEditingSimpleItem({ target, name: oldName });
-    setSimpleForm({ name: oldName, description: '' });
+    const existing = referenceItems.find((item) => item.type === REFERENCE_TYPES[target] && item.name === oldName);
+    setSimpleForm({ name: oldName, description: existing?.description || '', status: existing?.status || 'HOAT_DONG' });
     setFormError('');
     setShowSimpleAddModal(true);
   };
 
   const handleSaveSimpleItem = async () => {
-    const val = simpleForm.name.trim();
-    if (!val) {
-      setFormError('Vui lòng nhập tên danh mục.');
-      return;
-    }
-
-    const updateList = (list: string[], oldVal?: string) => {
-      if (oldVal) {
-        return list.map((item) => (item === oldVal ? val : item));
-      }
-      return list.includes(val) ? list : [val, ...list];
-    };
-
-    const catalogTypes: Partial<Record<CatalogTab, string[]>> = {
-      origins: ['VEHICLE_ORIGIN'],
-      purchaseConditions: ['PURCHASE_CONDITION'],
-      suppliers: ['SUPPLIER'],
-      companyOwners: ['COMPANY_OWNER'],
-    };
-    const types = catalogTypes[simpleTarget] || [];
+    if (!canEdit || readOnly || saving) return;
+    const name = simpleForm.name.trim();
+    const type = REFERENCE_TYPES[simpleTarget];
+    if (!name || !type) { setFormError('Vui lòng nhập tên danh mục.'); return; }
+    const existing = referenceItems.find((item) => item.type === type && item.name === editingSimpleItem?.name);
+    setSaving(true); setFormError('');
     try {
-      await Promise.all(types.map((type) => apiClient.post('/catalogs', {
-        id: `${type}-${encodeURIComponent(val.toLocaleLowerCase('vi-VN')).slice(0, 80)}`,
-        code: val.toLocaleUpperCase('vi-VN').replace(/\s+/g, '_'),
-        name: val,
-        type,
-        status: 'HOAT_DONG',
-      })));
-    } catch {
-      setFormError('Không thể lưu danh mục dùng chung. Vui lòng thử lại.');
-      return;
-    }
-
-    if (simpleTarget === 'origins') {
-      setOrigins((prev) => updateList(prev, editingSimpleItem?.name));
-    } else if (simpleTarget === 'units') {
-      setUnits((prev) => updateList(prev, editingSimpleItem?.name));
-    } else if (simpleTarget === 'locations') {
-      setLocations((prev) => updateList(prev, editingSimpleItem?.name));
-    } else if (simpleTarget === 'purchaseConditions') {
-      setPurchaseConditions((prev) => updateList(prev, editingSimpleItem?.name));
-    } else if (simpleTarget === 'suppliers') {
-      setSuppliers((prev) => updateList(prev, editingSimpleItem?.name));
-    } else if (simpleTarget === 'companyOwners') {
-      setCompanyOwners((prev) => updateList(prev, editingSimpleItem?.name));
-    }
-
-    setShowSimpleAddModal(false);
-    setEditingSimpleItem(null);
-    setSimpleForm(EMPTY_SIMPLE_FORM);
+      const id = existing?.id || crypto.randomUUID();
+      await apiClient.post('/catalogs', {
+        ...existing, id, type, code: existing?.code || `REF_${id}`, name,
+        description: simpleForm.description, status: simpleForm.status,
+      });
+      await loadFilterOptions();
+      setShowSimpleAddModal(false); setEditingSimpleItem(null); setSimpleForm(EMPTY_SIMPLE_FORM);
+    } catch (error: any) { setFormError(error.response?.data?.message || 'Không lưu được danh mục.'); }
+    finally { setSaving(false); }
   };
 
-  const handleDeleteSimpleItem = (target: CatalogTab, val: string) => {
-    if (!window.confirm(`Xác nhận xóa mục "${val}" khỏi danh mục?`)) return;
-    if (target === 'units') {
-      setUnits((prev) => prev.filter((u) => u !== val));
-    }
-    if (target === 'locations') setLocations(locations.filter((l) => l !== val));
-    if (target === 'purchaseConditions') setPurchaseConditions(purchaseConditions.filter((c) => c !== val));
-    if (target === 'suppliers') {
-      setSuppliers(suppliers.filter((s) => s !== val));
-    }
-    if (target === 'companyOwners') {
-      setCompanyOwners(companyOwners.filter((o) => o !== val));
-    }
-  };
+  const handleDeleteSimpleItem = (target: CatalogTab, val: string) => void deleteReference(target, val);
 
   // --------------------------------------------------------------------------
   // FILTERED DATA FOR TABLES
   // --------------------------------------------------------------------------
   const filteredTypes = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return types.filter((item) => {
-      const matchSearch = !q || item.code.toLowerCase().includes(q) || item.name.toLowerCase().includes(q);
+    return allTypes.filter((item) => {
+      const matchSearch = !q || catalogDisplayCode(item,'VEHICLE_TYPE').toLowerCase().includes(q) || item.code.toLowerCase().includes(q) || item.name.toLowerCase().includes(q);
       const matchGroup = assetGroupFilter === 'ALL' || item.assetGroup === assetGroupFilter;
-      const matchSubsystem = subsystemFilter === 'ALL' || getVehicleTypeSubsystem(item) === subsystemFilter;
       const matchStatus = typeStatusFilter === 'ALL' || (typeStatusFilter === 'ACTIVE' ? item.active : !item.active);
-      return matchSearch && matchGroup && matchSubsystem && matchStatus;
+      return matchSearch && matchGroup && matchStatus;
     });
-  }, [types, search, assetGroupFilter, subsystemFilter, typeStatusFilter]);
+  }, [allTypes, search, assetGroupFilter, typeStatusFilter]);
 
   const filteredManufacturers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return manufacturers.filter((item) => {
-      return !q || item.name.toLowerCase().includes(q) || (item.countryName || '').toLowerCase().includes(q);
+      return !q || catalogDisplayCode(item,'MANUFACTURER').toLowerCase().includes(q) || item.name.toLowerCase().includes(q) || (item.countryName || '').toLowerCase().includes(q);
     });
   }, [manufacturers, search]);
 
   const filteredModels = useMemo(() => {
     const q = search.trim().toLowerCase();
     return models.filter((item) => {
-      const matchSearch = !q || item.name.toLowerCase().includes(q) || (item.manufacturerName || '').toLowerCase().includes(q);
+      const matchSearch = !q || catalogDisplayCode(item,'MODEL').toLowerCase().includes(q) || item.name.toLowerCase().includes(q) || (item.manufacturerName || '').toLowerCase().includes(q);
       const matchMf = selectedMfFilter === 'ALL' || String(item.manufacturerId) === selectedMfFilter;
-      const matchStatus = modelStatusFilter === 'ALL' || (item as any).status === modelStatusFilter;
+      const matchStatus = modelStatusFilter === 'ALL' || (modelStatusFilter === 'ACTIVE' ? item.active : !item.active);
       return matchSearch && matchMf && matchStatus;
     });
   }, [models, search, selectedMfFilter, modelStatusFilter]);
@@ -1459,10 +1177,11 @@ export const VehicleTypesPage: React.FC = () => {
   const countryStats = useMemo(() => {
     const map = new Map<string, { code: string; mfCount: number; vehicleCount: number }>();
     origins.forEach((name) => {
-      const country = POPULAR_COUNTRIES.find((item) => item.name === name);
-      map.set(name, { code: country?.code || '—', mfCount: 0, vehicleCount: 0 });
+      const country = manufacturers.find((item) => item.countryName === name);
+      map.set(name, { code: country?.countryCode || '—', mfCount: 0, vehicleCount: 0 });
     });
     manufacturers.forEach((mf) => {
+      if (!mf.countryName) return;
       const country = mf.countryName || 'Chưa xác định';
       const existing = map.get(country) || { code: mf.countryCode || '—', mfCount: 0, vehicleCount: 0 };
       existing.mfCount += 1;
@@ -1470,12 +1189,13 @@ export const VehicleTypesPage: React.FC = () => {
       map.set(country, existing);
     });
     return Array.from(map.entries()).map(([name, stat]) => ({
+      ...referenceItems.find((item) => item.type === 'VEHICLE_ORIGIN' && item.name === name),
       name,
       code: stat.code,
       mfCount: stat.mfCount,
       vehicleCount: stat.vehicleCount,
     })).sort((a, b) => b.vehicleCount - a.vehicleCount);
-  }, [manufacturers, origins]);
+  }, [manufacturers, origins, referenceItems]);
 
   const unitRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1492,24 +1212,14 @@ export const VehicleTypesPage: React.FC = () => {
       const matchSearch =
         !q ||
         item.name.toLowerCase().includes(q) ||
-        (item.complexName && item.complexName.toLowerCase().includes(q)) ||
+        (complexNames.get(item.complexCode) || item.complexName || item.complexCode).toLowerCase().includes(q) ||
         (item.regionName && item.regionName.toLowerCase().includes(q)) ||
         (item.address && item.address.toLowerCase().includes(q));
 
-      let matchKlh = true;
-      if (activeKlh && activeKlh !== 'ALL') {
-        const itemCode = (item.complexCode || '').toUpperCase();
-        const itemName = (item.complexName || '').toUpperCase();
-        matchKlh =
-          itemCode === activeKlh ||
-          (activeKlh === 'KOUN_MOM' && (itemCode.includes('KOUN') || itemName.includes('KOUN') || itemCode.includes('KM'))) ||
-          (activeKlh === 'SNOUL' && (itemCode.includes('SNOUL') || itemName.includes('SNOUL') || itemCode.includes('SN'))) ||
-          (activeKlh === 'NAM_LAO' && (itemCode.includes('LAO') || itemName.includes('LAO') || itemCode.includes('NL')));
-      }
-
+      const matchKlh = !activeKlh || activeKlh === 'ALL' || item.complexCode === activeKlh;
       return matchSearch && matchKlh;
     });
-  }, [masterLocations, search, selectedLocationKlh, globalKLH]);
+  }, [masterLocations, search, selectedLocationKlh, globalKLH, complexNames]);
 
   const locationRows = useMemo(() => {
     return filteredLocationItems.map((l) => ({ name: l.name }));
@@ -1519,67 +1229,49 @@ export const VehicleTypesPage: React.FC = () => {
     const q = search.trim().toLowerCase();
     return purchaseConditions
       .filter((c) => !q || c.toLowerCase().includes(q))
-      .map((c) => ({ name: c }));
-  }, [purchaseConditions, search]);
+      .map((c) => ({ ...referenceItems.find((item) => item.type === REFERENCE_TYPES.purchaseConditions && item.name === c), name: c }));
+  }, [purchaseConditions, search, referenceItems]);
 
   const supplierRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return suppliers
       .filter((s) => !q || s.toLowerCase().includes(q))
-      .map((s) => ({ name: s }));
-  }, [suppliers, search]);
+      .map((s) => ({ ...referenceItems.find((item) => item.type === REFERENCE_TYPES.suppliers && item.name === s), name: s }));
+  }, [suppliers, search, referenceItems]);
 
   const companyOwnerRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return companyOwners
       .filter((o) => !q || o.toLowerCase().includes(q))
-      .map((o) => ({ name: o }));
-  }, [companyOwners, search]);
-
-  const filteredImplements = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return implementCategories.filter((it) => {
-      const matchSearch =
-        !q ||
-        it.name.toLowerCase().includes(q) ||
-        it.code.toLowerCase().includes(q) ||
-        it.functionalGroup.toLowerCase().includes(q) ||
-        it.compatibleVehicles.toLowerCase().includes(q) ||
-        it.description.toLowerCase().includes(q);
-      const matchGroup = functionalGroupFilter === 'ALL' || it.functionalGroup === functionalGroupFilter;
-      return matchSearch && matchGroup;
-    });
-  }, [implementCategories, search, functionalGroupFilter]);
-
-  const totalImplementsCount = useMemo(() => {
-    return implementCategories.reduce((sum, item) => sum + item.totalCount, 0);
-  }, [implementCategories]);
-
-  const subsystemStats = useMemo(() => {
-    const fleetTypes = types.filter((t) => getVehicleTypeSubsystem(t) === 'FLEET');
-    const fleetVehicles = fleetTypes.reduce((sum, t) => sum + (t.vehicleCount || 0), 0);
-
-    const otherTypes = types.filter((t) => getVehicleTypeSubsystem(t) === 'OTHER_ASSETS');
-    const otherVehicles = otherTypes.reduce((sum, t) => sum + (t.vehicleCount || 0), 0);
-
-    const equipmentTypes = types.filter((t) => getVehicleTypeSubsystem(t) === 'EQUIPMENT');
-    const equipmentVehiclesFromTypes = equipmentTypes.reduce((sum, t) => sum + (t.vehicleCount || 0), 0);
-    const equipmentTotal = 1026; // Chuẩn hóa toàn bộ 1.026 thiết bị phụ trợ & nông cụ
-
-    return {
-      fleetTypesCount: fleetTypes.length,
-      fleetVehicles: fleetVehicles || 1016,
-      equipmentTypesCount: implementCategories.length,
-      equipmentTotal,
-      otherTypesCount: otherTypes.length,
-      otherVehicles: otherVehicles || 1049,
-      totalVehicles: 3091,
-    };
-  }, [types, implementCategories]);
+      .map((o) => ({ ...referenceItems.find((item) => item.type === REFERENCE_TYPES.companyOwners && item.name === o), name: o }));
+  }, [companyOwners, search, referenceItems]);
 
   // --------------------------------------------------------------------------
   // COLUMNS DEFINITIONS WITH CHECKBOX MULTI-SELECT
   // --------------------------------------------------------------------------
+  const closeCatalogTypeModal = () => {
+    setShowAddTypeModal(false);
+    setEditingType(null);
+    setReadOnly(false);
+    setFormError('');
+  };
+
+  const catalogTypeFooter = (
+    <>
+      <Button variant="outline" size="sm" onClick={closeCatalogTypeModal}>{readOnly ? 'Đóng' : 'Hủy'}</Button>
+      {!readOnly && (editingType ? canEdit : canCreate) && <Button size="sm" disabled={saving} onClick={() => void handleSaveType()}>
+        {saving ? 'Đang lưu...' : editingType ? 'Cập nhật chủng loại' : 'Lưu chủng loại'}
+      </Button>}
+      {!readOnly && canEdit && editingType?.active && (
+        <Button variant="outline" size="sm" disabled={saving} onClick={() => {
+          if (editingType) {
+            void deactivateEditing(() => apiClient.post(`/vehicle-types/${editingType.id}/deactivate`), closeCatalogTypeModal, loadTypes);
+          }
+        }}>Ngưng hoạt động</Button>
+      )}
+    </>
+  );
+
   const typeColumns: Column<VehicleTypeMaster>[] = [
     {
       key: 'select',
@@ -1587,9 +1279,9 @@ export const VehicleTypesPage: React.FC = () => {
         <input
           type="checkbox"
           className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer"
-          checked={filteredTypes.length > 0 && filteredTypes.every((r) => selectedItems.includes(r.name))}
+          checked={filteredTypes.some(row => row.vehicleType) && filteredTypes.filter(row => row.vehicleType).every((r) => selectedItems.includes(r.name))}
           onChange={(e) => {
-            if (e.target.checked) setSelectedItems(filteredTypes.map((r) => r.name));
+            if (e.target.checked) setSelectedItems(filteredTypes.filter(row => row.vehicleType).map((r) => r.name));
             else setSelectedItems([]);
           }}
         />
@@ -1611,8 +1303,7 @@ export const VehicleTypesPage: React.FC = () => {
       sortable: true,
       render: (item) => (
         <div>
-          <div className="font-bold text-slate-900 font-mono text-xs">{item.code}</div>
-          <div className="mt-0.5 text-[11px] text-slate-500">{item.category || '—'}</div>
+          <div className="font-bold text-slate-900 font-mono text-xs">{catalogDisplayCode(item,'VEHICLE_TYPE')}</div>
         </div>
       ),
     },
@@ -1620,62 +1311,41 @@ export const VehicleTypesPage: React.FC = () => {
       key: 'name',
       title: 'Tên chủng loại xe & MMTB',
       sortable: true,
-      render: (item) => {
-        const subsystem = getVehicleTypeSubsystem(item);
-        const meta = SUBSYSTEM_META[subsystem];
-        return (
-          <div className="max-w-[280px] whitespace-normal">
-            <div className="font-bold text-slate-900 text-xs">{item.name}</div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
-              {meta.shortLabel} • {item.assetGroup ? GROUP_LABELS[item.assetGroup] || item.assetGroup : 'Chưa phân nhóm'}
-            </div>
-          </div>
-        );
-      },
+      render: (item) => <span className="font-bold text-slate-900 text-xs">{item.name}</span>,
     },
     {
-      key: 'technicalSpecs',
-      title: 'Thuộc tính kỹ thuật & Quản lý vận hành',
-      render: (item) => {
-        const specs = TECHNICAL_ATTRIBUTES_MAP[item.code] || {
-          fuelType: item.defaultFuelQuotaUnit ? FUEL_UNIT_LABELS[item.defaultFuelQuotaUnit] : 'Theo định mức',
-          specs: item.description || 'Thuộc tính kỹ thuật theo tiêu chuẩn hãng',
-          operationMode: 'Quản lý theo danh mục',
-          application: 'Phục vụ sản xuất nông nghiệp và cơ giới',
-        };
-
-        return (
-          <div className="max-w-[340px] whitespace-normal space-y-0.5 text-xs text-slate-700">
-            <div>
-              <span className="font-semibold text-slate-900">{specs.fuelType}</span>
-              <span className="text-slate-400 mx-1.5">•</span>
-              <span className="text-slate-600">{specs.operationMode}</span>
-            </div>
-            <div className="text-[11px] text-slate-600 leading-tight">
-              {specs.specs}
-            </div>
-            <div className="text-[10px] text-slate-500 line-clamp-1">
-              {specs.application}
-            </div>
-          </div>
-        );
-      },
-    },
-    {
-      key: 'manufacturers',
-      title: 'Hãng & Model thực tế',
+      key: 'assetGroup',
+      title: 'Nhóm Xe/MMTB',
+      sortable: true,
       render: (item) => (
-        <div className="max-w-[240px] whitespace-normal text-[11px]">
-          <div className="font-semibold text-slate-900">{item.manufacturers.slice(0, 3).join(', ') || '—'}</div>
-          <div className="mt-0.5 text-slate-500 text-[10px]">{item.models.slice(0, 3).join(', ') || 'Chưa có model'}</div>
+        <div className="flex flex-col items-start gap-1">
+          <span className="text-xs text-slate-700">{GROUP_LABELS[item.assetGroup] || item.assetGroup || 'Chưa phân nhóm'}</span>
+          <button
+            type="button"
+            disabled={!canEdit || movingGroup}
+            className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label={`Điều chuyển nhóm cho ${item.name}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              setMovingType(item);
+              setMoveTargetGroup('');
+            }}
+          >
+            <ArrowRightLeft className="h-3 w-3" /> Điều chuyển nhóm
+          </button>
         </div>
       ),
+    },
+    {
+      key: 'description',
+      title: 'Mô tả / Ghi chú',
+      render: (item) => <div className="max-w-[320px] whitespace-normal text-xs text-slate-600">{item.description || '—'}</div>,
     },
     {
       key: 'defaultMaintenanceHours',
       title: 'Định mức kỹ thuật',
       align: 'right',
-      render: (item) => (
+      render: (item) => item.implementCategory ? 'Theo hồ sơ và định mức áp dụng' : (
         <div className="text-right text-xs">
           <div className="font-mono font-semibold text-slate-900">
             {item.defaultMaintenanceHours}h / bảo dưỡng
@@ -1687,44 +1357,11 @@ export const VehicleTypesPage: React.FC = () => {
       ),
     },
     {
-      key: 'vehicleCount',
-      title: 'Số lượng & Phân hệ quản lý',
-      align: 'center',
-      sortable: true,
-      width: '180px',
-      render: (item) => {
-        const subsystem = getVehicleTypeSubsystem(item);
-        const meta = SUBSYSTEM_META[subsystem];
-        const targetUrl =
-          subsystem === 'EQUIPMENT'
-            ? '/doi-xe/thiet-bi'
-            : subsystem === 'OTHER_ASSETS'
-            ? `/doi-xe/tai-san-khac?category=${encodeURIComponent(item.code)}`
-            : `/doi-xe/ho-so-xe?category=${encodeURIComponent(item.code)}`;
-
-        return (
-          <div className="text-center text-xs">
-            <button
-              type="button"
-              className="font-bold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer"
-              onClick={() => navigate(targetUrl)}
-              title={`Mở quản lý trong phân hệ ${meta.targetPage}`}
-            >
-              {item.vehicleCount.toLocaleString('vi-VN')} {subsystem === 'EQUIPMENT' ? 'bộ' : 'xe/máy'}
-            </button>
-            <div className="text-[10px] text-slate-500 font-medium mt-0.5">
-              Thuộc: {meta.targetPage}
-            </div>
-          </div>
-        );
-      },
-    },
-    {
       key: 'status',
       title: 'Trạng thái',
       align: 'center',
       width: '120px',
-      render: (item) => renderMasterDataStatusBadge((item as any).status),
+      render: (item) => renderMasterDataStatusBadge(item.active),
     },
     {
       key: 'user',
@@ -1733,10 +1370,10 @@ export const VehicleTypesPage: React.FC = () => {
       width: '70px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate={(item as any).createdDate || (item as any).createdAt || "—"}
+          createdUser={(item as any).createdUser || "—"}
+          updatedDate={(item as any).updatedAt || (item as any).updatedDate || "—"}
+          updatedUser={(item as any).updatedUser || "—"}
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -1748,13 +1385,16 @@ export const VehicleTypesPage: React.FC = () => {
       width: '110px',
       render: (item) => (
         <TableRowActions
+          disabledEdit={!canEdit}
           onView={() => {
+            setReadOnly(true);
             setEditingType(item);
             setTypeForm({
+              allowedWorkIds: (item.allowedWorkItems || []).map(job => job.id),
               code: item.code,
               name: item.name,
               assetGroup: item.assetGroup || 'MAY_CONG_TRINH',
-              category: item.category || '',
+              category: item.implementCategory ? `IMPLEMENT:${item.implementCategory}` : item.category || '',
               defaultMaintenanceHours: String(item.defaultMaintenanceHours || 250),
               defaultFuelQuotaRate: item.defaultFuelQuotaRate != null ? String(item.defaultFuelQuotaRate) : '',
               defaultFuelQuotaUnit: item.defaultFuelQuotaUnit || 'L_PER_HOUR',
@@ -1763,12 +1403,14 @@ export const VehicleTypesPage: React.FC = () => {
             setShowAddTypeModal(true);
           }}
           onEdit={() => {
+            setReadOnly(false);
             setEditingType(item);
             setTypeForm({
+              allowedWorkIds: (item.allowedWorkItems || []).map(job => job.id),
               code: item.code,
               name: item.name,
               assetGroup: item.assetGroup || 'MAY_CONG_TRINH',
-              category: item.category || '',
+              category: item.implementCategory ? `IMPLEMENT:${item.implementCategory}` : item.category || '',
               defaultMaintenanceHours: String(item.defaultMaintenanceHours || 250),
               defaultFuelQuotaRate: item.defaultFuelQuotaRate != null ? String(item.defaultFuelQuotaRate) : '',
               defaultFuelQuotaUnit: item.defaultFuelQuotaUnit || 'L_PER_HOUR',
@@ -1777,158 +1419,36 @@ export const VehicleTypesPage: React.FC = () => {
             setShowAddTypeModal(true);
           }}
           onDelete={() => {
-            if (confirm(`Bạn có chắc chắn muốn xóa chủng loại "${item.name}"?`)) {
-              setTypes((prev) => prev.filter((t) => t.code !== item.code));
-            }
+            if (window.confirm('Xóa chủng loại "' + item.name + '"?')) void apiClient.delete('/vehicle-types/' + item.id).then(loadTypes).catch((error) => alert(error.response?.data?.message || 'Không thể xóa chủng loại đang sử dụng.'));
           }}
           viewTitle="Xem chi tiết chủng loại"
           editTitle="Sửa thông tin chủng loại"
           deleteTitle="Xóa chủng loại"
-          requireAdminToDelete={false}
+          requireAdminToDelete={true}
         />
       ),
     },
   ];
 
-  const implementColumns: Column<ImplementCategoryDefinition>[] = [
+  const unifiedTypeColumns: Column<UnifiedVehicleType>[] = typeColumns.flatMap(column => [
+    ...(column.key === 'status' ? [{ key: 'assetCount', title: 'Số hồ sơ', render: (row: UnifiedVehicleType) => row.assetCount ?? row.equipmentCount ?? 0 }] : []),
     {
-      key: 'code',
-      title: 'Mã chủng loại',
-      sortable: true,
-      width: '130px',
-      render: (item) => (
-        <div>
-          <div className="font-mono text-xs font-bold text-slate-900">
-            {item.code}
-          </div>
-          <div className="mt-0.5 text-[10px] text-slate-500 font-mono">{item.categoryKey}</div>
-        </div>
-      ),
+    ...column,
+    primaryRender: undefined,
+    render: row => {
+      if (row.vehicleType) return column.render ? column.render(row.vehicleType) : row[column.key] ?? '—';
+      const item = row.catalog!;
+      switch (column.key) {
+        case 'select': return '—';
+        case 'assetGroup': return <div className="space-y-1"><span>{GROUP_LABELS[row.assetGroup || ''] || 'Chưa phân nhóm'}</span>{canEdit && <button type="button" className="block text-[10px] font-semibold text-blue-700" onClick={() => setEquipmentEditor({ item, readOnly: false })}>Điều chuyển nhóm</button>}</div>;
+        case 'defaultMaintenanceHours': return 'Theo hồ sơ và định mức áp dụng';
+        case 'status': return renderMasterDataStatusBadge(row.active);
+        case 'user': return <AuditUserPopover createdDate={item.createdDate || item.createdAt || '—'} createdUser={item.createdUser || '—'} updatedDate={item.updatedDate || '—'} updatedUser={item.updatedUser || '—'} />;
+        case 'actions': return <TableRowActions disabledEdit={!canEdit} onView={() => setEquipmentEditor({ item, readOnly: true })} onEdit={() => setEquipmentEditor({ item, readOnly: false })} onDelete={() => { if (window.confirm(`Xóa chủng loại “${item.name}”?`)) void apiClient.delete(`/catalogs/${item.id}`).then(loadTypes).catch(error => setFormError(error.response?.data?.message || 'Không thể xóa chủng loại đang sử dụng.')); }} />;
+        default: return row[column.key] ?? '—';
+      }
     },
-    {
-      key: 'name',
-      title: 'Tên chủng loại thiết bị & nông cụ',
-      sortable: true,
-      render: (item) => (
-        <div className="max-w-[320px] whitespace-normal">
-          <div className="font-bold text-slate-900 text-xs">{item.name}</div>
-          <div className="mt-1 text-[11px] text-slate-500 leading-tight">
-            {item.description}
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: 'functionalGroup',
-      title: 'Phân nhóm chức năng',
-      sortable: true,
-      render: (item) => (
-        <span className="text-xs text-slate-700 font-medium">
-          {item.functionalGroup}
-        </span>
-      ),
-    },
-    {
-      key: 'compatibleVehicles',
-      title: 'Đầu máy kéo tương thích',
-      render: (item) => (
-        <div className="text-[11px] text-slate-700 max-w-[220px] whitespace-normal">
-          {item.compatibleVehicles}
-        </div>
-      ),
-    },
-    {
-      key: 'defaultMaintenanceHours',
-      title: 'Định mức BDC',
-      align: 'center',
-      width: '120px',
-      render: (item) => (
-        <span className="font-mono text-xs font-semibold text-slate-900">
-          {item.defaultMaintenanceHours} giờ
-        </span>
-      ),
-    },
-    {
-      key: 'totalCount',
-      title: 'Số lượng thực tế',
-      align: 'center',
-      sortable: true,
-      width: '140px',
-      render: (item) => (
-        <a
-          href={`/doi-xe/thiet-bi?category=${item.categoryKey}`}
-          className="text-xs font-bold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer"
-          title={`Xem chi tiết các thiết bị thuộc ${item.name}`}
-        >
-          {item.totalCount.toLocaleString('vi-VN')} bộ
-        </a>
-      ),
-    },
-    {
-      key: 'status',
-      title: 'Trạng thái',
-      align: 'center',
-      width: '120px',
-      render: (item) => renderMasterDataStatusBadge(item.status),
-    },
-    {
-      key: 'user',
-      title: 'User',
-      align: 'center',
-      width: '70px',
-      render: (item) => (
-        <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
-          title={`Xem thông tin tạo/sửa của ${item.name}`}
-        />
-      ),
-    },
-    {
-      key: 'actions',
-      title: 'Tác vụ',
-      align: 'center',
-      width: '110px',
-      render: (item) => (
-        <TableRowActions
-          onView={() => {
-            setEditingImplement(item);
-            setImplementForm({
-              code: item.code,
-              name: item.name,
-              functionalGroup: item.functionalGroup,
-              compatibleVehicles: item.compatibleVehicles,
-              defaultMaintenanceHours: String(item.defaultMaintenanceHours),
-              description: item.description,
-            });
-            setShowImplementModal(true);
-          }}
-          onEdit={() => {
-            setEditingImplement(item);
-            setImplementForm({
-              code: item.code,
-              name: item.name,
-              functionalGroup: item.functionalGroup,
-              compatibleVehicles: item.compatibleVehicles,
-              defaultMaintenanceHours: String(item.defaultMaintenanceHours),
-              description: item.description,
-            });
-            setShowImplementModal(true);
-          }}
-          onDelete={() => {
-            if (confirm(`Bạn có chắc chắn muốn xóa chủng loại thiết bị "${item.name}"?`)) {
-              setImplementCategories((prev) => prev.filter((i) => i.code !== item.code));
-            }
-          }}
-          viewTitle="Xem chi tiết chủng loại thiết bị"
-          editTitle="Sửa chủng loại thiết bị"
-          deleteTitle="Xóa chủng loại thiết bị"
-        />
-      ),
-    },
-  ];
+  }]);
 
   // Xuất file CSV cho tab hiện tại
   const handleExportCSV = () => {
@@ -1937,17 +1457,17 @@ export const VehicleTypesPage: React.FC = () => {
     let filename = `danh-muc-xe-${activeTab}-${new Date().toISOString().slice(0, 10)}.csv`;
 
     if (activeTab === 'types') {
-      headers = ['STT', 'Mã chủng loại', 'Tên chủng loại', 'Phân nhóm tài sản', 'Nhóm phương tiện', 'Bảo dưỡng định kỳ', 'Định mức dầu khoán', 'Đơn vị tính', 'Số lượng xe'];
+      headers = ['STT', 'Mã chủng loại', 'Tên chủng loại', 'Phân nhóm tài sản', 'Nhóm phương tiện', 'Bảo dưỡng định kỳ', 'Định mức dầu khoán', 'Đơn vị tính', 'Số thiết bị'];
       rows = filteredTypes.map((t, idx) => [
         idx + 1,
         t.code,
         t.name,
         GROUP_LABELS[t.assetGroup] || t.assetGroup,
         t.category || '',
-        t.defaultMaintenanceHours ? `${t.defaultMaintenanceHours} giờ` : '250 giờ',
+        t.defaultMaintenanceHours ? `${t.defaultMaintenanceHours} giờ` : '',
         t.defaultFuelQuotaRate ?? '',
         FUEL_UNIT_LABELS[t.defaultFuelQuotaUnit] || t.defaultFuelQuotaUnit,
-        t.vehicleCount ?? 0,
+        t.equipmentCount ?? '',
       ]);
     } else if (activeTab === 'manufacturers') {
       headers = ['STT', 'Tên Hãng / Thương hiệu', 'Quốc gia / Xuất xứ', 'Mã QG', 'Số lượng Model', 'Số xe sử dụng'];
@@ -2014,18 +1534,6 @@ export const VehicleTypesPage: React.FC = () => {
         c.location,
         c.roleScope || 'Quản lý toàn bộ xe, tài xế & Lập lệnh điều xe',
       ]);
-    } else if (activeTab === 'implements') {
-      headers = ['STT', 'Mã chủng loại', 'Tên chủng loại thiết bị & nông cụ', 'Mã phân loại', 'Phân nhóm chức năng', 'Đầu máy tương thích', 'Định mức BDC', 'Số lượng thực tế (bộ)'];
-      rows = filteredImplements.map((imp, idx) => [
-        idx + 1,
-        imp.code,
-        imp.name,
-        imp.categoryKey,
-        imp.functionalGroup,
-        imp.compatibleVehicles,
-        `${imp.defaultMaintenanceHours} giờ`,
-        imp.totalCount,
-      ]);
     } else if (activeTab === 'purchaseConditions') {
       headers = ['STT', 'Tình trạng mua xe'];
       rows = conditionRows.map((p, idx) => [idx + 1, p.name]);
@@ -2085,7 +1593,7 @@ export const VehicleTypesPage: React.FC = () => {
       render: (item) => (
         <div>
           <div className="font-bold text-slate-900 text-xs">{item.name}</div>
-          <div className="text-[10px] text-slate-500 font-mono">Mã ID: #{item.id}</div>
+          <div className="text-[10px] text-slate-500 font-mono">{catalogDisplayCode(item,'MANUFACTURER')}</div>
         </div>
       ),
     },
@@ -2111,7 +1619,7 @@ export const VehicleTypesPage: React.FC = () => {
           className="text-xs font-bold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer"
           onClick={() => {
             setSelectedMfFilter(String(item.id));
-            setActiveTab('models');
+            handleTabChange('models');
           }}
           title={`Xem các model của hãng ${item.name}`}
         >
@@ -2141,7 +1649,7 @@ export const VehicleTypesPage: React.FC = () => {
       title: 'Trạng thái',
       align: 'center',
       width: '120px',
-      render: (item) => renderMasterDataStatusBadge(item.status),
+      render: (item) => renderMasterDataStatusBadge((item as any).active ?? item.status),
     },
     {
       key: 'user',
@@ -2150,10 +1658,10 @@ export const VehicleTypesPage: React.FC = () => {
       width: '70px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate={(item as any).createdDate || (item as any).createdAt || "—"}
+          createdUser={(item as any).createdUser || "—"}
+          updatedDate={(item as any).updatedAt || (item as any).updatedDate || "—"}
+          updatedUser={(item as any).updatedUser || "—"}
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -2165,21 +1673,24 @@ export const VehicleTypesPage: React.FC = () => {
       width: '110px',
       render: (item) => (
         <TableRowActions
+          disabledEdit={!canEdit}
           onView={() => {
+            setReadOnly(true);
             setEditingMf(item);
             setMfForm({
               name: item.name,
-              countryName: item.countryName || 'VIỆT NAM',
-              countryCode: item.countryCode || 'VN',
+              countryName: item.countryName || '',
+              countryCode: item.countryCode || '',
             });
             setShowAddMfModal(true);
           }}
           onEdit={() => {
+            setReadOnly(false);
             setEditingMf(item);
             setMfForm({
               name: item.name,
-              countryName: item.countryName || 'VIỆT NAM',
-              countryCode: item.countryCode || 'VN',
+              countryName: item.countryName || '',
+              countryCode: item.countryCode || '',
             });
             setShowAddMfModal(true);
           }}
@@ -2223,7 +1734,7 @@ export const VehicleTypesPage: React.FC = () => {
       sortable: true,
       render: (item) => (
         <div className="font-mono font-bold text-xs text-slate-900">
-          {item.name}
+          {item.name}<div className="text-[10px] font-normal text-slate-500">{catalogDisplayCode(item,'MODEL')}</div>
         </div>
       ),
     },
@@ -2268,7 +1779,7 @@ export const VehicleTypesPage: React.FC = () => {
       title: 'Trạng thái',
       align: 'center',
       width: '120px',
-      render: (item) => renderMasterDataStatusBadge(item.status),
+      render: (item) => renderMasterDataStatusBadge((item as any).active ?? item.status),
     },
     {
       key: 'user',
@@ -2277,10 +1788,10 @@ export const VehicleTypesPage: React.FC = () => {
       width: '70px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate={(item as any).createdDate || (item as any).createdAt || "—"}
+          createdUser={(item as any).createdUser || "—"}
+          updatedDate={(item as any).updatedAt || (item as any).updatedDate || "—"}
+          updatedUser={(item as any).updatedUser || "—"}
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -2292,7 +1803,9 @@ export const VehicleTypesPage: React.FC = () => {
       width: '110px',
       render: (item) => (
         <TableRowActions
+          disabledEdit={!canEdit}
           onView={() => {
+            setReadOnly(true);
             setEditingModel(item);
             setModelForm({
               name: item.name,
@@ -2302,6 +1815,7 @@ export const VehicleTypesPage: React.FC = () => {
             setShowAddModelModal(true);
           }}
           onEdit={() => {
+            setReadOnly(false);
             setEditingModel(item);
             setModelForm({
               name: item.name,
@@ -2342,7 +1856,7 @@ export const VehicleTypesPage: React.FC = () => {
           type="button"
           className="text-xs font-bold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer"
           onClick={() => {
-            setActiveTab('manufacturers');
+            handleTabChange('manufacturers');
             setSearch(item.name);
           }}
           title={`Xem các hãng sản xuất từ ${item.name}`}
@@ -2372,8 +1886,8 @@ export const VehicleTypesPage: React.FC = () => {
 
   const simpleColumns = (
     target: CatalogTab,
-    currentRows: Array<{ name: string; lat?: number; lng?: number; geofenceRadiusM?: number }>,
-  ): Column<{ name: string; lat?: number; lng?: number; geofenceRadiusM?: number }>[] => [
+    currentRows: SimpleCatalogRow[],
+  ): Column<SimpleCatalogRow>[] => [
     {
       key: 'select',
       title: (
@@ -2403,7 +1917,7 @@ export const VehicleTypesPage: React.FC = () => {
       title: 'Giá trị hiển thị trong danh mục',
       sortable: true,
       render: (item) => (
-        <span className="font-bold text-xs text-slate-900">{item.name}</span>
+        <div><span className="font-bold text-xs text-slate-900">{item.name}</span><p className="mt-1 text-xs text-slate-500">{(item as CatalogItem).description || ''}</p></div>
       ),
     },
     {
@@ -2411,7 +1925,7 @@ export const VehicleTypesPage: React.FC = () => {
       title: 'Trạng thái',
       width: '120px',
       align: 'center',
-      render: (item: any) => renderMasterDataStatusBadge(item?.status),
+      render: (item: SimpleCatalogRow) => target === 'origins' && !item.id ? <span className="text-xs text-slate-500">Chưa khai báo</span> : renderMasterDataStatusBadge(item?.status),
     },
     ...(target === 'locations' ? [{
       key: 'coordinates',
@@ -2428,10 +1942,10 @@ export const VehicleTypesPage: React.FC = () => {
       width: '70px',
       render: (item: { name: string }) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate={(item as any).createdDate || (item as any).createdAt || "—"}
+          createdUser={(item as any).createdUser || "—"}
+          updatedDate={(item as any).updatedAt || (item as any).updatedDate || "—"}
+          updatedUser={(item as any).updatedUser || "—"}
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -2443,7 +1957,9 @@ export const VehicleTypesPage: React.FC = () => {
       width: '110px',
       render: (item) => (
         <TableRowActions
+          disabledEdit={!canEdit || (target === 'origins' && !item.id)}
           onView={() => {
+            setReadOnly(true);
             const titles: Record<string, string> = {
               units: 'Đơn vị sử dụng',
               locations: 'Bãi / Nơi tập kết',
@@ -2454,6 +1970,7 @@ export const VehicleTypesPage: React.FC = () => {
             openSimpleEditModal(target, titles[target] || 'Xem danh mục', item.name);
           }}
           onEdit={() => {
+            setReadOnly(false);
             const titles: Record<string, string> = {
               units: 'Chỉnh sửa Đơn vị sử dụng',
               locations: 'Chỉnh sửa Bãi / Nơi tập kết',
@@ -2463,7 +1980,7 @@ export const VehicleTypesPage: React.FC = () => {
             };
             openSimpleEditModal(target, titles[target] || 'Chỉnh sửa danh mục', item.name);
           }}
-          onDelete={() => handleDeleteSimpleItem(target, item.name)}
+          onDelete={item.id ? () => handleDeleteSimpleItem(target, item.name) : undefined}
           viewTitle="Xem chi tiết"
           editTitle="Chỉnh sửa"
           deleteTitle="Xóa lựa chọn"
@@ -2502,16 +2019,11 @@ export const VehicleTypesPage: React.FC = () => {
       title: 'Khu liên hợp',
       sortable: true,
       width: '210px',
-      render: (item) => {
-        const isKM = item.complexCode === 'KOUN_MOM' || (item.complexName && item.complexName.includes('Koun Mom'));
-        const isSN = item.complexCode === 'SNOUL' || (item.complexName && item.complexName.includes('Snoul'));
-        const isNL = item.complexCode === 'NAM_LAO' || (item.complexName && (item.complexName.includes('Nam Lào') || item.complexName.includes('Lào')));
-        return (
-          <span className="text-xs font-semibold text-slate-800">
-            {item.complexName || (isKM ? 'Khu liên hợp Koun Mom' : isSN ? 'Khu liên hợp Snoul' : isNL ? 'Khu liên hợp Nam Lào' : 'Toàn KLH')}
-          </span>
-        );
-      },
+      render: (item) => (
+        <span className="text-xs font-semibold text-slate-800">
+          {complexNames.get(item.complexCode) || item.complexName || item.complexCode || '—'}
+        </span>
+      ),
     },
     {
       key: 'name',
@@ -2546,10 +2058,10 @@ export const VehicleTypesPage: React.FC = () => {
       width: '70px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate={(item as any).createdDate || (item as any).createdAt || "—"}
+          createdUser={(item as any).createdUser || "—"}
+          updatedDate={(item as any).updatedAt || (item as any).updatedDate || "—"}
+          updatedUser={(item as any).updatedUser || "—"}
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -2561,6 +2073,7 @@ export const VehicleTypesPage: React.FC = () => {
       width: '110px',
       render: (item) => (
         <TableRowActions
+          disabledEdit={!canEdit}
           onView={() => openEditLocationModal(item)}
           onEdit={() => openEditLocationModal(item)}
           onDelete={() => handleDeleteLocation(item.name)}
@@ -2652,7 +2165,7 @@ export const VehicleTypesPage: React.FC = () => {
       title: 'Trạng thái',
       align: 'center',
       width: '110px',
-      render: (item) => renderMasterDataStatusBadge(item.status),
+      render: (item) => renderMasterDataStatusBadge((item as any).active ?? item.status),
     },
     {
       key: 'actions',
@@ -2661,6 +2174,7 @@ export const VehicleTypesPage: React.FC = () => {
       width: '100px',
       render: (item) => (
         <TableRowActions
+          disabledEdit={!canEdit}
           onView={() => openEditAreaModal(item)}
           onEdit={() => openEditAreaModal(item)}
           onDelete={() => handleDeleteArea(item.id, item.name)}
@@ -2749,7 +2263,7 @@ export const VehicleTypesPage: React.FC = () => {
       title: 'KLH',
       width: '110px',
       align: 'center',
-      render: (item) => <span className="text-xs font-semibold text-slate-700">{item.klhCode || 'KOUN_MOM'}</span>,
+      render: (item) => <span className="text-xs font-semibold text-slate-700">{complexNames.get(item.klhCode || '') || item.klhCode || '—'}</span>,
     },
     {
       key: 'status',
@@ -2765,6 +2279,7 @@ export const VehicleTypesPage: React.FC = () => {
       width: '90px',
       render: (item) => (
         <TableRowActions
+          disabledEdit={!canEdit}
           onView={() => openEditCgManagerModal(item)}
           onEdit={() => openEditCgManagerModal(item)}
           onDelete={() => handleDeleteCgManager(item.id)}
@@ -2776,300 +2291,22 @@ export const VehicleTypesPage: React.FC = () => {
     },
   ];
 
-  return (
-    <div className="space-y-5">
-
-      {/* ═══ 1. HÀNG THẺ DANH MỤC & PHÂN HỆ CHI TIẾT ═══ */}
-      <div className="grid gap-2.5 grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9">
-        {/* THẺ 1: XE CƠ GIỚI TỰ HÀNH */}
-        <button
-          type="button"
-          onClick={() => {
-            handleTabChange('types');
-            setSubsystemFilter('FLEET');
-          }}
-          className={`rounded-2xl border p-3 text-left transition-all hover:shadow-md cursor-pointer flex flex-col justify-between ${
-            activeTab === 'types' && subsystemFilter === 'FLEET'
-              ? 'border-blue-500 bg-blue-50/50 ring-2 ring-blue-500/20 shadow-xs'
-              : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50'
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-bold text-blue-700 truncate">Xe tự hành (Hồ sơ xe)</span>
-              <div className="rounded-lg p-1 shrink-0 text-blue-700 bg-blue-50 border border-blue-200">
-                <Tractor className="h-3.5 w-3.5" />
-              </div>
-            </div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-lg font-black text-slate-900 font-mono">
-                {subsystemStats.fleetTypesCount}
-              </span>
-            </div>
-          </div>
-          <p className="mt-1.5 text-[10px] text-slate-500 line-clamp-2 leading-tight">
-            Máy đào, ủi, lu, san, cày, ben, tải...
-          </p>
-        </button>
-
-        {/* THẺ 2: THIẾT BỊ & NÔNG CỤ PHỤ TRỢ */}
-        <button
-          type="button"
-          onClick={() => {
-            handleTabChange('implements');
-            setSubsystemFilter('EQUIPMENT');
-          }}
-          className={`rounded-2xl border p-3 text-left transition-all hover:shadow-md cursor-pointer flex flex-col justify-between ${
-            activeTab === 'implements' || (activeTab === 'types' && subsystemFilter === 'EQUIPMENT')
-              ? 'border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500/20 shadow-xs'
-              : 'border-slate-200 bg-white hover:border-emerald-300 hover:bg-slate-50'
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-bold text-emerald-700 truncate">Thiết bị & Nông cụ</span>
-              <div className="rounded-lg p-1 shrink-0 text-emerald-700 bg-emerald-50 border border-emerald-200">
-                <Combine className="h-3.5 w-3.5" />
-              </div>
-            </div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-lg font-black text-slate-900 font-mono">
-                {implementCategories.length}
-              </span>
-            </div>
-          </div>
-          <p className="mt-1.5 text-[10px] text-slate-500 line-clamp-2 leading-tight">
-            Dàn cày, bừa, xới, rải phân, phun thuốc, moóc...
-          </p>
-        </button>
-
-        {/* THẺ 3: MÁY PHỤ TRỢ & TÀI SẢN KHÁC */}
-        <button
-          type="button"
-          onClick={() => {
-            handleTabChange('types');
-            setSubsystemFilter('OTHER_ASSETS');
-          }}
-          className={`rounded-2xl border p-3 text-left transition-all hover:shadow-md cursor-pointer flex flex-col justify-between ${
-            activeTab === 'types' && subsystemFilter === 'OTHER_ASSETS'
-              ? 'border-purple-500 bg-purple-50/50 ring-2 ring-purple-500/20 shadow-xs'
-              : 'border-slate-200 bg-white hover:border-purple-300 hover:bg-slate-50'
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-bold text-purple-700 truncate">Máy phụ trợ & Khác</span>
-              <div className="rounded-lg p-1 shrink-0 text-purple-700 bg-purple-50 border border-purple-200">
-                <Boxes className="h-3.5 w-3.5" />
-              </div>
-            </div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-lg font-black text-slate-900 font-mono">
-                {subsystemStats.otherTypesCount}
-              </span>
-            </div>
-          </div>
-          <p className="mt-1.5 text-[10px] text-slate-500 line-clamp-2 leading-tight">
-            Máy phát cỏ, xe máy, phát điện, xe nâng, cưa, bơm...
-          </p>
-        </button>
-
-        {/* THẺ 4: HÃNG SẢN XUẤT */}
-        <button
-          type="button"
-          onClick={() => handleTabChange('manufacturers')}
-          className={`rounded-2xl border p-3 text-left transition-all hover:shadow-md cursor-pointer flex flex-col justify-between ${
-            activeTab === 'manufacturers'
-              ? 'border-sky-500 bg-sky-50/50 ring-2 ring-sky-500/20 shadow-xs'
-              : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-slate-50'
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-bold text-slate-600 truncate">Hãng sản xuất</span>
-              <div className="rounded-lg p-1 shrink-0 text-sky-700 bg-sky-50 border border-sky-200">
-                <Tag className="h-3.5 w-3.5" />
-              </div>
-            </div>
-            <div className="mt-1 text-lg font-black text-slate-900 font-mono">
-              {manufacturers.length.toLocaleString('vi-VN')}
-            </div>
-          </div>
-          <p className="mt-1.5 text-[10px] text-slate-500 line-clamp-1 leading-tight">
-            Kobelco, Komatsu, John Deere, Howo...
-          </p>
-        </button>
-
-        {/* THẺ 5: MODEL XE & MMTB */}
-        <button
-          type="button"
-          onClick={() => handleTabChange('models')}
-          className={`rounded-2xl border p-3 text-left transition-all hover:shadow-md cursor-pointer flex flex-col justify-between ${
-            activeTab === 'models'
-              ? 'border-violet-500 bg-violet-50/50 ring-2 ring-violet-500/20 shadow-xs'
-              : 'border-slate-200 bg-white hover:border-violet-300 hover:bg-slate-50'
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-bold text-slate-600 truncate">Model MMTB</span>
-              <div className="rounded-lg p-1 shrink-0 text-violet-700 bg-violet-50 border border-violet-200">
-                <Table className="h-3.5 w-3.5" />
-              </div>
-            </div>
-            <div className="mt-1 text-lg font-black text-slate-900 font-mono">
-              {models.length.toLocaleString('vi-VN')}
-            </div>
-          </div>
-          <p className="mt-1.5 text-[10px] text-slate-500 line-clamp-1 leading-tight">
-            SK200, D31P, 6140B, HD270, CG411...
-          </p>
-        </button>
-
-        {/* THẺ 6: QUỐC GIA XUẤT XỨ */}
-        <button
-          type="button"
-          onClick={() => handleTabChange('origins')}
-          className={`rounded-2xl border p-3 text-left transition-all hover:shadow-md cursor-pointer flex flex-col justify-between ${
-            activeTab === 'origins'
-              ? 'border-amber-500 bg-amber-50/50 ring-2 ring-amber-500/20 shadow-xs'
-              : 'border-slate-200 bg-white hover:border-amber-300 hover:bg-slate-50'
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-bold text-slate-600 truncate">Xuất xứ</span>
-              <div className="rounded-lg p-1 shrink-0 text-amber-700 bg-amber-50 border border-amber-200">
-                <Globe className="h-3.5 w-3.5" />
-              </div>
-            </div>
-            <div className="mt-1 text-lg font-black text-slate-900 font-mono">
-              {countryStats.length.toLocaleString('vi-VN')}
-            </div>
-          </div>
-          <p className="mt-1.5 text-[10px] text-slate-500 line-clamp-1 leading-tight">
-            Nhật Bản, Mỹ, Trung Quốc, Đức, VN...
-          </p>
-        </button>
-
-        {/* THẺ 7: TÌNH TRẠNG MUA */}
-        <button
-          type="button"
-          onClick={() => handleTabChange('purchaseConditions')}
-          className={`rounded-2xl border p-3 text-left transition-all hover:shadow-md cursor-pointer flex flex-col justify-between ${
-            activeTab === 'purchaseConditions'
-              ? 'border-orange-500 bg-orange-50/50 ring-2 ring-orange-500/20 shadow-xs'
-              : 'border-slate-200 bg-white hover:border-orange-300 hover:bg-slate-50'
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-bold text-slate-600 truncate">Tình trạng mua</span>
-              <div className="rounded-lg p-1 shrink-0 text-orange-700 bg-orange-50 border border-orange-200">
-                <ShoppingCart className="h-3.5 w-3.5" />
-              </div>
-            </div>
-            <div className="mt-1 text-lg font-black text-slate-900 font-mono">
-              {purchaseConditions.length.toLocaleString('vi-VN')}
-            </div>
-          </div>
-          <p className="mt-1.5 text-[10px] text-slate-500 line-clamp-1 leading-tight">
-            Mua mới, Đã qua SD, Thuê ngoài...
-          </p>
-        </button>
-
-        {/* THẺ 8: NHÀ CUNG CẤP */}
-        <button
-          type="button"
-          onClick={() => handleTabChange('suppliers')}
-          className={`rounded-2xl border p-3 text-left transition-all hover:shadow-md cursor-pointer flex flex-col justify-between ${
-            activeTab === 'suppliers'
-              ? 'border-teal-500 bg-teal-50/50 ring-2 ring-teal-500/20 shadow-xs'
-              : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-slate-50'
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-bold text-slate-600 truncate">Nhà cung cấp</span>
-              <div className="rounded-lg p-1 shrink-0 text-teal-700 bg-teal-50 border border-teal-200">
-                <Layers className="h-3.5 w-3.5" />
-              </div>
-            </div>
-            <div className="mt-1 text-lg font-black text-slate-900 font-mono">
-              {suppliers.length.toLocaleString('vi-VN')}
-            </div>
-          </div>
-          <p className="mt-1.5 text-[10px] text-slate-500 line-clamp-1 leading-tight">
-            Tập đoàn Thaco, Chu Lai, đối tác...
-          </p>
-        </button>
-
-        {/* THẺ 9: PHÁP NHÂN SỞ HỮU */}
-        <button
-          type="button"
-          onClick={() => handleTabChange('companyOwners')}
-          className={`rounded-2xl border p-3 text-left transition-all hover:shadow-md cursor-pointer flex flex-col justify-between ${
-            activeTab === 'companyOwners'
-              ? 'border-indigo-500 bg-indigo-50/50 ring-2 ring-indigo-500/20 shadow-xs'
-              : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-slate-50'
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-bold text-indigo-700 truncate">Pháp nhân sở hữu</span>
-              <div className="rounded-lg p-1 shrink-0 text-indigo-700 bg-indigo-50 border border-indigo-200">
-                <Building2 className="h-3.5 w-3.5" />
-              </div>
-            </div>
-            <div className="mt-1 text-lg font-black text-slate-900 font-mono">
-              {companyOwners.length.toLocaleString('vi-VN')}
-            </div>
-          </div>
-          <p className="mt-1.5 text-[10px] text-slate-500 line-clamp-1 leading-tight">
-            THACO AGRI, DP, LP, Bò AD...
-          </p>
-        </button>
-      </div>
-
-      {/* 3. MAIN TABLE CONTAINER */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-4">
-        {/* ACTION & CONTEXT FILTER TOOLBAR: BỘ LỌC Ở TRÊN - HÀNG DƯỚI LÀ CÁC BUTTON */}
-        <div className="space-y-3 border-b border-slate-100 pb-3">
-          {/* HÀNG TRÊN: BỘ LỌC (SEARCH & BỘ LỌC PHÂN HỆ, DROPDOWNS XẾP ĐỀU GRID) */}
-          {activeTab === 'types' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-center">
-              {/* Search Input */}
-              <div className="relative w-full">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs text-slate-800 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 placeholder:text-slate-400"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Tìm kiếm trong danh mục..."
-                />
-              </div>
-
-              {/* Subsystem Filter Dropdown */}
-              <div className="w-full">
-                <SearchableSelect
-                  className="w-full"
-                  heightClass="h-9"
-                  roundedClass="rounded-xl"
-                  bgClass="bg-white"
-                  emptyOptionLabel={`Tất cả phân hệ (${types.length})`}
-                  emptyValue="ALL"
-                  value={subsystemFilter}
-                  onChange={(val) => setSubsystemFilter((val || 'ALL') as 'ALL' | 'FLEET' | 'EQUIPMENT' | 'OTHER_ASSETS')}
-                  options={[
-                    { value: 'FLEET', label: `Hồ sơ xe (${types.filter((t) => getVehicleTypeSubsystem(t) === 'FLEET').length})` },
-                    { value: 'EQUIPMENT', label: `Thiết bị phụ trợ (${types.filter((t) => getVehicleTypeSubsystem(t) === 'EQUIPMENT').length})` },
-                    { value: 'OTHER_ASSETS', label: `Tài sản khác (${types.filter((t) => getVehicleTypeSubsystem(t) === 'OTHER_ASSETS').length})` },
-                  ]}
-                />
-              </div>
-
-              {/* Asset Group Dropdown */}
-              <div className="w-full">
+  const listSearch = <div className="relative flex-1 min-w-0">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs text-slate-800 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 placeholder:text-slate-400"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={
+                  activeTab === 'models'
+                    ? 'Tìm kiếm model xe & MMTB...'
+                    : activeTab === 'types'
+                    ? 'Tìm kiếm chủng loại xe & MMTB...'
+                    : 'Tìm kiếm trong danh mục...'
+                }
+              />
+            </div>;
+  const listFilters = activeTab === "types" ? <><div className="w-full">
                 <SearchableSelect
                   className="w-full"
                   heightClass="h-9"
@@ -3078,13 +2315,11 @@ export const VehicleTypesPage: React.FC = () => {
                   emptyOptionLabel="Tất cả nhóm tài sản"
                   emptyValue="ALL"
                   value={assetGroupFilter}
-                  onChange={(val) => setAssetGroupFilter(val || 'ALL')}
+                  onChange={(val) => { setAssetGroupFilter(val || 'ALL'); setSearchParams(val && val !== 'ALL' ? { tab: 'types', group: val } : { tab: 'types' }); }}
                   options={Object.entries(GROUP_LABELS).map(([k, v]) => ({ value: k, label: v }))}
                 />
               </div>
-
-              {/* Status Dropdown */}
-              <div className="w-full">
+<div className="w-full">
                 <SearchableSelect
                   className="w-full"
                   heightClass="h-9"
@@ -3099,54 +2334,7 @@ export const VehicleTypesPage: React.FC = () => {
                     { value: 'INACTIVE', label: 'Ngưng hoạt động' },
                   ]}
                 />
-              </div>
-            </div>
-          )}
-
-          {/* Implements Filter Toolbar */}
-          {activeTab === 'implements' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-              <div className="relative w-full">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs text-slate-800 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 placeholder:text-slate-400"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Tìm kiếm chủng loại thiết bị & nông cụ..."
-                />
-              </div>
-              <div className="w-full">
-                <SearchableSelect
-                  className="w-full"
-                  heightClass="h-9"
-                  roundedClass="rounded-xl"
-                  bgClass="bg-white"
-                  emptyOptionLabel="Tất cả nhóm chức năng"
-                  emptyValue="ALL"
-                  value={functionalGroupFilter}
-                  onChange={(val) => setFunctionalGroupFilter(val || 'ALL')}
-                  options={Array.from(new Set(implementCategories.map((it) => it.functionalGroup).filter(Boolean))).map((fg) => ({
-                    value: fg,
-                    label: fg,
-                  }))}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Manufacturer Dropdown for Models */}
-          {activeTab === 'models' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-center">
-              <div className="relative w-full">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs text-slate-800 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 placeholder:text-slate-400"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Tìm kiếm model xe & MMTB..."
-                />
-              </div>
-              <div className="w-full">
+              </div></> : activeTab === "models" ? <><div className="w-full">
                 <SearchableSelect
                   className="w-full"
                   heightClass="h-9"
@@ -3162,7 +2350,7 @@ export const VehicleTypesPage: React.FC = () => {
                   }))}
                 />
               </div>
-              <div className="w-full">
+<div className="w-full">
                 <SearchableSelect
                   className="w-full"
                   heightClass="h-9"
@@ -3177,24 +2365,8 @@ export const VehicleTypesPage: React.FC = () => {
                     { value: 'INACTIVE', label: 'Ngưng hoạt động' },
                   ]}
                 />
-              </div>
-            </div>
-          )}
-
-          {activeTab !== 'types' && activeTab !== 'implements' && activeTab !== 'models' && (
-            <div className="relative w-full">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs text-slate-800 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 placeholder:text-slate-400"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm kiếm trong danh mục..."
-              />
-            </div>
-          )}
-
-          {/* HÀNG DƯỚI: CÁC BUTTON TÁC VỤ */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100/80">
+              </div></> : undefined;
+  const listActions = <div className="w-full flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100/80">
             {/* Bên trái: Thông tin chọn / Badge */}
             <div className="flex items-center gap-2">
               {selectedItems.length > 0 ? (
@@ -3205,15 +2377,7 @@ export const VehicleTypesPage: React.FC = () => {
                 <span className="text-xs font-semibold text-slate-500">
                   Danh mục đang xem: <b className="text-slate-800 font-bold">{
                     activeTab === 'types'
-                      ? subsystemFilter === 'FLEET'
-                        ? 'Chủng loại Xe cơ giới tự hành'
-                        : subsystemFilter === 'EQUIPMENT'
-                        ? 'Chủng loại Thiết bị phụ trợ'
-                        : subsystemFilter === 'OTHER_ASSETS'
-                        ? 'Chủng loại Máy phụ trợ & Tài sản khác'
-                        : 'Tất cả 22 Chủng loại MMTB'
-                      : activeTab === 'implements'
-                      ? 'Chủng loại Thiết bị & Nông cụ'
+                      ? assetGroupFilter === 'ALL' ? `Tất cả ${allTypes.length} chủng loại Xe/MMTB` : GROUP_LABELS[assetGroupFilter] || assetGroupFilter
                       : activeTab === 'manufacturers'
                       ? 'Danh mục Hãng sản xuất'
                       : activeTab === 'models'
@@ -3233,8 +2397,8 @@ export const VehicleTypesPage: React.FC = () => {
             </div>
 
             {/* Bên phải: Action Buttons */}
-            <div className="flex flex-wrap items-center gap-2 ml-auto">
-              {selectedItems.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 ml-auto [&>.app-button]:h-9 [&>.app-button]:text-xs [&>.app-button]:font-semibold [&>.app-button]:rounded-xl [&>button]:h-9 [&>button]:text-xs [&>button]:font-semibold [&>button]:rounded-xl [&>a]:h-9 [&>a]:text-xs [&>a]:font-semibold [&>a]:rounded-xl">
+              {!(reportCatalog && activeTab === 'types') && isCatalogAdmin(user) && selectedItems.length > 0 && (
                 <Button
                   variant="primary"
                   size="sm"
@@ -3249,24 +2413,9 @@ export const VehicleTypesPage: React.FC = () => {
                 </Button>
               )}
 
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-9 text-xs font-bold border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 cursor-pointer"
-                icon={<RefreshCw className="h-3.5 w-3.5 text-slate-600" />}
-                onClick={() => {
-                  void loadTypes();
-                  void loadImplementsSummary();
-                  void loadManufacturers();
-                  void loadModels();
-                  void loadFilterOptions();
-                  setSelectedItems([]);
-                }}
-              >
-                Làm mới
-              </Button>
 
-              <Button
+
+              {!['types', 'manufacturers', 'models', 'implements', 'origins', 'purchaseConditions', 'suppliers', 'companyOwners'].includes(activeTab) && (              <Button
                 variant="outline"
                 size="sm"
                 className="h-9 text-xs font-bold border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer shadow-xs"
@@ -3274,16 +2423,18 @@ export const VehicleTypesPage: React.FC = () => {
                 onClick={handleExportCSV}
               >
                 Xuất file
-              </Button>
+              </Button>)}
 
-              {activeTab === 'types' && (
+              {!reportCatalog && canCreate && (activeTab === 'types') && (
                 <Button
                   size="sm"
                   className="h-9 text-xs font-bold bg-[#154E2C] hover:bg-[#103d22] text-[#B8D83D] cursor-pointer shadow-xs"
                   icon={<Plus className="h-3.5 w-3.5" />}
                   onClick={() => {
+                    setReadOnly(false);
                     setEditingType(null);
-                    setTypeForm(EMPTY_TYPE_FORM);
+                    setFormError('');
+                    setTypeForm({ ...EMPTY_TYPE_FORM, assetGroup: assetGroupFilter === 'ALL' ? EMPTY_TYPE_FORM.assetGroup : assetGroupFilter });
                     setShowAddTypeModal(true);
                   }}
                 >
@@ -3291,44 +2442,13 @@ export const VehicleTypesPage: React.FC = () => {
                 </Button>
               )}
 
-              {activeTab === 'implements' && (
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    className="h-9 text-xs font-bold bg-[#154E2C] hover:bg-[#103d22] text-[#B8D83D] cursor-pointer shadow-xs"
-                    icon={<Plus className="h-3.5 w-3.5" />}
-                    onClick={() => {
-                      setEditingImplement(null);
-                      setImplementForm({
-                        code: `TB-${Date.now().toString().slice(-4)}`,
-                        name: '',
-                        functionalGroup: 'Máy làm đất & Làm tơi xốp',
-                        compatibleVehicles: 'Máy kéo nông nghiệp',
-                        defaultMaintenanceHours: '250',
-                        description: '',
-                      });
-                      setShowImplementModal(true);
-                    }}
-                  >
-                    Thêm chủng loại thiết bị
-                  </Button>
-                  <Button
-                    size="sm"
-                    className="h-9 text-xs font-bold bg-teal-50 border border-teal-200 text-teal-800 hover:bg-teal-100 cursor-pointer"
-                    icon={<ExternalLink className="h-3.5 w-3.5" />}
-                    onClick={() => navigate('/doi-xe/thiet-bi')}
-                  >
-                    Quản lý hồ sơ {totalImplementsCount.toLocaleString('vi-VN')} thiết bị
-                  </Button>
-                </div>
-              )}
-
-              {activeTab === 'manufacturers' && (
+              {canEdit && activeTab === 'manufacturers' && (
                 <Button
                   size="sm"
                   className="h-9 text-xs font-bold bg-[#154E2C] hover:bg-[#103d22] text-[#B8D83D] cursor-pointer shadow-xs"
                   icon={<Plus className="h-3.5 w-3.5" />}
                   onClick={() => {
+                    setReadOnly(false);
                     setEditingMf(null);
                     setMfForm(EMPTY_MANUFACTURER_FORM);
                     setShowAddMfModal(true);
@@ -3338,12 +2458,13 @@ export const VehicleTypesPage: React.FC = () => {
                 </Button>
               )}
 
-              {activeTab === 'models' && (
+              {canEdit && activeTab === 'models' && (
                 <Button
                   size="sm"
                   className="h-9 text-xs font-bold bg-[#154E2C] hover:bg-[#103d22] text-[#B8D83D] cursor-pointer shadow-xs"
                   icon={<Plus className="h-3.5 w-3.5" />}
                   onClick={() => {
+                    setReadOnly(false);
                     setEditingModel(null);
                     setModelForm(EMPTY_MODEL_FORM);
                     setShowAddModelModal(true);
@@ -3353,7 +2474,7 @@ export const VehicleTypesPage: React.FC = () => {
                 </Button>
               )}
 
-              {activeTab === 'origins' && (
+              {canEdit && activeTab === 'origins' && (
                 <Button
                   size="sm"
                   className="h-9 text-xs font-bold bg-[#154E2C] hover:bg-[#103d22] text-[#B8D83D] cursor-pointer shadow-xs"
@@ -3364,7 +2485,7 @@ export const VehicleTypesPage: React.FC = () => {
                 </Button>
               )}
 
-              {activeTab === 'purchaseConditions' && (
+              {canEdit && activeTab === 'purchaseConditions' && (
                 <Button
                   size="sm"
                   className="h-9 text-xs font-bold bg-[#154E2C] hover:bg-[#103d22] text-[#B8D83D] cursor-pointer shadow-xs"
@@ -3375,7 +2496,7 @@ export const VehicleTypesPage: React.FC = () => {
                 </Button>
               )}
 
-              {activeTab === 'suppliers' && (
+              {canEdit && activeTab === 'suppliers' && (
                 <Button
                   size="sm"
                   className="h-9 text-xs font-bold bg-[#154E2C] hover:bg-[#103d22] text-[#B8D83D] cursor-pointer shadow-xs"
@@ -3386,7 +2507,7 @@ export const VehicleTypesPage: React.FC = () => {
                 </Button>
               )}
 
-              {activeTab === 'companyOwners' && (
+              {canEdit && activeTab === 'companyOwners' && (
                 <Button
                   size="sm"
                   className="h-9 text-xs font-bold bg-[#154E2C] hover:bg-[#103d22] text-[#B8D83D] cursor-pointer shadow-xs"
@@ -3417,34 +2538,194 @@ export const VehicleTypesPage: React.FC = () => {
                 </Button>
               )}
             </div>
-          </div>
-        </div>
+          </div>;
+  return (
+    <div className="space-y-3.5">
 
+      <div className="flex flex-wrap items-center justify-between gap-2">{!hideTitle && <h1 className="text-base sm:text-lg font-bold text-slate-900">Danh mục Loại Xe/MMTB</h1>}{!reportCatalog && <VehicleTypeExcelTools types={types} groups={groupCatalog} canEdit={canEdit} onSaved={loadTypes} />}</div>
+      <div className="mobile-summary-grid grid auto-rows-fr gap-2 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5" aria-label="Phân cấp theo loại xe">
+        {GROUP_CARDS.map((group, index) => {
+          const Icon = group.icon;
+          const count = allTypes.filter((item) => item.assetGroup === group.code).length;
+          const selected = activeTab === 'types' && assetGroupFilter === group.code;
+          return <button key={group.code} type="button" aria-pressed={selected} aria-label={GROUP_LABELS[group.code]} onClick={() => selectGroup(group.code)} className={`flex h-full flex-col justify-between gap-1 rounded-xl border border-b-[3px] px-3 py-2 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm ${group.cardBorder} ${selected ? 'bg-emerald-50/40 ring-2 ring-emerald-600' : 'bg-white'}`}>
+            <div className="flex w-full items-start justify-between gap-1.5"><span className="text-[11px] font-semibold text-slate-700 leading-snug">{index + 1}. {GROUP_LABELS[group.code]}</span><span className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${group.color}`}><Icon className="h-3.5 w-3.5" /></span></div>
+            <p className={`text-base sm:text-lg font-extrabold tabular-nums ${group.valueColor}`}>{typesLoading ? '…' : count} <span className="text-[10px] font-medium text-slate-500">chủng loại</span></p>
+          </button>;
+        })}
+      </div>
+      <div aria-label="Danh mục thông tin Xe/MMTB" className="grid auto-rows-fr gap-2 grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
+        {/* THẺ 4: HÃNG SẢN XUẤT */}
+        <button
+          type="button"
+          onClick={() => handleTabChange('manufacturers')}
+          className={`rounded-xl border border-b-[3px] px-3 py-2.5 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer flex h-full flex-col justify-between ${
+            activeTab === 'manufacturers'
+              ? 'border-sky-500 bg-sky-50/50 ring-2 ring-sky-500/30'
+              : 'border-sky-400 bg-white'
+          }`}
+        >
+          <div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-semibold text-slate-600 truncate">Hãng sản xuất</span>
+              <div className="rounded-lg p-1 shrink-0 text-sky-700 bg-sky-50 border border-sky-200/70">
+                <Tag className="h-3.5 w-3.5" />
+              </div>
+            </div>
+            <div className="mt-1 text-base sm:text-lg font-extrabold tabular-nums text-sky-800">
+              {manufacturers.length.toLocaleString('vi-VN')}
+            </div>
+          </div>
+          <p className="mt-1 text-[10px] text-slate-500 line-clamp-1 leading-tight">
+            Kobelco, Komatsu, John Deere, Howo...
+          </p>
+        </button>
+
+        {/* THẺ 5: MODEL XE & MMTB */}
+        <button
+          type="button"
+          onClick={() => handleTabChange('models')}
+          className={`rounded-xl border border-b-[3px] px-3 py-2.5 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer flex h-full flex-col justify-between ${
+            activeTab === 'models'
+              ? 'border-violet-500 bg-violet-50/50 ring-2 ring-violet-500/30'
+              : 'border-violet-400 bg-white'
+          }`}
+        >
+          <div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-semibold text-slate-600 truncate">Model MMTB</span>
+              <div className="rounded-lg p-1 shrink-0 text-violet-700 bg-violet-50 border border-violet-200/70">
+                <Table className="h-3.5 w-3.5" />
+              </div>
+            </div>
+            <div className="mt-1 text-base sm:text-lg font-extrabold tabular-nums text-violet-800">
+              {models.length.toLocaleString('vi-VN')}
+            </div>
+          </div>
+          <p className="mt-1 text-[10px] text-slate-500 line-clamp-1 leading-tight">
+            SK200, D31P, 6140B, HD270, CG411...
+          </p>
+        </button>
+
+        {/* THẺ 6: QUỐC GIA XUẤT XỨ */}
+        <button
+          type="button"
+          onClick={() => handleTabChange('origins')}
+          className={`rounded-xl border border-b-[3px] px-3 py-2.5 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer flex h-full flex-col justify-between ${
+            activeTab === 'origins'
+              ? 'border-amber-500 bg-amber-50/50 ring-2 ring-amber-500/30'
+              : 'border-amber-400 bg-white'
+          }`}
+        >
+          <div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-semibold text-slate-600 truncate">Xuất xứ</span>
+              <div className="rounded-lg p-1 shrink-0 text-amber-700 bg-amber-50 border border-amber-200/70">
+                <Globe className="h-3.5 w-3.5" />
+              </div>
+            </div>
+            <div className="mt-1 text-base sm:text-lg font-extrabold tabular-nums text-amber-800">
+              {countryStats.length.toLocaleString('vi-VN')}
+            </div>
+          </div>
+          <p className="mt-1 text-[10px] text-slate-500 line-clamp-1 leading-tight">
+            Nhật Bản, Mỹ, Trung Quốc, Đức, VN...
+          </p>
+        </button>
+
+        {/* THẺ 8: NHÀ CUNG CẤP */}
+        <button
+          type="button"
+          onClick={() => handleTabChange('suppliers')}
+          className={`rounded-xl border border-b-[3px] px-3 py-2.5 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer flex h-full flex-col justify-between ${
+            activeTab === 'suppliers'
+              ? 'border-teal-500 bg-teal-50/50 ring-2 ring-teal-500/30'
+              : 'border-teal-400 bg-white'
+          }`}
+        >
+          <div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-semibold text-slate-600 truncate">Nhà cung cấp mua sắm</span>
+              <div className="rounded-lg p-1 shrink-0 text-teal-700 bg-teal-50 border border-teal-200/70">
+                <Layers className="h-3.5 w-3.5" />
+              </div>
+            </div>
+            <div className="mt-1 text-base sm:text-lg font-extrabold tabular-nums text-teal-800">
+              {suppliers.length.toLocaleString('vi-VN')}
+            </div>
+          </div>
+          <p className="mt-1 text-[10px] text-slate-500 line-clamp-1 leading-tight">
+            Tập đoàn Thaco, Chu Lai, đối tác...
+          </p>
+        </button>
+
+        <button
+          type="button"
+          aria-pressed={activeTab === 'rentalContractors'}
+          onClick={() => handleTabChange('rentalContractors')}
+          className={`rounded-xl border border-b-[3px] px-3 py-2.5 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm flex h-full flex-col justify-between ${activeTab === 'rentalContractors'
+            ? 'border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500/30'
+            : 'border-emerald-500 bg-white'}`}
+        >
+          <div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-semibold leading-tight text-slate-600">Nhà thầu / Đơn vị cho thuê</span>
+              <div className="shrink-0 rounded-lg border border-emerald-200/70 bg-emerald-50 p-1 text-emerald-700"><Truck className="h-3.5 w-3.5" /></div>
+            </div>
+            <div className="mt-1 text-base sm:text-lg font-extrabold tabular-nums text-emerald-800">{rentalContractorCount === null ? '—' : rentalContractorCount.toLocaleString('vi-VN')}</div>
+          </div>
+          <p className="mt-1 text-[10px] leading-tight text-slate-500">Nhà thầu cho thuê Xe/MMTB</p>
+        </button>
+
+        {/* THẺ 9: PHÁP NHÂN SỞ HỮU */}
+        <button
+          type="button"
+          onClick={() => handleTabChange('companyOwners')}
+          className={`rounded-xl border border-b-[3px] px-3 py-2.5 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer flex h-full flex-col justify-between ${
+            activeTab === 'companyOwners'
+              ? 'border-indigo-500 bg-indigo-50/50 ring-2 ring-indigo-500/30'
+              : 'border-indigo-400 bg-white'
+          }`}
+        >
+          <div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-semibold text-slate-600 truncate">Pháp nhân sở hữu</span>
+              <div className="rounded-lg p-1 shrink-0 text-indigo-700 bg-indigo-50 border border-indigo-200/70">
+                <Building2 className="h-3.5 w-3.5" />
+              </div>
+            </div>
+            <div className="mt-1 text-base sm:text-lg font-extrabold tabular-nums text-indigo-800">
+              {companyOwners.length.toLocaleString('vi-VN')}
+            </div>
+          </div>
+          <p className="mt-1 text-[10px] text-slate-500 line-clamp-1 leading-tight">
+            THACO AGRI, DP, LP, Bò AD...
+          </p>
+        </button>
+      </div>
+
+      {/* 3. MAIN TABLE CONTAINER */}
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Danh mục bổ sung">
+        <button role="tab" aria-selected={activeTab === 'mmtbCodes'} onClick={() => handleTabChange('mmtbCodes')} className={`rounded-xl border px-3 py-2 text-xs font-semibold ${activeTab === 'mmtbCodes' ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-emerald-400'}`}>Mã MMTB</button>
+        {FLEET_ATTRIBUTE_CATALOGS.filter(field => !['contractStatus', 'work'].includes(field.key)).map((field) => <button key={field.key} role="tab" aria-selected={activeTab === field.key} onClick={() => handleTabChange(field.key)} className={`rounded-xl border px-3 py-2 text-xs font-semibold ${activeTab === field.key ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-emerald-400'}`}>{field.key === 'ownership' ? 'Sở hữu & tình trạng' : field.title}</button>)}
+      </div>
+      {attributeCatalog && <FleetReferenceCatalogPage key={attributeCatalog.type} type={attributeCatalog.type} onCountChange={attributeCatalog.type === 'RENTAL_CONTRACTOR' ? setRentalContractorCount : undefined} />}
+      {!attributeCatalog && <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-4">
+        {formError && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{formError}</p>}
         {/* TAB 1: VEHICLE TYPES */}
         {activeTab === 'types' && (
           <div className="overflow-x-auto">
+            <h2 className="mb-3 text-sm font-bold text-slate-800">Danh mục Loại Xe/MMTB</h2>
             <DataTable
+              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              key={`types-${assetGroupFilter}`}
+              catalogFields={[{ key: 'code', label: 'Mã chủng loại', text: true }, { key: 'name', label: 'Tên chủng loại' }, { key: 'assetGroup', label: 'Nhóm xe', filter: false, value: (row) => GROUP_LABELS[row.assetGroup || ''] || row.assetGroup }, { key: 'description', label: 'Mô tả / Ghi chú', text: true }, { key: 'defaultMaintenanceHours', label: 'Chu kỳ bảo dưỡng' }, { key: 'defaultFuelQuotaRate', label: 'Định mức nhiên liệu' }, { key: 'assetCount', label: 'Số hồ sơ', value: row => row.assetCount ?? row.equipmentCount ?? 0 }, { key: 'active', label: 'Trạng thái', filter: false, value: (row) => row.active ? 'Còn hoạt động' : 'Ngưng hoạt động' }]}
               data={filteredTypes}
-              columns={typeColumns}
+              columns={unifiedTypeColumns}
+              primaryColumns={reportCatalog ? ['code', 'name', 'assetGroup'] : undefined}
               isLoading={typesLoading}
-              pageSize={20}
               showSearch={false}
-              showExport={false}
-              useGlobalFilters={false}
-            />
-          </div>
-        )}
-
-        {/* TAB 1.5: IMPLEMENTS (CHỦNG LOẠI THIẾT BỊ & NÔNG CỤ) */}
-        {activeTab === 'implements' && (
-          <div className="overflow-x-auto">
-            <DataTable
-              data={filteredImplements}
-              columns={implementColumns}
-              isLoading={implementsLoading}
-              pageSize={20}
-              showSearch={false}
-              showExport={false}
+              showExport={true}
               useGlobalFilters={false}
             />
           </div>
@@ -3454,12 +2735,13 @@ export const VehicleTypesPage: React.FC = () => {
         {activeTab === 'manufacturers' && (
           <div className="overflow-x-auto">
             <DataTable
+              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              catalogFields={[{ key: 'name', label: 'Hãng sản xuất' }, { key: 'countryName', label: 'Xuất xứ' }, { key: 'modelCount', label: 'Số model' }, { key: 'vehicleCount', label: 'Số xe' }, { key: 'active', label: 'Trạng thái', value: (row) => row.active ? 'Còn hoạt động' : 'Ngưng hoạt động' }]}
               data={filteredManufacturers}
               columns={mfColumns}
               isLoading={mfLoading}
-              pageSize={20}
               showSearch={false}
-              showExport={false}
+              showExport={true}
               useGlobalFilters={false}
             />
           </div>
@@ -3469,12 +2751,13 @@ export const VehicleTypesPage: React.FC = () => {
         {activeTab === 'models' && (
           <div className="overflow-x-auto">
             <DataTable
+              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              catalogFields={[{ key: 'name', label: 'Model' }, { key: 'manufacturerName', label: 'Hãng sản xuất' }, { key: 'countryName', label: 'Xuất xứ' }, { key: 'categoryHint', label: 'Chủng loại' }, { key: 'vehicleCount', label: 'Số xe' }, { key: 'active', label: 'Trạng thái', value: (row) => row.active ? 'Còn hoạt động' : 'Ngưng hoạt động' }]}
               data={filteredModels}
               columns={modelColumns}
               isLoading={modelsLoading}
-              pageSize={20}
               showSearch={false}
-              showExport={false}
+              showExport={true}
               useGlobalFilters={false}
             />
           </div>
@@ -3484,11 +2767,12 @@ export const VehicleTypesPage: React.FC = () => {
         {activeTab === 'origins' && (
           <div className="overflow-x-auto">
             <DataTable
-              data={countryStats}
-              columns={countryColumns}
-              pageSize={20}
+              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              catalogFields={[{ key: 'code', label: 'Mã quốc gia', text: true }, { key: 'name', label: 'Xuất xứ' }, { key: 'mfCount', label: 'Số hãng sản xuất' }, { key: 'vehicleCount', label: 'Số MMTB' }, { key: 'status', label: 'Trạng thái', value: (row) => !row.id ? 'Chưa khai báo' : row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
+              data={countryStats.filter((item) => !search.trim() || `${item.name} ${item.code}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')))}
+              columns={[...countryColumns, ...simpleColumns('origins', countryStats).slice(-3)]}
               showSearch={false}
-              showExport={false}
+              showExport={true}
               useGlobalFilters={false}
             />
           </div>
@@ -3498,9 +2782,9 @@ export const VehicleTypesPage: React.FC = () => {
         {activeTab === 'units' && (
           <div className="overflow-x-auto">
             <DataTable
+              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
               data={unitRows}
               columns={simpleColumns('units', unitRows)}
-              pageSize={20}
               showSearch={false}
               showExport={false}
               useGlobalFilters={false}
@@ -3564,9 +2848,9 @@ export const VehicleTypesPage: React.FC = () => {
 
             <div className="overflow-x-auto">
               <DataTable
+              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
                 data={filteredManagementAreas}
                 columns={managementAreaColumns}
-                pageSize={20}
                 showSearch={false}
                 showExport={false}
                 useGlobalFilters={false}
@@ -3587,9 +2871,7 @@ export const VehicleTypesPage: React.FC = () => {
               <div className="flex flex-wrap items-center gap-1.5">
                 {[
                   { code: 'ALL', label: 'Tất cả Khu liên hợp' },
-                  { code: 'KOUN_MOM', label: 'KLH Koun Mom' },
-                  { code: 'SNOUL', label: 'KLH Snoul' },
-                  { code: 'NAM_LAO', label: 'KLH Nam Lào' },
+                  ...(complexCatalog || []).map(({ code, name }) => ({ code, label: name })),
                 ].map((klh) => (
                   <button
                     key={klh.code}
@@ -3609,9 +2891,9 @@ export const VehicleTypesPage: React.FC = () => {
 
             <div className="overflow-x-auto">
               <DataTable
+              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
                 data={filteredLocationItems}
                 columns={locationColumns}
-                pageSize={20}
                 showSearch={false}
                 showExport={false}
                 useGlobalFilters={false}
@@ -3646,10 +2928,10 @@ export const VehicleTypesPage: React.FC = () => {
 
             <div className="overflow-x-auto">
               <DataTable
+              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
                 data={filteredCgManagers}
                 columns={cgManagerColumns}
                 isLoading={cgManagersLoading}
-                pageSize={25}
                 showSearch={false}
                 showExport={false}
                 useGlobalFilters={false}
@@ -3662,11 +2944,12 @@ export const VehicleTypesPage: React.FC = () => {
         {activeTab === 'purchaseConditions' && (
           <div className="overflow-x-auto">
             <DataTable
+              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              catalogFields={[{ key: 'name', label: 'Tên danh mục' }, { key: 'description', label: 'Mô tả', text: true }, { key: 'status', label: 'Trạng thái', value: (row) => row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
               data={conditionRows}
               columns={simpleColumns('purchaseConditions', conditionRows)}
-              pageSize={20}
               showSearch={false}
-              showExport={false}
+              showExport={true}
               useGlobalFilters={false}
             />
           </div>
@@ -3676,11 +2959,12 @@ export const VehicleTypesPage: React.FC = () => {
         {activeTab === 'suppliers' && (
           <div className="overflow-x-auto">
             <DataTable
+              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              catalogFields={[{ key: 'name', label: 'Tên danh mục' }, { key: 'description', label: 'Mô tả', text: true }, { key: 'status', label: 'Trạng thái', value: (row) => row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
               data={supplierRows}
               columns={simpleColumns('suppliers', supplierRows)}
-              pageSize={20}
               showSearch={false}
-              showExport={false}
+              showExport={true}
               useGlobalFilters={false}
             />
           </div>
@@ -3690,16 +2974,17 @@ export const VehicleTypesPage: React.FC = () => {
         {activeTab === 'companyOwners' && (
           <div className="overflow-x-auto">
             <DataTable
+              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              catalogFields={[{ key: 'name', label: 'Tên danh mục' }, { key: 'description', label: 'Mô tả', text: true }, { key: 'status', label: 'Trạng thái', value: (row) => row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
               data={companyOwnerRows}
               columns={simpleColumns('companyOwners', companyOwnerRows)}
-              pageSize={20}
               showSearch={false}
-              showExport={false}
+              showExport={true}
               useGlobalFilters={false}
             />
           </div>
         )}
-      </section>
+      </section>}
 
       {/* MODAL GỘP DANH MỤC TRÙNG LẶP */}
       <Modal
@@ -3745,15 +3030,15 @@ export const VehicleTypesPage: React.FC = () => {
 
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Chọn hoặc Nhập Tên Chuẩn Duy Nhất *</label>
-            <select
+            <SelectText
               className={`${inputClassName} mb-2`}
               value={mergeTargetName}
-              onChange={(e) => setMergeTargetName(e.target.value)}
+              onChange={value => setMergeTargetName(value)}
             >
               {selectedItems.map((item) => (
                 <option key={item} value={item}>{item}</option>
               ))}
-            </select>
+            </SelectText>
             <input
               className={inputClassName}
               placeholder="Hoặc gõ tên chuẩn mới tại đây..."
@@ -3763,7 +3048,7 @@ export const VehicleTypesPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="mb-1 block text-xs font-bold text-slate-700">Loại quản lý</label><select className={inputClassName} value={cgManagerForm.managerType} onChange={(e) => setCgManagerForm({ ...cgManagerForm, managerType: e.target.value as 'PRIMARY' | 'DEPUTY' })}><option value="PRIMARY">Chính</option><option value="DEPUTY">Phó</option></select></div>
+            <div><label className="mb-1 block text-xs font-bold text-slate-700">Loại quản lý</label><SelectText className={inputClassName} value={cgManagerForm.managerType} onChange={value => setCgManagerForm({ ...cgManagerForm, managerType: value as 'PRIMARY' | 'DEPUTY' })}><option value="PRIMARY">Chính</option><option value="DEPUTY">Phó</option></SelectText></div>
             <div><label className="mb-1 block text-xs font-bold text-slate-700">Hiệu lực từ</label><input type="datetime-local" className={inputClassName} value={cgManagerForm.effectiveFrom} onChange={(e) => setCgManagerForm({ ...cgManagerForm, effectiveFrom: e.target.value })} /></div>
           </div>
           {cgManagerForm.legacyCatalogId && <div className="rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-800">Đang liên kết bản ghi cũ: {cgManagerForm.legacyCatalogId}</div>}
@@ -3781,88 +3066,70 @@ export const VehicleTypesPage: React.FC = () => {
       </Modal>
 
       {/* MODAL 1: THÊM / SỬA CHỦNG LOẠI */}
-      <Modal
-        isOpen={Boolean(maintenanceType)}
-        onClose={() => { setMaintenanceType(null); setFormError(''); }}
-        title={`Định mức bảo dưỡng: ${maintenanceType?.name || ''}`}
-        subtitle="Quản trị chọn bộ đo và mốc áp dụng; hệ thống không tự suy diễn theo nhóm xe"
-        size="lg"
-      >
-        <div className="space-y-4 text-xs">
-          {formError && <div className="rounded-xl bg-rose-50 p-3 font-bold text-rose-700">{formError}</div>}
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <b>Phiên bản đã lưu</b>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {maintenanceStandards.length ? maintenanceStandards.map((standard) => (
-                <span key={standard.id} className={`rounded-full border px-3 py-1 font-semibold ${standard.status === 'ACTIVE' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-white text-slate-600'}`}>
-                  v{standard.version} · {standard.metric === 'ENGINE_HOUR' ? 'Giờ máy' : 'ODO km'} · {standard.status} · {standard.milestones?.length || 0} mốc
-                </span>
-              )) : <span className="text-slate-500">Chưa có định mức; xe đang dùng fallback 250 giờ.</span>}
-            </div>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div><label className="mb-1 block font-bold text-slate-700">Bộ đo</label><select className={inputClassName} value={maintenanceMetric} onChange={(e) => changeMaintenanceMetric(e.target.value as 'ENGINE_HOUR' | 'ODOMETER_KM')}><option value="ENGINE_HOUR">Giờ máy</option><option value="ODOMETER_KM">ODO km</option></select></div>
-            <div><label className="mb-1 block font-bold text-slate-700">Tên phiên bản</label><input className={inputClassName} value={maintenanceName} onChange={(e) => setMaintenanceName(e.target.value)} /></div>
-          </div>
-          <div>
-            <label className="mb-1 block font-bold text-slate-700">Các mốc áp dụng (phân cách bằng dấu phẩy)</label>
-            <textarea rows={3} className={inputClassName} value={maintenanceMilestones} onChange={(e) => setMaintenanceMilestones(e.target.value)} />
-            <p className="mt-1 text-[10px] text-slate-500">Xanh &lt; 80% · Vàng 80–99,99% · Đỏ từ 100% · bắt buộc giải trình khi vượt 110%. Bộ mốc lặp lại sau mốc lớn nhất.</p>
-          </div>
-          <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-blue-800"><b>BDC1 hằng ngày:</b> checklist mặc định gồm vệ sinh, kiểm tra tổng thể, bôi trơn và siết bulông. Checklist BDC2 chi tiết được cấu hình khi có tài liệu kỹ thuật được duyệt.</div>
-          <div className="flex justify-end gap-2 border-t pt-3"><Button variant="outline" onClick={() => setMaintenanceType(null)}>Đóng</Button><Button onClick={() => void createAndActivateMaintenanceStandard()} disabled={maintenanceSaving}>{maintenanceSaving ? 'Đang kích hoạt...' : 'Tạo phiên bản & kích hoạt'}</Button></div>
-        </div>
-      </Modal>
 
+
+      {equipmentEditor && <FleetReferenceCatalogPage type="VEHICLE_CATEGORY" editor={equipmentEditor} onEditorClose={() => setEquipmentEditor(undefined)} onEditorSaved={loadTypes} />}
       <Modal
         isOpen={showAddTypeModal}
-        onClose={() => {
-          setShowAddTypeModal(false);
-          setEditingType(null);
-          setFormError('');
-        }}
-        title={editingType ? `Chỉnh sửa Chủng loại: ${editingType.name}` : 'Thêm mới Chủng loại xe & MMTB'}
+        onClose={closeCatalogTypeModal}
+        title={editingType ? `${readOnly ? 'Xem' : 'Chỉnh sửa'} chủng loại: ${editingType.name}` : 'Thêm mới chủng loại Xe/MMTB'}
         size="lg"
+        footer={catalogTypeFooter}
       >
-        <div className="space-y-4">
+        <fieldset disabled={readOnly || !(editingType ? canEdit : canCreate) || saving} className="space-y-4">
           {formError && <div className="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">{formError}</div>}
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Mã chủng loại *</label>
+              <label className="mb-1 block text-xs font-bold text-slate-700" htmlFor="catalog-type-code">Mã chủng loại *</label>
               <input
                 className={inputClassName}
                 placeholder="VD: MAY_DAO, XE_BEN..."
+                id="catalog-type-code"
                 value={typeForm.code}
                 onChange={(e) => setTypeForm({ ...typeForm, code: e.target.value })}
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Tên chủng loại *</label>
+              <label className="mb-1 block text-xs font-bold text-slate-700" htmlFor="catalog-type-name">Tên chủng loại *</label>
               <input
                 className={inputClassName}
                 placeholder="VD: Máy đào bánh xích..."
+                id="catalog-type-name"
                 value={typeForm.name}
                 onChange={(e) => setTypeForm({ ...typeForm, name: e.target.value })}
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Nhóm MMTB</label>
-              <select
+              <label className="mb-1 block text-xs font-bold text-slate-700" htmlFor="catalog-type-group">Nhóm Xe/MMTB *</label>
+              <SelectText
                 className={inputClassName}
+                id="catalog-type-group"
                 value={typeForm.assetGroup}
-                onChange={(e) => setTypeForm({ ...typeForm, assetGroup: e.target.value })}
+                disabled={!!editingType}
+                onChange={value => { setTypeReferenceId(''); setTypeForm({ ...typeForm, assetGroup: value, category: '' }); }}
               >
                 {Object.entries(GROUP_LABELS).map(([k, v]) => (
                   <option key={k} value={k}>{v}</option>
                 ))}
-              </select>
+              </SelectText>
+              {editingType && <p className="mt-1 text-[11px] text-slate-500">Dùng tác vụ Điều chuyển nhóm để cập nhật cả các hồ sơ xe liên quan.</p>}
+            </div>
+              <label className="text-xs font-bold text-slate-700">Loại tham chiếu *<SelectText aria-label="Phân loại nghiệp vụ" disabled={!!editingType} className={inputClassName} value={editingType ? String(editingType.id) : typeReferenceId} onChange={value => { const reference = types.find(type => String(type.id) === value); setTypeReferenceId(value); setTypeForm({ ...typeForm, category: reference?.implementCategory ? 'IMPLEMENT:' + reference.implementCategory : reference?.category || '', defaultMaintenanceHours: String(reference?.defaultMaintenanceHours || 250), defaultFuelQuotaRate: reference?.defaultFuelQuotaRate == null ? '' : String(reference.defaultFuelQuotaRate), defaultFuelQuotaUnit: reference?.defaultFuelQuotaUnit || 'L_PER_HOUR' }); }}><option value="">Chọn loại cùng công năng</option>{types.filter(type => (type.id === editingType?.id || (type.active && type.assetGroup === typeForm.assetGroup)) && (type.category || type.implementCategory)).map(type => <option key={type.id} value={String(type.id)}>{type.name}</option>)}</SelectText></label>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-bold text-slate-700">Công việc được phép theo công năng</label>
+              <SearchableSelect ariaLabel="Công việc được phép theo công năng" multiple value={typeForm.allowedWorkIds} onChange={allowedWorkIds => setTypeForm({ ...typeForm, allowedWorkIds })} options={[
+                ...workItems.map(job => ({ value: job.id, label: `${job.code} · ${job.name}` })),
+                ...(editingType?.allowedWorkItems || []).filter(job => !workItems.some(active => active.id === job.id)).map(job => ({ value: job.id, label: `${job.code} · ${job.name} (ngưng hoạt động)` })),
+              ]} placeholder="Chọn công việc sản xuất phù hợp" />
+              <p className="mt-1 text-xs text-slate-500">Chưa chọn nghĩa là chưa cấu hình công năng; không mặc định cho phép tất cả công việc.</p>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Chu kỳ bảo dưỡng chuẩn</label>
+              <label className="mb-1 block text-xs font-bold text-slate-700" htmlFor="catalog-type-defaultMaintenanceHours">Chu kỳ bảo dưỡng chuẩn</label>
               <input
                 type="number"
                 className={inputClassName}
                 placeholder="250"
+                id="catalog-type-defaultMaintenanceHours" disabled={typeForm.category.startsWith('IMPLEMENT:')}
                 value={typeForm.defaultMaintenanceHours}
                 onChange={(e) => setTypeForm({ ...typeForm, defaultMaintenanceHours: e.target.value })}
               />
@@ -3874,77 +3141,80 @@ export const VehicleTypesPage: React.FC = () => {
                 step="0.1"
                 className={inputClassName}
                 placeholder="12.5"
-                value={typeForm.defaultFuelQuotaRate}
+                disabled={typeForm.category.startsWith('IMPLEMENT:')} value={typeForm.defaultFuelQuotaRate}
                 onChange={(e) => setTypeForm({ ...typeForm, defaultFuelQuotaRate: e.target.value })}
               />
             </div>
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">Đơn vị định mức</label>
-              <select
+              <SelectText
                 className={inputClassName}
-                value={typeForm.defaultFuelQuotaUnit}
-                onChange={(e) => setTypeForm({ ...typeForm, defaultFuelQuotaUnit: e.target.value })}
+                disabled={typeForm.category.startsWith('IMPLEMENT:')} value={typeForm.defaultFuelQuotaUnit}
+                onChange={value => setTypeForm({ ...typeForm, defaultFuelQuotaUnit: value })}
               >
                 {Object.entries(FUEL_UNIT_LABELS).map(([k, v]) => (
                   <option key={k} value={k}>{v}</option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Mô tả / Ghi chú</label>
             <textarea
               className={`${inputClassName} h-20 resize-none`}
-              placeholder="Ghi chú chi tiết về chủng loại phương tiện..."
+              placeholder="Ghi chú về chủng loại Xe/MMTB..."
               value={typeForm.description}
               onChange={(e) => setTypeForm({ ...typeForm, description: e.target.value })}
             />
           </div>
 
-          {/* KHỐI THUỘC TÍNH KỸ THUẬT & QUẢN LÝ VẬN HÀNH ĐẶC THÙ CỦA THIẾT BỊ */}
-          {editingType && TECHNICAL_ATTRIBUTES_MAP[editingType.code] && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2">
-              <div className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                <Settings2 className="w-3.5 h-3.5 text-primary" />
-                Thuộc tính kỹ thuật & Cơ chế quản lý thực tế ({editingType.name})
+          {editingType && <label className="block text-xs font-bold text-slate-700">Trạng thái<SelectText className={inputClassName} value={String(editingType.active ?? true)} onChange={value => setEditingType({ ...editingType, active: value === 'true' })}><option value="true">Còn hoạt động</option><option value="false">Ngưng hoạt động</option></SelectText></label>}
+        </fieldset>
+      </Modal>
+
+      <Modal
+        isOpen={!!movingType}
+        onClose={() => { if (!movingGroup) setMovingType(null); }}
+        title="Điều chuyển nhóm loại Xe/MMTB"
+        subtitle={movingType?.name}
+        size="md"
+        footer={(
+          <>
+            <Button variant="outline" size="sm" disabled={movingGroup} onClick={() => setMovingType(null)}>Hủy</Button>
+            <Button size="sm" disabled={movingGroup || !moveTargetGroup || moveTargetGroup === movingType?.assetGroup} onClick={() => void handleMoveTypeGroup()}>
+              {movingGroup ? 'Đang điều chuyển...' : 'Xác nhận điều chuyển'}
+            </Button>
+          </>
+        )}
+      >
+        {movingType && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div>
+                <div className="text-[11px] font-semibold uppercase text-slate-500">Nhóm hiện tại</div>
+                <div className="mt-1 text-sm font-bold text-slate-800">{GROUP_LABELS[movingType.assetGroup || ''] || 'Chưa phân nhóm'}</div>
               </div>
-              <div className="grid gap-2 text-xs sm:grid-cols-2">
-                <div className="rounded-lg bg-white p-2.5 border border-slate-200">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase">Loại nhiên liệu</div>
-                  <div className="font-bold text-slate-800 mt-0.5 flex items-center gap-1">
-                    <Fuel className="w-3 h-3 text-amber-600" />
-                    {TECHNICAL_ATTRIBUTES_MAP[editingType.code].fuelType}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-white p-2.5 border border-slate-200">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase">Phương thức vận hành & giám sát</div>
-                  <div className="font-bold text-slate-800 mt-0.5">
-                    {TECHNICAL_ATTRIBUTES_MAP[editingType.code].operationMode}
-                  </div>
-                </div>
-                <div className="sm:col-span-2 rounded-lg bg-white p-2.5 border border-slate-200">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase">Thông số kỹ thuật cốt lõi</div>
-                  <div className="font-bold text-slate-800 mt-0.5">
-                    ⚙️ {TECHNICAL_ATTRIBUTES_MAP[editingType.code].specs}
-                  </div>
-                </div>
-                <div className="sm:col-span-2 rounded-lg bg-white p-2.5 border border-slate-200">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase">Mục đích & Địa bàn sử dụng</div>
-                  <div className="font-medium text-slate-700 mt-0.5">
-                    🎯 {TECHNICAL_ATTRIBUTES_MAP[editingType.code].application}
-                  </div>
-                </div>
+              <ArrowRightLeft className="h-5 w-5 text-slate-400" />
+              <div>
+                <label className="text-[11px] font-semibold uppercase text-slate-500" htmlFor="move-vehicle-type-group">Nhóm đích</label>
+                <SelectText
+                  id="move-vehicle-type-group"
+                  className={`${inputClassName} mt-1`}
+                  value={moveTargetGroup}
+                  disabled={movingGroup}
+                  onChange={value => setMoveTargetGroup(value)}
+                >
+                  {GROUP_CARDS.map((group) => <option key={group.code} value={group.code}>{GROUP_LABELS[group.code]}</option>)}
+                </SelectText>
               </div>
             </div>
-          )}
-
-          <div className="flex justify-end gap-2 border-t pt-3">
-            <Button variant="outline" onClick={() => { setShowAddTypeModal(false); setEditingType(null); }}>Hủy</Button>
-            <Button onClick={() => void handleSaveType()} disabled={saving}>
-              {saving ? 'Đang lưu...' : editingType ? 'Cập nhật chủng loại' : 'Lưu chủng loại'}
-            </Button>
+            <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-900">
+              {movingSummary ? 'Sẽ cập nhật nhóm cho chủng loại tham chiếu.' : <>
+                Sẽ cập nhật nhóm cho chủng loại và <strong>toàn bộ {movingType.assetCount ?? ((movingType.vehicleCount ?? 0) + (movingType.implementCount ?? 0))} hồ sơ Xe/MMTB</strong> đang liên kết, kể cả hồ sơ đang thuộc nhóm khác.
+              </>}
+            </div>
           </div>
-        </div>
+        )}
       </Modal>
 
       {/* MODAL 2: THÊM / SỬA HÃNG SẢN XUẤT */}
@@ -3952,13 +3222,14 @@ export const VehicleTypesPage: React.FC = () => {
         isOpen={showAddMfModal}
         onClose={() => {
           setShowAddMfModal(false);
-          setEditingMf(null);
+          setReadOnly(false);
+                    setEditingMf(null);
           setFormError('');
         }}
         title={editingMf ? 'Chỉnh sửa Hãng sản xuất' : 'Thêm mới Hãng sản xuất / Thương hiệu'}
         size="md"
       >
-        <div className="space-y-4">
+        <fieldset disabled={readOnly || !canEdit} className="space-y-4">
           {formError && <div className="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">{formError}</div>}
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Tên Hãng sản xuất *</label>
@@ -3971,30 +3242,33 @@ export const VehicleTypesPage: React.FC = () => {
           </div>
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Quốc gia xuất xứ chính</label>
-            <select
+            <SelectText
               className={inputClassName}
               value={mfForm.countryName}
-              onChange={(e) => {
-                const found = POPULAR_COUNTRIES.find((c) => c.name === e.target.value);
+              onChange={value => {
+                const found = manufacturers.find((c) => c.countryName === value && c.countryCode);
                 setMfForm({
                   ...mfForm,
-                  countryName: e.target.value,
-                  countryCode: found ? found.code : 'VN',
+                  countryName: value,
+                  countryCode: found?.countryCode || '',
                 });
               }}
             >
-              {POPULAR_COUNTRIES.map((c) => (
-                <option key={c.code} value={c.name}>{c.name} ({c.code})</option>
+              <option value="">Chưa cập nhật xuất xứ</option>
+              {countryStats.map((c) => (
+                <option key={c.name} value={c.name}>{c.name}</option>
               ))}
-            </select>
+            </SelectText>
           </div>
+          {editingMf && <label className="block text-xs font-bold text-slate-700">Trạng thái<SelectText className={inputClassName} value={String(editingMf.active ?? true)} onChange={value => setEditingMf({ ...editingMf, active: value === 'true' })}><option value="true">Còn hoạt động</option><option value="false">Ngưng hoạt động</option></SelectText></label>}
           <div className="flex justify-end gap-2 border-t pt-3">
             <Button variant="outline" onClick={() => setShowAddMfModal(false)}>Hủy</Button>
-            <Button onClick={() => void handleSaveManufacturer()} disabled={saving}>
+            <Button onClick={() => void handleSaveManufacturer()} disabled={saving || readOnly || !canEdit}>
               {saving ? 'Đang lưu...' : editingMf ? 'Cập nhật hãng' : 'Tạo hãng mới'}
             </Button>
+            {!readOnly && canEdit && editingMf?.active && <Button variant="outline" disabled={saving} onClick={() => void deactivateEditing(() => apiService.updateManufacturer(editingMf.id, { active: false }), () => setShowAddMfModal(false), loadManufacturers)}>Ngưng hoạt động</Button>}
           </div>
-        </div>
+        </fieldset>
       </Modal>
 
       {/* MODAL 3: THÊM / SỬA MODEL */}
@@ -4002,13 +3276,14 @@ export const VehicleTypesPage: React.FC = () => {
         isOpen={showAddModelModal}
         onClose={() => {
           setShowAddModelModal(false);
-          setEditingModel(null);
+          setReadOnly(false);
+                    setEditingModel(null);
           setFormError('');
         }}
         title={editingModel ? `Chỉnh sửa Model: ${editingModel.name}` : 'Thêm mới Model phương tiện'}
         size="md"
       >
-        <div className="space-y-4">
+        <fieldset disabled={readOnly || !canEdit} className="space-y-4">
           {formError && <div className="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">{formError}</div>}
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Tên Model *</label>
@@ -4021,36 +3296,39 @@ export const VehicleTypesPage: React.FC = () => {
           </div>
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Thuộc Hãng sản xuất *</label>
-            <select
+            <SelectText
               className={inputClassName}
               value={modelForm.manufacturerId}
-              onChange={(e) => setModelForm({ ...modelForm, manufacturerId: Number(e.target.value) })}
+              onChange={value => setModelForm({ ...modelForm, manufacturerId: Number(value) })}
             >
               {manufacturers.map((mf) => (
                 <option key={mf.id} value={mf.id}>{mf.name} ({mf.countryName || 'Chưa gán xuất xứ'})</option>
               ))}
-            </select>
+            </SelectText>
           </div>
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Gợi ý Chủng loại (tùy chọn)</label>
-            <select
+            <SelectText
               className={inputClassName}
               value={modelForm.categoryHint}
-              onChange={(e) => setModelForm({ ...modelForm, categoryHint: e.target.value })}
+              onChange={value => setModelForm({ ...modelForm, categoryHint: value })}
             >
               <option value="">Tất cả chủng loại</option>
               {types.map((t) => (
                 <option key={t.id} value={t.code}>{t.name} ({t.code})</option>
               ))}
-            </select>
+            </SelectText>
           </div>
+          {editingModel && <label className="block text-xs font-bold text-slate-700">Trạng thái<SelectText className={inputClassName} value={String(editingModel.active ?? true)} onChange={value => setEditingModel({ ...editingModel, active: value === 'true' })}><option value="true">Còn hoạt động</option><option value="false">Ngưng hoạt động</option></SelectText></label>}
           <div className="flex justify-end gap-2 border-t pt-3">
-            <Button variant="outline" onClick={() => { setShowAddModelModal(false); setEditingModel(null); }}>Hủy</Button>
-            <Button onClick={() => void handleSaveModel()} disabled={saving}>
+            <Button variant="outline" onClick={() => { setShowAddModelModal(false); setReadOnly(false);
+                    setEditingModel(null); }}>Hủy</Button>
+            <Button onClick={() => void handleSaveModel()} disabled={saving || readOnly || !canEdit}>
               {saving ? 'Đang lưu...' : editingModel ? 'Cập nhật model' : 'Tạo model mới'}
             </Button>
+            {!readOnly && canEdit && editingModel?.active && <Button variant="outline" disabled={saving} onClick={() => void deactivateEditing(() => apiService.updateModel(editingModel.id, { active: false }), () => setShowAddModelModal(false), loadModels)}>Ngưng hoạt động</Button>}
           </div>
-        </div>
+        </fieldset>
       </Modal>
 
       {/* MODAL 4: GENERIC MODAL CHO CÁC MỤC SELECT KHÁC */}
@@ -4064,7 +3342,7 @@ export const VehicleTypesPage: React.FC = () => {
         title={simpleModalTitle}
         size="md"
       >
-        <div className="space-y-4">
+        <fieldset disabled={readOnly || !canEdit || saving} className="space-y-4">
           {formError && <div className="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">{formError}</div>}
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Tên / Giá trị mục danh mục *</label>
@@ -4075,13 +3353,20 @@ export const VehicleTypesPage: React.FC = () => {
               onChange={(e) => setSimpleForm({ ...simpleForm, name: e.target.value })}
             />
           </div>
+          <label className="block text-xs font-bold text-slate-700">Mô tả<textarea className={inputClassName} value={simpleForm.description} onChange={(event) => setSimpleForm({ ...simpleForm, description: event.target.value })} /></label>
+          <label className="block text-xs font-bold text-slate-700">Trạng thái<SelectText className={inputClassName} value={simpleForm.status} onChange={value => setSimpleForm({ ...simpleForm, status: value as 'HOAT_DONG' | 'TAM_DUNG' })}><option value="HOAT_DONG">Còn hoạt động</option><option value="TAM_DUNG">Ngưng hoạt động</option></SelectText></label>
+
           <div className="flex justify-end gap-2 border-t pt-3">
             <Button variant="outline" onClick={() => { setShowSimpleAddModal(false); setEditingSimpleItem(null); }}>Hủy</Button>
-            <Button onClick={() => handleSaveSimpleItem()}>
+            <Button disabled={readOnly || !canEdit || saving} onClick={() => void handleSaveSimpleItem()}>
               {editingSimpleItem ? 'Cập nhật mục' : 'Thêm vào danh mục'}
             </Button>
+            {!readOnly && canEdit && editingSimpleItem && simpleForm.status === 'HOAT_DONG' && <Button variant="outline" disabled={saving} onClick={() => {
+              const item = referenceItems.find((row) => row.type === REFERENCE_TYPES[simpleTarget] && row.name === editingSimpleItem.name);
+              if (item) void deactivateEditing(() => apiClient.post(`/catalogs/${item.id}/deactivate`), () => setShowSimpleAddModal(false), loadFilterOptions);
+            }}>Ngưng hoạt động</Button>}
           </div>
-        </div>
+        </fieldset>
       </Modal>
 
       {/* MODAL 4B: THÊM / SỬA BÃI TẬP KẾT THEO KHU LIÊN HỢP */}
@@ -4101,26 +3386,17 @@ export const VehicleTypesPage: React.FC = () => {
 
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Trực thuộc Khu liên hợp *</label>
-            <select
+            <SelectText
               className={inputClassName}
               value={locationForm.complexCode}
-              onChange={(e) => {
-                const code = e.target.value;
-                const name =
-                  code === 'KOUN_MOM'
-                    ? 'Khu liên hợp Koun Mom'
-                    : code === 'SNOUL'
-                    ? 'Khu liên hợp Snoul'
-                    : code === 'NAM_LAO'
-                    ? 'Khu liên hợp Nam Lào'
-                    : 'Toàn hệ thống THACO AGRI';
-                setLocationForm({ ...locationForm, complexCode: code, complexName: name });
-              }}
+              onChange={code => setLocationForm({ ...locationForm, complexCode: code, complexName: complexNames.get(code) || '' })}
             >
-              <option value="KOUN_MOM">Khu liên hợp Koun Mom (Campuchia)</option>
-              <option value="SNOUL">Khu liên hợp Snoul (Campuchia)</option>
-              <option value="NAM_LAO">Khu liên hợp Nam Lào (Attapeu, Lào)</option>
-            </select>
+              <option value="">Chọn Khu liên hợp</option>
+              {locationForm.complexCode && !complexNames.has(locationForm.complexCode) && (
+                <option value={locationForm.complexCode}>{locationForm.complexName || locationForm.complexCode}</option>
+              )}
+              {complexCatalog?.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+            </SelectText>
           </div>
 
           <div>
@@ -4205,10 +3481,10 @@ export const VehicleTypesPage: React.FC = () => {
             <label className="mb-1 block text-xs font-bold text-slate-700">
               1. Xí nghiệp trực thuộc <span className="text-rose-500">*</span>
             </label>
-            <select
+            <SelectText
               className={inputClassName}
               value={cgManagerForm.enterpriseName || cgManagerForm.unitName}
-              onChange={(e) => setCgManagerForm({ ...cgManagerForm, enterpriseName: e.target.value, unitName: e.target.value })}
+              onChange={value => setCgManagerForm({ ...cgManagerForm, enterpriseName: value, unitName: value })}
             >
               <option value="">-- Chọn xí nghiệp sản xuất --</option>
               {[
@@ -4238,7 +3514,7 @@ export const VehicleTypesPage: React.FC = () => {
                   {xn}
                 </option>
               ))}
-            </select>
+            </SelectText>
           </div>
 
           {/* 2. KHU VỰC QUẢN LÝ (TÁCH RIÊNG HOÀN TOÀN) */}
@@ -4246,10 +3522,10 @@ export const VehicleTypesPage: React.FC = () => {
             <label className="mb-1 block text-xs font-bold text-slate-700">
               2. Khu vực quản lý (Cụm điều hành cơ giới) <span className="text-rose-500">*</span>
             </label>
-            <select
+            <SelectText
               className={inputClassName}
               value={cgManagerForm.managementArea}
-              onChange={(e) => setCgManagerForm({ ...cgManagerForm, managementArea: e.target.value })}
+              onChange={value => setCgManagerForm({ ...cgManagerForm, managementArea: value })}
             >
               <option value="">-- Chọn khu vực quản lý cơ giới --</option>
               {managementAreas.map((area) => (
@@ -4257,7 +3533,7 @@ export const VehicleTypesPage: React.FC = () => {
                   {area.code} · {area.name} ({area.region})
                 </option>
               ))}
-            </select>
+            </SelectText>
           </div>
 
           {/* 3. HỌ VÀ TÊN NGƯỜI QUẢN LÝ */}
@@ -4276,14 +3552,14 @@ export const VehicleTypesPage: React.FC = () => {
           {/* 4. TÀI KHOẢN HỆ THỐNG LIÊN KẾT */}
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Tài khoản User (FARM_MANAGER / Đội trưởng)</label>
-            <select
+            <SelectText
               className={inputClassName}
               value={cgManagerForm.managerUserId}
-              onChange={(e) => {
-                const found = farmManagerUsers.find((u) => String(u.id) === e.target.value);
+              onChange={value => {
+                const found = farmManagerUsers.find((u) => String(u.id) === value);
                 setCgManagerForm({
                   ...cgManagerForm,
-                  managerUserId: e.target.value,
+                  managerUserId: value,
                   managerName: found ? found.fullName : cgManagerForm.managerName,
                 });
               }}
@@ -4294,7 +3570,7 @@ export const VehicleTypesPage: React.FC = () => {
                   {item.code} · {item.fullName}
                 </option>
               ))}
-            </select>
+            </SelectText>
           </div>
 
           {/* 5. SỐ ĐIỆN THOẠI / ZALO */}
@@ -4375,16 +3651,16 @@ export const VehicleTypesPage: React.FC = () => {
             </div>
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">Cụm vùng / Địa bàn *</label>
-              <select
+              <SelectText
                 className={inputClassName}
                 value={areaForm.region}
-                onChange={(e) => setAreaForm({ ...areaForm, region: e.target.value })}
+                onChange={value => setAreaForm({ ...areaForm, region: value })}
               >
                 <option value="Khu vực Daun Penh (DP)">Khu vực Daun Penh (DP)</option>
                 <option value="Khu vực Lumphat (LP)">Khu vực Lumphat (LP)</option>
                 <option value="Khu vực Andong Meas (AD)">Khu vực Andong Meas (AD)</option>
                 <option value="Văn phòng KLH">Văn phòng KLH</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -4455,145 +3731,6 @@ export const VehicleTypesPage: React.FC = () => {
         </div>
       </Modal>
 
-      {/* MODAL: THÊM / SỬA CHỦNG LOẠI THIẾT BỊ & NÔNG CỤ */}
-      <Modal
-        isOpen={showImplementModal}
-        onClose={() => {
-          setShowImplementModal(false);
-          setEditingImplement(null);
-          setFormError('');
-        }}
-        title={editingImplement ? `Chỉnh sửa Chủng loại Thiết bị: ${editingImplement.name}` : 'Thêm mới Chủng loại Thiết bị & Nông cụ'}
-        size="lg"
-        footer={
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setShowImplementModal(false);
-                setEditingImplement(null);
-                setFormError('');
-              }}
-            >
-              Hủy
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              className="bg-primary text-white"
-              onClick={() => {
-                if (!implementForm.name.trim()) {
-                  setFormError('Vui lòng nhập tên chủng loại thiết bị');
-                  return;
-                }
-                if (editingImplement) {
-                  setImplementCategories((prev) =>
-                    prev.map((it) =>
-                      it.code === editingImplement.code
-                        ? {
-                            ...it,
-                            code: implementForm.code,
-                            name: implementForm.name,
-                            functionalGroup: implementForm.functionalGroup,
-                            compatibleVehicles: implementForm.compatibleVehicles,
-                            defaultMaintenanceHours: parseInt(implementForm.defaultMaintenanceHours, 10) || 250,
-                            description: implementForm.description,
-                          }
-                        : it
-                    )
-                  );
-                } else {
-                  const newItem: ImplementCategoryDefinition = {
-                    code: implementForm.code || `TB-${Date.now().toString().slice(-4)}`,
-                    categoryKey: 'DAN_BUA',
-                    name: implementForm.name,
-                    functionalGroup: implementForm.functionalGroup,
-                    compatibleVehicles: implementForm.compatibleVehicles,
-                    defaultMaintenanceHours: parseInt(implementForm.defaultMaintenanceHours, 10) || 250,
-                    totalCount: 0,
-                    status: 'HOAT_DONG',
-                    description: implementForm.description,
-                    badge: 'bg-teal-100 text-teal-800 border-teal-300',
-                  };
-                  setImplementCategories((prev) => [newItem, ...prev]);
-                }
-                setShowImplementModal(false);
-                setEditingImplement(null);
-                setFormError('');
-              }}
-            >
-              Lưu chủng loại
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-4">
-          {formError && <div className="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">{formError}</div>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Mã chủng loại *</label>
-              <input
-                className={inputClassName}
-                placeholder="VD: TB-BD, TB-DC, TB-PT..."
-                value={implementForm.code}
-                onChange={(e) => setImplementForm({ ...implementForm, code: e.target.value })}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Tên chủng loại thiết bị *</label>
-              <input
-                className={inputClassName}
-                placeholder="VD: Dàn bừa đĩa, Dàn cày nông nghiệp..."
-                value={implementForm.name}
-                onChange={(e) => setImplementForm({ ...implementForm, name: e.target.value })}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Phân nhóm chức năng</label>
-              <input
-                className={inputClassName}
-                placeholder="VD: Máy làm đất & Làm tơi xốp, Vận chuyển nội bộ..."
-                value={implementForm.functionalGroup}
-                onChange={(e) => setImplementForm({ ...implementForm, functionalGroup: e.target.value })}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Đầu máy kéo tương thích</label>
-              <input
-                className={inputClassName}
-                placeholder="VD: Máy kéo nông nghiệp 50 - 90HP..."
-                value={implementForm.compatibleVehicles}
-                onChange={(e) => setImplementForm({ ...implementForm, compatibleVehicles: e.target.value })}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Định mức chu kỳ BDC (giờ)</label>
-              <input
-                type="number"
-                className={inputClassName}
-                placeholder="250"
-                value={implementForm.defaultMaintenanceHours}
-                onChange={(e) => setImplementForm({ ...implementForm, defaultMaintenanceHours: e.target.value })}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Trạng thái áp dụng</label>
-              <div className="mt-2 text-xs font-bold text-emerald-700">Còn hoạt động (Áp dụng toàn hệ thống)</div>
-            </div>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold text-slate-700">Mô tả quy chuẩn kỹ thuật</label>
-            <textarea
-              rows={3}
-              className={inputClassName}
-              placeholder="Nhập mô tả quy chuẩn kỹ thuật, điều kiện vận hành áp dụng..."
-              value={implementForm.description}
-              onChange={(e) => setImplementForm({ ...implementForm, description: e.target.value })}
-            />
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 };

@@ -1,3 +1,6 @@
+import { useScopeCatalog } from '../../hooks/useScopeCatalog';
+import { SelectText } from '../../components/common/SelectText';
+import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -81,7 +84,7 @@ export interface SpecializedWeeklyPlan {
   id: string;
   code: string;
   title: string;
-  complexCode: 'KOUN_MOM' | 'SNOUL' | 'NAM_LAO';
+  complexCode: string;
   complexName: string;
   enterpriseName?: string;
   farmName?: string;
@@ -98,12 +101,7 @@ export interface SpecializedWeeklyPlan {
   tasks: SpecializedTaskItem[];
 }
 
-const KLH_OPTIONS = [
-  { code: 'ALL', name: 'Tất cả Khu liên hợp' },
-  { code: 'KOUN_MOM', name: 'Khu liên hợp Koun Mom' },
-  { code: 'SNOUL', name: 'Khu liên hợp Snoul' },
-  { code: 'NAM_LAO', name: 'Khu liên hợp Nam Lào' },
-];
+
 
 const CONSTRUCTION_CATEGORIES = [
   { code: 'ALL', name: 'Tất cả hạng mục công trình' },
@@ -125,145 +123,6 @@ const TRANSPORT_CATEGORIES = [
 ];
 
 // Dữ liệu khởi tạo chuẩn cho Kế hoạch Công trình Tuần 37
-export const INITIAL_CONSTRUCTION_PLANS: SpecializedWeeklyPlan[] = [
-  {
-    id: 'PLAN-CT-2026-W37',
-    code: 'KH-CT-2026-W37',
-    title: 'Kế hoạch cơ giới thi công công trình Tuần 37 (2026)',
-    complexCode: 'KOUN_MOM',
-    complexName: 'Khu liên hợp Koun Mom',
-    enterpriseName: 'Xí nghiệp Cơ giới Công trình',
-    farmName: 'Đội xe công trình Koun Mom',
-    categoryCode: 'SAN_GAT',
-    categoryName: 'San gạt & Lu lèn nền đường',
-    weekNumber: 37,
-    year: 2026,
-    startDate: '2026-09-07T00:00:00.000Z',
-    endDate: '2026-09-13T23:59:59.000Z',
-    status: 'APPROVED',
-    notes: 'Kế hoạch thi công duy tu hệ thống đường giao thông nội đồng và mương thoát nước phân khu chuối',
-    createdAt: '2026-09-07T08:00:00.000Z',
-    createdBy: 'Nguyễn Ngọc Anh Tú',
-    tasks: [
-      {
-        id: '1',
-        jobCode: 'DAO_MUONG',
-        jobName: 'Đào và nạo vét bùn mương thoát nước chính',
-        location: 'Lô CN-A12 (Thửa 03)',
-        machineType: 'Máy xúc đào bánh xích',
-        scheduledDays: 'Thứ 2',
-        assignedVehiclesCount: 1,
-        durationHours: 8,
-        targetQuantity: 450,
-        targetUnit: 'm³',
-        status: 'DISPATCHED',
-        notes: 'Máy đào gàu 1.2m3 thi công nạo vét bùn đất',
-      },
-      {
-        id: '2',
-        jobCode: 'SAN_GAT',
-        jobName: 'Rải cấp phối đá dăm và đầm nén đường trục',
-        location: 'Đường trục chính nội đồng',
-        machineType: 'Máy san gạt & Máy lu',
-        scheduledDays: 'Thứ 4 - Chủ Nhật',
-        assignedVehiclesCount: 1,
-        durationHours: 40,
-        targetQuantity: 1200,
-        targetUnit: 'm³',
-        status: 'DISPATCHED',
-        notes: 'San gạt và đầm nén 5 ngày liên tục',
-      },
-      {
-        id: '3',
-        jobCode: 'DE_BAO',
-        jobName: 'Đắp bờ bao ngăn lũ và đê ngăn nước tràn',
-        location: 'Bờ bao phân khu phía Tây',
-        machineType: 'Máy ủi & Máy đào',
-        scheduledDays: 'Thứ 4 - Chủ Nhật',
-        assignedVehiclesCount: 1,
-        durationHours: 40,
-        targetQuantity: 800,
-        targetUnit: 'm³',
-        status: 'DISPATCHED',
-        notes: 'Gia cố bờ bao ngăn lũ cho lô chuối mới trồng',
-      },
-    ],
-  },
-];
-
-// Dữ liệu khởi tạo chuẩn cho Kế hoạch Vận chuyển nội bộ Tuần 37
-export const INITIAL_TRANSPORT_PLANS: SpecializedWeeklyPlan[] = [
-  {
-    id: 'PLAN-VC-2026-W37',
-    code: 'KH-VC-2026-W37',
-    title: 'Kế hoạch vận tải & chuyển hàng nội bộ Tuần 37 (2026)',
-    complexCode: 'KOUN_MOM',
-    complexName: 'Khu liên hợp Koun Mom',
-    enterpriseName: 'Đội Vận tải Cơ giới',
-    farmName: 'Đội vận chuyển nội bộ',
-    categoryCode: 'NHIEN_LIEU',
-    categoryName: 'Nhiên liệu & Nước sinh hoạt',
-    weekNumber: 37,
-    year: 2026,
-    startDate: '2026-09-07T00:00:00.000Z',
-    endDate: '2026-09-13T23:59:59.000Z',
-    status: 'APPROVED',
-    notes: 'Kế hoạch vận chuyển nước sinh hoạt, ống tưới và vật tư kỹ thuật Tuần 37',
-    createdAt: '2026-09-07T08:00:00.000Z',
-    createdBy: 'Nguyễn Ngọc Anh Tú',
-    tasks: [
-      {
-        id: '1',
-        jobCode: 'TIEP_NUOC',
-        jobName: 'Tiếp nước sinh hoạt và nước tưới trạm sơ chế',
-        location: 'Nhà máy sơ chế Chuối ERC 1',
-        origin: 'Trạm bơm trung tâm',
-        destination: 'Nhà máy sơ chế Chuối ERC 1',
-        machineType: 'Xe bồn tiếp nước',
-        scheduledDays: 'Thứ 2 - Chủ Nhật',
-        assignedVehiclesCount: 1,
-        durationHours: 56,
-        targetQuantity: 70,
-        targetUnit: 'Tấn',
-        status: 'DISPATCHED',
-        notes: 'Chạy hàng ngày từ T2 đến CN (7 ca)',
-      },
-      {
-        id: '2',
-        jobCode: 'CAP_ONG_TUOI',
-        jobName: 'Cấp phát ống tưới nhỏ giọt, béc phun và phụ tùng cơ giới',
-        location: 'Nông trường 1 & 2',
-        origin: 'Kho vật tư nông nghiệp',
-        destination: 'Nông trường 1 & 2',
-        machineType: 'Xe tải thùng 8 tấn',
-        scheduledDays: 'Thứ 4 - Chủ Nhật',
-        assignedVehiclesCount: 1,
-        durationHours: 40,
-        targetQuantity: 25,
-        targetUnit: 'Tấn',
-        status: 'DISPATCHED',
-        notes: 'Cấp phát vật tư cho các tổ thi công tưới',
-      },
-      {
-        id: '3',
-        jobCode: 'TIEP_NUOC_PHU',
-        jobName: 'Tiếp nước sinh hoạt và nước tưới trạm sơ chế',
-        location: 'Khu vực sơ chế đóng gói',
-        origin: 'Kho bồn nước sạch',
-        destination: 'Khu vực sơ chế đóng gói',
-        machineType: 'Xe bồn tiếp nước',
-        scheduledDays: 'Thứ 4 - Chủ Nhật',
-        assignedVehiclesCount: 1,
-        durationHours: 40,
-        targetQuantity: 50,
-        targetUnit: 'Tấn',
-        status: 'DISPATCHED',
-        notes: 'Cung cấp nước phụ trợ cho đóng gói',
-      },
-    ],
-  },
-];
-
 const STORAGE_KEYS: Record<SpecializedPlanKind, string> = {
   CONSTRUCTION: 'thaco_weekly_construction_plans_v3',
   TRANSPORT: 'thaco_weekly_transport_plans_v3',
@@ -305,6 +164,7 @@ export function normalizeSpecializedPlanStatuses(items: SpecializedWeeklyPlan[])
 }
 
 export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ kind }) => {
+  const complexCatalog = useScopeCatalog('COMPLEX');
   const navigate = useNavigate();
   const isConstruction = kind === 'CONSTRUCTION';
   const catalogJobs = useMemo(
@@ -329,7 +189,7 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
     operationsApi.plans({ limit: 100, planType }).then((response) => {
       setPlans(normalizeSpecializedPlanStatuses(response.items.map((plan) => ({
         id: String(plan.id), code: plan.code, title: plan.title,
-        complexCode: (['KOUN_MOM', 'SNOUL', 'NAM_LAO'].includes(plan.complexCode) ? plan.complexCode : 'KOUN_MOM') as SpecializedWeeklyPlan['complexCode'], complexName: plan.complexName || plan.complexCode,
+        complexCode: plan.complexCode, complexName: plan.complexName || plan.complexCode,
         enterpriseName: plan.enterpriseName || '', farmName: plan.farmName || '',
         categoryCode: plan.categoryCode || 'ALL', categoryName: plan.categoryName || '',
         weekNumber: plan.weekNumber || getWeekNumber(plan.startDate), year: new Date(plan.startDate).getFullYear(),
@@ -615,8 +475,8 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
     if (!editingPlan) return;
 
     const form = new FormData(e.currentTarget);
-    const klhCode = (form.get('complexCode') as 'KOUN_MOM' | 'SNOUL' | 'NAM_LAO') || 'KOUN_MOM';
-    const klhName = KLH_OPTIONS.find((k) => k.code === klhCode)?.name || 'Khu liên hợp Koun Mom';
+    const klhCode = String(form.get('complexCode') || editingPlan.complexCode);
+    const klhName = (complexCatalog || []).find((k) => k.code === klhCode)?.name || klhCode;
 
     const updated: SpecializedWeeklyPlan = {
       ...editingPlan,
@@ -681,8 +541,9 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
   const handleCreateNewPlan = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
-    const klhCode = (form.get('complexCode') as 'KOUN_MOM' | 'SNOUL' | 'NAM_LAO') || 'KOUN_MOM';
-    const klhName = KLH_OPTIONS.find((k) => k.code === klhCode)?.name || 'Khu liên hợp Koun Mom';
+    const klhCode = String(form.get('complexCode') || '');
+    if (!klhCode) return;
+    const klhName = (complexCatalog || []).find((k) => k.code === klhCode)?.name || klhCode;
     const weekNo = Number(form.get('weekNumber')) || currentIsoWeek;
     const selectedJob = catalogJobs.find((job) => job.code === String(form.get('jobCatalogCode'))) || catalogJobs[0];
     const selectedLocation = catalogLocations.find((location) => location.code === String(form.get('locationCatalogCode'))) || catalogLocations[0];
@@ -848,7 +709,7 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
         <StatCard
           label="Tổng kế hoạch tuần"
           value={stats.plansCount}
-          subValue={selectedKLH === 'ALL' ? 'Toàn bộ các Khu liên hợp' : KLH_OPTIONS.find((k) => k.code === selectedKLH)?.name}
+          subValue={selectedKLH === 'ALL' ? 'Toàn bộ các Khu liên hợp' : (complexCatalog || []).find((k) => k.code === selectedKLH)?.name}
           icon={<Layers className="h-5 w-5 text-blue-600" />}
         />
         <StatCard
@@ -889,26 +750,26 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
           {/* Select Hạng mục / Danh mục */}
           <div className="flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100/70 transition-colors px-3 py-1.5 rounded-xl border border-slate-200 h-9">
             <Layers className="h-4 w-4 text-amber-600 shrink-0" />
-            <select
+            <SelectText
               className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer pr-1"
               value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
+              onChange={value => setSelectedCategory(value)}
             >
               {categoryOptions.map((cat) => (
                 <option key={cat.code} value={cat.code}>
                   {cat.name}
                 </option>
               ))}
-            </select>
+            </SelectText>
           </div>
 
           {/* Select Trạng thái */}
           <div className="flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100/70 transition-colors px-3 py-1.5 rounded-xl border border-slate-200 h-9">
             <CheckCircle2 className="h-4 w-4 text-slate-500 shrink-0" />
-            <select
+            <SelectText
               className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer pr-1"
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
+              onChange={value => setSelectedStatus(value)}
             >
               <option value="ALL">Tất cả trạng thái</option>
               <option value="APPROVED">Đã duyệt / Sẵn sàng</option>
@@ -916,7 +777,7 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
               <option value="COMPLETED">Đã hoàn thành</option>
               <option value="OVERDUE">Quá hạn</option>
               <option value="DRAFT">Bản nháp</option>
-            </select>
+            </SelectText>
           </div>
         </div>
 
@@ -942,11 +803,11 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
             {/* Select Chọn Năm */}
             <div className="flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100/80 transition-colors px-2.5 py-1 rounded-xl border border-slate-200 h-8 shrink-0">
               <span className="text-xs font-bold text-slate-500">Năm:</span>
-              <select
+              <SelectText
                 className="bg-transparent text-xs font-extrabold text-slate-900 outline-none cursor-pointer"
                 value={selectedYear}
-                onChange={(e) => {
-                  setSelectedYear(Number(e.target.value));
+                onChange={value => {
+                  setSelectedYear(Number(value));
                   setFromWeekVal('ALL');
                   setToWeekVal('ALL');
                   setWeekFilterMode('ALL');
@@ -956,7 +817,7 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
                 <option value={2026}>2026</option>
                 <option value={2027}>2027</option>
                 <option value={2028}>2028</option>
-              </select>
+              </SelectText>
             </div>
 
             {/* Cụm Từ Tuần ➔ Đến Tuần + Stepper: LUÔN NGANG NHAU (flex-nowrap shrink-0) KHÔNG BAO GIỜ BỊ XUỐNG DÒNG */}
@@ -975,13 +836,13 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
                   }`}
                 />
                 <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">Từ:</span>
-                <select
+                <SelectText
                   className={`bg-transparent text-xs font-extrabold outline-none cursor-pointer max-w-[210px] ${
                     fromWeekVal === String(currentIsoWeek) ? 'text-emerald-800 font-black' : 'text-slate-900'
                   }`}
                   value={fromWeekVal}
-                  onChange={(e) => {
-                    const val = e.target.value;
+                  onChange={value => {
+                    const val = value;
                     setFromWeekVal(val);
                     if (val === 'ALL' && toWeekVal === 'ALL') {
                       setWeekFilterMode('ALL');
@@ -1007,7 +868,7 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
                       </option>
                     );
                   })}
-                </select>
+                </SelectText>
               </div>
 
               <span className="text-slate-400 font-bold text-xs shrink-0">➔</span>
@@ -1026,13 +887,13 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
                   }`}
                 />
                 <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">Đến:</span>
-                <select
+                <SelectText
                   className={`bg-transparent text-xs font-extrabold outline-none cursor-pointer max-w-[210px] ${
                     toWeekVal === String(currentIsoWeek) ? 'text-emerald-800 font-black' : 'text-slate-900'
                   }`}
                   value={toWeekVal}
-                  onChange={(e) => {
-                    const val = e.target.value;
+                  onChange={value => {
+                    const val = value;
                     setToWeekVal(val);
                     if (fromWeekVal === 'ALL' && val === 'ALL') {
                       setWeekFilterMode('ALL');
@@ -1058,7 +919,7 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
                       </option>
                     );
                   })}
-                </select>
+                </SelectText>
               </div>
 
               {/* Stepper Lùi / Tiến 1 Tuần */}
@@ -1383,7 +1244,7 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
 
                 {/* BẢNG CHI TIẾT TỪNG NHIỆM VỤ BÊN TRONG THẺ KẾ HOẠCH (GIỐNG HÌNH 1 CỦA NÔNG NGHIỆP) */}
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
+                  <ResponsiveTable className="w-full text-left text-xs border-collapse">
                     <thead className="bg-slate-50/80 border-b border-slate-200 text-slate-500 font-extrabold uppercase tracking-wider text-[10px]">
                       <tr>
                         <th className="py-2.5 px-3 w-10 text-center">STT</th>
@@ -1496,7 +1357,7 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
 
                 {/* FOOTER CỦA THẺ KẾ HOẠCH TUẦN (GHI CHÚ CHUNG + NÚT THÊM CÔNG VIỆC VÀO TUẦN NÀY) */}
@@ -1555,7 +1416,7 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
         /* CHẾ ĐỘ XEM BẢNG DANH SÁCH CHI TIẾT TỪNG NHIỆM VỤ */
         <div className="w-full bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <ResponsiveTable className="w-full text-left text-xs border-collapse">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase tracking-wider text-[10px]">
                 <tr>
                   <th className="py-2.5 px-3 w-36 text-center">Tuần & Mã Kế Hoạch</th>
@@ -1614,10 +1475,10 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
                       </td>
                       <td className="py-2 px-2 text-center">
                         <AuditUserPopover
-                          createdDate="14-03-2026"
-                          createdUser="admin"
-                          updatedDate="01-08-2026"
-                          updatedUser="admin"
+                          createdDate="—"
+                          createdUser="—"
+                          updatedDate="—"
+                          updatedUser="—"
                           title={`Xem thông tin tạo/sửa kế hoạch ${plan.code}`}
                         />
                       </td>
@@ -1654,7 +1515,7 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
                   ))
                 )}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         </div>
       )}
@@ -1762,32 +1623,30 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
 
             <label>
               <span className="mb-1 block font-bold">Khu liên hợp</span>
-              <select name="complexCode" defaultValue={editingPlan.complexCode} className="w-full rounded-xl border border-slate-200 p-2 outline-none">
-                <option value="KOUN_MOM">Khu liên hợp Koun Mom</option>
-                <option value="SNOUL">Khu liên hợp Snoul</option>
-                <option value="NAM_LAO">Khu liên hợp Nam Lào</option>
-              </select>
+              <SelectText name="complexCode" defaultValue={editingPlan.complexCode} className="w-full rounded-xl border border-slate-200 p-2 outline-none">
+                {(complexCatalog || []).map(row => <option key={row.id} value={row.code}>{row.name}</option>)}
+              </SelectText>
             </label>
 
             <label>
               <span className="mb-1 block font-bold">Tuần số</span>
-              <select name="weekNumber" defaultValue={editingPlan.weekNumber} className="w-full rounded-xl border border-slate-200 p-2 outline-none">
+              <SelectText name="weekNumber" defaultValue={editingPlan.weekNumber} className="w-full rounded-xl border border-slate-200 p-2 outline-none">
                 {weeksOfYear.map((w) => (
                   <option key={w.weekNumber} value={w.weekNumber}>
                     {w.label}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </label>
 
             <label>
               <span className="mb-1 block font-bold">Trạng thái</span>
-              <select name="status" defaultValue={editingPlan.status} className="w-full rounded-xl border border-slate-200 p-2 outline-none">
+              <SelectText name="status" defaultValue={editingPlan.status} className="w-full rounded-xl border border-slate-200 p-2 outline-none">
                 <option value="DRAFT">Bản nháp</option>
                 <option value="APPROVED">Đã duyệt / Sẵn sàng</option>
                 <option value="IN_PROGRESS">Đang thực hiện</option>
                 <option value="COMPLETED">Đã hoàn thành</option>
-              </select>
+              </SelectText>
             </label>
 
             <label>
@@ -1919,22 +1778,20 @@ export const SpecializedPlansPage: React.FC<{ kind: SpecializedPlanKind }> = ({ 
         <form onSubmit={handleCreateNewPlan} className="grid gap-3 text-xs sm:grid-cols-2">
           <label>
             <span className="mb-1 block font-bold">Khu liên hợp</span>
-            <select name="complexCode" required className="w-full rounded-xl border border-slate-200 p-2 outline-none">
-              <option value="KOUN_MOM">Khu liên hợp Koun Mom</option>
-              <option value="SNOUL">Khu liên hợp Snoul</option>
-              <option value="NAM_LAO">Khu liên hợp Nam Lào</option>
-            </select>
+            <SelectText name="complexCode" required className="w-full rounded-xl border border-slate-200 p-2 outline-none">
+              {(complexCatalog || []).map(row => <option key={row.id} value={row.code}>{row.name}</option>)}
+            </SelectText>
           </label>
 
           <label>
             <span className="mb-1 block font-bold">Thuộc tuần</span>
-            <select name="weekNumber" required defaultValue={currentIsoWeek} className="w-full rounded-xl border border-slate-200 p-2 outline-none">
+            <SelectText name="weekNumber" required defaultValue={currentIsoWeek} className="w-full rounded-xl border border-slate-200 p-2 outline-none">
               {weeksOfYear.map((w) => (
                 <option key={w.weekNumber} value={w.weekNumber}>
                   {w.label}
                 </option>
               ))}
-            </select>
+            </SelectText>
           </label>
 
           <label className="sm:col-span-2">

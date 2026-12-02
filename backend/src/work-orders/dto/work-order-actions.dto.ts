@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsDate, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUrl, Max, Min, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsDate, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUrl, Max, Min, ValidateNested } from 'class-validator';
 import { WorkAssignmentMode, WorkBreakType, WorkDelayReason, WorkEvidenceType, WorkPauseReason } from '@prisma/client';
 
 export class AssignWorkOrderDto {
@@ -296,6 +296,12 @@ export class AcceptanceReviewDto {
 }
 
 export class DailyReportDto {
+  @IsOptional() @IsInt() @Min(1) expectedVersion?: number;
+  @IsOptional() @IsIn(['HOURS', 'KM']) meterType?: 'HOURS' | 'KM';
+  @IsOptional() @IsNumber() @Min(0) actualHours?: number;
+  @IsOptional() @IsNumber() @Min(0) idleHours?: number;
+  @IsOptional() @IsNumber() @Min(0) fuelRate?: number;
+  @IsOptional() @IsNumber() @Min(0) receivedFuelLiters?: number;
   @ApiProperty() @Type(() => Number) @IsInt() @Min(1) dispatchOrderId: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) quantityToday?: number;
   @ApiPropertyOptional() @IsOptional() @IsString() unit?: string;

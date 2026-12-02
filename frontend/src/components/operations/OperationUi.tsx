@@ -5,6 +5,10 @@ import { Button } from '../common/Button';
 const labels: Record<string, string> = {
   DRAFT: 'Nháp', PENDING_APPROVAL: 'Chờ duyệt', CHO_DUYET: 'Chờ duyệt', CHO_PHAN_CONG: 'Chờ phân công',
   APPROVED: 'Đã duyệt', ASSIGNED: 'Đã phân công',
+  OPEN_FOR_CLAIM: 'Chờ tài xế nhận', SUBMITTED_FOR_ACCEPTANCE: 'Chờ nghiệm thu', REWORK_REQUIRED: 'Yêu cầu làm lại',
+  SHIFT_FINISHED: 'Đã kết thúc ca', WAITING_REPORT: 'Chờ báo cáo', WAITING_REVIEW: 'Chờ kiểm tra báo cáo',
+  NOT_OPEN: 'Chưa mở báo cáo', SUBMITTED_ON_TIME: 'Đã gửi đúng hạn', LATE: 'Đã gửi trễ hạn',
+  MISSING: 'Chưa gửi báo cáo', SUBMITTED_BY_MANAGER: 'Nhân sự quản lý đã gửi', REVISION_REQUESTED: 'Yêu cầu chỉnh sửa',
   DRIVER_ACCEPTED: 'Tài xế đã nhận', DEPARTED: 'Đã xuất phát', WORKING: 'Đang làm việc',
   IN_PROGRESS: 'Đang thực hiện', COMPLETED: 'Hoàn thành', ACCEPTED: 'Đã nghiệm thu', CLOSED: 'Đã đóng',
   REJECTED: 'Bị từ chối', ADJUSTED: 'Đã điều chỉnh', CANCELLED: 'Đã hủy', AT_PICKUP: 'Đến điểm nhận',

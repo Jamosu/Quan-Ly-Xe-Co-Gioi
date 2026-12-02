@@ -7,8 +7,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
-  ImplementStatus,
   MaintenanceAlertTier,
+  MaintenanceMetric,
   MaintenanceOccurrenceStatus,
   Prisma,
   SosStatus,
@@ -24,7 +24,6 @@ import {
   OperationalEntityType,
   RepairTier,
   Role,
-  TechnicalCondition,
   VehicleStatus,
   VehicleOperationalDomain,
   WorkAssignmentMode,
@@ -34,6 +33,7 @@ import {
   WorkOrderType,
   WorkPriority,
   WorkshopDocumentType,
+  WorkshopDocumentStatus,
   WorkshopRepairRoute,
   WorkshopRequestSource,
   WorkshopRequestStatus,
@@ -43,6 +43,8 @@ import {
 import { AlertsService } from '../alerts/alerts.service';
 import { OperationalActor, scopedUnit } from '../common/utils/operational-access';
 import { PrismaService } from '../prisma/prisma.service';
+import { stopDailyVehicleWork, vehicleWorkBlockers, vehicleWorkRetired, workshopProcessingStatuses } from '../common/utils/daily-vehicle-work';
+import { validateProcessedAt, validateWorkshopProgress } from './workshop-progress';
 import {
   ConfirmWorkshopCandidatesDto,
   CreateWorkshopRequestDto,
@@ -60,8 +62,8 @@ const TERMINAL_STATUSES: WorkshopRequestStatus[] = [
 ];
 
 const REQUEST_INCLUDE = {
-  vehicle: { select: { id: true, code: true, plate: true, name: true, unit: true, conditionStatus: true, status: true, supplier: true, totalMachineHours: true, odoKm: true } },
-  implement: { select: { id: true, code: true, name: true, unit: true, status: true, technicalCondition: true, currentVehicleId: true } },
+  vehicle: { select: { id: true, code: true, plate: true, name: true, unit: true, conditionStatus: true, status: true, assignedUnitCode: true, rentalState: true, contractStatus: true, catalogAttributes: true, supplier: true, totalMachineHours: true, odoKm: true, maintenanceHourStandardId: true, maintenanceKmStandardId: true } },
+  implement: { select: { id: true, code: true, name: true, unit: true, status: true, currentVehicleId: true, totalMachineHours: true, odoKm: true } },
   maintenanceOccurrence: { include: { milestone: true, standard: true } },
   sosAlert: { select: { id: true, status: true, emergencyType: true, lotLocation: true, createdAt: true } },
   reportedBy: { select: { id: true, fullName: true, phone: true } },
@@ -85,10 +87,11 @@ export class WorkshopService {
 
   private code(type: WorkshopRequestType) {
     const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    return `${type === WorkshopRequestType.MAINTENANCE ? 'BD' : 'SC'}-${date}-${randomUUID().slice(0, 8).toUpperCase()}`;
+    return `${type === WorkshopRequestType.INSPECTION ? 'KD' : type === WorkshopRequestType.MAINTENANCE ? 'BD' : 'SC'}-${date}-${randomUUID().slice(0, 8).toUpperCase()}`;
   }
 
   private documentTypes(type: WorkshopRequestType, route: WorkshopRepairRoute) {
+    if (type === WorkshopRequestType.INSPECTION) return [WorkshopDocumentType.BM09_REQUEST, WorkshopDocumentType.BM11_TECHNICAL_REPORT, WorkshopDocumentType.BM12_ACCEPTANCE];
     if (type === WorkshopRequestType.MAINTENANCE) {
       return [
         WorkshopDocumentType.BM09_REQUEST,
@@ -128,6 +131,8 @@ export class WorkshopService {
 
   async create(dto: CreateWorkshopRequestDto, actor: OperationalActor) {
     this.assertSingleAsset(dto.vehicleId, dto.implementId);
+    if (!dto.issueDescription.trim()) throw new BadRequestException('Nhập nội dung yêu cầu.');
+    if (dto.type === WorkshopRequestType.INSPECTION && (dto.implementId || dto.maintenanceOccurrenceId || dto.sosAlertId)) throw new BadRequestException('Phiếu kiểm định hiện áp dụng cho xe/máy có hồ sơ kiểm định, không dùng kỳ bảo dưỡng hoặc SOS.');
     this.validateDates(dto.plannedStartAt, dto.plannedEndAt);
     const route = dto.repairRoute || WorkshopRepairRoute.INTERNAL;
     this.validateVendor(route, dto);
@@ -140,9 +145,17 @@ export class WorkshopService {
     ]);
     if (dto.vehicleId && !vehicle) throw new NotFoundException(`Không tìm thấy xe #${dto.vehicleId}.`);
     if (dto.implementId && !implement) throw new NotFoundException(`Không tìm thấy thiết bị #${dto.implementId}.`);
-    if (dto.maintenanceOccurrenceId && (!occurrence || occurrence.vehicleId !== dto.vehicleId)) {
+    scopedUnit(actor, (vehicle || implement).unit);
+    if (dto.type !== WorkshopRequestType.INSPECTION && (vehicle || implement).status === VehicleStatus.TAM_DUNG && vehicleWorkRetired(vehicle || implement)) {
+      throw new BadRequestException('Tài sản đã loại biên hoặc dừng thuê.');
+    }
+    if (dto.type === WorkshopRequestType.MAINTENANCE && implement?.status === VehicleStatus.SUA_CHUA) {
+      throw new BadRequestException('Thiết bị đang cần sửa chữa. Xử lý phiếu sửa chữa trước khi lập phiếu bảo dưỡng.');
+    }
+    if (dto.maintenanceOccurrenceId && (!occurrence || (occurrence.vehicleId ?? null) !== (dto.vehicleId ?? null) || (occurrence.implementId ?? null) !== (dto.implementId ?? null))) {
       throw new BadRequestException('Kỳ bảo dưỡng không thuộc xe đã chọn.');
     }
+    if (occurrence && [MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED].some(status => status === occurrence.status)) throw new BadRequestException('Kỳ bảo dưỡng đã đóng.');
     if (dto.sosAlertId && (!sos || sos.vehicleId !== dto.vehicleId)) {
       throw new BadRequestException('Cảnh báo SOS không thuộc xe đã chọn.');
     }
@@ -156,9 +169,7 @@ export class WorkshopService {
     });
     if (duplicate) throw new ConflictException(`Tài sản đã có yêu cầu ${duplicate.code} đang mở.`);
 
-    const status = dto.plannedStartAt && dto.plannedStartAt > new Date()
-      ? WorkshopRequestStatus.PLANNED
-      : WorkshopRequestStatus.RECEIVED;
+    const status = WorkshopRequestStatus.RECEIVED;
     const request = await this.prisma.$transaction(async (tx) => {
       const created = await tx.workshopRequest.create({
         data: {
@@ -180,8 +191,8 @@ export class WorkshopService {
           checklistJson: dto.checklistJson as Prisma.InputJsonValue | undefined,
           photoUrlsJson: dto.photoUrlsJson as Prisma.InputJsonValue | undefined,
           partsJson: dto.partsJson as Prisma.InputJsonValue | undefined,
-          currentHours: dto.currentHours ?? vehicle?.totalMachineHours,
-          currentKm: dto.currentKm ?? vehicle?.odoKm,
+          currentHours: dto.currentHours ?? vehicle?.totalMachineHours ?? implement?.totalMachineHours,
+          currentKm: dto.currentKm ?? vehicle?.odoKm ?? implement?.odoKm,
           estimatedCostVnd: dto.estimatedCostVnd || 0,
           plannedStartAt: dto.plannedStartAt,
           plannedEndAt: dto.plannedEndAt,
@@ -199,22 +210,24 @@ export class WorkshopService {
       }
       if (dto.type === WorkshopRequestType.REPAIR) {
         if (dto.vehicleId) {
-          await tx.vehicle.update({
-            where: { id: dto.vehicleId },
-            data: { status: VehicleStatus.SUA_CHUA, conditionStatus: 'Hư hỏng / Đang sửa chữa' },
+          await tx.vehicle.updateMany({
+            where: { id: dto.vehicleId, status: { not: VehicleStatus.DANG_XU_LY_XUONG } },
+            data: { status: VehicleStatus.SUA_CHUA, conditionStatus: 'Hư hỏng' },
           });
         }
         if (dto.implementId) {
-          await tx.agriculturalImplement.update({
-            where: { id: dto.implementId },
-            data: { status: ImplementStatus.MAINTENANCE, technicalCondition: TechnicalCondition.NEED_REPAIR },
+          await tx.agriculturalImplement.updateMany({
+            where: { id: dto.implementId, status: { not: VehicleStatus.DANG_XU_LY_XUONG } },
+            data: { status: VehicleStatus.SUA_CHUA },
           });
         }
       } else if (dto.type === WorkshopRequestType.MAINTENANCE && dto.vehicleId) {
-        await tx.vehicle.update({
-          where: { id: dto.vehicleId },
-          data: { status: VehicleStatus.BAO_DUONG, conditionStatus: 'Đang bảo dưỡng' },
+        await tx.vehicle.updateMany({
+          where: { id: dto.vehicleId, status: { notIn: [VehicleStatus.SUA_CHUA, VehicleStatus.DANG_XU_LY_XUONG] } },
+          data: { status: VehicleStatus.BAO_DUONG, conditionStatus: 'Cần bảo dưỡng' },
         });
+      } else if (dto.type === WorkshopRequestType.MAINTENANCE && dto.implementId) {
+        await tx.agriculturalImplement.updateMany({ where: { id: dto.implementId, status: { notIn: [VehicleStatus.SUA_CHUA, VehicleStatus.DANG_XU_LY_XUONG] } }, data: { status: VehicleStatus.BAO_DUONG } });
       }
       return created;
     });
@@ -530,10 +543,17 @@ export class WorkshopService {
     return request;
   }
 
+  async detail(id: number, actor: OperationalActor) {
+    const request = await this.findOne(id, actor);
+    const history = await this.prisma.operationalAuditLog.findMany({ where: { entityType: OperationalEntityType.WORKSHOP_REQUEST, entityId: id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], include: { actor: { select: { id: true, fullName: true, username: true } } } });
+    return { ...request, history };
+  }
+
   async findCandidates(filter: WorkshopCandidateFilterDto, actor: OperationalActor) {
     const { page = 1, limit = 20, search, type = WorkshopRequestType.REPAIR, assetType } = filter;
     const unit = scopedUnit(actor) || filter.unit;
     const open = { status: { notIn: TERMINAL_STATUSES } };
+    if (type === WorkshopRequestType.INSPECTION) throw new BadRequestException('Lập phiếu kiểm định trực tiếp từ hồ sơ xe; không dùng hàng chờ bảo dưỡng.');
     if (type === WorkshopRequestType.REPAIR) {
       const vehicleWhere: Prisma.VehicleWhereInput = {
         ...(unit ? { unit } : {}),
@@ -544,7 +564,7 @@ export class WorkshopService {
       };
       const implementWhere: Prisma.AgriculturalImplementWhereInput = {
         ...(unit ? { unit } : {}),
-        technicalCondition: TechnicalCondition.NEED_REPAIR,
+        status: VehicleStatus.SUA_CHUA,
         workshopRequests: { none: { type, ...open } },
         ...(search ? { AND: [{ OR: [{ code: { contains: search } }, { name: { contains: search } }, { gatheringLocation: { contains: search } }] }] } : {}),
       };
@@ -575,7 +595,7 @@ export class WorkshopService {
           skip: implementSkip,
           take: implementTake,
           select: {
-            id: true, code: true, name: true, category: true, unit: true, status: true, technicalCondition: true,
+            id: true, code: true, name: true, category: true, unit: true, assignedUnitCode: true, status: true,
             gatheringLocation: true, managerName: true, managerPhone: true, standardPurpose: true, currentVehicleId: true,
           },
           orderBy: { code: 'asc' },
@@ -594,31 +614,35 @@ export class WorkshopService {
     }
 
     const candidates: Array<Record<string, unknown>> = [];
-    if (assetType !== WorkshopAssetType.IMPLEMENT) {
+    {
       const occurrences = await this.prisma.maintenanceOccurrence.findMany({
         where: {
-          ...(unit ? { vehicle: { unit } } : {}),
+          status: { notIn: [MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED] },
+          ...(assetType === WorkshopAssetType.VEHICLE ? { vehicleId: { not: null } } : assetType === WorkshopAssetType.IMPLEMENT ? { implementId: { not: null } } : {}),
           OR: [
             { alertTier: { in: [MaintenanceAlertTier.AMBER, MaintenanceAlertTier.RED] } },
             { status: { in: [MaintenanceOccurrenceStatus.DUE, MaintenanceOccurrenceStatus.OVERDUE] } },
           ],
           workshopRequests: { none: { type, ...open } },
-          ...(search ? { AND: [{ OR: [{ vehicle: { code: { contains: search } } }, { vehicle: { plate: { contains: search } } }, { vehicle: { name: { contains: search } } }] }] } : {}),
+          AND: [
+            { OR: [{ vehicleId: { not: null } }, { implementId: { not: null }, standard: { status: 'ACTIVE' } }] },
+            ...(unit ? [{ OR: [{ vehicle: { unit } }, { implement: { unit } }] }] : []),
+            ...(search ? [{ OR: [{ vehicle: { code: { contains: search } } }, { vehicle: { plate: { contains: search } } }, { vehicle: { name: { contains: search } } }, { implement: { code: { contains: search } } }, { implement: { name: { contains: search } } }] }] : []),
+          ],
         },
-        include: { vehicle: { select: { id: true, code: true, plate: true, name: true, unit: true, status: true, alertTier: true } }, milestone: true, standard: true },
+        include: { vehicle: { select: { id: true, code: true, plate: true, name: true, unit: true, status: true, alertTier: true, maintenanceHourStandardId: true, maintenanceKmStandardId: true } }, implement: { select: { id: true, code: true, name: true, unit: true, status: true } }, milestone: true, standard: true },
         orderBy: [{ alertTier: 'desc' }, { dueMeter: 'asc' }],
       });
-      candidates.push(...occurrences.map((occurrence) => ({ assetType: WorkshopAssetType.VEHICLE, assetId: occurrence.vehicleId, occurrenceId: occurrence.id, type, asset: occurrence.vehicle, reason: `${occurrence.milestone.label || 'Kỳ BDC2'} · ${occurrence.progressPercent.toFixed(1)}%` })));
+      candidates.push(...occurrences.filter(item => !item.vehicle || [item.vehicle.maintenanceHourStandardId, item.vehicle.maintenanceKmStandardId].includes(item.standardId)).map((occurrence) => ({ assetType: occurrence.vehicleId ? WorkshopAssetType.VEHICLE : WorkshopAssetType.IMPLEMENT, assetId: occurrence.vehicleId || occurrence.implementId, occurrenceId: occurrence.id, type, asset: occurrence.vehicle || occurrence.implement, reason: `${occurrence.milestone.label || 'Kỳ BDC2'} · ${occurrence.progressPercent.toFixed(1)}%` })));
     }
     if (assetType !== WorkshopAssetType.VEHICLE) {
       const implementsList = await this.prisma.agriculturalImplement.findMany({
         where: {
-          ...(unit ? { unit } : {}), status: ImplementStatus.MAINTENANCE,
-          technicalCondition: { not: TechnicalCondition.NEED_REPAIR },
+          ...(unit ? { unit } : {}), status: VehicleStatus.BAO_DUONG,
           workshopRequests: { none: { type, ...open } },
           ...(search ? { AND: [{ OR: [{ code: { contains: search } }, { name: { contains: search } }] }] } : {}),
         },
-        select: { id: true, code: true, name: true, unit: true, status: true, technicalCondition: true },
+        select: { id: true, code: true, name: true, unit: true, status: true },
         orderBy: { code: 'asc' },
       });
       candidates.push(...implementsList.map((asset) => ({ assetType: WorkshopAssetType.IMPLEMENT, assetId: asset.id, type, asset, reason: 'Thiết bị đang chờ bảo dưỡng' })));
@@ -634,7 +658,7 @@ export class WorkshopService {
       try {
         const asset = candidate.assetType === WorkshopAssetType.VEHICLE
           ? await this.prisma.vehicle.findUnique({ where: { id: candidate.assetId }, select: { code: true, plate: true, name: true, conditionStatus: true, currentLocationName: true } })
-          : await this.prisma.agriculturalImplement.findUnique({ where: { id: candidate.assetId }, select: { code: true, name: true, technicalCondition: true, gatheringLocation: true } });
+          : await this.prisma.agriculturalImplement.findUnique({ where: { id: candidate.assetId }, select: { code: true, name: true, gatheringLocation: true } });
         if (!asset) throw new NotFoundException(`Không tìm thấy tài sản #${candidate.assetId}.`);
         created.push(await this.create({
           type: candidate.type,
@@ -645,7 +669,7 @@ export class WorkshopService {
           incidentLocation: ('currentLocationName' in asset ? asset.currentLocationName : asset.gatheringLocation) || undefined,
           issueDescription: candidate.type === WorkshopRequestType.MAINTENANCE
             ? `Bảo dưỡng ${'plate' in asset && asset.plate ? asset.plate : asset.code} theo kế hoạch.`
-            : String(('conditionStatus' in asset && asset.conditionStatus) || ('technicalCondition' in asset && asset.technicalCondition) || `Báo hỏng ${asset.code}`),
+            : String(('conditionStatus' in asset && asset.conditionStatus) || `Báo hỏng ${asset.code}`),
         }, actor));
       } catch (error) {
         if (error instanceof ConflictException) skipped.push({ ...candidate, reason: error.message });
@@ -656,105 +680,125 @@ export class WorkshopService {
   }
 
   async update(id: number, dto: UpdateWorkshopRequestDto, actor: OperationalActor) {
-    const request = await this.findOne(id, actor);
-    const route = dto.repairRoute || request.repairRoute;
-    const status = dto.status || request.status;
-    this.validateDates(dto.plannedStartAt ?? request.plannedStartAt, dto.plannedEndAt ?? request.plannedEndAt);
-    this.validateVendor(route, {
-      vendorName: dto.vendorName ?? request.vendorName,
-      vendorSentAt: dto.vendorSentAt ?? request.vendorSentAt,
-      vendorExpectedReturnAt: dto.vendorExpectedReturnAt ?? request.vendorExpectedReturnAt,
-    });
-    if (status === WorkshopRequestStatus.COMPLETED && request.status !== WorkshopRequestStatus.HANDED_OVER) {
-      throw new BadRequestException('Phải nghiệm thu đạt và bàn giao trước khi hoàn tất yêu cầu.');
-    }
-    const now = new Date();
-    const activeStatuses: WorkshopRequestStatus[] = [
-      WorkshopRequestStatus.IN_PROGRESS,
-      WorkshopRequestStatus.WAITING_PARTS,
-      WorkshopRequestStatus.WAITING_VENDOR,
-      WorkshopRequestStatus.READY_FOR_ACCEPTANCE,
-      WorkshopRequestStatus.REWORK_REQUIRED,
-    ];
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const result = await tx.workshopRequest.update({
-        where: { id },
-        data: {
-          ...dto,
-          checklistJson: dto.checklistJson as Prisma.InputJsonValue | undefined,
-          partsJson: dto.partsJson as Prisma.InputJsonValue | undefined,
-          startedAt: activeStatuses.includes(status) && !request.startedAt ? now : request.startedAt,
-          readyForAcceptanceAt: status === WorkshopRequestStatus.READY_FOR_ACCEPTANCE ? now : request.readyForAcceptanceAt,
-          handedOverAt: status === WorkshopRequestStatus.HANDED_OVER ? now : request.handedOverAt,
-          completedAt: status === WorkshopRequestStatus.COMPLETED ? now : request.completedAt,
-          cancelledAt: status === WorkshopRequestStatus.CANCELLED ? now : request.cancelledAt,
-          completionHours: status === WorkshopRequestStatus.COMPLETED ? request.vehicle?.totalMachineHours : request.completionHours,
-          completionKm: status === WorkshopRequestStatus.COMPLETED ? request.vehicle?.odoKm : request.completionKm,
-        },
-      });
-      if (route !== WorkshopRepairRoute.INTERNAL) {
-        await tx.workshopRequestDocument.upsert({
-          where: { requestId_type: { requestId: id, type: WorkshopDocumentType.BM03_VENDOR_FEEDBACK } },
-          create: { requestId: id, type: WorkshopDocumentType.BM03_VENDOR_FEEDBACK },
-          update: {},
-        });
+    const current = await this.findOne(id, actor);
+    await this.prisma.$transaction(async (tx) => {
+      if (current.vehicleId) await tx.$queryRaw`SELECT id FROM vehicles WHERE id = ${current.vehicleId} FOR UPDATE`;
+      if (current.implementId) await tx.$queryRaw`SELECT id FROM agricultural_implements WHERE id = ${current.implementId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM workshop_requests WHERE id = ${id} FOR UPDATE`;
+      const request = await tx.workshopRequest.findUnique({ where: { id }, include: REQUEST_INCLUDE });
+      if (!request) throw new NotFoundException('Không tìm thấy phiếu.');
+      const route = dto.repairRoute || request.repairRoute;
+      const status = dto.status || request.status;
+      const resetting = status === WorkshopRequestStatus.CANCELLED || (request.status === WorkshopRequestStatus.CANCELLED && status === WorkshopRequestStatus.RECEIVED);
+      const { processedAt, ...values } = dto;
+      validateWorkshopProgress(request, status, { ...request, ...values }, dto.explanationReason);
+      validateProcessedAt(processedAt, request.createdAt, request.lastProcessedAt);
+      if (!resetting) this.validateDates(dto.plannedStartAt ?? request.plannedStartAt, dto.plannedEndAt ?? request.plannedEndAt);
+      if (!resetting) this.validateVendor(route, { vendorName: dto.vendorName ?? request.vendorName, vendorSentAt: dto.vendorSentAt ?? request.vendorSentAt, vendorExpectedReturnAt: dto.vendorExpectedReturnAt ?? request.vendorExpectedReturnAt });
+      if (request.type === WorkshopRequestType.INSPECTION && route !== WorkshopRepairRoute.INTERNAL) throw new BadRequestException('Kiểm định không dùng phân luồng sửa chữa ngoài.');
+      if (route !== WorkshopRepairRoute.INTERNAL && status === WorkshopRequestStatus.READY_FOR_ACCEPTANCE) {
+        if (!(dto.vendorReturnedAt ?? request.vendorReturnedAt) || !request.documents.some(doc => doc.type === WorkshopDocumentType.BM03_VENDOR_FEEDBACK && doc.status === WorkshopDocumentStatus.COMPLETED)) throw new BadRequestException('Nhập ngày nhận lại và hoàn tất phản hồi nhà cung cấp trước nghiệm thu.');
       }
-      if (activeStatuses.includes(status)) {
-        if (request.vehicleId) {
-          await tx.vehicle.update({
-            where: { id: request.vehicleId },
-            data: {
-              status: request.type === WorkshopRequestType.MAINTENANCE ? VehicleStatus.BAO_DUONG : VehicleStatus.SUA_CHUA,
-              conditionStatus: request.type === WorkshopRequestType.MAINTENANCE ? 'Đang bảo dưỡng' : 'Hư hỏng / Đang sửa chữa',
-            },
-          });
-        }
-        if (request.implementId) await tx.agriculturalImplement.update({ where: { id: request.implementId }, data: { status: ImplementStatus.MAINTENANCE, ...(request.type === WorkshopRequestType.REPAIR ? { technicalCondition: TechnicalCondition.NEED_REPAIR } : {}) } });
+      const active = workshopProcessingStatuses.includes(status);
+      const result = await tx.workshopRequest.update({ where: { id }, data: {
+        ...values, status, lastProcessedAt: processedAt,
+        checklistJson: dto.checklistJson as Prisma.InputJsonValue | undefined, partsJson: dto.partsJson as Prisma.InputJsonValue | undefined,
+        startedAt: active && !request.startedAt ? processedAt : request.startedAt,
+        readyForAcceptanceAt: status === WorkshopRequestStatus.READY_FOR_ACCEPTANCE && status !== request.status ? processedAt : request.readyForAcceptanceAt,
+        handedOverAt: status === WorkshopRequestStatus.HANDED_OVER && status !== request.status ? processedAt : request.handedOverAt,
+        completedAt: status === WorkshopRequestStatus.COMPLETED ? processedAt : request.completedAt,
+        cancelledAt: status === WorkshopRequestStatus.CANCELLED ? processedAt : request.cancelledAt,
+        completionHours: status === WorkshopRequestStatus.COMPLETED ? request.vehicle?.totalMachineHours ?? request.implement?.totalMachineHours : request.completionHours,
+        completionKm: status === WorkshopRequestStatus.COMPLETED ? request.vehicle?.odoKm ?? request.implement?.odoKm : request.completionKm,
+        ...(resetting ? { status: WorkshopRequestStatus.RECEIVED, repairRoute: WorkshopRepairRoute.INTERNAL, rootCause: null, resolution: null, plannedStartAt: null, plannedEndAt: null, startedAt: null, readyForAcceptanceAt: null, handedOverAt: null, completedAt: null, completionHours: null, completionKm: null, inspectionDate: null, inspectionExpiryDate: null, estimatedCostVnd: 0, actualCostVnd: 0, vendorName: null, vendorContact: null, vendorSentAt: null, vendorExpectedReturnAt: null, vendorReturnedAt: null, vendorNotes: null } : {}),
+      } });
+      if (resetting) await tx.workshopRequestDocument.updateMany({ where: { requestId: id }, data: { status: WorkshopDocumentStatus.NOT_STARTED, notes: null, documentNo: null, fileUrl: null } });
+      if (resetting && request.maintenanceOccurrenceId) await tx.maintenanceOccurrence.update({ where: { id: request.maintenanceOccurrenceId }, data: { status: MaintenanceOccurrenceStatus.SCHEDULED } });
+      if (!resetting && route !== WorkshopRepairRoute.INTERNAL) await tx.workshopRequestDocument.upsert({ where: { requestId_type: { requestId: id, type: WorkshopDocumentType.BM03_VENDOR_FEEDBACK } }, create: { requestId: id, type: WorkshopDocumentType.BM03_VENDOR_FEEDBACK }, update: {} });
+      if (active && request.type !== WorkshopRequestType.INSPECTION) {
+        if (request.vehicleId && !vehicleWorkRetired(request.vehicle)) await tx.vehicle.update({ where: { id: request.vehicleId }, data: { status: VehicleStatus.DANG_XU_LY_XUONG } });
+        if (request.implementId && request.implement?.status !== VehicleStatus.TAM_DUNG) await tx.agriculturalImplement.update({ where: { id: request.implementId }, data: { status: VehicleStatus.DANG_XU_LY_XUONG } });
         if (request.maintenanceOccurrenceId) await tx.maintenanceOccurrence.update({ where: { id: request.maintenanceOccurrenceId }, data: { status: MaintenanceOccurrenceStatus.IN_SERVICE } });
       }
-      if (status === WorkshopRequestStatus.COMPLETED) await this.releaseAsset(tx, request, now);
-      return result;
+      if (resetting && request.type !== WorkshopRequestType.INSPECTION) {
+        const assetWhere = request.vehicleId ? { vehicleId: request.vehicleId } : { implementId: request.implementId };
+        const otherRequests = await tx.workshopRequest.findMany({
+          where: { ...assetWhere, id: { not: id }, type: { not: WorkshopRequestType.INSPECTION }, status: { notIn: TERMINAL_STATUSES } },
+          select: { status: true, type: true },
+        });
+        const status = otherRequests.some(other => workshopProcessingStatuses.includes(other.status)) ? VehicleStatus.DANG_XU_LY_XUONG
+          : request.type === WorkshopRequestType.REPAIR || otherRequests.some(other => other.type === WorkshopRequestType.REPAIR) ? VehicleStatus.SUA_CHUA
+          : VehicleStatus.BAO_DUONG;
+        if (request.vehicleId && !vehicleWorkRetired(request.vehicle)) await tx.vehicle.update({ where: { id: request.vehicleId }, data: { status } });
+        if (request.implementId && request.implement?.status !== VehicleStatus.TAM_DUNG) await tx.agriculturalImplement.update({ where: { id: request.implementId }, data: { status } });
+      }
+      if (status === WorkshopRequestStatus.COMPLETED) {
+        if (request.type === WorkshopRequestType.INSPECTION) {
+          if (!result.inspectionDate || !result.inspectionExpiryDate || result.inspectionExpiryDate <= result.inspectionDate) throw new BadRequestException('Phiếu kiểm định chưa có kết quả kỳ hạn hợp lệ.');
+          await tx.vehicle.update({ where: { id: request.vehicleId }, data: { inspectionDate: result.inspectionDate, inspectionExpiryDate: result.inspectionExpiryDate, nextInspectionDate: null } });
+        } else await this.releaseAsset(tx, request, processedAt, actor.id);
+      }
+      await tx.operationalAuditLog.create({ data: { entityType: OperationalEntityType.WORKSHOP_REQUEST, entityId: id, actorId: actor.id, action: resetting ? 'RESET_TO_RECEIVED' : status === request.status ? 'UPDATE' : status, oldValue: resetting ? JSON.parse(JSON.stringify({ ...request, documents: request.documents })) : { status: request.status }, newValue: { status: result.status, processedAt: processedAt.toISOString(), rootCause: result.rootCause, resolution: result.resolution, cancellationReason: result.cancellationReason, inspectionDate: result.inspectionDate?.toISOString(), inspectionExpiryDate: result.inspectionExpiryDate?.toISOString() }, reason: resetting ? `${dto.explanationReason.trim()} · Lý do hủy: ${dto.cancellationReason?.trim() || request.cancellationReason || 'Tiếp nhận lại phiếu cũ'}` : dto.explanationReason.trim() } });
     });
-    if (status === WorkshopRequestStatus.COMPLETED && request.maintenanceOccurrenceId) {
-      await this.alerts.resolveByDedupeKey(`MAINTENANCE:OCCURRENCE:${request.maintenanceOccurrenceId}`);
-    }
-    return this.findOne(updated.id, actor);
+    const result = await this.detail(id, actor);
+    if (result.status === WorkshopRequestStatus.COMPLETED && result.maintenanceOccurrenceId) await this.alerts.resolveByDedupeKey(`MAINTENANCE:OCCURRENCE:${result.maintenanceOccurrenceId}`);
+    return result;
   }
 
-  private async releaseAsset(tx: Prisma.TransactionClient, request: Awaited<ReturnType<WorkshopService['findOne']>>, now: Date) {
+  private async releaseAsset(tx: Prisma.TransactionClient, request: Awaited<ReturnType<WorkshopService['findOne']>>, now: Date, actorId: number) {
     if (request.maintenanceOccurrenceId) {
       await tx.maintenanceOccurrence.update({ where: { id: request.maintenanceOccurrenceId }, data: { status: MaintenanceOccurrenceStatus.COMPLETED, completedAt: now, alertTier: MaintenanceAlertTier.GREEN, progressPercent: 100 } });
     }
     if (request.sosAlertId) await tx.driverSosAlert.update({ where: { id: request.sosAlertId }, data: { status: SosStatus.RESOLVED } });
     if (request.vehicleId) {
-      const [other, execution, hold] = await Promise.all([
-        tx.workshopRequest.findFirst({ where: { id: { not: request.id }, vehicleId: request.vehicleId, status: { notIn: TERMINAL_STATUSES } } }),
+      const [{ repair, maintenance, hold, inWorkshop }, execution] = await Promise.all([
+        vehicleWorkBlockers(tx, request.vehicleId, now),
         tx.workExecutionSegment.findFirst({ where: { vehicleId: request.vehicleId, endedAt: null } }),
-        tx.vehicleUnavailability.findFirst({ where: { vehicleId: request.vehicleId, cancelledAt: null, status: 'APPROVED', OR: [{ endAt: null }, { endAt: { gt: now } }] } }),
       ]);
-      const status = other?.type === WorkshopRequestType.REPAIR ? VehicleStatus.SUA_CHUA
-        : other?.type === WorkshopRequestType.MAINTENANCE ? VehicleStatus.BAO_DUONG
-        : execution ? VehicleStatus.HOAT_DONG : hold ? VehicleStatus.TAM_DUNG : VehicleStatus.CHO_PHAN_CONG;
+      const retired = vehicleWorkRetired(request.vehicle);
+      const unresolvedDefect = request.type === WorkshopRequestType.MAINTENANCE && request.vehicle?.conditionStatus === 'Hư hỏng';
+      const status = retired ? VehicleStatus.TAM_DUNG
+        : inWorkshop ? VehicleStatus.DANG_XU_LY_XUONG
+        : repair || unresolvedDefect ? VehicleStatus.SUA_CHUA : maintenance ? VehicleStatus.BAO_DUONG
+        : hold ? VehicleStatus.TAM_DUNG : execution ? VehicleStatus.HOAT_DONG : VehicleStatus.CHO_PHAN_CONG;
+      const pending = request.type === WorkshopRequestType.MAINTENANCE ? await tx.maintenanceOccurrence.findMany({
+        where: { vehicleId: request.vehicleId, standardId: { in: [request.vehicle?.maintenanceHourStandardId, request.vehicle?.maintenanceKmStandardId].filter((id): id is number => id != null) }, status: { notIn: [MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED] } }, select: { alertTier: true },
+      }) : [];
+      const tier = pending.some(item => item.alertTier === MaintenanceAlertTier.RED) ? MaintenanceAlertTier.RED
+        : pending.some(item => item.alertTier === MaintenanceAlertTier.AMBER) ? MaintenanceAlertTier.AMBER : MaintenanceAlertTier.GREEN;
       await tx.vehicle.update({ where: { id: request.vehicleId }, data: {
         status,
-        ...(request.type === WorkshopRequestType.REPAIR && !other ? { conditionStatus: 'Bình thường' } : {}),
-        ...(request.type === WorkshopRequestType.MAINTENANCE ? { hoursSinceLastService: 0, alertTier: MaintenanceAlertTier.GREEN } : {}),
+        conditionStatus: unresolvedDefect ? 'Hư hỏng' : repair ? 'Hư hỏng / Đang sửa chữa' : maintenance ? 'Đang bảo dưỡng' : 'Bình thường',
+        ...(request.type === WorkshopRequestType.MAINTENANCE ? { alertTier: tier, ...(!request.maintenanceOccurrence || request.maintenanceOccurrence.standard.metric === MaintenanceMetric.ENGINE_HOUR ? { hoursSinceLastService: 0 } : {}) } : {}),
       } });
+      await stopDailyVehicleWork(tx, request.vehicleId, actorId, new Date(), 'Hoàn tất bàn giao Xe/MMTB từ xưởng');
     }
     if (request.implementId) {
+      const others = await tx.workshopRequest.findMany({ where: { id: { not: request.id }, type: { not: WorkshopRequestType.INSPECTION }, implementId: request.implementId, status: { notIn: TERMINAL_STATUSES } }, select: { type: true, status: true } });
       await tx.agriculturalImplement.update({ where: { id: request.implementId }, data: {
-        status: request.implement?.currentVehicleId ? ImplementStatus.ATTACHED : ImplementStatus.IN_DEPOT,
-        ...(request.type === WorkshopRequestType.REPAIR ? { technicalCondition: TechnicalCondition.GOOD } : {}),
+        status: request.implement?.status === VehicleStatus.TAM_DUNG ? VehicleStatus.TAM_DUNG
+          : others.some(other => workshopProcessingStatuses.includes(other.status)) ? VehicleStatus.DANG_XU_LY_XUONG
+          : others.some(other => other.type === WorkshopRequestType.REPAIR) ? VehicleStatus.SUA_CHUA
+          : others.length ? VehicleStatus.BAO_DUONG : VehicleStatus.CHO_PHAN_CONG,
       } });
     }
   }
 
   async updateDocument(id: number, type: WorkshopDocumentType, dto: UpdateWorkshopDocumentDto, actor: OperationalActor) {
     await this.findOne(id, actor);
-    return this.prisma.workshopRequestDocument.upsert({
-      where: { requestId_type: { requestId: id, type } },
-      create: { requestId: id, type, ...dto },
-      update: dto,
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM workshop_requests WHERE id = ${id} FOR UPDATE`;
+      const request = await tx.workshopRequest.findUnique({ where: { id }, include: REQUEST_INCLUDE });
+      if (!request || TERMINAL_STATUSES.includes(request.status)) throw new BadRequestException('Phiếu đã đóng; không được sửa biểu mẫu.');
+      if (!this.documentTypes(request.type, request.repairRoute).includes(type)) throw new BadRequestException('Biểu mẫu không thuộc loại phiếu này.');
+      validateProcessedAt(dto.processedAt, request.createdAt, request.lastProcessedAt);
+      if (!dto.notes?.trim()) throw new BadRequestException('Nhập nội dung biểu mẫu trước khi lưu.');
+      const { processedAt, ...values } = dto;
+      const before = request.documents.find(doc => doc.type === type);
+      const result = await tx.workshopRequestDocument.upsert({ where: { requestId_type: { requestId: id, type } }, create: { requestId: id, type, ...values }, update: values });
+      await tx.workshopRequest.update({ where: { id }, data: { lastProcessedAt: processedAt } });
+      await tx.operationalAuditLog.create({ data: { entityType: OperationalEntityType.WORKSHOP_REQUEST, entityId: id, actorId: actor.id, action: 'DOCUMENT', oldValue: { type, status: before?.status, notes: before?.notes, documentNo: before?.documentNo }, newValue: { type, status: result.status, notes: result.notes, documentNo: result.documentNo, processedAt: processedAt.toISOString() }, reason: `Ghi nhận biểu mẫu ${type}` } });
+      return result;
     });
   }
 

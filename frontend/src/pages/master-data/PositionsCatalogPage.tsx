@@ -1,3 +1,5 @@
+import { SelectText } from '../../components/common/SelectText';
+import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   RotateCcw,
@@ -24,6 +26,7 @@ import {
   parseGenericCatalogWorkbook,
 } from '../../utils/catalogExcel';
 import { Button } from '../../components/common/Button';
+import { ExcelExportButton } from '../../components/common/ExcelExportButton';
 import { TableRowActions } from '../../components/common/TableRowActions';
 import { StatusToggle } from '../../components/common/StatusToggle';
 import { AuditUserPopover } from '../../components/common/AuditUserPopover';
@@ -55,7 +58,7 @@ export const PositionsCatalogPage: React.FC = () => {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useState(30);
 
   // Modal Create / Edit state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -438,15 +441,15 @@ export const PositionsCatalogPage: React.FC = () => {
                 Làm mới
               </Button>
 
-              <Button
+              <ExcelExportButton
                 variant="outline"
                 size="sm"
                 className="h-9 text-xs font-bold border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer shadow-xs"
                 icon={<Download className="h-3.5 w-3.5" />}
-                onClick={handleExportExcel}
+                onExport={handleExportExcel}
               >
                 Xuất file
-              </Button>
+              </ExcelExportButton>
 
               <Button
                 variant="outline"
@@ -483,7 +486,7 @@ export const PositionsCatalogPage: React.FC = () => {
 
         {/* Table Grid */}
         <div className="overflow-x-auto rounded-xl border border-slate-100">
-          <table className="w-full text-left text-xs">
+          <ResponsiveTable paginate={false} className="w-full text-left text-xs">
             <thead>
               <tr className="bg-slate-50/80 text-slate-700 border-b border-slate-200/80 font-bold text-[11px] uppercase tracking-wider">
                 <th className="py-2.5 px-3 text-center w-12">
@@ -547,10 +550,10 @@ export const PositionsCatalogPage: React.FC = () => {
                     </td>
                     <td className="py-2.5 px-3 text-center relative">
                       <AuditUserPopover
-                        createdDate={(pos as any).createdAt || pos.createdDate || '14-03-2026'}
-                        createdUser={pos.createdUser || 'admin'}
-                        updatedDate={(pos as any).updatedAt || pos.updatedDate || '01-08-2026'}
-                        updatedUser={pos.updatedUser || 'admin'}
+                        createdDate={(pos as any).createdAt || pos.createdDate || '—'}
+                        createdUser={pos.createdUser || '—'}
+                        updatedDate={(pos as any).updatedAt || pos.updatedDate || '—'}
+                        updatedUser={pos.updatedUser || '—'}
                         title={`Xem thông tin tạo/sửa của ${pos.name}`}
                       />
                     </td>
@@ -568,7 +571,7 @@ export const PositionsCatalogPage: React.FC = () => {
                 ))
               )}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
 
         {/* Pagination Footer */}
@@ -583,19 +586,24 @@ export const PositionsCatalogPage: React.FC = () => {
 
             <div className="flex items-center gap-1.5">
               <span>Số dòng/trang:</span>
-              <select
+              <SelectText
+                aria-label="Số dòng/trang"
                 value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
+                onChange={value => {
+                  setPageSize(Number(value));
                   setCurrentPage(1);
                 }}
                 className="border border-slate-300 rounded px-2 py-0.5 text-xs bg-white text-slate-700 focus:outline-none focus:border-emerald-600"
               >
+                <option value={1}>1</option>
+                <option value={5}>5</option>
                 <option value={10}>10</option>
-                <option value={20}>20</option>
+                <option value={15}>15</option>
+                <option value={30}>30</option>
                 <option value={50}>50</option>
                 <option value={100}>100</option>
-              </select>
+                <option value={200}>200</option>
+              </SelectText>
             </div>
           </div>
 

@@ -1,3 +1,4 @@
+import type { RentalFields as importRentalFields } from '../utils/fleetRental';
 // Common Types
 export type StatusType = 'active' | 'idle' | 'maintenance' | 'warning' | 'offline' | 'completed' | 'pending' | 'cancelled';
 
@@ -62,7 +63,9 @@ export interface GPSOfflineLog {
 }
 
 // 2. Module C: Fleet & Equipment
-export interface VehicleProfile {
+export interface VehicleProfile extends importRentalFields {
+  createdAt?: string;
+  updatedAt?: string;
   id: string;
   plateNumber: string;
   internalCode: string;
@@ -72,19 +75,26 @@ export interface VehicleProfile {
   vehicleTypeCode?: string;
   vehicleTypeName?: string;
   assetGroup?: string;
+  isAssignable?: boolean;
   vehicleSubtype?: string;
   brandModel: string;
+  name?: string;
   yearManufactured: number;
   klhName: string;
   teamUnit: string;
   currentDriver: string;
-  status: 'active' | 'idle' | 'maintenance' | 'repair' | 'standby';
+  status: 'active' | 'idle' | 'maintenance' | 'repair' | 'standby' | 'workshop';
   rawStatus?: string;
+  dailyWorkUntil?: string | null;
+  homeDepotId?: number | null;
   currentOdoKm: number;
   currentEngineHours: number;
   gpsImei?: string;
   fuelSensorImei?: string;
   inspectionExpiry?: string;
+  inspectionExpiryDate?: string | null;
+  inspectionDate?: string | null;
+  nextInspectionDate?: string | null;
   insuranceExpiry?: string;
 
   // Thuộc tính mở rộng từ Master MMTB
@@ -93,6 +103,7 @@ export interface VehicleProfile {
   assetCode?: string;
   purchaseCondition?: string;
   allocationDate?: string;
+  allocationDateRaw?: string | null;
   conditionStatus?: string;
   transferHistory?: string;
   modelName?: string;
@@ -102,12 +113,17 @@ export interface VehicleProfile {
   engineNumber?: string;
   powerHp?: string;
   fuelQuotaRate?: number;
+  effectiveFuelQuotaRate?: number | null;
+  effectiveFuelQuotaUnit?: string | null;
+  fuelQuotaSource?: 'VEHICLE' | 'EXCEL' | 'MMTB_CODE' | null;
+  fuelQuotaBaseline?: { code: string; rate: number; unit: string; source: string; sheet: string; row: number } | null;
   fuelQuotaUnit?: 'L_PER_HOUR' | 'L_PER_KM' | 'L_PER_HA' | string;
   fuelTankCapacity?: number;
   supplier?: string;
   notes?: string;
   imageUrl?: string;
   contractStatus?: string;
+  catalogAttributes?: import('../config/fleetAttributeCatalogs').FleetCatalogAttributes;
   companyOwner?: string;
   assignedUnitCode?: string;
   isLiquidated?: boolean;
@@ -118,11 +134,12 @@ export interface VehicleProfile {
   maintenanceAlertTier?: 'GREEN' | 'AMBER' | 'RED' | string;
   hoursSinceLastService?: number;
   lastGpsUpdate?: string;
+  currentLat?: number | null;
+  currentLng?: number | null;
+  currentSpeedKmH?: number | null;
   technicalSpecs?: string;
   dimensions?: string;
   productivity?: string;
-  inspectionDate?: string;
-  nextInspectionDate?: string;
   roadFeeDate?: string;
   roadFeeExpiryDate?: string;
   nextRoadFeeDate?: string;
@@ -233,6 +250,11 @@ export interface VehicleStatistics {
 }
 
 export interface VehicleTypeMaster {
+  allowedWorkItems?: { id: string; code: string; name: string; status: string }[];
+  implementCategory?: string | null;
+  implementCount?: number;
+  assetCount?: number;
+  createdAt?: string; updatedAt?: string; createdUser?: string; updatedUser?: string;
   id: number;
   code: string;
   name: string;

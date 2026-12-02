@@ -1,8 +1,10 @@
+import { SelectText } from '../common/SelectText';
 import React from 'react';
+import { ListToolbar } from './ListToolbar';
 import { Calendar, RefreshCw, Layers, Search, X } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useFilterStore } from '../../store/useFilterStore';
-import { KLH_UNITS } from '../../api/mockData';
+import { catalogsApi } from '../../api/catalogsApi';
 import { Button } from '../common/Button';
 
 export interface FilterBarProps {
@@ -46,6 +48,15 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     resetFilters,
   } = useFilterStore();
 
+  const [klhUnits, setKlhUnits] = React.useState([{ id: 'ALL', name: 'Tất cả Khu liên hợp' }]);
+  React.useEffect(() => {
+    let active = true;
+    catalogsApi.getCatalogs('COMPLEX').then(items => {
+      if (active) setKlhUnits([{ id: 'ALL', name: 'Tất cả Khu liên hợp' }, ...items.map(item => ({ id: item.code, name: item.name }))]);
+    });
+    return () => { active = false; };
+  }, []);
+
   const handleSearch = (val: string) => {
     setSearchTerm(val);
     if (onSearchChange) onSearchChange(val);
@@ -57,13 +68,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     onSearchChange?.('');
   };
 
-  return (
-    <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-3 mb-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
-        <div className="flex items-center gap-2.5 flex-wrap flex-1 min-w-0">
-          {/* Universal Search Input */}
-          {showSearch && (
-            <div className="relative min-w-[220px] sm:w-64 md:w-72 flex-1 sm:flex-initial">
+  return <ListToolbar className="filter-bar mb-4 min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3"
+    activeCount={Number(selectedKLH !== "ALL") + Number(showStatusFilter && selectedStatus !== "ALL") + Number(showDateFilter && !!(dateRange.startDate || dateRange.endDate))}
+    search={showSearch && <div className="relative min-w-0 sm:w-64 md:w-72 flex-1 sm:flex-initial">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -83,31 +90,29 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
-            </div>
-          )}
-
-          {/* KLH Switcher Filter */}
+            </div>}
+    filters={<>
           <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs">
             <Layers className="w-4 h-4 text-primary shrink-0" />
-            <select
+            <SelectText
               value={selectedKLH}
-              onChange={(e) => setSelectedKLH(e.target.value)}
+              onChange={value => setSelectedKLH(value)}
               aria-label="Khu liên hợp"
               className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer pr-2"
             >
-              {KLH_UNITS.map((unit) => (
+              {klhUnits.map((unit) => (
                 <option key={unit.id} value={unit.id}>
                   {unit.name}
                 </option>
               ))}
-            </select>
+            </SelectText>
           </div>
 
           {/* Status Filter */}
           {showStatusFilter && (
-            <select
+            <SelectText
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
+              onChange={value => setSelectedStatus(value)}
               aria-label="Trạng thái"
               className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer"
             >
@@ -116,7 +121,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </SelectText>
           )}
 
           {/* Date Filter */}
@@ -142,11 +147,6 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           )}
 
           {extraFilters}
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex items-center gap-2 shrink-0">
-          {extraActions}
           <Button
             variant="outline"
             size="sm"
@@ -155,6 +155,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           >
             Đặt lại
           </Button>
+    </>}
+    actions={(extraActions || onRefresh) && <>
+          {extraActions}
           {onRefresh && (
             <Button
               variant="outline"
@@ -165,15 +168,6 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               Làm mới
             </Button>
           )}
-        </div>
-      </div>
-
-      {bottomContent && (
-        <>
-          <div className="border-t border-slate-100" />
-          {bottomContent}
-        </>
-      )}
-    </div>
-  );
+    </>}
+  >{bottomContent}</ListToolbar>;
 };

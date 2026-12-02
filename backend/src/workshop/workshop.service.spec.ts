@@ -1,5 +1,6 @@
 ﻿import { BadRequestException } from '@nestjs/common';
 import { Role, SosStatus, Unit, WorkshopRepairRoute, WorkshopRequestStatus, WorkshopRequestType } from '@prisma/client';
+import { validateWorkshopProgress } from './workshop-progress';
 import { WorkshopService } from './workshop.service';
 
 describe('WorkshopService', () => {
@@ -22,16 +23,8 @@ describe('WorkshopService', () => {
     }, actor)).rejects.toThrow('nhà cung cấp');
   });
 
-  it('does not complete a request before handover', async () => {
-    jest.spyOn(service, 'findOne').mockResolvedValue({
-      id: 1,
-      status: WorkshopRequestStatus.READY_FOR_ACCEPTANCE,
-      repairRoute: WorkshopRepairRoute.INTERNAL,
-      plannedStartAt: null,
-      plannedEndAt: null,
-    } as any);
-    await expect(service.update(1, { status: WorkshopRequestStatus.COMPLETED }, actor))
-      .rejects.toThrow('bàn giao');
+  it('does not complete a request before handover', () => {
+    expect(() => validateWorkshopProgress({ type: WorkshopRequestType.REPAIR, status: WorkshopRequestStatus.READY_FOR_ACCEPTANCE, documents: [] }, WorkshopRequestStatus.COMPLETED, {}, 'Hoàn thành')).toThrow('bàn giao');
   });
 
   it('paginates repair candidates across vehicles then implements and returns facets', async () => {
@@ -58,7 +51,7 @@ describe('WorkshopService', () => {
   it('moves a vehicle to repair in the same transaction that creates its request', async () => {
     const tx = {
       workshopRequest: { create: jest.fn().mockResolvedValue({ id: 7, code: 'SC-TEST', type: WorkshopRequestType.REPAIR }) },
-      vehicle: { update: jest.fn().mockResolvedValue({}) },
+      vehicle: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     };
     const prisma = {
       vehicle: { findUnique: jest.fn().mockResolvedValue({ id: 7, code: 'XE-07', totalMachineHours: 0, odoKm: 0 }) },
@@ -70,7 +63,7 @@ describe('WorkshopService', () => {
     await createService.create({ type: WorkshopRequestType.REPAIR, vehicleId: 7, issueDescription: 'Hư hỏng cần sửa chữa' }, actor);
 
     expect(tx.workshopRequest.create).toHaveBeenCalled();
-    expect(tx.vehicle.update).toHaveBeenCalledWith({ where: { id: 7 }, data: { status: 'SUA_CHUA', conditionStatus: 'Hư hỏng / Đang sửa chữa' } });
+    expect(tx.vehicle.updateMany).toHaveBeenCalledWith({ where: { id: 7, status: { not: 'DANG_XU_LY_XUONG' } }, data: { status: 'SUA_CHUA', conditionStatus: 'Hư hỏng' } });
   });
 
   it('rejects duplicate rescue dispatches for the same SOS', async () => {

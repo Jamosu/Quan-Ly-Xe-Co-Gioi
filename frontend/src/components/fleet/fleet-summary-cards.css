@@ -1,0 +1,165 @@
+.fleet-summary-container {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.fleet-summary-grid,
+.fleet-four-grid,
+.fleet-group-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: clamp(5px, 0.6cqi, 7px);
+}
+
+.fleet-summary-grid.fleet-inspection-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.fleet-inspection-grid > button {
+  grid-column: span 2;
+}
+
+.fleet-inspection-grid > :nth-child(4) {
+  grid-column: 2 / span 2;
+}
+
+.fleet-app .fleet-summary-container .fleet-inspection-grid > :last-child:nth-child(odd) {
+  grid-column: 4 / span 2;
+  width: auto;
+  justify-self: stretch;
+}
+
+@container (max-width: 359px) {
+  .fleet-inspection-grid .fleet-summary-head {
+    flex: 1;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 3px;
+  }
+}
+
+@container (min-width: 440px) {
+  .fleet-four-grid,
+  .fleet-summary-grid.is-four-cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .fleet-app .fleet-summary-container .fleet-four-grid > :last-child:nth-child(odd),
+  .fleet-app .fleet-summary-container .fleet-summary-grid.is-four-cards > :last-child:nth-child(odd) {
+    grid-column: auto;
+    width: auto;
+    justify-self: stretch;
+  }
+}
+
+@container (min-width: 540px) {
+  .fleet-group-grid,
+  .fleet-summary-grid.is-five-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .fleet-app .fleet-assets-overview .fleet-group-grid > :last-child:nth-child(odd),
+  .fleet-app .fleet-summary-container .fleet-summary-grid.is-five-cards > :last-child:nth-child(odd) {
+    grid-column: auto;
+    width: auto;
+    justify-self: stretch;
+  }
+}
+
+@container (min-width: 640px) {
+  .fleet-summary-grid.is-five-cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 740px) {
+  .fleet-group-grid,
+  .fleet-summary-grid.is-five-cards {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.fleet-summary-container .fleet-summary-card,
+.fleet-assets-overview .fleet-summary-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 2px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: clamp(4px, 0.55cqi, 6px) clamp(7px, 0.8cqi, 9px);
+  border-radius: clamp(9px, 0.95cqi, 12px);
+  text-align: left;
+}
+
+.fleet-summary-main {
+  display: contents;
+}
+
+.fleet-summary-head {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.35em;
+  text-align: left;
+}
+
+.fleet-four-grid .fleet-summary-head {
+  min-height: 1.45em;
+}
+
+@container (max-width: 660px) {
+  .fleet-four-grid .fleet-summary-head {
+    min-height: 2.35em;
+  }
+}
+
+.fleet-summary-container .fleet-summary-label,
+.fleet-assets-overview .fleet-summary-label {
+  font-size: clamp(10px, 0.88cqi, 11px);
+  line-height: 1.2;
+  min-width: 0;
+  text-align: left;
+}
+
+.fleet-summary-container .fleet-summary-value,
+.fleet-assets-overview .fleet-summary-value {
+  margin-top: 0;
+  width: 100%;
+  text-align: left;
+  font-size: clamp(14px, 1.45cqi, 17px);
+  line-height: 1.15;
+}
+
+.fleet-summary-container .fleet-summary-detail,
+.fleet-assets-overview .fleet-summary-detail {
+  margin-top: 0;
+  width: 100%;
+  text-align: left;
+  font-size: clamp(9.5px, 0.78cqi, 10px);
+  line-height: 1.2;
+}
+
+.fleet-summary-container .fleet-summary-icon-badge,
+.fleet-assets-overview .fleet-assets-group-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: clamp(18px, 1.65cqi, 21px);
+  height: clamp(18px, 1.65cqi, 21px);
+  padding: 0;
+  border-radius: 6px;
+}
+
+.fleet-summary-container .fleet-summary-icon-badge svg,
+.fleet-assets-overview .fleet-assets-group-icon svg {
+  width: clamp(10px, 1cqi, 12.5px);
+  height: clamp(10px, 1cqi, 12.5px);
+}

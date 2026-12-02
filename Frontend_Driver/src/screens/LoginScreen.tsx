@@ -21,8 +21,8 @@ import { colors, shadow } from '../theme';
 import { useAppStore } from '../store';
 
 export function LoginScreen() {
-  const [username, setUsername] = useState('minh.nv');
-  const [password, setPassword] = useState('Thaco@1234$');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [secure, setSecure] = useState(true);
   const [busy, setBusy] = useState(false);
   const [focusedField, setFocusedField] = useState<'username' | 'password' | null>(null);
@@ -51,11 +51,6 @@ export function LoginScreen() {
     }
   };
 
-  const fillSample = (u: string) => {
-    setUsername(u);
-    setPassword('Thaco@1234$');
-  };
-
   return (
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView
@@ -79,29 +74,6 @@ export function LoginScreen() {
             </View>
 
             <Text style={styles.cardTitle}>Đăng nhập tài xế</Text>
-
-            {/* Quick Sample Account Selector */}
-            <View style={styles.sampleContainer}>
-              <Text style={styles.sampleLabel}>Gợi ý tài khoản test nhanh:</Text>
-              <View style={styles.chipRow}>
-                <TouchableOpacity
-                  style={[styles.chip, (username === 'minh.nv' || username === 'km.tx001') && styles.chipActive]}
-                  onPress={() => fillSample('km.tx001')}
-                >
-                  <Text style={[styles.chipText, (username === 'minh.nv' || username === 'km.tx001') && styles.chipTextActive]}>
-                    km.tx001 (Nguyễn Văn Minh)
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.chip, username === 'driver.trong' && styles.chipActive]}
-                  onPress={() => fillSample('driver.trong')}
-                >
-                  <Text style={[styles.chipText, username === 'driver.trong' && styles.chipTextActive]}>
-                    driver.trong
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
 
             {/* Username Input Field */}
             <Text style={styles.label}>Tài khoản</Text>
@@ -245,46 +217,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 16,
   },
-  sampleContainer: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  sampleLabel: {
-    color: '#475569',
-    fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  chip: {
-    backgroundColor: '#EDF2F7',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-  },
-  chipActive: {
-    backgroundColor: '#ECFDF5',
-    borderColor: colors.brand,
-  },
-  chipText: {
-    color: '#334155',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  chipTextActive: {
-    color: colors.brand,
-    fontWeight: '800',
-  },
+
   label: {
     color: '#0F172A',
     fontSize: 13,

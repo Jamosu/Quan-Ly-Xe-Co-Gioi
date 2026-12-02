@@ -1,6 +1,8 @@
+import { complexCodePattern } from '../../common/utils/active-complex';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import {
+import { DispatchSheetStartDto } from './dispatch-sheet.dto';
+import { Matches,
   IsDate,
   IsEnum,
   IsInt,
@@ -9,10 +11,13 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
+  MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
-import { Unit, WorkAssignmentMode, WorkOrderCategory, WorkPriority } from '@prisma/client';
+import { WorkAssignmentMode, WorkOrderCategory, WorkPriority } from '@prisma/client';
 
 export enum WorkOrderPreparationAction {
   SAVE_DRAFT = 'SAVE_DRAFT',
@@ -20,6 +25,11 @@ export enum WorkOrderPreparationAction {
 }
 
 export class PrepareWorkOrderDto {
+  @IsOptional() @ValidateNested() @Type(() => DispatchSheetStartDto) sheet?: DispatchSheetStartDto;
+  @IsOptional() @IsUUID() clientRequestId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() jobGroupId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() catalogJobId?: string;
+  jobGroupName?: string;
   @ApiProperty({ description: 'ID xí nghiệp/khu vực quản lý' })
   @Type(() => Number)
   @IsInt()
@@ -30,9 +40,9 @@ export class PrepareWorkOrderDto {
   @IsEnum(WorkOrderCategory)
   category: WorkOrderCategory;
 
-  @ApiProperty({ enum: Unit })
-  @IsEnum(Unit)
-  unit: Unit;
+  @ApiProperty({ description: 'Mã Khu liên hợp hiện hành' })
+  @Matches(complexCodePattern)
+  unit: string;
 
   @ApiProperty() @IsString() @IsNotEmpty() complexCode: string;
   @ApiPropertyOptional() @IsOptional() @IsString() complexName?: string;
@@ -42,31 +52,31 @@ export class PrepareWorkOrderDto {
   @ApiPropertyOptional() @IsOptional() @IsString() farmName?: string;
 
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() workLocationId?: number;
-  @ApiProperty() @IsString() @IsNotEmpty() workLocationText: string;
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(191) workLocationText: string;
   @ApiPropertyOptional() @IsOptional() @IsString() workLocationNotes?: string;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(-90) @Max(90) workLat?: number;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(-180) @Max(180) workLng?: number;
 
   @ApiPropertyOptional() @IsOptional() @IsString() jobCode?: string;
-  @ApiProperty() @IsString() @IsNotEmpty() jobName: string;
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(191) jobName: string;
   @ApiProperty() @IsString() @IsNotEmpty() jobDescription: string;
   @ApiProperty({ type: String, format: 'date-time' }) @Type(() => Date) @IsDate() plannedStartAt: Date;
   @ApiProperty({ type: String, format: 'date-time' }) @Type(() => Date) @IsDate() plannedEndAt: Date;
   @ApiPropertyOptional({ type: String, format: 'date-time' }) @IsOptional() @Type(() => Date) @IsDate() expectedCompletedAt?: Date;
   @ApiPropertyOptional({ default: 480 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) workDurationMinutes?: number;
   @ApiPropertyOptional({ default: 0 }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) breakDurationMinutes?: number;
-  @ApiProperty() @IsString() @IsNotEmpty() shift: string;
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(191) shift: string;
   @ApiPropertyOptional({ enum: WorkPriority, default: WorkPriority.NORMAL }) @IsOptional() @IsEnum(WorkPriority) priority?: WorkPriority;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) targetQuantity?: number;
-  @ApiPropertyOptional() @IsOptional() @IsString() targetUnit?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(191) targetUnit?: string;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() requestedVehicleTypeId?: number;
   @ApiPropertyOptional({ default: 1 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) requestedVehicleCount?: number;
   @ApiPropertyOptional() @IsOptional() @IsObject() categoryDetails?: Record<string, unknown>;
   @ApiPropertyOptional() @IsOptional() @IsString() notes?: string;
 
-  @ApiProperty() @IsString() @IsNotEmpty() origin: string;
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(191) origin: string;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() originLocationId?: number;
-  @ApiProperty() @IsString() @IsNotEmpty() destination: string;
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(191) destination: string;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() destinationLocationId?: number;
 
   @ApiProperty({ enum: WorkAssignmentMode })

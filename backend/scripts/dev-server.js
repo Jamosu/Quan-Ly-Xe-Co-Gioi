@@ -12,7 +12,8 @@ try {
 }
 const lockPath = path.join(projectRoot, '.dev-server.pid');
 const marker = 'thaco-agri-backend-dev';
-const port = 3001;
+const port = Number(process.env.PORT || 3001);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT không hợp lệ.');
 const instanceId = randomUUID();
 let child;
 
@@ -135,6 +136,7 @@ function readLock() {
 
 function removeLockIfOwned() {
   const lock = readLock();
+  if (lock?.projectRoot !== projectRoot) return;
   if (lock?.instanceId === instanceId) {
     try { fs.unlinkSync(lockPath); } catch {}
   }
@@ -160,6 +162,7 @@ async function waitForPortToClose() {
 
 async function stopPreviousRunner() {
   const lock = readLock();
+  if (lock?.projectRoot !== projectRoot || (lock.port && lock.port !== port)) return;
   if (!lock?.pid || lock.pid === process.pid || !isRunning(lock.pid)) return;
   const previousCommand = commandLine(lock.pid);
   if (!previousCommand.includes(marker)) {
@@ -202,11 +205,12 @@ async function main() {
     instanceId,
     marker,
     projectRoot,
+    port,
     startedAt: new Date().toISOString(),
   }, null, 2));
 
   const nestCli = require.resolve('@nestjs/cli/bin/nest.js');
-  const args = [nestCli, 'start', '--watch'];
+  const args = [nestCli, 'start', '--watch', '--path', 'tsconfig.dev.json'];
   if (process.argv.includes('--debug')) args.push('--debug');
   child = spawn(process.execPath, args, {
     cwd: projectRoot,

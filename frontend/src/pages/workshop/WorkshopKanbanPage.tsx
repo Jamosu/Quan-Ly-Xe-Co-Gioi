@@ -1,8 +1,10 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useState, useEffect } from 'react';
 import { FilterBar } from '../../components/filters/FilterBar';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
+import { DetailField, DetailSection } from '../../components/fleet/FleetDetailLayout';
 import { StatCard } from '../../components/data-display/StatCard';
 import { KPIGrid } from '../../components/data-display/KPIGrid';
 import { apiClient } from '../../api/client';
@@ -205,22 +207,17 @@ export const WorkshopKanbanPage: React.FC = () => {
           subtitle={`Xe: ${selectedItem.vehicleCode} | Mã phiếu: ${selectedItem.code}`}
           size="md"
         >
-          <div className="space-y-3.5 text-xs text-slate-700">
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex justify-between"><span>Phương tiện:</span> <strong className="text-primary">{selectedItem.vehicleCode}</strong></div>
-              <div className="flex justify-between"><span>Trạng thái kỹ thuật:</span> <b>{selectedItem.statusTag}</b></div>
-              <div className="flex justify-between"><span>Chi tiết công việc:</span> <span>{selectedItem.details}</span></div>
-              {selectedItem.isAbnormalFuel && (
-                <div className="bg-rose-50 p-2.5 rounded-xl border border-rose-200 text-rose-800 font-bold">
-                  ⚠️ Phát hiện tiêu hao dầu bất thường (+18%) do hư hỏng kim phun nhiên liệu
-                </div>
-              )}
-            </div>
-            <div className="flex justify-end pt-2">
-              <Button variant="primary" size="sm" onClick={() => setSelectedItem(null)}>
-                Đóng
-              </Button>
-            </div>
+          <div className="space-y-4 text-xs text-slate-700">
+            <DetailSection title="Thông tin tiến độ" columns={2}>
+              <DetailField label="Phương tiện" value={selectedItem.vehicleCode} mono />
+              <DetailField label="Trạng thái kỹ thuật" value={selectedItem.statusTag} />
+              <DetailField label="Chi tiết công việc" value={selectedItem.details} className="sm:col-span-2" />
+            </DetailSection>
+            {selectedItem.isAbnormalFuel && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-800 font-semibold">
+                ⚠️ Phát hiện tiêu hao dầu bất thường (+18%) do hư hỏng kim phun nhiên liệu
+              </div>
+            )}
           </div>
         </Modal>
       )}
@@ -232,24 +229,26 @@ export const WorkshopKanbanPage: React.FC = () => {
         title="Tiếp Nhận Phương Tiện Vào Xưởng BTSC"
         subtitle="Lập biên bản tiếp nhận xe vào sửa chữa tại Xưởng Trung tâm"
         size="md"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setShowAddModal(false)}>Hủy</Button>
+            <Button variant="primary" size="sm" onClick={() => setShowAddModal(false)}>Lưu Tiếp Nhận</Button>
+          </>
+        }
       >
-        <div className="space-y-3 text-xs">
+        <div className="space-y-4 text-xs">
           <div>
-            <label className="font-bold text-slate-700 block mb-1">Chọn xe cơ giới vào xưởng:</label>
-            <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
+            <label className="font-bold text-slate-700 block mb-1.5">Chọn xe cơ giới vào xưởng:</label>
+            <SelectText className="w-full p-2.5 border border-slate-200 rounded-xl bg-white">
               <option>XC-KB-058 (Kubota M7040)</option>
               <option>MU-KM-015 (Komatsu D31P)</option>
               <option>XC-JD-019 (John Deere 140HP)</option>
               <option>XT-HW-108 (Howo 4 chân)</option>
-            </select>
+            </SelectText>
           </div>
           <div>
-            <label className="font-bold text-slate-700 block mb-1">Mô tả tình trạng tiếp nhận:</label>
-            <input type="text" placeholder="Ví dụ: Khói đen, kẹt bơm cao áp, hao dầu" className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50 font-bold" />
-          </div>
-          <div className="flex justify-end gap-2 pt-3">
-            <Button variant="outline" size="sm" onClick={() => setShowAddModal(false)}>Hủy</Button>
-            <Button variant="primary" size="sm" onClick={() => setShowAddModal(false)}>Lưu Tiếp Nhận</Button>
+            <label className="font-bold text-slate-700 block mb-1.5">Mô tả tình trạng tiếp nhận:</label>
+            <input type="text" placeholder="Ví dụ: Khói đen, kẹt bơm cao áp, hao dầu" className="w-full p-2.5 border border-slate-200 rounded-xl bg-white font-medium" />
           </div>
         </div>
       </Modal>

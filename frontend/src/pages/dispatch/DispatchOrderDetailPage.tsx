@@ -1,3 +1,5 @@
+import { SelectText } from '../../components/common/SelectText';
+import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -1517,7 +1519,7 @@ export const DispatchOrderDetailPage: React.FC = () => {
               </div>
 
               <div className="overflow-x-auto rounded-xl border border-slate-200/80">
-                <table className="w-full text-left text-xs">
+                <ResponsiveTable className="w-full text-left text-xs">
                   <thead className="bg-slate-50/80 border-b border-slate-200/80 text-slate-700 font-bold">
                     <tr>
                       <th className="p-2.5 text-center w-10">STT</th>
@@ -1555,7 +1557,7 @@ export const DispatchOrderDetailPage: React.FC = () => {
                       </tr>
                     )}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
 
               <div className="grid grid-cols-2 gap-4 pt-2">
@@ -1652,9 +1654,9 @@ export const DispatchOrderDetailPage: React.FC = () => {
             <label className="mb-1.5 block font-bold text-slate-800">
               Nguyên nhân xác nhận thay <span className="text-rose-600">*</span>
             </label>
-            <select
+            <SelectText
               value={proxyAcceptReason}
-              onChange={(e) => setProxyAcceptReason(e.target.value)}
+              onChange={value => setProxyAcceptReason(value)}
               className="w-full h-9 text-xs border border-slate-300 rounded-lg px-2.5 bg-white mb-2 focus:ring-1 focus:ring-primary focus:outline-none"
             >
               <option value="Tài xế đã nhận lệnh trực tiếp/qua bộ đàm">Tài xế đã nhận lệnh trực tiếp/qua bộ đàm</option>
@@ -1662,7 +1664,7 @@ export const DispatchOrderDetailPage: React.FC = () => {
               <option value="Điện thoại tài xế hết pin/hỏng thiết bị">Điện thoại tài xế hết pin/hỏng thiết bị</option>
               <option value="Tài xế chưa cài app/không sử dụng smartphone">Tài xế chưa cài app/không sử dụng smartphone</option>
               <option value="Khác (nhập chi tiết)">Khác (nhập chi tiết)</option>
-            </select>
+            </SelectText>
             {proxyAcceptReason.startsWith('Khác') && (
               <input
                 type="text"
@@ -1758,9 +1760,9 @@ export const DispatchOrderDetailPage: React.FC = () => {
             <label className="mb-1.5 block font-bold text-slate-800">
               Phương thức xác nhận / Lý do ghi nhận thay <span className="text-rose-600">*</span>
             </label>
-            <select
+            <SelectText
               value={proxyProgressReason}
-              onChange={(e) => setProxyProgressReason(e.target.value)}
+              onChange={value => setProxyProgressReason(value)}
               className="w-full h-9 text-xs border border-slate-300 rounded-lg px-2.5 bg-white mb-2 focus:ring-1 focus:ring-primary focus:outline-none"
             >
               <option value="Tài xế báo qua điện thoại/bộ đàm; quản lý ghi nhận thay">Tài xế báo qua điện thoại/bộ đàm; quản lý ghi nhận thay</option>
@@ -1768,7 +1770,7 @@ export const DispatchOrderDetailPage: React.FC = () => {
               <option value="Điện thoại tài xế hết pin/sự cố thiết bị di động">Điện thoại tài xế hết pin/sự cố thiết bị di động</option>
               <option value="Quản lý/Điều độ viên trực tiếp nghiệm thu và giám sát ngoài hiện trường">Quản lý/Điều độ viên trực tiếp nghiệm thu và giám sát ngoài hiện trường</option>
               <option value="Khác (nhập chi tiết)">Khác (nhập chi tiết)</option>
-            </select>
+            </SelectText>
             {proxyProgressReason.startsWith('Khác') && (
               <input
                 type="text"

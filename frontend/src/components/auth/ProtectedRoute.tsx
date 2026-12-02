@@ -16,10 +16,8 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  // Tài xế chỉ có quyền đăng nhập App Tài xế (/mobile/driver), không được phép đăng nhập Web
-  if (currentUser?.role === 'DRIVER') {
-    return <Navigate to="/login" state={{ from: location, driverBlocked: true }} replace />;
-  }
+  if (currentUser?.role === 'DRIVER' && location.pathname !== '/mobile/driver') return <Navigate to="/mobile/driver" replace />;
+  if (currentUser?.role !== 'DRIVER' && location.pathname === '/mobile/driver') return <Navigate to="/nhap-bao-cao-ngay/theo-cong-viec" replace />;
 
   return children ? <>{children}</> : null;
 };

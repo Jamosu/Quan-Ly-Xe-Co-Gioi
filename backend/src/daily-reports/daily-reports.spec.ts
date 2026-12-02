@@ -1,0 +1,354 @@
+import { Prisma, Role, Unit } from '@prisma/client';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { DailyReportsService } from './daily-reports.service';
+import { DiaryControlsService } from '../fleet-operations/diary-controls.service';
+import { TechnicalStandardsService } from '../fleet-operations/technical-standards.service';
+import { assertDailyTotals, assertReady, reportDay, reportPeriod, reportValues } from './daily-report-values';
+import { SaveDailyReportBatchDto, SaveDailyReportDto } from './daily-reports.dto';
+
+const actor = { id: 1, role: Role.SUPER_ADMIN, unit: Unit.KOUN_MOM };
+const dto = (): SaveDailyReportDto => ({ clientRequestId: '55555555-5555-4555-8555-555555555555', reportDate: '2026-11-07', managementUnitId: 10, vehicleId: 31, jobId: 'job-1', operatorName: 'Người vận hành', teamLeaderEmployeeId: 5, workLocation: 'Lô 7', meterType: 'HOURS', meterStart: 100, meterEnd: 104, actualOutput: 0, outputUnit: 'ha', actualHours: 4, idleHours: 0, fuelRate: 0, receivedFuel: 0 });
+const fixture = () => {
+  let row: any = null;
+  const audit: any[] = [];
+  const unit = { id: 10, status: 'ACTIVE', name: 'XN Chuối LP1', code: 'LP1', complexCode: 'KOUN_MOM', responsibleEmployeeId: 5 };
+  const asset = { id: 31, code: 'MCA-01', name: 'Máy cày', managementUnitId: 10, assetGroup: 'MAY_NONG_NGHIEP' };
+  const job = { id: 'job-1', type: 'DISPATCH_JOB_ITEM', status: 'HOAT_DONG', code: 'CV-01', name: 'Cày đất', metadataJson: { usage: 'WORK' } };
+  const db: any = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    driverManagementUnit: { findUnique: jest.fn(async () => unit), findMany: jest.fn().mockResolvedValue([unit]) },
+    driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([]) },
+    vehicle: { findUnique: jest.fn(async () => asset), findMany: jest.fn().mockResolvedValue([asset]), update: jest.fn() },
+    agriculturalImplement: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
+    employeeRecord: { findUnique: jest.fn().mockResolvedValue({ id: 5, fullName: 'Đội trưởng tài xế', empCode: 'TX-5', position: 'Tài xế', isTeamLeader: true, complex: 'KOUN_MOM', team: 'XN Chuối LP1', status: 'Đang làm việc' }), findMany: jest.fn().mockResolvedValue([]) },
+    catalogItem: { findUnique: jest.fn(async () => job), findMany: jest.fn().mockResolvedValue([job]) },
+    gpsGeofence: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null) },
+    vehicleType: { findUnique: jest.fn().mockResolvedValue({ allowedWorkItems: [{ id: 'job-1' }] }) },
+    fleetTransfer: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
+    fleetBorrowing: { findMany: jest.fn().mockResolvedValue([]) },
+    operationalLocation: { findMany: jest.fn().mockResolvedValue([]) },
+    fleetDailyReport: {
+      findUnique: jest.fn(async ({ where }) => where.clientRequestId && row?.clientRequestId !== where.clientRequestId ? null : row), findUniqueOrThrow: jest.fn(async () => row), findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0),
+      create: jest.fn(async ({ data }) => row = { ...data, id: 1, status: data.status || 'DRAFT', version: 1, createdAt: new Date(), updatedAt: new Date() }),
+      updateMany: jest.fn(async ({ where, data }) => { if (!row || row.version !== where.version) return { count: 0 }; row = { ...row, ...data, version: row.version + 1 }; return { count: 1 }; }),
+    },
+    operationalAuditLog: { create: jest.fn(async ({ data }) => { audit.push(data); }), findMany: jest.fn().mockResolvedValue([]) },
+  };
+  db.$transaction = jest.fn(async body => {
+    if (Array.isArray(body)) return Promise.all(body);
+    const saved = structuredClone(row), length = audit.length;
+    try { return await body(db); } catch (e) { row = saved; audit.splice(length); throw e; }
+  });
+  db.fleetMeterChange = { findMany: jest.fn().mockResolvedValue([]) };
+  db.fleetTechnicalStandard = { findFirst: jest.fn().mockResolvedValue(null) };
+  db.fleetVehicleDayReport = { count: jest.fn().mockResolvedValue(0) };
+  return { db, unit, asset, job, audit, row: () => row, service: new DailyReportsService(db, new DiaryControlsService(db), new TechnicalStandardsService(db)) };
+};
+beforeEach(() => { jest.useFakeTimers().setSystemTime(new Date('2026-11-07T06:00:00Z')); });
+afterEach(() => jest.useRealTimers());
+
+it('groups waiting diary reviews across dates by unit, and denies an account without review rights', async () => {
+  const f = fixture();
+  const reportDate = new Date('2026-11-01');
+  const submittedAt = new Date('2026-11-02T00:00:00Z');
+  f.db.fleetDailyReport.groupBy = jest.fn().mockResolvedValue([{ managementUnitId: 10, reportDate, _count: { _all: 2 }, _max: { submittedAt } }]);
+  f.db.fleetVehicleDayReport.groupBy = jest.fn().mockResolvedValue([{ managementUnitId: 10, reportDate, _count: { _all: 1 }, _max: { submittedAt: null } }]);
+  await expect(f.service.pendingReview({ id: 9, role: Role.FARM_MANAGER, unit: Unit.KOUN_MOM })).rejects.toThrow('chờ duyệt');
+  expect(f.db.fleetDailyReport.groupBy).not.toHaveBeenCalled();
+  expect((await f.service.pendingReview(actor)).items).toEqual([expect.objectContaining({
+    id: 'DIARY_REVIEW:10:2026-11-01', title: '3 dòng nhật ký chờ duyệt',
+    targetUrl: '/nhap-bao-cao-ngay?view=review&month=2026-11&day=2026-11-01&unit=10',
+  })]);
+  expect(f.db.fleetDailyReport.groupBy).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'SUBMITTED_ON_TIME' } }));
+});
+
+it.each([false, true])('carries the explicitly assigned group 5 Other asset into linked diary inputs/save (Other only: %s)', async otherOnly => {
+  const f = fixture();
+  const other = { ...f.asset, id: 32, code: 'KH-32', name: 'Tài sản nhóm 5', assetGroup: 'TAI_SAN_KHAC' };
+  const main = otherOnly ? other : f.asset;
+  const task = { id: 11, managementUnitId: 10, vehicleId: main.id, implementId: null, driverEmployeeId: 5, jobId: 'job-1', workLocation: 'Lô 7', outputUnit: 'ha', version: 1, batchId: null, startAt: new Date('2026-11-07T00:00:00Z'), endAt: new Date('2026-11-07T10:00:00Z'), snapshotJson: { driverName: 'Tài xế', assetCode: main.code, assetName: main.name, unitName: f.unit.name, supplementalAssetKey: 'VEHICLE:32', supplementalAssetCode: other.code, supplementalAssetName: other.name }, schedules: [{ startAt: new Date('2026-11-07T00:00:00Z'), endAt: new Date('2026-11-07T10:00:00Z'), active: true, reportable: true }] };
+  f.db.fleetWorkAssignment = { findUnique: jest.fn().mockResolvedValue(task) };
+  f.db.vehicle.findUnique.mockImplementation(async ({ where }) => where.id === 32 ? other : f.asset);
+  f.db.vehicle.findMany.mockResolvedValue([f.asset, other]);
+  const inputs = await f.service.assignmentInputs(11, '2026-11-07', actor);
+  expect(inputs.assets.map(asset => asset.id)).toContain(main.id);
+  expect(inputs.supplementalAssets.map(asset => asset.id).includes(other.id)).toBe(!otherOnly);
+  const saved = await f.service.save({ ...dto(), vehicleId: main.id, assignmentId: 11, assignmentVersion: 1 }, { ...actor, fullName: 'Người nhập hộ kiểm thử' });
+  expect(saved.vehicleId).toBe(main.id);
+  if (!otherOnly) expect(saved.valuesJson).toMatchObject({ supplementalAssetKey: 'VEHICLE:32', supplementalAssetCode: 'KH-32' });
+});
+
+it('marks A04 proxy entry with the authenticated name and keeps the real operator and batch retries', async () => {
+  const f = fixture(), proxyActor = { ...actor, fullName: 'Nguyễn Văn A', permissionGroup: { code: 'A04', isActive: true, permissions: {} } };
+  const request = { month: '2026-11', rows: [{ ...dto(), notes: 'Làm đường lô 7' }] };
+  const saved = await f.service.saveBatch(request, proxyActor);
+  expect(saved[0].valuesJson).toMatchObject({ operatorName: 'Người vận hành', notes: 'Nguyễn Văn A Nhập Hộ. Làm đường lô 7', entryMode: 'ON_BEHALF', proxyEnteredByName: 'Nguyễn Văn A', proxyEnteredById: actor.id });
+  expect(saved[0].createdById).toBe(actor.id);
+  f.db.fleetDailyReport.findMany.mockResolvedValue(saved);
+  expect(await f.service.saveBatch(request, proxyActor)).toEqual(saved);
+  expect(f.db.fleetDailyReport.create).toHaveBeenCalledTimes(1);
+  expect(f.audit).toHaveLength(1);
+});
+it('retains the proxy label during later edits without duplicating it or replacing the operator', async () => {
+  const f = fixture(), proxyActor = { ...actor, fullName: 'Nguyễn Văn A', permissionGroup: { code: 'A04', isActive: true, permissions: {} } };
+  await f.service.save({ ...dto(), notes: 'Ghi chú gốc' }, proxyActor);
+  await f.service.save({ ...dto(), expectedVersion: 1, notes: 'Nguyễn Văn A Nhập Hộ. Ghi chú bổ sung' }, proxyActor, 1);
+  expect(f.row().valuesJson.notes).toBe('Nguyễn Văn A Nhập Hộ. Ghi chú bổ sung');
+  await f.service.save({ ...dto(), expectedVersion: 2, notes: 'Đối chiếu xong' }, actor, 1);
+  expect(f.row().valuesJson).toMatchObject({ operatorName: 'Người vận hành', notes: 'Nguyễn Văn A Nhập Hộ. Đối chiếu xong', proxyEnteredByName: 'Nguyễn Văn A' });
+  await expect(f.service.save({ ...dto(), expectedVersion: 3, notes: 'x'.repeat(2000) }, actor, 1)).rejects.toThrow('quá dài');
+  expect(f.row().version).toBe(3);
+});
+
+it.each([['HOURS',12.5,104,50],['KM',0.35,110,3.5]] as const)('keeps the selected %s quota and totals after save/read even when the vehicle quota changes',async(meterType,fuelRate,meterEnd,standardFuel)=>{
+  const f=fixture();
+  Object.assign(f.asset,{catalogAttributes:{fuelQuotaHour:'12.5',fuelQuotaKm:'0.35'}});
+  await f.service.save({...dto(),meterType,fuelRate,meterEnd,actualHours:null},actor);
+  const persisted=JSON.parse(JSON.stringify(f.row()));
+  Object.assign(f.asset,{catalogAttributes:{fuelQuotaHour:'99',fuelQuotaKm:'9'}});
+  f.db.fleetDailyReport.findMany.mockResolvedValue([persisted]);
+  const reopened=await f.service.list({month:'2026-11',page:1,limit:30},actor);
+  expect(reopened.items[0]).toMatchObject({meterType,valuesJson:{fuelRate,meterStart:100,meterEnd,standardFuel}});
+});
+
+it.each([
+  ['2026-11-07T09:55:00Z', '2026-11-07', 'CHO_PHAN_CONG', false],
+  ['2026-11-07T10:00:00Z', '2026-11-07', 'CHO_PHAN_CONG', false],
+  ['2026-11-07T06:00:00Z', '2026-11-06', 'CHO_PHAN_CONG', false],
+  ['2026-11-07T06:00:00Z', '2026-11-07', 'SUA_CHUA', false],
+  ['2026-11-07T06:00:00Z', '2026-11-07', 'CHO_PHAN_CONG', true],
+] as const)('does not mark a vehicle working from a diary alone: %s %s %s', async (now, reportDate, status, blocked) => {
+  jest.setSystemTime(new Date(now));
+  const f = fixture();
+  f.db.vehicle.findUnique.mockResolvedValue({ ...f.asset, status });
+  f.db.workshopRequest = { findMany: jest.fn().mockResolvedValue(blocked ? [{ type: 'REPAIR' }] : []) };
+  f.db.repairTicket = f.db.maintenanceRecord = f.db.vehicleUnavailability = { findFirst: jest.fn().mockResolvedValue(null) };
+  await f.service.save({ ...dto(), reportDate }, actor);
+  expect(f.row()).toBeTruthy();
+  const work = f.audit.find(event => event.action === 'VEHICLE_DAILY_WORK_STARTED');
+  expect(work).toBeUndefined();
+  expect(f.db.vehicle.update).not.toHaveBeenCalled();
+});
+
+it('uses the local date deadline exactly, including D+3 and calendar validation', () => {
+  expect(reportDay('2026-11-04', true).toISOString()).toContain('2026-11-04');
+  expect(() => reportDay('2026-11-03', true)).toThrow('3 ngày');
+  expect(() => reportDay('2026-11-08', true)).toThrow('3 ngày');
+  expect(() => reportDay('2026-02-30')).toThrow('không hợp lệ');
+  expect(reportDay('2026-11-05', true, new Date('2026-11-07T17:00:00Z')).toISOString()).toContain('2026-11-05');
+});
+it('preserves zero and unknown values and calculates only from the entered meter and rate', () => {
+  const values = reportValues(dto(), {});
+  expect(values).toMatchObject({ operatingTotal: 4, standardFuel: 0, actualOutput: 0, receivedFuel: 0, idleHours: 0 });
+  expect(reportValues({ ...dto(), meterEnd: null, fuelRate: null }, {}).standardFuel).toBeNull();
+  expect(() => assertReady({ ...values, receivedFuel: null })).toThrow('Trước khi gửi');
+  expect(() => assertReady(values)).not.toThrow();
+  expect(() => reportValues({ ...dto(), meterEnd: 99 }, {})).toThrow('nhỏ hơn');
+  expect(() => reportValues({ ...dto(), actualOutput: 1, outputUnit: '' }, {})).toThrow('đơn vị tính');
+});
+it('prevents hours over 24, overlapping meters and mixed meter types across multiple work rows', () => {
+  const values = reportValues(dto(), {});
+  expect(() => assertDailyTotals(values, [{ meterType: 'HOURS', valuesJson: { actualHours: 21 } }], 'HOURS')).toThrow('24 giờ');
+  expect(() => assertDailyTotals(values, [{ meterType: 'HOURS', valuesJson: { meterStart: 103, meterEnd: 105 } }], 'HOURS')).toThrow('trùng');
+  expect(() => assertDailyTotals(values, [{ meterType: 'KM', valuesJson: {} }], 'HOURS')).toThrow('cùng loại');
+  expect(() => assertDailyTotals(values, [{ meterType: 'HOURS', valuesJson: { meterStart: 104, meterEnd: 105 } }], 'HOURS')).not.toThrow();
+});
+it('atomically saves and submits with canonical job/equipment snapshots without creating dispatches or changing vehicles', async () => {
+  const f = fixture();
+  const row = await f.service.save({ ...dto(), submit: true }, actor);
+  expect(row).toMatchObject({ status: 'SUBMITTED_ON_TIME', vehicleId: 31, implementId: null });
+  expect(row.valuesJson).toMatchObject({ jobCode: 'CV-01', jobName: 'Cày đất', equipmentCode: 'MCA-01', teamLeaderName: 'Đội trưởng tài xế', actualOutput: 0 });
+  expect(f.audit).toHaveLength(1);
+  expect(f.audit[0]).toMatchObject({ entityType: 'VEHICLE', entityId: 31, actorId: 1, action: 'FLEET_DAILY_REPORT_CREATE_AND_SUBMIT', newValue: { reportId: 1 } });
+  expect(f.db.vehicle.update).not.toHaveBeenCalled();
+  expect(f.db).not.toHaveProperty('dispatchOrder');
+});
+it('rolls back the row when recording its audit fails', async () => {
+  const f = fixture(); f.db.operationalAuditLog.create.mockRejectedValue(new Error('Audit unavailable'));
+  await expect(f.service.save(dto(), actor)).rejects.toThrow('Audit unavailable');
+  expect(f.row()).toBeNull();
+});
+it('rejects two asset IDs, out-of-unit equipment, missing jobs and ungranted unit scopes before writing', async () => {
+  const f = fixture();
+  await expect(f.service.save({ ...dto(), implementId: 9 }, actor)).rejects.toThrow('đúng một');
+  f.asset.managementUnitId = 11;
+  await expect(f.service.save(dto(), actor)).rejects.toThrow();
+  f.asset.managementUnitId = 10; f.job.metadataJson.usage = 'DISPATCH';
+  await expect(f.service.save(dto(), actor)).rejects.toThrow('danh mục Công việc');
+  await expect(f.service.save(dto(), { ...actor, role: Role.FARM_MANAGER })).rejects.toThrow('phạm vi');
+  expect(f.db.fleetDailyReport.create).not.toHaveBeenCalled();
+});
+it('preserves snapshots during edits and refuses stale versions', async () => {
+  const f = fixture(); await f.service.save(dto(), actor);
+  f.asset.name = 'Tên xe đổi sau khi báo cáo'; f.job.name = 'Tên công việc mới';
+  const row = await f.service.save({ ...dto(), expectedVersion: 1, notes: 'Sửa số liệu' }, actor, 1);
+  expect(row.valuesJson).toMatchObject({ equipmentName: 'Máy cày', jobName: 'Cày đất', notes: 'Sửa số liệu' });
+  expect(f.audit[1].oldValue.valuesJson.notes).toBe('');
+  await expect(f.service.save({ ...dto(), expectedVersion: 1 }, actor, 1)).rejects.toThrow('đã có người sửa');
+});
+it('locks submitted/confirmed data, requires a return reason, and keeps before/after audit evidence', async () => {
+  const f = fixture(); await f.service.save({ ...dto(), submit: true }, actor);
+  await expect(f.service.save({ ...dto(), expectedVersion: 1 }, actor, 1)).rejects.toThrow('đã gửi/khóa');
+  await f.service.transition(1, 'confirm', { expectedVersion: 1 }, actor);
+  expect(f.row().status).toBe('ACCEPTED');
+  await expect(f.service.transition(1, 'reject', { expectedVersion: 2 }, actor)).rejects.toThrow('lý do');
+  await f.service.transition(1, 'reject', { expectedVersion: 2, reason: 'Đối chiếu lại đồng hồ' }, actor);
+  expect(f.row()).toMatchObject({ status: 'REVISION_REQUESTED', version: 3, confirmedById: null });
+  expect(f.audit[2]).toMatchObject({ oldValue: { status: 'ACCEPTED' }, newValue: { status: 'REVISION_REQUESTED' }, reason: 'Đối chiếu lại đồng hồ' });
+});
+it('does not submit an incomplete draft or allow history from an unrelated unit', async () => {
+  const f = fixture(); await f.service.save({ ...dto(), meterEnd: null }, actor);
+  await expect(f.service.transition(1, 'submit', { expectedVersion: 1 }, actor)).rejects.toThrow('Trước khi gửi');
+  await expect(f.service.history(1, { ...actor, role: Role.FARM_MANAGER })).rejects.toThrow('phạm vi');
+  expect(f.db.operationalAuditLog.findMany).not.toHaveBeenCalled();
+});
+it('turns an idempotency collision into a conflict instead of silently adding a second row', async () => {
+  const f = fixture(); f.db.fleetDailyReport.create.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Duplicate request', { code: 'P2002', clientVersion: '5.22.0' }));
+  await expect(f.service.save(dto(), actor)).rejects.toThrow('đã được lưu');
+});
+it('validates numbers, IDs, request IDs and meter units at the API boundary', async () => {
+  expect(await validate(plainToInstance(SaveDailyReportDto, dto()))).toEqual([]);
+  for (const patch of [{ actualHours: -1 }, { meterStart: '100' }, { idleHours: 25 }, { managementUnitId: 0 }, { meterType: 'LITERS' }, { clientRequestId: 'fake' }]) {
+    expect((await validate(plainToInstance(SaveDailyReportDto, { ...dto(), ...patch }))).length).toBeGreaterThan(0);
+  }
+});
+it('exports the entire authorized date/status selection in one database snapshot, without page slicing', async () => {
+  const f = fixture();
+  f.db.fleetDailyReport.findMany.mockResolvedValue([{ id: 1 }, { id: 2 }]);
+  await expect(f.service.exportRows({ date: '2026-11-07', managementUnitId: 10, status: 'ACCEPTED', page: 9, limit: 1 }, actor)).resolves.toHaveLength(2);
+  expect(f.db.fleetDailyReport.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { reportDate: new Date('2026-11-07T00:00:00Z'), managementUnitId: 10, status: 'ACCEPTED' } }));
+  expect(f.db.fleetDailyReport.findMany.mock.calls[0][0]).not.toHaveProperty('skip');
+  expect(f.db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  await expect(f.service.exportRows({ date: '2026-11-07', managementUnitId: 10, page: 1, limit: 30 }, { ...actor, role: Role.FARM_MANAGER })).rejects.toThrow('phạm vi');
+});
+it('retains administrator history access after a unit stops while preventing new edits', async () => {
+  const f = fixture(); await f.service.save(dto(), actor);
+  f.unit.status = 'INACTIVE';
+  await expect(f.service.history(1, actor)).resolves.toEqual([]);
+  await expect(f.service.save({ ...dto(), expectedVersion: 1 }, actor, 1)).rejects.toThrow('đang hoạt động');
+});
+
+it('selects complete calendar months, including leap years, and refuses ambiguous periods', () => {
+  expect(reportPeriod({ month: '2024-02' })).toEqual({ gte: new Date('2024-02-01'), lte: new Date('2024-02-29') });
+  expect(reportPeriod({ month: '2026-12' })).toEqual({ gte: new Date('2026-12-01'), lte: new Date('2026-12-31') });
+  for (const query of [{}, { month: '2026-13' }, { month: '2026-00' }, { month: '2026-11', date: '2026-11-07' }]) expect(() => reportPeriod(query)).toThrow();
+});
+it.each([undefined, 'asc', 'desc'] as const)('orders the entire month and export consistently: %s', async sortDirection => {
+  const f = fixture();
+  await f.service.list({ month: '2026-11', page: 2, limit: 30, sortDirection }, actor);
+  const query = f.db.fleetDailyReport.findMany.mock.calls[0][0];
+  expect(query).toMatchObject({ where: { reportDate: { gte: new Date('2026-11-01'), lte: new Date('2026-11-30') } }, orderBy: { id: sortDirection ?? 'asc' }, skip: 30, take: 30 });
+  await f.service.exportRows({ month: '2026-11', page: 2, limit: 30, sortDirection }, actor);
+  const exported = f.db.fleetDailyReport.findMany.mock.calls[1][0];
+  expect(exported.where).toEqual(query.where); expect(exported.orderBy).toEqual({ id: sortDirection ?? 'asc' }); expect(exported).not.toHaveProperty('skip');
+});
+it('validates nested batches at the boundary and requires one month, unit and fresh identity per row', async () => {
+  expect(await validate(plainToInstance(SaveDailyReportBatchDto, { month: '2026-11', rows: [dto()] }))).toEqual([]);
+  for (const rows of [[], Array.from({ length: 51 }, dto), [{ ...dto(), actualHours: 'bad' }]]) expect((await validate(plainToInstance(SaveDailyReportBatchDto, { month: '2026-11', rows }))).length).toBeGreaterThan(0);
+  const f = fixture(), other = { ...dto(), clientRequestId: '66666666-6666-4666-8666-666666666666' };
+  for (const rows of [[dto(), dto()], [dto(), { ...other, managementUnitId: 11 }], [dto(), { ...other, reportDate: '2026-10-31' }], [dto(), { ...other, implementId: 8 }], [dto(), { ...other, submit: true }]]) await expect(f.service.saveBatch({ month: '2026-11', rows }, actor)).rejects.toThrow();
+  expect(f.db.fleetDailyReport.create).not.toHaveBeenCalled();
+});
+it('rolls back every row and audit when a later batch row fails', async () => {
+  const f = fixture(); f.db.catalogItem.findUnique.mockImplementation(async ({ where }) => where.id === 'missing' ? null : f.job);
+  await expect(f.service.saveBatch({ month: '2026-11', rows: [dto(), { ...dto(), clientRequestId: '66666666-6666-4666-8666-666666666666', jobId: 'missing' }] }, actor)).rejects.toThrow('Dòng 2');
+  expect(f.db.fleetDailyReport.create).toHaveBeenCalledTimes(1); expect(f.row()).toBeNull(); expect(f.audit).toHaveLength(0);
+});
+it('returns a committed identical retry without adding rows/audits and rejects changed content or a different actor', async () => {
+  const f = fixture(), request = { month: '2026-11', rows: [dto()] };
+  const saved = await f.service.saveBatch(request, actor);
+  f.db.fleetDailyReport.findMany.mockResolvedValue(saved);
+  expect(await f.service.saveBatch(request, actor)).toEqual(saved);
+  expect(f.db.fleetDailyReport.create).toHaveBeenCalledTimes(1); expect(f.audit).toHaveLength(1);
+  await expect(f.service.saveBatch({ ...request, rows: [{ ...dto(), notes: 'Nội dung khác' }] }, actor)).rejects.toThrow('nội dung khác');
+  await expect(f.service.saveBatch(request, { ...actor, id: 2 })).rejects.toThrow('nội dung khác');
+});
+it('suggests only previously entered names/locations and active depots of the authorized unit', async () => {
+  const f = fixture();
+  f.db.fleetDailyReport.findMany.mockResolvedValue([{ valuesJson: { operatorName: 'Tên thực tế', workLocation: 'Lô 7' } }, { valuesJson: { operatorName: 'Tên thực tế', workLocation: 'Bãi LP1' } }]);
+  f.db.operationalLocation.findMany.mockResolvedValue([{ name: 'Bãi LP1', address: 'Địa chỉ thật' }]);
+  const refs = await f.service.context(10, '2026-11-07', actor);
+  expect(refs.operators).toEqual(['Tên thực tế']);
+  expect(refs.workLocations).toEqual([{ name: 'Bãi LP1', address: 'Địa chỉ thật' }, { name: 'Lô 7', address: null }]);
+  expect(f.db.fleetDailyReport.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { managementUnitId: 10, reportDate: { lte: new Date('2026-11-07') } }, take: 200 }));
+  expect(f.db.operationalLocation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { active: true, complexCode: 'KOUN_MOM', OR: [{ enterpriseCode: 'LP1' }, { unitDepots: { some: { managementUnitId: 10 } } }] } }));
+  await expect(f.service.context(10, '2026-11-07', { ...actor, role: Role.FARM_MANAGER })).rejects.toThrow('phạm vi');
+  expect(f.db.operationalLocation.findMany).toHaveBeenCalledTimes(1);
+});
+it('splits the scoped asset lookups into primary machines and supplemental equipment', async () => {
+  const f = fixture();
+  f.db.agriculturalImplement.findMany.mockResolvedValue([
+    { id: 32, assetGroup: null, vehicleType: { assetGroup: 'THIET_BI_PHU_TRO' } },
+    { id: 33, assetGroup: 'TAI_SAN_KHAC', vehicleType: { assetGroup: 'MAY_NONG_NGHIEP' } },
+  ]);
+  const result = await f.service.context(10, '2026-11-07', actor);
+  expect(result.assets.map(asset => asset.id)).toEqual([31]);
+  expect(result.supplementalAssets).toEqual([{ id: 32, type: 'IMPLEMENT' }]);
+  const groups = { in: ['MAY_CONG_TRINH', 'MAY_NONG_NGHIEP', 'XE_VAN_TAI_CONG_VU', 'THIET_BI_PHU_TRO'] };
+  for (const model of [f.db.vehicle, f.db.agriculturalImplement]) {
+    expect(model.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { AND: [
+        { OR: [{ AND: [{ OR: expect.arrayContaining([expect.objectContaining({ managementUnitId: { in: [10] }, createdAt: { lt: expect.any(Date) } })]) }, { id: { notIn: [] } }] }, { id: { in: [] } }] },
+        { OR: [{ assetGroup: groups }, { assetGroup: null, vehicleType: { assetGroup: groups } }] },
+      ] },
+    }));
+  }
+});
+
+it('saves scoped group 4 equipment separately, supports clearing, and rejects it as a primary asset', async () => {
+  const f = fixture();
+  const implement = { id: 32, code: 'TB-32', name: 'Bộ kéo', managementUnitId: 11, assetGroup: 'THIET_BI_PHU_TRO' };
+  f.db.agriculturalImplement.findUnique.mockResolvedValue(implement);
+  await expect(f.service.save({ ...dto(), vehicleId: undefined, implementId: 32 }, actor)).rejects.toThrow('3 nhóm đầu');
+  const input = { ...dto(), supplementalAssetKey: 'IMPLEMENT:32' };
+  await expect(f.service.save(input, actor)).rejects.toThrow();
+  await expect(f.service.save({ ...dto(), supplementalAssetKey: 'VEHICLE:31' }, actor)).rejects.toThrow('Thiết bị gắn/kéo theo xe');
+  implement.managementUnitId = 10;
+  const request = { month: '2026-11', rows: [input] };
+  const [saved] = await f.service.saveBatch(request, actor);
+  expect(saved).toMatchObject({ vehicleId: 31, implementId: null, valuesJson: { supplementalAssetKey: 'IMPLEMENT:32', supplementalAssetName: 'Bộ kéo', supplementalAssetCode: 'TB-32' } });
+  f.db.fleetDailyReport.findMany.mockResolvedValueOnce([saved]).mockResolvedValueOnce([saved]);
+  expect(await f.service.saveBatch(request, actor)).toEqual([saved]);
+  await expect(f.service.saveBatch({ ...request, rows: [dto()] }, actor)).rejects.toThrow('nội dung khác');
+  const cleared = await f.service.save({ ...input, expectedVersion: 1, supplementalAssetKey: null }, actor, saved.id);
+  expect(cleared.valuesJson).not.toHaveProperty('supplementalAssetKey');
+});
+
+it('returns active employee leaders in the selected unit and rejects sample and unassigned employees', async () => {
+  const f = fixture();
+  const leader = { id: 5, empCode: 'TX-5', fullName: 'Đội trưởng tài xế', position: 'Tài xế', isTeamLeader: true, status: 'Đang làm việc', complex: 'KOUN_MOM', team: 'XN Chuối LP1' };
+  const employeeLeader = { ...leader, id: 6, empCode: 'NV-6', fullName: 'Nhân viên cơ giới', position: 'Đội trưởng Cơ giới thi công', isTeamLeader: false };
+  const delegatedLeader = { ...leader, id: 10, empCode: 'NV-10', fullName: 'Nhân viên được phân công', position: 'Kế hoạch XN' };
+  const sample = { ...leader, id: 11, fullName: '[MẪU] Đội trưởng tài xế' };
+  const mechanic = { ...leader, id: 12, position: 'Trưởng cơ giới XN', isTeamLeader: false };
+  f.db.employeeRecord.findMany.mockResolvedValue([leader, employeeLeader, delegatedLeader, sample, mechanic,
+    { ...leader, id: 7, team: 'XN Chuối DP1' }, { ...leader, id: 8, isTeamLeader: false }, { ...leader, id: 9, status: 'Đã nghỉ việc' }]);
+  expect((await f.service.context(10, '2026-11-07', actor)).teamLeaders.map(employee => employee.id)).toEqual([5, 6, 10]);
+  for (const ineligible of [sample, mechanic]) {
+    f.db.employeeRecord.findUnique.mockResolvedValue(ineligible);
+    await expect(f.service.save({ ...dto(), teamLeaderEmployeeId: ineligible.id }, actor)).rejects.toThrow('Chọn nhân viên làm đội trưởng');
+  }
+  expect(f.db.fleetDailyReport.create).not.toHaveBeenCalled();
+  f.db.employeeRecord.findUnique.mockResolvedValue(employeeLeader);
+  const saved = await f.service.save({ ...dto(), teamLeaderEmployeeId: employeeLeader.id, submit: true }, actor);
+  expect(saved.valuesJson).toMatchObject({ teamLeaderEmployeeId: 6, teamLeaderName: 'Nhân viên cơ giới' });
+});
+it('submits without the removed actual-hours input and preserves the correct leader snapshot', async () => {
+  const f = fixture();
+  const saved = await f.service.save({...dto(),actualHours:undefined,submit:true},actor);
+  expect(saved.valuesJson).toMatchObject({teamLeaderEmployeeId:5,teamLeaderName:'Đội trưởng tài xế',actualHours:null,operatingTotal:4});
+  await expect(f.service.save({...dto(),clientRequestId:'66666666-6666-4666-8666-666666666666',teamLeaderEmployeeId:null,submit:true},actor)).rejects.toThrow('Chọn nhân viên làm đội trưởng');
+});
+it('counts meter hours across all rows even though the actual-hours column is no longer entered', () => {
+  expect(() => assertDailyTotals({meterStart:100,meterEnd:116,operatingTotal:16,actualHours:null,idleHours:0}, [{meterType:'HOURS',valuesJson:{meterStart:116,meterEnd:132,operatingTotal:16,actualHours:null}}], 'HOURS')).toThrow('24 giờ');
+});
+it('checks duplicates only inside the authorized unit/day and returns no private employee/account data', async () => {
+  const f = fixture();
+  f.db.fleetDailyReport.findMany.mockResolvedValue([{id:7,vehicleId:31,implementId:null,valuesJson:{operatorName:'Người vận hành',jobName:'Việc đã nhập',notes:'Không cần trả'}}]);
+  expect(await f.service.duplicates({date:'2026-11-07',managementUnitId:10,page:1,limit:30},actor)).toEqual([{id:7,reportDate:'2026-11-07',assetKey:'VEHICLE:31',operatorName:'Người vận hành',jobName:'Việc đã nhập'}]);
+  expect(f.db.fleetDailyReport.findMany).toHaveBeenCalledWith(expect.objectContaining({where:{managementUnitId:10,reportDate:new Date('2026-11-07')}}));
+  f.db.fleetDailyReport.findMany.mockClear();
+  await expect(f.service.duplicates({date:'2026-11-07',managementUnitId:10,page:1,limit:30},{...actor,role:Role.FARM_MANAGER})).rejects.toThrow('phạm vi');
+  expect(f.db.fleetDailyReport.findMany).not.toHaveBeenCalled();
+});

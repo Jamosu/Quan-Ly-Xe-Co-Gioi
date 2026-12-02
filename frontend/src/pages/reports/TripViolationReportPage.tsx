@@ -1,197 +1,37 @@
-import React, { useState } from 'react';
-import { FilterBar } from '../../components/filters/FilterBar';
-import { DataTable, Column } from '../../components/data-display/DataTable';
+import type { OperationQuery } from '../../api/fleetOperationsApi';
+import { useEffect, useState } from 'react';
+import { gpsApi, gpsStateLabels, GpsLive } from '../../api/gpsApi';
+import { apiErrorMessage } from '../../api/apiError';
 import { Button } from '../../components/common/Button';
-import { Badge } from '../../components/common/Badge';
-import { Modal } from '../../components/common/Modal';
-import { StatCard } from '../../components/data-display/StatCard';
-import { KPIGrid } from '../../components/data-display/KPIGrid';
-import {
-  Navigation,
-  Download,
-  Search,
-  Gauge,
-  MapPin,
-  TrendingUp,
-} from 'lucide-react';
+import { DataTable } from '../../components/data-display/DataTable';
+import { useAppStore } from '../../store/useAppStore';
+import { canUsePath, usePermissions } from '../../store/usePermissions';
+import { reportToday } from '../../utils/dailyReportForm';
+import { VehicleGpsDay } from './VehicleGpsDay';
+import * as XLSX from 'xlsx';
 
-interface TripViolationReportRow {
-  id: string;
-  plateNumber: string;
-  vehicleCode: string;
-  vehicleType: string;
-  driverName: string;
-  totalKm: string;
-  loadedKm: string;
-  engineHours: string;
-  speedViolations: string;
-  speedNotice?: string;
-  geofenceViolations: string;
+export function TripViolationReportPage({ embedded = false, filters, allowedAssetKeys }: { embedded?: boolean; filters?: OperationQuery; allowedAssetKeys?: string[] } = {}) {
+  const complex = useAppStore(s => s.selectedKLH), region = useAppStore(s => s.selectedRegion), userId = useAppStore(s => s.currentUser?.id), access = usePermissions(s => s.access);
+  const [data, setData] = useState<GpsLive | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false), [revision, setRevision] = useState(0), [vehicle, setVehicle] = useState<number | null>(null), [date, setDate] = useState(reportToday());
+  const allowedKey = allowedAssetKeys?.join('|');
+  useEffect(() => { if (filters?.to) setDate(filters.to); }, [filters?.to]);
+  useEffect(() => { const refresh = () => setRevision(v => v + 1); window.addEventListener('thaco_refresh_current_page', refresh); return () => window.removeEventListener('thaco_refresh_current_page', refresh); }, []);
+  useEffect(() => { let active = true; setData(null); setVehicle(null); setError(''); setLoading(true); gpsApi.live(complex, region, true).then(row => { if (active) setData(allowedAssetKeys ? { ...row, vehicles: row.vehicles.filter(vehicle => allowedAssetKeys.includes(`VEHICLE:${vehicle.id}`)) } : row); }).catch(e => { if (active) setError(apiErrorMessage(e)); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, [complex, region, userId, access, revision, allowedKey]);
+  const exportRows = () => { if (!data) return; const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.vehicles.map(row => ({ 'Mã xe': row.code, 'Biển số': row.plate, 'Tên xe': row.name, 'XN': row.managementUnit?.name, 'Tín hiệu hiện tại': gpsStateLabels[row.connectionState], 'GPS gần nhất': row.lastGpsUpdate, 'Vĩ độ': row.currentLat, 'Kinh độ': row.currentLng, 'Tốc độ hiện tại km/h': row.currentSpeedKmH }))), 'Tín hiệu GPS'); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([{ 'KLH': complex, 'Khu vực': region, 'Thời điểm xuất': new Date().toISOString(), 'Lỗi nguồn GPS': data.error, 'Phạm vi': 'Tín hiệu hiện tại. Hành trình/cảnh báo tải và xuất riêng theo xe/ngày; không dùng số 0 thay cho dữ liệu chưa tải.', 'Từ ngày': filters?.from, 'Đến ngày': filters?.to, 'Đối chiếu GPS - nhật ký': 'Tải và xuất kết quả đối chiếu riêng theo xe/ngày được chọn.' }]), 'Pham vi'); XLSX.writeFile(wb, `Tin_hieu_GPS_${reportToday()}.xlsx`); };
+  return <div className="space-y-4">
+<div className="flex flex-wrap items-center justify-between gap-3"><div>{!embedded && <h1 className="sr-only">Hành trình & Cảnh báo GPS</h1>}<p className="text-sm text-slate-600">Chọn xe và ngày để xem hành trình và cảnh báo.</p></div>{canUsePath('/bao-cao/hieu-qua-van-hanh?report=gps', 'export') && <Button disabled={!data || loading} onClick={exportRows}>Xuất Excel</Button>}</div>
+    {error && <p role="alert" className="text-red-700">{error}</p>}
+    {data?.rateLimited
+      ? data.vehicles.length > 0 && <p role="status" className="text-sm text-slate-600">{data.vehicles.some(row => row.lastGpsUpdate) ? 'Đang hiển thị tín hiệu GPS gần nhất.' : 'Đang chờ dữ liệu tín hiệu GPS.'}</p>
+      : data?.error && <p role="alert" className="text-amber-800">{data.error}</p>}
+    {data && !data.configured && <p role="alert">Chưa cấu hình kết nối GPS; các vị trí đã lưu chỉ là dữ liệu gần nhất.</p>}
+    <div className="grid grid-cols-2 auto-rows-fr gap-2.5 lg:grid-cols-4">{[
+      { label: 'Xe đã ghép GPS', value: data?.vehicles.length, border: 'border-slate-300', valueColor: 'text-slate-900', dot: 'bg-slate-400' },
+      { label: 'Online', value: data?.vehicles.filter(row => row.connectionState === 'ONLINE').length, border: 'border-emerald-500', valueColor: 'text-emerald-800', dot: 'bg-emerald-500' },
+      { label: 'Offline', value: data?.vehicles.filter(row => row.connectionState === 'OFFLINE').length, border: 'border-rose-400', valueColor: 'text-rose-700', dot: 'bg-rose-500' },
+      { label: 'Trạng thái khác / chưa xác minh', value: data?.vehicles.filter(row => !['ONLINE', 'OFFLINE'].includes(row.connectionState)).length, border: 'border-amber-400', valueColor: 'text-amber-800', dot: 'bg-amber-500' },
+    ].map(({ label, value, border, valueColor, dot }) => <div key={label} className={`flex h-full flex-col justify-between gap-1 rounded-xl border border-b-[3px] bg-white px-3.5 py-2.5 shadow-2xs ${border}`}><p className="flex items-start justify-between gap-2 text-xs font-semibold text-slate-600"><span>{label}</span><span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${dot}`} /></p><b className={`text-xl font-extrabold tabular-nums ${valueColor}`}>{value ?? '—'}</b></div>)}</div>
+    <DataTable title="Xe có GPS trong phạm vi" data={data?.vehicles || []} useGlobalFilters={false} showExport={false} isLoading={loading} primaryColumns={['code', 'name', 'signal', 'lastGpsUpdate', 'actions']} columns={[{ key: 'code', title: 'Mã xe' }, { key: 'plate', title: 'Biển số' }, { key: 'name', title: 'Tên xe' }, { key: 'vehicleType', title: 'Chủng loại xe', render: row => row.vehicleType?.name || 'Chưa phân loại' }, { key: 'driverName', title: 'Lái xe chính', render: row => row.defaultDriver?.fullName || 'Chưa phân công' }, { key: 'totalKm', title: 'Tổng km', render: () => 'Chưa tổng hợp kỳ' }, { key: 'loadedKm', title: 'Km có tải', render: () => 'Chưa có nguồn cảm biến tải' }, { key: 'engineHours', title: 'Giờ máy nổ GPS', render: () => 'Chưa có nguồn đo giờ máy GPS' }, { key: 'speedViolations', title: 'Cảnh báo tốc độ', render: () => 'Xem theo xe/ngày' }, { key: 'geofenceViolations', title: 'Cảnh báo vùng', render: () => 'Xem theo xe/ngày' }, { key: 'unit', title: 'Xí nghiệp', render: row => row.managementUnit?.name || 'Chưa phân bổ' }, { key: 'signal', title: 'Tín hiệu hiện tại', render: row => gpsStateLabels[row.connectionState] }, { key: 'lastGpsUpdate', title: 'Nhận gần nhất', render: row => row.lastGpsUpdate ? new Date(row.lastGpsUpdate).toLocaleString('vi-VN', { timeZone: 'Asia/Bangkok' }) : 'Chưa có dữ liệu' }, { key: 'actions', title: 'Tác vụ', render: row => <Button variant="outline" onClick={() => setVehicle(row.id)}>Chọn xem hành trình</Button> }]} />
+    {vehicle && <><label className="block">Ngày hành trình<input aria-label="Ngày hành trình báo cáo" className="ml-2 min-h-11 rounded-xl border p-2" type="date" max={reportToday()} value={date} onChange={e => setDate(e.target.value)} /></label><VehicleGpsDay key={`${vehicle}:${date}`} vehicleId={vehicle} date={date} /></>}
+  </div>;
 }
-
-export const TripViolationReportPage: React.FC = () => {
-  const [selectedRow, setSelectedRow] = useState<TripViolationReportRow | null>(null);
-  const [reportList, setReportList] = useState<TripViolationReportRow[]>([]);
-
-  const columns: Column<TripViolationReportRow>[] = [
-    {
-      key: 'plateNumber',
-      title: 'MÃ XE / BIỂN SỐ',
-      sortable: true,
-      render: (row) => (
-        <div>
-          <strong className="text-primary font-bold block text-xs">{row.plateNumber}</strong>
-          <span className="text-[10px] text-slate-500 font-mono">{row.vehicleCode}</span>
-        </div>
-      ),
-    },
-    { key: 'vehicleType', title: 'CHỦNG LOẠI XE', render: (row) => <span className="font-semibold text-slate-800 text-xs">{row.vehicleType}</span> },
-    { key: 'driverName', title: 'LÁI XE CHÍNH', render: (row) => <span className="font-medium text-slate-900 text-xs">{row.driverName}</span> },
-    { key: 'totalKm', title: 'TỔNG KM', sortable: true, render: (row) => <strong className="text-slate-900 text-xs">{row.totalKm}</strong> },
-    { key: 'loadedKm', title: 'KM CÓ TẢI', render: (row) => <span className="text-xs text-emerald-700 font-semibold">{row.loadedKm}</span> },
-    { key: 'engineHours', title: 'GIỜ MÁY NỔ', render: (row) => <span className="text-xs text-slate-700">{row.engineHours}</span> },
-    {
-      key: 'speedViolations',
-      title: 'VI PHẠM TỐC ĐỘ',
-      render: (row) => (
-        <div>
-          <b className={`text-xs ${row.speedViolations !== '0 lần' ? 'text-amber-600 font-bold' : 'text-slate-700'}`}>
-            {row.speedViolations}
-          </b>
-          {row.speedNotice && <span className="text-[10px] text-rose-600 block">({row.speedNotice})</span>}
-        </div>
-      ),
-    },
-    {
-      key: 'geofenceViolations',
-      title: 'VI PHẠM GEOFENCE',
-      render: (row) => (
-        <b className={`text-xs ${row.geofenceViolations !== '0 lần' ? 'text-rose-600 font-bold' : 'text-slate-700'}`}>
-          {row.geofenceViolations}
-        </b>
-      ),
-    },
-  ];
-
-  return (
-    <div className="space-y-4">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-heading">
-            Báo cáo Hành trình & Vi phạm GPS
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Thống kê tổng quãng đường di chuyển (km), số lần chạy quá tốc độ, ra ngoài vùng Geofence và dừng bất thường.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="md" icon={<Download className="w-4 h-4" />}>
-            Xuất Excel
-          </Button>
-          <Button variant="primary" size="md" icon={<Search className="w-4 h-4" />}>
-            Lọc theo phương tiện
-          </Button>
-        </div>
-      </div>
-
-      {/* Global FilterBar */}
-      <FilterBar
-        extraFilters={
-          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Tháng 08/2026 · Nhóm: Xe tải & Xe khách</span>
-          </div>
-        }
-      />
-
-      {/* 4 Stats Cards matching Mockup */}
-      <KPIGrid cols={4}>
-        <StatCard
-          label="Tổng phương tiện theo dõi"
-          value={`${reportList.length} xe`}
-          subValue="Đã có dữ liệu GPS"
-          icon={<Navigation className="w-5 h-5" />}
-          iconBgColor="bg-emerald-50"
-          iconColor="text-primary"
-        />
-        <StatCard
-          label="Xe chạy tải an toàn"
-          value={`${reportList.filter((r) => r.speedViolations === '0 lần').length} xe`}
-          subValue="Không vi phạm tốc độ"
-          icon={<TrendingUp className="w-5 h-5" />}
-          iconBgColor="bg-sky-50"
-          iconColor="text-sky-600"
-        />
-        <StatCard
-          label="Xe có vi phạm tốc độ"
-          value={`${reportList.filter((r) => r.speedViolations !== '0 lần').length} xe`}
-          subValue="Cần kiểm tra nhắc nhở"
-          icon={<Gauge className="w-5 h-5" />}
-          iconBgColor="bg-amber-50"
-          iconColor="text-amber-600"
-        />
-        <StatCard
-          label="Xe có vi phạm Geofence"
-          value={`${reportList.filter((r) => r.geofenceViolations !== '0 lần').length} xe`}
-          subValue="Lệch tuyến / ra khỏi vùng"
-          icon={<MapPin className="w-5 h-5" />}
-          iconBgColor="bg-rose-50"
-          iconColor="text-rose-600"
-        />
-      </KPIGrid>
-
-      {/* Analytics Breakdown Banner */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
-        <div>
-          <h3 className="font-extrabold text-sm text-slate-900 mb-1">
-            Hiệu Suất Chạy Tải Toàn Đoàn Xe
-          </h3>
-          <p className="text-xs text-slate-500">
-            Dữ liệu phân tích trạng thái chở hàng (Có tải vs Không tải) qua cảm biến thùng xe
-          </p>
-        </div>
-        <div className="flex items-center gap-4 text-xs font-semibold">
-          <div className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-emerald-500" /> Chạy có hàng (Có tải)</div>
-          <div className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-slate-400" /> Chạy quay đầu (Không tải)</div>
-        </div>
-      </div>
-
-      {/* DataTable */}
-      <DataTable
-        title="Danh Sách Hành Trình & Vi Phạm Từng Đầu Xe"
-        subtitle="Hiển thị quãng đường vận hành, tỷ lệ chở tải và lịch sử vi phạm tốc độ/ranh giới vùng"
-        columns={columns}
-        data={reportList}
-        onRowClick={(row) => setSelectedRow(row)}
-      />
-
-      {/* Detail Modal */}
-      {selectedRow && (
-        <Modal
-          isOpen={!!selectedRow}
-          onClose={() => setSelectedRow(null)}
-          title={`Hành Trình: ${selectedRow.plateNumber}`}
-          subtitle={`${selectedRow.vehicleType} | Lái xe: ${selectedRow.driverName}`}
-          size="md"
-        >
-          <div className="space-y-3.5 text-xs text-slate-700">
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex justify-between"><span>Tổng quãng đường:</span> <b className="text-primary">{selectedRow.totalKm}</b></div>
-              <div className="flex justify-between"><span>Quãng đường có tải:</span> <b>{selectedRow.loadedKm}</b></div>
-              <div className="flex justify-between"><span>Tổng giờ nổ máy:</span> <span>{selectedRow.engineHours}</span></div>
-              <div className="flex justify-between"><span>Vi phạm tốc độ:</span> <b className="text-amber-600">{selectedRow.speedViolations}</b></div>
-              <div className="flex justify-between"><span>Vi phạm rời vùng:</span> <b className="text-rose-600">{selectedRow.geofenceViolations}</b></div>
-            </div>
-            <div className="flex justify-end pt-2">
-              <Button variant="primary" size="sm" onClick={() => setSelectedRow(null)}>
-                Đóng
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
-    </div>
-  );
-};

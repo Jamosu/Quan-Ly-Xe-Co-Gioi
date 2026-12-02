@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nhật ký tài xế — THACO AGRI</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#f5f7f6;color:#17392f;font:16px system-ui,sans-serif}main{max-width:850px;margin:auto;padding:16px}header,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}h1{font-size:23px;margin:12px 0}h2{font-size:18px;margin:24px 0 12px}h3{font-size:16px;margin:0}p{line-height:1.5;margin:8px 0;overflow-wrap:anywhere}.muted{color:#596c64;font-size:14px}.card{background:white;border:1px solid #d7e2dc;border-radius:14px;padding:16px;margin:12px 0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}label{display:block;font-weight:600;font-size:14px;min-width:0}input,select,textarea,button{font:inherit}input,select,textarea{display:block;width:100%;min-height:44px;border:1px solid #cbd9d1;border-radius:9px;padding:10px;margin-top:6px;background:white;color:#17392f}textarea{resize:vertical}button{border:1px solid #c5d9ce;background:white;color:#07583e;border-radius:10px;min-height:44px;padding:10px 15px;font-weight:600;cursor:pointer}button.primary{background:#086143;border-color:#086143;color:white}button:disabled{opacity:.55;cursor:default}input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid #1e8c61;outline-offset:2px}[hidden]{display:none!important}.error{background:#fff0f0;color:#9b2020;border-radius:10px;padding:12px}.success{background:#e7f5ed;border-radius:10px;padding:12px}.badge{display:inline-block;border-radius:20px;padding:4px 10px;background:#edf3ef;font-size:13px}.returned{background:#fff0f0;color:#9b2020}dialog{padding:0;border:1px solid #cbd9d1;border-radius:15px;width:min(620px,calc(100% - 20px));max-height:calc(100dvh - 24px);color:#17392f}dialog::backdrop{background:#122a2470}.dialog-head{padding:16px;background:#086143;color:white}.dialog-body{padding:16px;overflow-y:auto}.dialog-foot{position:sticky;bottom:0;background:white;border-top:1px solid #dce5df;padding:12px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled input,fieldset:disabled textarea,fieldset:disabled select{background:#f4f6f5}.wide{grid-column:1/-1}#login{max-width:430px;margin:50px auto}.status{min-height:0}#login-form>label{margin:14px 0}@media(max-width:639px){main{padding:12px}.grid{grid-template-columns:1fr}.card{padding:13px}.dialog-body{padding:13px}h1{font-size:21px}}
+    dialog[open]{display:flex;flex-direction:column}#report-form{display:flex;flex-direction:column;min-height:0}#report-form .grid{align-items:end}#report-form input,#report-form select{height:44px;min-width:0}#report-form input[readonly],#report-form select:disabled{background:#f4f6f5}.dialog-head,.dialog-foot{flex-shrink:0}.dialog-body{min-height:0}body:has(dialog[open]){overflow:hidden}
+    [role=tab][aria-selected=true]{background:#086143;color:white}.table-wrap{max-width:100%;overflow:auto;border:1px solid #d7e2dc;border-radius:12px;background:white}table{border-collapse:separate;border-spacing:0;width:100%;font-size:14px;table-layout:fixed}th,td{padding:10px 8px;text-align:left;vertical-align:top;border-bottom:1px solid #d7e2dc;overflow-wrap:anywhere}th{background:#e8f1eb}tr:focus-visible{outline:2px solid #1e8c61;outline-offset:-2px}tbody tr{cursor:pointer}table.full{min-width:2600px;table-layout:auto}th:last-child,td:last-child{width:140px;position:sticky;right:0;background:white;border-left:1px solid #d7e2dc}td button{font-size:13px;padding:8px}#table-panel>.actions{margin:12px 0}@media(max-width:600px){table,table.full{min-width:0;table-layout:fixed}thead{display:none}tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:2px solid #d7e2dc}td{display:block;min-width:0}td::before{content:attr(data-label);display:block;color:#596c64;font-size:12px;font-weight:600;margin-bottom:5px}td:last-child{position:static;width:auto;grid-column:1/-1;border-left:0}td[data-key=notes]{grid-column:1/-1}}
+  </style>
+</head>
+<body>
+<main>
+  <section id="login" class="card">
+    <p class="muted">THACO AGRI</p><h1>Nhật ký tài xế</h1>
+    <p class="muted">Đăng nhập để xem công việc được giao và gửi báo cáo ngày cho Trưởng Cơ giới XN.</p>
+    <form id="login-form">
+      <label for="username">Tên đăng nhập<input id="username" autocomplete="username" required></label>
+      <label for="password">Mật khẩu<input id="password" type="password" autocomplete="current-password" required></label>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button class="primary" id="login-button">Đăng nhập</button>
+    </form>
+  </section>
+  <section id="app" hidden>
+    <header><div><b>THACO AGRI · Nhật ký tài xế</b><p id="user-name" class="muted"></p></div><div class="actions"><button id="refresh">Làm mới</button><button id="logout">Đăng xuất</button></div></header>
+    <h1>Công việc và nhật ký của tôi</h1>
+    <div class="card grid"><label for="date">Ngày làm việc<input id="date" type="date" required></label><label for="status">Trạng thái nhật ký<select id="status"><option value="">Tất cả</option><option value="REVISION_REQUESTED">Cần sửa</option><option value="DRAFT">Nháp</option><option value="SUBMITTED_ON_TIME">Chờ Trưởng Cơ giới XN xác nhận</option><option value="ACCEPTED">Đã xác nhận</option></select></label></div>
+    <p id="message" class="status" role="status"></p><p id="page-error" class="error" role="alert" hidden></p>
+    <section id="notifications-panel" class="card" hidden><h2>Thông báo từ Trưởng Cơ giới XN</h2><div id="notifications"></div></section>
+    <h2>Công việc đã giao</h2><div id="tasks"></div>
+    <details id="activity-panel" class="card"><summary>Báo xe không hoạt động</summary><p class="muted">Chọn xe được phân công trong ngày, ghi lý do và gửi Trưởng Cơ giới XN xác nhận.</p><form id="activity-form" class="grid"><label>Xe/MMTB<select id="activity-asset" required></select></label><label>Tình trạng<select id="activity-kind"><option value="READY_IDLE">Sẵn sàng, không hoạt động</option><option value="BROKEN_WAITING">Hỏng, chờ xử lý</option><option value="IN_WORKSHOP">Đang sửa chữa / bảo dưỡng</option></select></label><label>Nhiên liệu thực nhận (lít)<input id="activity-fuel" type="number" min="0" step="any" required></label><label class="wide">Lý do / Nội dung đã sửa<textarea id="activity-reason" maxlength="2000" required></textarea></label><label class="wide">Nguyên nhân nhập bù<textarea id="activity-late-reason" maxlength="2000"></textarea></label><button type="submit" id="activity-send" class="primary">Gửi Trưởng Cơ giới XN tình trạng xe</button><button type="button" id="activity-cancel" hidden>Hủy sửa tình trạng</button></form><p id="activity-message" role="status" hidden></p><div id="activity-reports"></div></details>
+    <header><h2>Nhật ký ngày</h2><div role="tablist" aria-label="Cách xem nhật ký" class="actions"><button id="view-cards" role="tab" aria-selected="true" aria-controls="reports">Thẻ</button><button id="view-table" role="tab" aria-selected="false" aria-controls="table-panel">Bảng</button></div></header>
+    <div id="reports" role="tabpanel" aria-labelledby="view-cards"></div>
+    <div id="table-panel" role="tabpanel" aria-labelledby="view-table" hidden><div role="tablist" aria-label="Cột nhật ký" class="actions"><button id="columns-main" role="tab" aria-selected="true">Cột chính</button><button id="columns-all" role="tab" aria-selected="false">Hiện tất cả</button></div><div class="table-wrap"><table id="diary-table" aria-label="Nhật ký tài xế dạng bảng"><thead id="diary-table-head"></thead><tbody id="diary-table-body"></tbody></table></div></div>
+    <div id="pagination" class="actions" hidden><button id="previous">Trang trước</button><span id="page-label"></span><button id="next">Trang sau</button></div>
+  </section>
+</main>
+<dialog id="report-dialog" aria-labelledby="dialog-title">
+  <div class="dialog-head"><h2 id="dialog-title" style="margin:0">Nhật ký công việc</h2></div>
+  <form id="report-form">
+    <div class="dialog-body">
+      <div id="work-summary" class="card" style="margin-top:0"></div>
+      <div id="assigned-fields" class="grid"></div>
+      <p id="return-reason" class="error" hidden></p><p id="form-error" class="error" role="alert" hidden></p>
+      <fieldset id="report-fields"><div class="grid">
+        <label id="asset-label" for="report-asset" class="wide">Xe/MMTB thực hiện trong xí nghiệp<select id="report-asset" required aria-describedby="asset-warning"></select><span id="asset-warning" role="status" hidden></span></label>
+        <label for="team-leader">Tên đội trưởng quản lý<select id="team-leader" required></select></label>
+        <label for="supplemental-asset">Thiết bị bổ sung (nếu có)<select id="supplemental-asset"></select></label>
+        <label for="meter-type">Loại đồng hồ<select id="meter-type"><option value="HOURS">Giờ máy (h)</option><option value="KM">Quãng đường (km)</option></select></label>
+        <label id="meter-epoch-label" for="meter-epoch" hidden>Lần thay đồng hồ<select id="meter-epoch"></select></label>
+        <label for="output-unit">Đơn vị tính khối lượng<input id="output-unit" maxlength="50"></label>
+        <label for="meterStart">Đồng hồ đầu<input id="meterStart" type="number" min="0" step="any" required></label>
+        <label for="meterEnd">Đồng hồ cuối<input id="meterEnd" type="number" min="0" step="any" required></label>
+        <label for="actualOutput">Khối lượng thực hiện ngày<input id="actualOutput" type="number" min="0" step="any" required></label>
+        <label for="actualHours">Giờ làm việc thực tế<input id="actualHours" type="number" min="0" max="24" step="any"></label>
+        <label for="idleHours">Giờ không hoạt động<input id="idleHours" type="number" min="0" max="24" step="any" required></label>
+        <label for="fuelRate">Định mức nhiên liệu <span id="fuel-unit">(l/h)</span><input id="fuelRate" type="number" min="0" step="any" required></label>
+        <label for="standard-fuel">Tiêu hao theo định mức (lít)<input id="standard-fuel" readonly></label>
+        <label for="receivedFuel">Nhiên liệu thực nhận (lít)<input id="receivedFuel" type="number" min="0" step="any" required></label>
+        <label for="notes" class="wide">Ghi chú / Lý do không hoạt động<textarea id="notes" rows="3" maxlength="2000"></textarea></label>
+        <label for="late-entry-reason" class="wide">Nguyên nhân nhập bù<textarea id="late-entry-reason" rows="2" maxlength="2000"></textarea></label>
+        <label id="revision-label" for="revision-reason" class="wide" hidden>Lý do sửa (bắt buộc khi gửi lại)<textarea id="revision-reason" rows="2" maxlength="2000"></textarea></label>
+      </div></fieldset>
+      <p id="meter-total" class="muted"></p>
+      <details id="report-history" hidden><summary>Lịch sử nhật ký</summary><div id="history"></div></details>
+    </div>
+    <div class="dialog-foot"><button id="close-dialog" type="button">Đóng</button><button id="save-draft" type="button">Lưu nháp</button><button id="send-report" class="primary">Gửi Trưởng Cơ giới XN</button></div>
+  </form>
+</dialog>
+<script>
+  'use strict';
+  // The page is served by Fleet; keep report validation and ownership in the API.
+  const API = location.origin + '/api';
+  const $ = id => document.getElementById(id);
+  const statuses = {DRAFT:'Nháp',SUBMITTED_ON_TIME:'Chờ Trưởng Cơ giới XN xác nhận',ACCEPTED:'Đã xác nhận',REVISION_REQUESTED:'Cần sửa'};
+  const numeric = ['meterStart','meterEnd','actualOutput','actualHours','idleHours','fuelRate','receivedFuel'];
+  const reportFields=[['assignmentTitle','Công việc đã giao'],['workBatchTitle','Đợt công việc'],['workDate','Ngày làm việc'],['equipmentName','Tên MMTB'],['equipmentCode','Mã MMTB'],['operatorName','Nhân sự vận hành'],['teamLeaderName','Đội trưởng quản lý'],['workLocation','Khu vực - Vị trí làm việc'],['jobCode','Mã công việc'],['jobName','Hạng mục công việc'],['meterStart','Đồng hồ đầu'],['meterEnd','Đồng hồ cuối'],['operatingTotal','Tổng giờ/km hoạt động'],['outputUnit','ĐVT'],['actualOutput','Khối lượng thực tế'],['idleHours','Giờ không hoạt động'],['fuelRate','Định mức nhiên liệu (l/h hoặc l/km)'],['standardFuel','Tiêu hao theo định mức (lít)'],['receivedFuel','Nhiên liệu thực nhận (lít)'],['notes','Ghi chú']];
+  let tableMode=true, allColumns=false;
+  const today = () => new Date(Date.now()+7*3600000).toISOString().slice(0,10);
+  const writable = date => {return date<=today();};
+  const when = date => new Date(date).toLocaleString('vi-VN');
+  function uuid(){
+    if(crypto.randomUUID)return crypto.randomUUID();
+    const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+    const hex=Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
+    return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+  }
+  let token='', user=null, tasks=[], rows=[], page=1, total=0, editing=null, work=null, requestId='', workVersion=0, busy=false, resume=false, loadVersion=0, assetChoices=[];
+  const text = (tag, value, className='') => {const node=document.createElement(tag);node.textContent=value;node.className=className;return node;};
+  const message = (id, value) => {$(id).textContent=value;$(id).hidden=!value;};
+  async function api(path, data, method='GET') {
+    let response;
+    try {
+      response=await fetch(API+path,{method,credentials:'include',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})});
+    } catch {
+      throw new Error('Không kết nối được với hệ thống. Kiểm tra mạng rồi thử lại.');
+    }
+    if(response.status===402) throw new Error('Hiện chưa sử dụng được dịch vụ nhật ký. Vui lòng liên hệ quản trị viên.');
+    if(response.status===502) throw new Error('Hệ thống chưa nhận được phản hồi từ máy chủ. Vui lòng thử lại sau ít phút.');
+    if(response.status===504) throw new Error('Máy chủ phản hồi quá lâu. Vui lòng thử lại sau ít phút.');
+    if(response.status>=500) throw new Error('Tạm thời chưa xử lý được yêu cầu nhật ký. Vui lòng thử lại sau ít phút.');
+    const body=await response.json().catch(()=>null);
+    if(!response.ok){
+      if(response.status===401&&user){resume=$('report-dialog').open;$('report-dialog').close();$('app').hidden=true;$('login').hidden=false;token='';sessionStorage.removeItem('thaco_agri_jwt_token');}
+      throw new Error(Array.isArray(body?.message)?body.message.join('. '):body?.message||'Không thực hiện được. Vui lòng thử lại.');
+    }
+    if(!body) throw new Error('Chưa đọc được dữ liệu từ máy chủ. Vui lòng thử lại.');
+    return body.data??body;
+  }
+  function remember(data){token=data.accessToken;user=data.user;sessionStorage.setItem('thaco_agri_jwt_token',token);sessionStorage.setItem('thaco_auth_user',JSON.stringify(user));}
+  async function showApp(){
+    $('login').hidden=true;$('app').hidden=false;$('user-name').textContent=user.fullName;
+    if(!$('date').value)$('date').value=today();await load();
+  }
+  $('login-form').onsubmit=async event=>{
+    event.preventDefault();$('login-button').disabled=true;message('login-error','');const previousUser=user?.id;
+    try{
+      const data=await api('/auth/login',{username:$('username').value.trim(),password:$('password').value},'POST');
+      if(data.user.role!=='DRIVER'){token=data.accessToken;try{await api('/auth/logout',{},'POST');}finally{token='';}throw new Error('Trang này dành cho tài xế. Dùng tài khoản tài xế đã được Admin cấp.');}
+      remember(data);if(previousUser!==user.id)resetActivity();$('password').value='';await showApp();
+      if(resume&&previousUser===user.id)$('report-dialog').showModal();else{editing=null;work=null;resume=false;}
+    }catch(error){message('login-error',error.message);}finally{$('login-button').disabled=false;}
+  };
+  $('logout').onclick=async()=>{
+    if(busy)return;
+    try{await api('/auth/logout',{},'POST');sessionStorage.removeItem('thaco_agri_jwt_token');sessionStorage.removeItem('thaco_auth_user');token='';user=null;editing=null;work=null;resume=false;rows=[];tasks=[];$('report-dialog').close();$('app').hidden=true;$('login').hidden=false;}
+    catch(error){message('page-error',error.message);}
+  };
+  async function loadNotifications(){
+    try {
+      const data=await api('/alerts?category=SYSTEM&limit=30');
+      const reminders=(data.items||[]).filter(item=>item.alertType==='FLEET_DIARY_REMINDER'&&!item.isRead);
+      $('notifications-panel').hidden=!reminders.length;$('notifications').replaceChildren();
+      for(const item of reminders){const card=text('article','');card.className='card';card.append(text('b',item.title),text('p',item.message));const button=text('button','Mở công việc');button.onclick=async()=>{const date=item.metadataJson?.date,assignmentId=item.metadataJson?.assignmentId;if(date)$('date').value=date;await load();const task=tasks.find(task=>task.id===assignmentId);if(task)await openReport(task,rows.find(row=>row.assignmentId===assignmentId)||null);await api('/alerts/'+item.id+'/read',{},'PATCH');await loadNotifications();};card.append(button);$('notifications').append(card);}
+    } catch(error){message('page-error',error.message);}
+  }
+  async function load(){
+    $('tasks').replaceChildren();$('reports').replaceChildren();$('diary-table-body').replaceChildren();$('pagination').hidden=true;
+    const version=++loadVersion;message('page-error','');message('message','Đang tải công việc và nhật ký…');
+    try{
+      const query=new URLSearchParams({date:$('date').value,linkedOnly:'1',page:String(page),limit:'30'});if($('status').value)query.set('status',$('status').value);
+      const [assigned,reports]=await Promise.all([api('/daily-reports/assignments?'+new URLSearchParams({date:$('date').value})),api('/daily-reports?'+query)]);
+      if(version!==loadVersion)return;tasks=assigned;rows=reports.items;total=reports.total;render();void loadActivity();void loadNotifications();message('message',writable($('date').value)?'':'Không nhập nhật ký tương lai. Ngày quá D+3 cần Ban Cơ giới mở lại.');
+    }catch(error){if(version===loadVersion){$('tasks').replaceChildren();$('reports').replaceChildren();$('pagination').hidden=true;message('message','');message('page-error',error.message);}}
+  }
+  function render(){
+    $('tasks').replaceChildren();$('reports').replaceChildren();
+    if(!tasks.length)$('tasks').append(text('p','Chưa có công việc trong ngày. Liên hệ Trưởng Cơ giới XN để kiểm tra phân công.','card muted'));
+    for(const task of tasks){
+      const card=text('article','','card');card.append(text('h3',task.title),text('p',task.snapshotJson.assetCode+' · '+task.snapshotJson.assetName),text('p',task.workLocation+' · '+task.snapshotJson.unitName,'muted'),text('p',when(task.startAt)+' — '+when(task.endAt),'muted'));
+      const button=text('button','Nhập nhật ký');button.type='button';button.disabled=!writable($('date').value);button.onclick=()=>openReport(task,null);card.append(button);$('tasks').append(card);
+    }
+    if(!rows.length)$('reports').append(text('p','Chưa có nhật ký theo bộ lọc.','card muted'));
+    for(const row of rows){
+      const card=text('article','','card');card.append(text('h3',row.valuesJson.assignmentTitle),text('p',statuses[row.status],'badge'+(row.status==='REVISION_REQUESTED'?' returned':'')),text('p',row.valuesJson.equipmentCode+' · '+(row.valuesJson.actualOutput??'—')+' '+(row.valuesJson.outputUnit||'')));
+      if(row.status==='REVISION_REQUESTED')card.append(text('p','Trưởng Cơ giới XN trả lại: '+(row.valuesJson.returnReason||''),'error'));
+      const button=text('button',row.status==='REVISION_REQUESTED'?'Sửa và gửi lại':'Xem nhật ký');button.type='button';button.onclick=()=>openReport(tasks.find(task=>task.id===row.assignmentId),row);card.append(button);$('reports').append(card);
+    }
+    $('pagination').hidden=total<=30;$('previous').disabled=page<=1;$('next').disabled=page*30>=total;$('page-label').textContent='Trang '+page+'/'+Math.max(1,Math.ceil(total/30));
+    renderDiaryTable();
+  }
+  function renderDiaryTable(){
+    const fields=allColumns?reportFields:reportFields.filter(([key])=>['assignmentTitle','workBatchTitle','equipmentCode','actualOutput','standardFuel','receivedFuel'].includes(key));
+    const columns=[['_number','STT'],...fields,['_status','Trạng thái'],['_actions','Tác vụ']];
+    $('diary-table').classList.toggle('full',allColumns);$('diary-table-head').replaceChildren();$('diary-table-body').replaceChildren();
+    const head=document.createElement('tr');for(const [key,label] of columns){const th=text('th',label);th.scope='col';th.dataset.key=key;head.append(th);}$('diary-table-head').append(head);
+    const displayed=rows.map(row=>({row,task:tasks.find(task=>task.id===row.assignmentId)}));if(!$('status').value&&page===1)for(const task of tasks)if(!(task.reportCountForDay??rows.filter(row=>row.assignmentId===task.id).length))displayed.push({task});displayed.sort((a,b)=>(a.task?.startAt||a.row?.createdAt||'').localeCompare(b.task?.startAt||b.row?.createdAt||''));
+    if(!displayed.length){const tr=document.createElement('tr'),td=text('td','Chưa có công việc hoặc nhật ký theo bộ lọc.');td.colSpan=columns.length;tr.append(td);$('diary-table-body').append(tr);return;}
+    displayed.forEach(({row,task},index)=>{
+      const values=row?.valuesJson||{workDate:$('date').value,assignmentTitle:task.title,workBatchTitle:task.batch?.title||'Chưa gắn đợt',equipmentCode:task.snapshotJson.assetCode,equipmentName:task.snapshotJson.assetName,operatorName:task.snapshotJson.driverName,workLocation:task.workLocation,jobCode:task.snapshotJson.jobCode,jobName:task.snapshotJson.jobName,outputUnit:task.outputUnit};
+      const tr=document.createElement('tr'),open=()=>openReport(task,row||null);tr.tabIndex=0;
+      tr.onclick=event=>{if(!event.target.closest('button'))void open();};tr.onkeydown=event=>{if(event.target===tr&&['Enter',' '].includes(event.key)){event.preventDefault();void open();}};
+      for(const [key,label] of columns){
+        const td=document.createElement('td');td.dataset.label=label;td.dataset.key=key;
+        if(key==='_actions'){const button=text('button',!row?'Nhập nhật ký':row.status==='REVISION_REQUESTED'?'Sửa và gửi lại':'Xem nhật ký');button.type='button';button.disabled=!row&&!writable($('date').value);button.onclick=()=>void open();td.append(button);}
+        else if(key==='_status')td.append(text('span',(row?statuses[row.status]:'Chưa nhập')+(row?.status==='REVISION_REQUESTED'&&values.returnAssetKey?' · Sai xe/MMTB':''),'badge'+(row?.status==='REVISION_REQUESTED'?' returned':'')));
+        else{let value=key==='_number'?(page-1)*30+index+1:values[key];if(key==='workDate')value=(value||row?.reportDate.slice(0,10)||$('date').value).split('-').reverse().join('/');if(key==='actualOutput'&&!allColumns&&value!=null)value=value+' '+(values.outputUnit||'');td.textContent=value==null||value===''?'—':String(value);}
+        tr.append(td);
+      }
+      $('diary-table-body').append(tr);
+    });
+  }
+  function showView(table){tableMode=table;$('reports').hidden=table;$('table-panel').hidden=!table;$('view-cards').setAttribute('aria-selected',String(!table));$('view-table').setAttribute('aria-selected',String(table));}
+  $('view-cards').onclick=()=>showView(false);$('view-table').onclick=()=>showView(true);showView(true);
+  function showColumns(all){allColumns=all;$('columns-main').setAttribute('aria-selected',String(!all));$('columns-all').setAttribute('aria-selected',String(all));renderDiaryTable();}
+  $('columns-main').onclick=()=>showColumns(false);$('columns-all').onclick=()=>showColumns(true);
+  async function openReport(task,row){
+    let refs;
+    try{refs=task?await api('/daily-reports/assignments/'+task.id+'/inputs?'+new URLSearchParams({date:row?.reportDate.slice(0,10)||$('date').value})):{teamLeaders:[],supplementalAssets:[],assets:[]};}
+    catch(error){message('page-error',error.message);return;}
+    editing=row;work=task;requestId=row?.clientRequestId||uuid();workVersion=row?Number(row.valuesJson.assignmentVersion):task.version;
+    const values=row?.valuesJson||{}, assigned=task?.snapshotJson||{};
+    const mainKey=task?(task.vehicleId?'VEHICLE:':'IMPLEMENT:')+(task.vehicleId||task.implementId):'';
+    const oldKey=row?(row.vehicleId?'VEHICLE:':'IMPLEMENT:')+(row.vehicleId||row.implementId):'';
+    const restore=!!mainKey&&row?.status==='REVISION_REQUESTED'&&oldKey!==mainKey&&values.returnAssetKey===oldKey;
+    const chosen=restore?mainKey:oldKey||mainKey;
+    const realLeader=name=>!/^\[mẫu\]/iu.test((name||'').normalize('NFC').trim());
+    const savedLeader=values.teamLeaderEmployeeId&&realLeader(values.teamLeaderName);
+    const assignedLeader=assigned.teamLeaderEmployeeId&&realLeader(assigned.teamLeaderName);
+    const leaderId=savedLeader?values.teamLeaderEmployeeId:assignedLeader?assigned.teamLeaderEmployeeId:null;
+    const leaderName=savedLeader?values.teamLeaderName:assigned.teamLeaderName;
+    $('report-form').reset();message('form-error','');$('history').replaceChildren();$('report-history').open=false;
+    $('assigned-fields').replaceChildren();
+    for(const [label,value] of [['Ngày làm việc',row?.reportDate.slice(0,10)||$('date').value],['Tên MMTB',(!restore&&values.equipmentName)||assigned.assetName],['Mã MMTB',(!restore&&values.equipmentCode)||assigned.assetCode],['Tên nhân sự vận hành',values.operatorName||task?.snapshotJson.driverName],['Khu vực - Vị trí làm việc',values.workLocation||task?.workLocation],['Mã công việc',values.jobCode||task?.snapshotJson.jobCode],['Hạng mục công việc',values.jobName||assigned.jobName],['Lịch thực hiện',task?when(task.startAt)+' — '+when(task.endAt):''],...(leaderId?[['Đội trưởng quản lý',leaderName]]:[])]){const field=text('label',label),input=document.createElement('input');input.readOnly=true;input.value=value||'';if(label==='Tên MMTB')input.id='equipment-name';if(label==='Mã MMTB')input.id='equipment-code';field.append(input);$('assigned-fields').append(field);}
+    function options(id,items,current,placeholder){const select=$(id);select.replaceChildren();for(const item of [{value:'',label:placeholder},...items]){const option=text('option',item.label);option.value=item.value;select.append(option);}select.value=current;}
+    assetChoices=refs.assets;
+    options('report-asset',assetChoices.map(asset=>({value:asset.type+':'+asset.id,label:asset.code+' · '+asset.name})),chosen,'Chọn xe/MMTB trong xí nghiệp');
+    $('report-asset').disabled=true;$('asset-label').hidden=true;
+    const leaders=refs.teamLeaders.map(leader=>({value:String(leader.id),label:leader.fullName+' · '+leader.empCode}));
+    if(leaderId&&!leaders.some(item=>item.value===String(leaderId)))leaders.push({value:String(leaderId),label:leaderName||'Đội trưởng đã lưu'});
+    options('team-leader',leaders,String(leaderId??''),leaders.length?'Chọn đội trưởng quản lý':'Đơn vị chưa có đội trưởng quản lý');
+    const supplemental=refs.supplementalAssets.map(asset=>({value:asset.type+':'+asset.id,label:asset.code+' · '+asset.name}));
+    if(values.supplementalAssetKey&&!supplemental.some(item=>item.value===values.supplementalAssetKey))supplemental.push({value:values.supplementalAssetKey,label:values.supplementalAssetName+' · '+values.supplementalAssetCode});
+    $('team-leader').disabled=!!leaderId;$('team-leader').parentElement.hidden=!!leaderId;
+    const assignedOther=assigned.supplementalAssetKey!==mainKey?assigned.supplementalAssetKey:'';
+    const supplementalKey=row&&!restore?values.supplementalAssetKey:assignedOther;
+    if(supplementalKey&&!supplemental.some(item=>item.value===supplementalKey))supplemental.push({value:supplementalKey,label:assigned.supplementalAssetName||supplementalKey});
+    options('supplemental-asset',supplemental,supplementalKey||'','Không có thiết bị bổ sung');
+    $('supplemental-asset').disabled=true;
+    $('supplemental-asset').parentElement.hidden=!supplementalKey;
+    $('work-summary').replaceChildren(text('h3',values.assignmentTitle||task?.title),text('p',((!restore&&values.equipmentCode)||assigned.assetCode)+' · '+(values.operatorName||assigned.driverName)),text('p',values.workLocation||task?.workLocation),text('p','Ngày '+(row?.reportDate.slice(0,10)||$('date').value)+' · Gửi Trưởng Cơ giới XN đơn vị '+(values.unitName||assigned.unitName),'muted'));
+    const rates=selectedAsset()?.fuelRates;
+    $('meter-type').value=(!restore&&row?.meterType)||(rates?.KM!=null&&rates?.HOURS==null?'KM':'HOURS');
+    $('meter-type').disabled=(rates?.KM!=null)!==(rates?.HOURS!=null);$('output-unit').value=values.outputUnit||task?.outputUnit||'';$('output-unit').readOnly=!!task?.outputUnit;
+    for(const key of numeric)$(key).value=restore?'':values[key]??'';
+    if(!row||restore)$('fuelRate').value=rates?.[$('meter-type').value]??'';
+    $('notes').value=values.notes||'';$('late-entry-reason').value=values.lateEntryReason||'';$('revision-reason').value=values.revisionReason||'';
+    const returned=row?.status==='REVISION_REQUESTED';$('revision-label').hidden=!returned;$('revision-reason').required=returned;
+    message('return-reason',returned?'Lý do Trưởng Cơ giới XN trả lại: '+(values.returnReason||''):'');
+    const editable=(!row||['DRAFT','REVISION_REQUESTED'].includes(row.status))&&writable(row?.reportDate.slice(0,10)||$('date').value)&&!!task;
+    $('report-fields').disabled=!editable;$('save-draft').hidden=!editable;$('send-report').hidden=!editable;$('send-report').textContent=returned?'Gửi lại Trưởng Cơ giới XN':'Gửi Trưởng Cơ giới XN';$('report-history').hidden=!row;updateMeter();$('report-dialog').showModal();void loadMeterEpochs();
+  }
+  const selectedAsset=()=>assetChoices.find(asset=>asset.type+':'+asset.id===$('report-asset').value);
+  function updateMeter(){const oldAsset=editing&&(editing.vehicleId?'VEHICLE:'+editing.vehicleId:'IMPLEMENT:'+editing.implementId)===$('report-asset').value;const norm=oldAsset?(editing.valuesJson.technicalStandardId?{fuelBasis:editing.valuesJson.technicalStandardFuelBasis,fuelRate:editing.valuesJson.technicalStandardFuelRate}:null):selectedAsset()?.technicalStandard;if(norm){$('fuelRate').value=norm.fuelRate;if(norm.fuelBasis!=='OUTPUT')$('meter-type').value=norm.fuelBasis;}const configured=selectedAsset()?.fuelRates[$('meter-type').value];if(!norm&&configured!=null&&(!oldAsset||editing.meterType!==$('meter-type').value||editing.valuesJson.fuelRate==null))$('fuelRate').value=configured;$('fuelRate').readOnly=!!norm||configured!=null||!!(oldAsset&&editing.meterType===$('meter-type').value&&editing.valuesJson.fuelRate!=null);if(norm&&norm.fuelBasis!=='OUTPUT')$('meter-type').disabled=true;$('actualHours').required=$('meter-type').value==='KM';const start=$('meterStart').value,end=$('meterEnd').value,rate=$('fuelRate').value,total=start!==''&&end!==''?Math.round((Number(end)-Number(start))*1e6)/1e6:null;const basis=norm?.fuelBasis==='OUTPUT'?$('actualOutput').value===''?null:Number($('actualOutput').value):total;$('meter-total').textContent=total!=null?'Tổng giờ/km hoạt động: '+total+' '+($('meter-type').value==='HOURS'?'giờ':'km'):'';$('fuel-unit').textContent=norm?.fuelBasis==='OUTPUT'?'(l/'+$('output-unit').value+')':$('meter-type').value==='HOURS'?'(l/h)':'(l/km)';$('standard-fuel').value=basis!=null&&basis>=0&&rate!==''?Math.round(basis*Number(rate)*1e6)/1e6:'';}
+  $('actualOutput').oninput=updateMeter;$('meterStart').oninput=updateMeter;$('meterEnd').oninput=updateMeter;$('fuelRate').oninput=updateMeter;$('meter-type').onchange=()=>{$('meterStart').value='';$('meterEnd').value='';$('fuelRate').value=selectedAsset()?.fuelRates[$('meter-type').value]??'';updateMeter();};
+  async function save(submit){
+    if(busy||!work)return;message('form-error','');
+    if(submit&&editing?.status==='REVISION_REQUESTED'&&!$('revision-reason').value.trim()){message('form-error','Nhập lý do sửa trước khi gửi lại Trưởng Cơ giới XN.');return;}
+    const asset=selectedAsset();if(!asset){message('form-error','Xe/MMTB trong phân công hiện không khả dụng. Liên hệ Trưởng Cơ giới XN để kiểm tra.');return;}
+    const payload={clientRequestId:requestId,assignmentId:work.id,assignmentVersion:workVersion,reportDate:editing?.reportDate.slice(0,10)||$('date').value,managementUnitId:work.managementUnitId,...(asset.type==='VEHICLE'?{vehicleId:asset.id}:{implementId:asset.id}),jobId:work.jobId,operatorName:editing?.valuesJson.operatorName||work.snapshotJson.driverName,workLocation:work.workLocation,meterType:$('meter-type').value,outputUnit:$('output-unit').value.trim(),notes:$('notes').value,lateEntryReason:$('late-entry-reason').value.trim(),revisionReason:$('revision-reason').value.trim(),teamLeaderEmployeeId:$('team-leader').value?Number($('team-leader').value):null,supplementalAssetKey:$('supplemental-asset').value||null,meterChangeId:$('meter-epoch').value?Number($('meter-epoch').value):null,expectedVersion:editing?.version,submit};
+    for(const key of numeric)payload[key]=$(key).value===''?null:Number($(key).value);
+    busy=true;$('report-fields').disabled=true;$('send-report').disabled=true;$('save-draft').disabled=true;$('close-dialog').disabled=true;
+    try{await api('/daily-reports'+(editing?'/'+editing.id:''),payload,editing?'PUT':'POST');$('report-dialog').close();await load();message('message',submit?'Đã gửi nhật ký cho Trưởng Cơ giới XN xác nhận.':'Đã lưu nháp nhật ký.');}
+    catch(error){message('form-error',error.message);}finally{busy=false;$('report-fields').disabled=false;$('send-report').disabled=false;$('save-draft').disabled=false;$('close-dialog').disabled=false;}
+  }
+  $('report-form').onsubmit=event=>{event.preventDefault();void save(true);};$('save-draft').onclick=()=>void save(false);$('close-dialog').onclick=()=>{if(!busy)$('report-dialog').close();};$('report-dialog').addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+  $('report-history').ontoggle=async()=>{
+    if(!editing||!$('report-history').open||$('history').childElementCount)return;message('form-error','');
+    try{const entries=await api('/daily-reports/'+editing.id+'/history');$('history').replaceChildren();for(const entry of entries){const card=text('div','','card');card.append(text('p',entry.actor.fullName+' · '+when(entry.createdAt)),text('p',statuses[entry.newValue.status]+(entry.reason?' · '+entry.reason:'')));if(entry.oldValue)card.append(text('p','Khối lượng: '+(entry.oldValue.valuesJson.actualOutput??'—')+' → '+(entry.newValue.valuesJson.actualOutput??'—')+' '+(entry.newValue.valuesJson.outputUnit||''),'muted'));$('history').append(card);}}
+    catch(error){message('form-error',error.message);}
+  };
+  let activityRows=[], activityEditing=null, activityAssets=[];
+  async function loadActivity(){
+    try{const data=await api('/daily-reports/activity/context?'+new URLSearchParams({date:$('date').value}));activityRows=data.reports;activityAssets=data.assets;$('activity-asset').replaceChildren(text('option','Chọn xe'));$('activity-asset').firstChild.value='';for(const asset of data.assets){const option=text('option',asset.code+' · '+asset.name);option.value=asset.assetKey;$('activity-asset').append(option);}$('activity-reports').replaceChildren();for(const row of data.reports){const card=text('div','','card');card.append(text('b',row.snapshotJson.equipmentCode+' · '+statuses[row.status]),text('p',row.reason));if(row.snapshotJson.returnReason)card.append(text('p','Trưởng Cơ giới XN trả lại: '+row.snapshotJson.returnReason,'error'));if(['DRAFT','REVISION_REQUESTED'].includes(row.status)){const button=text('button','Sửa và gửi lại tình trạng');button.type='button';button.onclick=()=>{activityEditing=row;$('activity-asset').value=row.assetKey;$('activity-asset').disabled=true;$('activity-kind').value=row.activity;$('activity-fuel').value=row.snapshotJson.receivedFuel??'';$('activity-reason').value=row.reason;$('activity-late-reason').value=row.snapshotJson.lateEntryReason||'';$('activity-cancel').hidden=false;};card.append(button);}$('activity-reports').append(card);}}
+    catch(error){message('activity-message',error.message);}
+  }
+  function resetActivity(){activityEditing=null;$('activity-form').reset();$('activity-asset').disabled=false;$('activity-cancel').hidden=true;}
+  $('activity-cancel').onclick=resetActivity;
+  $('activity-form').onsubmit=async event=>{event.preventDefault();const asset=activityAssets.find(item=>item.assetKey===$('activity-asset').value);if(!asset)return;const row=activityEditing;$('activity-send').disabled=true;try{await api('/daily-reports/activity'+(row?'/'+row.id:''),{clientRequestId:row?.clientRequestId||uuid(),managementUnitId:asset.managementUnitId,assetKey:asset.assetKey,reportDate:$('date').value,activity:$('activity-kind').value,receivedFuel:Number($('activity-fuel').value),lateEntryReason:$('activity-late-reason').value.trim(),reason:$('activity-reason').value,submit:true,expectedVersion:row?.version},row?'PUT':'POST');resetActivity();await loadActivity();message('activity-message','Đã gửi Trưởng Cơ giới XN xác nhận tình trạng xe.');}catch(error){message('activity-message',error.message);}finally{$('activity-send').disabled=false;}};
+  async function loadMeterEpochs(){
+    const asset=selectedAsset();if(!work||!asset)return;try{const data=await api('/daily-reports/meters/list?'+new URLSearchParams({date:editing?.reportDate.slice(0,10)||$('date').value,managementUnitId:String(work.managementUnitId),assetKey:asset.type+':'+asset.id}));const rows=data.filter(item=>item.meterType===$('meter-type').value);$('meter-epoch').replaceChildren(text('option','Đồng hồ ban đầu'));$('meter-epoch').firstChild.value='';for(const row of rows){const option=text('option','#'+row.id+' · Mới '+row.newReading+' · '+when(row.effectiveAt));option.value=String(row.id);$('meter-epoch').append(option);}$('meter-epoch').value=String(editing?.meterChangeId??rows[0]?.id??'');$('meter-epoch-label').hidden=!rows.length;}catch(error){message('form-error',error.message);}
+  }
+  $('meter-type').addEventListener('change',()=>void loadMeterEpochs());
+  $('refresh').onclick=()=>void load();$('date').onchange=()=>{if($('date').value){resetActivity();page=1;void load();}};$('status').onchange=()=>{page=1;void load();};$('previous').onclick=()=>{page--;void load();};$('next').onclick=()=>{page++;void load();};
+  window.addEventListener('focus',()=>{if(token&&user&&!$('report-dialog').open)void load();});
+  (async()=>{try{if(location.protocol==='file:'){$('login-button').disabled=true;throw new Error('Mở trang tại http://localhost:5173/nhat-ky-tai-xe.html để kết nối hệ thống.');}const stored=JSON.parse(sessionStorage.getItem('thaco_auth_user')||'null');if(stored?.role!=='DRIVER')return;token=sessionStorage.getItem('thaco_agri_jwt_token')||'';if(!token)return;user=await api('/auth/profile');if(user.role!=='DRIVER')throw new Error('Dùng tài khoản tài xế để mở nhật ký.');await showApp();}catch(error){message('login-error',error.message);}})();
+</script>
+</body>
+</html>

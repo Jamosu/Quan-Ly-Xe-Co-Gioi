@@ -16,12 +16,14 @@ import { useAppStore } from '../store';
 import { colors, shadow } from '../theme';
 
 export function ProfileScreen({ navigation }: any) {
-  const { session, online, lastSyncAt, setSession } = useAppStore();
+  const { session, online, lastSyncAt, setSession, today, upcoming } = useAppStore();
   const user = session?.user;
 
-  const driverName = user?.fullName || 'Nguyễn Văn Minh';
-  const driverCode = user?.code || 'NV0234';
-  const klhName = 'KLH KOUN MOM';
+  const driverName = user?.fullName || 'Tài xế';
+  const driverCode = user?.code;
+  const klhName = user?.klhName || user?.unit;
+  const vehicle = user?.assignedVehicleId ? [...today, ...upcoming].find(order => order.vehicle_id === user.assignedVehicleId) : undefined;
+  const vehicleName = [vehicle?.vehicle_code, vehicle?.vehicle_name].filter(Boolean).join(' · ');
 
   const logout = () => {
     Alert.alert(
@@ -61,7 +63,7 @@ export function ProfileScreen({ navigation }: any) {
           </View>
 
           <Text style={styles.name}>{driverName}</Text>
-          <Text style={styles.code}>{driverCode} • {klhName}</Text>
+          <Text style={styles.code}>{[driverCode, klhName].filter(Boolean).join(' • ')}</Text>
 
           <View style={styles.badgeRow}>
             <View style={styles.activePill}>
@@ -77,12 +79,11 @@ export function ProfileScreen({ navigation }: any) {
 
         {/* Driver Details List */}
         <View style={styles.details}>
-          <Row icon="person-outline" label="Tên tài khoản" value={user?.username || 'minh.nv'} />
-          <Row icon="call-outline" label="Số điện thoại" value={user?.phone || '0988 123 456'} />
-          <Row icon="card-outline" label="Giấy phép lái xe (GPLX)" value="Hạng FC · Bằng lái máy kéo A4" />
-          <Row icon="car-outline" label="Phương tiện phụ trách" value="MK-023 · John Deere 6120" />
-          <Row icon="business-outline" label="Đơn vị trực thuộc" value={klhName} />
-          <Row icon="people-outline" label="Đội/Tổ công tác" value="Độc lập" />
+          <Row icon="person-outline" label="Tên tài khoản" value={user?.username || '—'} />
+          <Row icon="call-outline" label="Số điện thoại" value={user?.phone || '—'} />
+          {user?.licenseClass ? <Row icon="card-outline" label="Giấy phép lái xe (GPLX)" value={user.licenseClass} /> : null}
+          {vehicleName ? <Row icon="car-outline" label="Phương tiện phụ trách" value={vehicleName} /> : null}
+          <Row icon="business-outline" label="Đơn vị trực thuộc" value={klhName || '—'} />
           <Row
             icon="cloud-done-outline"
             label="Lần đồng bộ cuối"

@@ -1,6 +1,7 @@
+import { useAppStore } from '../store/useAppStore';
 import { apiClient } from './client';
 import { CatalogItem, CompanyEntity } from '../data/catalogData';
-import { getStoredData, setStoredData } from '../utils/storage';
+import { setStoredData } from '../utils/storage';
 
 const unwrapCatalogResponse = (response: any) => {
   let payload = response?.data ?? response;
@@ -19,13 +20,18 @@ const getDownloadFilename = (contentDisposition: string | undefined, fallback: s
 };
 
 export const catalogsApi = {
+  async getScopeCatalog(type: 'COMPLEX' | 'REGION'): Promise<CatalogItem[]> {
+    const data = unwrapCatalogResponse(await apiClient.get('/catalogs', { params: { type, headerScope: 'reference' } }));
+    if (!Array.isArray(data)) throw new Error('Dữ liệu danh mục phạm vi không hợp lệ.');
+    return data;
+  },
   // --------------------------------------------------------------------------
   // CATALOG ITEMS (Complex, Department, Enterprise, Farm, Team, Plot, Parcel)
   // --------------------------------------------------------------------------
-  async getCatalogs(type?: string, storageKey?: string, fallbackData?: CatalogItem[]): Promise<CatalogItem[]> {
+  async getCatalogs(type?: string, storageKey?: string): Promise<CatalogItem[]> {
     try {
       const res = await apiClient.get<any, any>('/catalogs', {
-        params: type ? { type } : {},
+        params: type ? { type } : undefined,
       });
       const data = unwrapCatalogResponse(res);
       if (Array.isArray(data)) {
@@ -35,20 +41,17 @@ export const catalogsApi = {
         return data;
       }
     } catch (err) {
-      console.warn(`[Catalogs API] Cannot fetch from backend (${type || 'all'}), using localStorage fallback:`, err);
+      console.warn(`[Catalogs API] Cannot fetch from backend (${type || 'all'}), request failed:`, err);
     }
-    // Fallback to localStorage
-    if (storageKey) {
-      return getStoredData(storageKey, fallbackData || []);
-    }
-    return fallbackData || [];
+    useAppStore.getState().setHeaderAlert({ type: 'error', message: 'Không tải được danh mục từ máy chủ. Vui lòng thử lại.' });
+    return [];
   },
 
   async saveCatalogItem(item: CatalogItem, storageKey: string, currentList: CatalogItem[]): Promise<CatalogItem[]> {
     try {
       await apiClient.post('/catalogs', item);
     } catch (err) {
-      console.warn('[Catalogs API] Save to backend failed, saved to localStorage:', err);
+      throw err;
     }
     const idx = currentList.findIndex((i) => i.id === item.id);
     let nextList: CatalogItem[];
@@ -65,7 +68,7 @@ export const catalogsApi = {
     try {
       await apiClient.delete(`/catalogs/${id}`);
     } catch (err) {
-      console.warn('[Catalogs API] Delete on backend failed, deleted in localStorage:', err);
+      throw err;
     }
     const nextList = currentList.filter((i) => i.id !== id);
     setStoredData(storageKey, nextList);
@@ -78,7 +81,7 @@ export const catalogsApi = {
     if (!Array.isArray(savedItems)) {
       throw new Error(`Backend không trả lại dữ liệu ${type} đã lưu`);
     }
-    return this.getCatalogs(type, storageKey, savedItems);
+    return this.getCatalogs(type, storageKey);
   },
 
   async downloadTemplate(type: string): Promise<void> {
@@ -127,36 +130,33 @@ export const catalogsApi = {
   // --------------------------------------------------------------------------
   // COMPANIES
   // --------------------------------------------------------------------------
-  async getCompanies(fallbackData?: CompanyEntity[]): Promise<CompanyEntity[]> {
+  async getCompanies(): Promise<CompanyEntity[]> {
     try {
       const res = await apiClient.get<any, any>('/catalogs/companies/list');
       const data = unwrapCatalogResponse(res);
-      if (Array.isArray(data) && data.length > 0) {
+      if (Array.isArray(data)) {
         setStoredData('catalogs_companies', data);
         return data;
       }
     } catch (err) {
-      console.warn('[Catalogs API] Companies fetch failed, using fallback:', err);
+      console.warn('[Catalogs API] Companies fetch failed, request failed:', err);
     }
-    return getStoredData('catalogs_companies', fallbackData || []);
+    useAppStore.getState().setHeaderAlert({ type: 'error', message: 'Không tải được danh mục công ty từ máy chủ. Vui lòng thử lại.' });
+    return [];
   },
 
   async saveCompany(company: any, currentList: CompanyEntity[]): Promise<CompanyEntity[]> {
-    try {
-      if (company.id && typeof company.id === 'number') {
-        await apiClient.put(`/catalogs/companies/${company.id}`, company);
-      } else {
-        await apiClient.post('/catalogs/companies', company);
-      }
-    } catch (err) {
-      console.warn('[Catalogs API] Save company to backend failed:', err);
-    }
+    const response = company.id && typeof company.id === 'number'
+      ? await apiClient.put(`/catalogs/companies/${company.id}`, company)
+      : await apiClient.post('/catalogs/companies', company);
+    const saved = unwrapCatalogResponse(response);
+    if (!saved?.id) throw new Error('API không trả về công ty đã lưu');
     const idx = currentList.findIndex((c) => c.id === company.id || c.code === company.code);
     let nextList: CompanyEntity[];
     if (idx >= 0) {
-      nextList = currentList.map((c) => (c.id === company.id || c.code === company.code ? { ...c, ...company } : c));
+      nextList = currentList.map((c) => (c.id === company.id || c.code === company.code ? saved : c));
     } else {
-      nextList = [{ ...company, id: company.id || Date.now() }, ...currentList];
+      nextList = [saved, ...currentList];
     }
     setStoredData('catalogs_companies', nextList);
     return nextList;
@@ -166,7 +166,7 @@ export const catalogsApi = {
     try {
       await apiClient.delete(`/catalogs/companies/${id}`);
     } catch (err) {
-      console.warn('[Catalogs API] Delete company on backend failed:', err);
+      throw err;
     }
     const nextList = currentList.filter((c) => c.id !== id);
     setStoredData('catalogs_companies', nextList);
@@ -179,6 +179,6 @@ export const catalogsApi = {
     if (!Array.isArray(savedItems)) {
       throw new Error('Backend không trả lại dữ liệu công ty đã lưu');
     }
-    return this.getCompanies(savedItems);
+    return this.getCompanies();
   },
 };

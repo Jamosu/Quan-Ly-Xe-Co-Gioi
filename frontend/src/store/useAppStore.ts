@@ -14,6 +14,7 @@ export interface AlertItem {
   title: string;
   message: string;
   location?: string;
+  unit?: string;
   vehicle?: { id: number; code: string; plate: string; name?: string; category?: string };
   implement?: { id: number; code: string; name: string; status?: string; technicalCondition?: string };
   driver?: { id: number; fullName: string; phone?: string };
@@ -33,9 +34,13 @@ export interface HeaderAlert {
   type: 'error' | 'warning' | 'info' | 'success';
   message: string;
   detail?: string;
+  source?: 'connection' | 'gps-rate-limit';
 }
 
 export interface AuthUser {
+  permissionGroupId?: number | null;
+  application?: 'FLEET' | 'UNIT_DISPATCH';
+  managementUnitIds?: number[];
   id: number | string;
   code?: string;
   username: string;
@@ -52,6 +57,8 @@ export interface AuthUser {
 
 export interface AppState {
   selectedKLH: string;
+  selectedRegion: string;
+  selectedManagementUnit: string;
   isSidebarCollapsed: boolean;
   activeEmergencyCount: number;
   systemAlerts: AlertItem[];
@@ -59,6 +66,9 @@ export interface AppState {
   headerAlert: HeaderAlert | null;
   currentUser: AuthUser | null;
   setSelectedKLH: (klh: string) => void;
+  setSelectedRegion: (region: string) => void;
+  setSelectedManagementUnit: (id: string) => void;
+  resetHeaderScope: () => void;
   toggleSidebar: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setEmergencyCount: (count: number) => void;
@@ -80,10 +90,13 @@ const getSavedUser = (): AuthUser | null => {
   }
 };
 
-const savedKLH = typeof window !== 'undefined' ? localStorage.getItem('thaco_selected_klh') || 'ALL' : 'ALL';
+const savedKLH = typeof window !== 'undefined' && typeof localStorage !== 'undefined' && localStorage?.getItem ? localStorage.getItem('thaco_selected_klh') || 'ALL' : 'ALL';
+const savedRegion = typeof window !== 'undefined' && typeof localStorage !== 'undefined' && localStorage?.getItem ? localStorage.getItem('thaco_selected_region') || 'ALL' : 'ALL';
 
 export const useAppStore = create<AppState>((set) => ({
   selectedKLH: savedKLH,
+  selectedRegion: savedRegion,
+  selectedManagementUnit: localStorage.getItem('thaco_selected_management_unit') || 'ALL',
   isSidebarCollapsed: false,
   activeEmergencyCount: 0,
   systemAlerts: [],
@@ -94,7 +107,33 @@ export const useAppStore = create<AppState>((set) => ({
     if (typeof window !== 'undefined') {
       localStorage.setItem('thaco_selected_klh', klh);
     }
-    set({ selectedKLH: klh });
+    set((state) => {
+      if (state.selectedKLH !== klh) {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('thaco_selected_region', 'ALL');
+        }
+        localStorage.removeItem('thaco_selected_management_unit');
+        return { selectedKLH: klh, selectedRegion: 'ALL', selectedManagementUnit: 'ALL' };
+      }
+      return { selectedKLH: klh };
+    });
+  },
+  setSelectedRegion: (region) => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('thaco_selected_region', region);
+    }
+    localStorage.removeItem('thaco_selected_management_unit');
+    set({ selectedRegion: region, selectedManagementUnit: 'ALL' });
+  },
+  setSelectedManagementUnit: (id) => {
+    localStorage.setItem('thaco_selected_management_unit', id);
+    set({ selectedManagementUnit: id });
+  },
+  resetHeaderScope: () => {
+    localStorage.removeItem('thaco_selected_klh');
+    localStorage.removeItem('thaco_selected_region');
+    localStorage.removeItem('thaco_selected_management_unit');
+    set({ selectedKLH: 'ALL', selectedRegion: 'ALL', selectedManagementUnit: 'ALL' });
   },
   toggleSidebar: () => set((state) => ({ isSidebarCollapsed: !state.isSidebarCollapsed })),
   setSidebarCollapsed: (collapsed) => set({ isSidebarCollapsed: collapsed }),

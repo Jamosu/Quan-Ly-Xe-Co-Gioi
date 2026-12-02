@@ -1,0 +1,163 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { UsersManagementPage } from './UsersManagementPage';
+import { useAppStore } from '../../store/useAppStore';
+import { apiClient } from '../../api/client';
+import { chooseSelect } from '../../test/selectText';
+vi.mock('../../api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../components/permissions/AccountEmployeeSelect', () => ({ AccountEmployeeSelect: ({ onChange }: any) => <button type="button" onClick={() => onChange({ id: 284, fullName: 'Kế hoạch thử', complex: 'KOUN_MOM', email: 'plan@fleet.test' })}>Chọn nhân viên thử</button> }));
+describe('Account creation permissions and real data', () => {
+  beforeEach(() => { vi.clearAllMocks(); useAppStore.setState({ selectedKLH: 'ALL', selectedRegion: 'ALL' }); });
+  const setupAccounts = () => {
+    const groups = [{ id: 15, code: 'A03', name: 'Chuyên viên', isActive: true }, { id: 16, code: 'A04', name: 'Trưởng cơ giới', isActive: true }, { id: 18, code: 'A06', name: 'Quản trị hệ thống', isActive: true }];
+    const units = [{ id: 1, code: 'AD', name: 'Khu vực AD', complexCode: 'KOUN_MOM', level: 'OWNER', status: 'ACTIVE', managementRegion: { code: 'AD', name: 'Andong Meas' } }, { id: 2, code: 'CGTC-AD', name: 'CGTC AD', complexCode: 'KOUN_MOM', level: 'TEAM', parentId: 1, status: 'ACTIVE', managementRegion: { code: 'AD', name: 'Andong Meas' } }];
+    const accounts = [
+      { id: 71, username: 'a03.test', fullName: 'Chuyên viên thử', role: 'FARM_MANAGER', unit: 'KOUN_MOM', isActive: true, permissionGroupId: 15, permissionGroup: groups[0], employeeRecord: { email: 'a03@fleet.test', empCode: 'NV03' }, driverManagementScopes: [{ complexCode: 'KOUN_MOM', managementUnitId: null }] },
+      { id: 72, username: 'a04.test', fullName: 'Trưởng cơ giới thử', role: 'FARM_MANAGER', unit: 'KOUN_MOM', isActive: true, permissionGroupId: 16, permissionGroup: groups[1], employeeRecord: { email: 'a04@fleet.test', empCode: 'NV04' }, driverManagementScopes: [{ complexCode: 'KOUN_MOM', managementUnitId: 1, managementUnit: { name: 'Khu vực AD' } }] },
+    ];
+    vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups/accounts' ? accounts : url === '/permission-groups' ? groups : url === '/driver-management/units' ? units : [] } }));
+    useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
+  };
+  it('shows configured group tabs including empty groups and combines unit and email filters', async () => {
+    setupAccounts(); render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    await screen.findByText('a04.test');
+    fireEvent.click(screen.getByRole('tab', { name: 'A06 · Quản trị hệ thống (0)' }));
+    expect(screen.queryByText('a04.test')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Tất cả (2)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Bộ lọc nâng cao' }));
+    const control = screen.getByLabelText('Lọc Đơn vị cơ giới');
+    const rect = vi.spyOn(control.parentElement!.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 320, 40));
+    fireEvent.click(control);
+    fireEvent.click(await screen.findByText('CGTC AD', { exact: true }));
+    rect.mockRestore();
+    fireEvent.change(screen.getByLabelText('Lọc Email'), { target: { value: 'A04@FLEET' } });
+    expect(screen.getByText('a04.test')).toBeVisible();
+    expect(screen.queryByText('a03.test')).not.toBeInTheDocument();
+    expect(apiClient.patch).not.toHaveBeenCalled();
+  });
+  it.each(['Cột chính', 'Hiện tất cả'])('updates a regional scope through the existing endpoint in %s', async view => {
+    setupAccounts(); vi.mocked(apiClient.patch).mockResolvedValue({ data: { data: {} } });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    await screen.findByText('a04.test');
+    fireEvent.click(screen.getByRole('tab', { name: view }));
+    const row = screen.getByText('a04.test').closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Cập nhật nhóm quyền và phạm vi đơn vị' }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'Cấp quyền AD' }));
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'Cấp quyền CGTC-AD' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Lưu phạm vi đơn vị' }));
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalledWith('/permission-groups/accounts/72/group', { groupId: 16, enterpriseId: '', scopeLevel: 'UNIT', managementUnitIds: [2] }));
+  });
+  it('creates a grouped account with separate enterprise and vehicle-unit IDs through the existing atomic endpoint', async () => {
+    vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups' ? [{ id: 17, code: 'A05', name: 'Kế hoạch XN', isActive: true }]
+      : url === '/permission-groups/enterprises' ? [{ id: 'BE01', code: 'XN_CHUOI_DP1', name: 'Xí nghiệp Chuối DP1', complexCode: 'KOUN_MOM' }]
+      : url === '/driver-management/units' ? [{ id: 138, code: 'DP1', name: 'XN Chuối DP1', complexCode: 'KOUN_MOM', level: 'OWNER', status: 'ACTIVE' }] : [] } }));
+    vi.mocked(apiClient.post).mockResolvedValue({ data: { data: { id: 999 } } });
+    useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }));
+    expect(screen.queryByLabelText('Loại tài khoản')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Nhóm quyền tạo tài khoản' })).toBeInTheDocument());
+    chooseSelect(screen.getByRole('combobox', { name: 'Nhóm quyền tạo tài khoản' }), '17');
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn nhân viên thử' }));
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập'), { target: { value: 'a05.ui' } });
+    chooseSelect(screen.getByRole('combobox', { name: 'Đơn vị xí nghiệp' }), 'BE01');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Cấp quyền DP1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu tài khoản' }));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts', expect.objectContaining({ role: 'FARM_MANAGER', groupId: 17, enterpriseId: 'BE01', managementUnitIds: [138], complexes: ['KOUN_MOM'], employeeRecordId: 284 })));
+    expect(vi.mocked(apiClient.post).mock.calls.some(([url]) => url === '/users')).toBe(false);
+  });
+  it('selects drivers from the same permission-group field and submits personal driver access', async () => {
+    vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups' ? [{ id: 28, code: 'DRIVER', name: 'Tài xế', isActive: true }] : [] } }));
+    vi.mocked(apiClient.post).mockResolvedValue({ data: { data: { id: 999 } } });
+    useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Nhóm quyền tạo tài khoản' })).toBeInTheDocument());
+    chooseSelect(screen.getByRole('combobox', { name: 'Nhóm quyền tạo tài khoản' }), '28');
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn nhân viên thử' }));
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập'), { target: { value: 'driver.ui' } });
+    expect(screen.queryByRole('checkbox', { name: /Phạm vi xe/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu tài khoản' }));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts', expect.objectContaining({ role: 'DRIVER', groupId: 28, managementUnitIds: [] })));
+  });
+  it('searches Vietnamese unit names and preserves multiple explicit scopes for other groups', async () => {
+    vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups' ? [{ id: 16, code: 'A03', name: 'Chuyên viên', isActive: true }]
+      : url === '/driver-management/units' ? [138, 139].map((id, i) => ({ id, code: 'DP' + (i + 1), name: ('XN Chuối DP' + (i + 1)).normalize('NFD'), complexCode: 'KOUN_MOM', status: 'ACTIVE' })) : [] } }));
+    vi.mocked(apiClient.post).mockResolvedValue({ data: { data: {} } });
+    useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Nhóm quyền tạo tài khoản' })).toBeInTheDocument());
+    chooseSelect(screen.getByRole('combobox', { name: 'Nhóm quyền tạo tài khoản' }), '16');
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn nhân viên thử' }));
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập'), { target: { value: 'a03.ui' } });
+    const units = screen.getByRole('searchbox', { name: 'Tìm đơn vị cơ giới / phạm vi xe' });
+    for (const i of [1, 2]) {
+      fireEvent.change(units, { target: { value: 'Chuối DP' + i } });
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Cấp quyền DP' + i }));
+    }
+    expect(screen.getByText('Đã chọn: XN Chuối DP1 · XN Chuối DP2')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu tài khoản' }));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts', expect.objectContaining({ groupId: 16, managementUnitIds: [138, 139] })));
+  });
+  it('shows TCG accounts from permission groups alongside managers and retains them after a group change', async () => {
+    vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups/accounts'
+      ? [{ id: 210, username: 'tcg.tha-km-001', fullName: 'TCG XN DP1', isActive: true, permissionGroup: { code: 'A04', name: 'TCG XN' } },
+         { id: 211, username: 'tcg.tha-km-002', fullName: 'TCG XN DP2', isActive: true, permissionGroup: { code: 'A05', name: 'Kế hoạch XN' } }]
+      : [{ id: 10, code: 'QLTH-CG-010', username: 'cg.test', fullName: 'Quản lý CG', isActive: true }]
+    } }));
+    useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    expect(await screen.findByText('tcg.tha-km-001')).toBeVisible();
+    expect(screen.getByText('tcg.tha-km-002')).toBeVisible();
+    expect(screen.getByText('3 tài khoản')).toBeVisible();
+    expect(apiClient.get).toHaveBeenCalledWith('/permission-groups/accounts');
+  });
+  it('shows the three CG account names without unrelated driver or legacy rows', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [
+      ...[1, 2, 3].map(id => ({ id, code: `QLTH-CG-MAU-0${id}`, username: `qlcg.mau0${id}`, fullName: `Quản lý cơ giới mẫu 0${id}`, isActive: true })),
+      { id: 4, code: 'TX-1', username: 'driver', fullName: 'Tài xế' },
+      { id: 5, code: 'QLTH-DEMO', username: 'old-demo', fullName: 'Mẫu cũ' },
+    ] } });
+    useAppStore.setState({ currentUser: { id: 3, username: 'manager', fullName: 'Quản lý', role: 'SUPER_ADMIN', code: 'QLTH-CG-MAU-01' } });
+    render(<MemoryRouter initialEntries={['/phan-quyen/nguoi-dung?create=1']}><UsersManagementPage /></MemoryRouter>);
+    await screen.findByText('qlcg.mau03');
+    expect(screen.getByText('3 tài khoản')).toBeInTheDocument();
+    expect(screen.queryByText('Mẫu cũ')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Lưu tài khoản' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByTitle('Xem tài khoản')[0]);
+    expect(screen.queryByLabelText('Mật khẩu mới')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Ngưng hoạt động tài khoản')).not.toBeInTheDocument();
+  });
+  it('shows the create button for Admin', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [] } });
+    useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'USR-001' } });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    expect(screen.getByRole('button', { name: 'Tạo tài khoản' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Đang tải dữ liệu...')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }));
+    expect(screen.getByLabelText('Mật khẩu khởi tạo')).toHaveValue('Thaco@123');
+  });
+  it('only changes a password after Admin explicitly submits the Permissions form', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [{ id: 10, code: 'QLTH-CG-010', username: 'cg.test', fullName: 'Quản lý CG', isActive: true }] } });
+    vi.mocked(apiClient.patch).mockResolvedValue({ data: { data: { id: 10 } } });
+    useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    await screen.findByText('cg.test');
+    fireEvent.click(screen.getByTitle('Xem tài khoản'));
+    expect(apiClient.patch).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Mật khẩu mới'), { target: { value: 'Changed-in-permissions!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cập nhật mật khẩu' }));
+    await screen.findByText('Đã cập nhật mật khẩu.');
+    expect(apiClient.patch).toHaveBeenCalledWith('/users/10', { password: 'Changed-in-permissions!' });
+  });
+  it('hides account creation for management and never substitutes fake accounts on an API error', async () => {
+    vi.mocked(apiClient.get).mockRejectedValue(new Error('offline'));
+    useAppStore.setState({ currentUser: { id: 3, username: 'manager', fullName: 'Quản lý', role: 'SUPER_ADMIN', code: 'QLTH-CG-MAU-01' } });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    expect(screen.queryByRole('button', { name: 'Tạo tài khoản' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Không tải được danh sách tài khoản');
+    expect(screen.queryByText('quanly.kounmom')).not.toBeInTheDocument();
+  });
+});

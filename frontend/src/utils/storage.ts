@@ -1,4 +1,6 @@
 export function getStoredData<T>(key: string, defaultData: T): T {
+  // Catalog rows are loaded from the API; browser caches may contain old demo records.
+  if (key.startsWith('catalogs_')) return defaultData;
   try {
     const saved = localStorage.getItem(`thaco_agri_${key}`);
     if (saved) {

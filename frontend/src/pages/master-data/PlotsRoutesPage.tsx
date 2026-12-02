@@ -1,3 +1,4 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { DataTable, Column } from '../../components/data-display/DataTable';
@@ -38,7 +39,7 @@ import {
   getNextSiteCode,
   getNextRouteCode,
 } from '../../data/locationCatalogData';
-import { mockEnterprises, mockFarms, CatalogItem } from '../../data/catalogData';
+import { CatalogItem } from '../../data/catalogData';
 import { catalogsApi } from '../../api/catalogsApi';
 import { getStoredData } from '../../utils/storage';
 import { SearchableSelect, SelectOption } from '../../components/common/SearchableSelect';
@@ -60,7 +61,7 @@ const mapCatalogToPlot = (c: CatalogItem): AgriculturalPlotItem => ({
   areaHa: c.areaHa || 0,
   cropType: c.description?.split('|')[0]?.trim() || '',
   irrigationSystem: c.description?.split('|')[1]?.trim() || '',
-  soilCondition: 'Đất đỏ bazan',
+  soilCondition: '',
   status: c.status === 'HOAT_DONG' ? 'active' : 'preparing',
   statusLabel: c.status === 'HOAT_DONG' ? 'Đang canh tác' : 'Tạm dừng',
   notes: c.description || '',
@@ -78,7 +79,7 @@ const mapCatalogToSite = (c: CatalogItem): ConstructionSiteItem => ({
   targetScope: c.description?.split('|')[1]?.trim() || '',
   targetUnit: 'm³',
   recommendedMachines: c.description?.split('|')[2]?.trim() || '',
-  estimatedDays: 30,
+  estimatedDays: 0,
   status: c.status === 'HOAT_DONG' ? 'in_progress' : 'completed',
   statusLabel: c.status === 'HOAT_DONG' ? 'Đang thi công' : 'Hoàn thành',
   notes: c.description || '',
@@ -90,18 +91,24 @@ const mapCatalogToRoute = (c: CatalogItem): TransportRouteItem => ({
   name: c.name,
   origin: c.address?.split('➔')[0]?.trim() || '',
   destination: c.address?.split('➔')[1]?.trim() || '',
-  distanceKm: parseFloat(c.description?.match(/Cự ly:\s*([\d.]+)/)?.[1] || '10') || 10,
+  distanceKm: parseFloat(c.description?.match(/Cự ly:\s*([\d.]+)/)?.[1] || '0') || 0,
   complexCode: (c.parentCode as any) || 'KOUN_MOM',
   complexName: c.parentName || 'Khu liên hợp Koun Mom',
   cargoType: c.description?.match(/Hàng:\s*([^|]+)/)?.[1]?.trim() || 'Hàng hóa nội bộ',
-  speedLimitKmH: parseInt(c.description?.match(/Tốc độ GPS:\s*(\d+)/)?.[1] || '35', 10) || 35,
-  recommendedVehicles: 'Xe tải thùng & Đầu kéo',
+  speedLimitKmH: parseInt(c.description?.match(/Tốc độ GPS:\s*(\d+)/)?.[1] || '0', 10) || 0,
+  recommendedVehicles: '',
   status: c.status === 'HOAT_DONG' ? 'active' : 'maintenance',
   statusLabel: c.status === 'HOAT_DONG' ? 'Hoạt động' : 'Bảo trì',
   notes: c.description || '',
 });
 
 export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) => {
+  const [enterpriseCatalog, setEnterpriseCatalog] = useState<CatalogItem[]>([]);
+  const [farmCatalog, setFarmCatalog] = useState<CatalogItem[]>([]);
+  useEffect(() => {
+    catalogsApi.getCatalogs('ENTERPRISE').then(setEnterpriseCatalog);
+    catalogsApi.getCatalogs('FARM').then(setFarmCatalog);
+  }, []);
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -190,13 +197,13 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
   const [plotCode, setPlotCode] = useState('');
   const [plotName, setPlotName] = useState('');
   const [plotComplexCode, setPlotComplexCode] = useState<'KOUN_MOM' | 'SNOUL' | 'NAM_LAO'>('KOUN_MOM');
-  const [plotEnterprise, setPlotEnterprise] = useState('Xí nghiệp Chuối DP1');
-  const [plotFarm, setPlotFarm] = useState('Nông trường DP1.1');
-  const [plotAreaHa, setPlotAreaHa] = useState<number>(25.0);
-  const [plotCropType, setPlotCropType] = useState('Chuối Nam Mỹ Foc TR4');
+  const [plotEnterprise, setPlotEnterprise] = useState('');
+  const [plotFarm, setPlotFarm] = useState('');
+  const [plotAreaHa, setPlotAreaHa] = useState<number>(0);
+  const [plotCropType, setPlotCropType] = useState('');
   const [plotStatus, setPlotStatus] = useState<'active' | 'preparing' | 'replanting'>('active');
-  const [plotIrrigation, setPlotIrrigation] = useState('Tưới nhỏ giọt bù áp tự động Netafim');
-  const [plotSoil, setPlotSoil] = useState('Đất đỏ bazan màu mỡ');
+  const [plotIrrigation, setPlotIrrigation] = useState('');
+  const [plotSoil, setPlotSoil] = useState('');
   const [plotNotes, setPlotNotes] = useState('');
 
   // Other Modals
@@ -213,84 +220,32 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
 
   // Danh sách Xí nghiệp gợi ý theo Khu liên hợp đang chọn trong Modal
   const enterprisesForModal = useMemo(() => {
-    const list = mockEnterprises.filter((e) => e.parentCode === plotComplexCode);
-    if (list.length > 0) return list;
-    if (plotComplexCode === 'KOUN_MOM') {
-      return [
-        { code: 'BE01', name: 'Xí nghiệp Chuối DP1' },
-        { code: 'BE02', name: 'Xí nghiệp Chuối DP2' },
-        { code: 'BE03', name: 'Xí nghiệp Chuối DP3' },
-        { code: 'BE04', name: 'Xí nghiệp chuối LP1' },
-        { code: 'CAT_DP', name: 'Xí nghiệp Cây ăn trái Daun Penh' },
-        { code: 'XN_BO_AD', name: 'Xí nghiệp Chăn nuôi Bò Andong Meas' },
-      ];
-    }
-    if (plotComplexCode === 'SNOUL') {
-      return [
-        { code: 'BE06', name: 'Xí nghiệp Chuối ERC' },
-        { code: 'BE07', name: 'Xí nghiệp Chuối BP1' },
-        { code: 'BE08', name: 'Xí nghiệp Chuối BP2' },
-        { code: 'BE10', name: 'Xí nghiệp chuối BSA1' },
-        { code: 'XN_BO_SN', name: 'Xí nghiệp Chăn nuôi Bò Snoul' },
-        { code: 'XN_CS_SN', name: 'Xí nghiệp Cao su Snoul' },
-      ];
-    }
-    return [
-      { code: 'BE13', name: 'Xí nghiệp chuối NSA' },
-      { code: 'BE14', name: 'Xí nghiệp chuối NK1' },
-      { code: 'BE15', name: 'Xí nghiệp Chuối PV' },
-      { code: 'XN_BO_NL', name: 'Xí nghiệp Chăn nuôi Bò Nam Lào' },
-    ];
-  }, [plotComplexCode]);
+    const list = enterpriseCatalog.filter((e) => e.parentCode === plotComplexCode);
+    return list;
+  }, [plotComplexCode, enterpriseCatalog]);
 
-  // Danh sách Nông trường gợi ý theo Xí nghiệp đang chọn trong Modal
   const farmsForModal = useMemo(() => {
-    const ent = enterprisesForModal.find((e) => e.name === plotEnterprise || e.code === plotEnterprise);
-    const entCode = ent?.code;
-    const list = mockFarms.filter((f) => f.parentCode === entCode || f.parentName === plotEnterprise);
-    if (list.length > 0) return list.map((f) => ({ value: f.name, label: `${f.name} (${f.code})` }));
-
-    if (plotComplexCode === 'KOUN_MOM') {
-      return [
-        { value: 'Nông trường DP1.1', label: 'Nông trường DP1.1' },
-        { value: 'Nông trường DP1.2', label: 'Nông trường DP1.2' },
-        { value: 'Nông trường Chuối 1', label: 'Nông trường Chuối 1' },
-        { value: 'Nông trường Chuối 2', label: 'Nông trường Chuối 2' },
-        { value: 'Vùng đệm Cỏ voi Packchong', label: 'Vùng đệm Cỏ voi Packchong' },
-        { value: 'Vùng đệm Bắp sinh khối', label: 'Vùng đệm Bắp sinh khối' },
-      ];
-    }
-    if (plotComplexCode === 'SNOUL') {
-      return [
-        { value: 'Nông trường Chuối Snoul 1', label: 'Nông trường Chuối Snoul 1' },
-        { value: 'Nông trường Chuối Snoul 2', label: 'Nông trường Chuối Snoul 2' },
-        { value: 'Nông trường Cao su 2', label: 'Nông trường Cao su 2' },
-        { value: 'Khu Chăn nuôi Bò Snoul', label: 'Khu Chăn nuôi Bò Snoul' },
-      ];
-    }
-    return [
-      { value: 'Nông trường Paksong', label: 'Nông trường Paksong' },
-      { value: 'Nông trường Bò Attapeu', label: 'Nông trường Bò Attapeu' },
-      { value: 'Nông trường Chuối NSA 1', label: 'Nông trường Chuối NSA 1' },
-    ];
-  }, [plotComplexCode, plotEnterprise, enterprisesForModal]);
+    const ent = enterprisesForModal.find(e => e.name === plotEnterprise || e.code === plotEnterprise);
+    return farmCatalog.filter(f => f.parentCode === ent?.code || f.parentName === plotEnterprise)
+      .map(f => ({ value: f.name, label: `${f.name} (${f.code})` }));
+  }, [plotEnterprise, enterprisesForModal, farmCatalog]);
 
   // Options cho bộ lọc phân cấp ngoài bảng
   const enterprisesForFilter = useMemo(() => {
     const targetKLH = filterPlotKLH !== 'ALL' ? filterPlotKLH : selectedKLH !== 'ALL' ? selectedKLH : null;
-    const list = targetKLH ? mockEnterprises.filter((e) => e.parentCode === targetKLH) : mockEnterprises;
+    const list = targetKLH ? enterpriseCatalog.filter((e) => e.parentCode === targetKLH) : enterpriseCatalog;
     const unique = Array.from(new Set(list.map((e) => e.name)));
     return unique.map((name) => ({ value: name, label: name }));
-  }, [filterPlotKLH, selectedKLH]);
+  }, [filterPlotKLH, selectedKLH, enterpriseCatalog]);
 
   const farmsForFilter = useMemo(() => {
-    let list = mockFarms;
+    let list = farmCatalog;
     if (filterPlotEnterprise) {
       list = list.filter((f) => f.parentName === filterPlotEnterprise || f.parentCode === filterPlotEnterprise);
     }
     const unique = Array.from(new Set(list.map((f) => f.name)));
     return unique.map((name) => ({ value: name, label: name }));
-  }, [filterPlotEnterprise]);
+  }, [filterPlotEnterprise, farmCatalog]);
 
   const plotCodeFilterOptions = useMemo(() => {
     const unique = Array.from(new Set(plots.map((p) => p.code)));
@@ -302,10 +257,10 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
     const defaultKLH = (filterPlotKLH !== 'ALL' ? filterPlotKLH : selectedKLH !== 'ALL' ? selectedKLH : 'KOUN_MOM') as 'KOUN_MOM' | 'SNOUL' | 'NAM_LAO';
     const nextCode = getNextPlotCode(defaultKLH, plots);
 
-    const entList = mockEnterprises.filter((e) => e.parentCode === defaultKLH);
+    const entList = enterpriseCatalog.filter((e) => e.parentCode === defaultKLH);
     const firstEnt = entList[0]?.name || (defaultKLH === 'SNOUL' ? 'Xí nghiệp Chuối ERC' : defaultKLH === 'NAM_LAO' ? 'Xí nghiệp chuối NSA' : 'Xí nghiệp Chuối DP1');
 
-    const farmList = mockFarms.filter((f) => f.parentCode === entList[0]?.code || f.parentName === firstEnt);
+    const farmList = farmCatalog.filter((f) => f.parentCode === entList[0]?.code || f.parentName === firstEnt);
     const firstFarm = farmList[0]?.name || (defaultKLH === 'SNOUL' ? 'Nông trường Chuối Snoul 1' : defaultKLH === 'NAM_LAO' ? 'Nông trường Chuối NSA 1' : 'Nông trường DP1.1');
 
     setEditingPlot(null);
@@ -346,11 +301,11 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
     if (!editingPlot) {
       setPlotCode(getNextPlotCode(newComplex, plots));
 
-      const entList = mockEnterprises.filter((e) => e.parentCode === newComplex);
+      const entList = enterpriseCatalog.filter((e) => e.parentCode === newComplex);
       const firstEnt = entList[0]?.name || (newComplex === 'SNOUL' ? 'Xí nghiệp Chuối ERC' : newComplex === 'NAM_LAO' ? 'Xí nghiệp chuối NSA' : 'Xí nghiệp Chuối DP1');
       setPlotEnterprise(firstEnt);
 
-      const farmList = mockFarms.filter((f) => f.parentCode === entList[0]?.code || f.parentName === firstEnt);
+      const farmList = farmCatalog.filter((f) => f.parentCode === entList[0]?.code || f.parentName === firstEnt);
       const firstFarm = farmList[0]?.name || (newComplex === 'SNOUL' ? 'Nông trường Chuối Snoul 1' : newComplex === 'NAM_LAO' ? 'Nông trường Chuối NSA 1' : 'Nông trường DP1.1');
       setPlotFarm(firstFarm);
     }
@@ -359,8 +314,8 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
   // Khi thay đổi Xí nghiệp trong modal: Cập nhật nông trường gợi ý
   const handlePlotEnterpriseChange = (newEnterprise: string) => {
     setPlotEnterprise(newEnterprise);
-    const ent = mockEnterprises.find((e) => e.name === newEnterprise || e.code === newEnterprise);
-    const farmList = mockFarms.filter((f) => f.parentCode === ent?.code || f.parentName === newEnterprise);
+    const ent = enterpriseCatalog.find((e) => e.name === newEnterprise || e.code === newEnterprise);
+    const farmList = farmCatalog.filter((f) => f.parentCode === ent?.code || f.parentName === newEnterprise);
     if (farmList.length > 0) {
       setPlotFarm(farmList[0].name);
     }
@@ -562,10 +517,10 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
     const complexName = complexOptions.find((k) => k.code === complexCode)?.name || complexCode;
     const code = String(form.get('code') || '').trim().toUpperCase() || getNextRouteCode(complexCode, routes);
     const origin = String(form.get('origin') || '').trim() || 'Kho trung tâm';
-    const destination = String(form.get('destination') || '').trim() || 'Nông trường / Xưởng';
+    const destination = String(form.get('destination') || '').trim() || '';
     const name = String(form.get('name') || '').trim() || `${origin} ➔ ${destination}`;
     const distanceKm = Number(form.get('distanceKm') || 10.0);
-    const cargoType = String(form.get('cargoType') || '').trim() || 'Chuối tươi & Thức ăn';
+    const cargoType = String(form.get('cargoType') || '').trim() || '';
     const speedLimitKmH = Number(form.get('speedLimitKmH') || 35);
     const recommendedVehicles = String(form.get('recommendedVehicles') || '').trim() || 'Xe tải thùng / Xe đầu kéo';
     const status = (form.get('status') as TransportRouteItem['status']) || 'active';
@@ -891,12 +846,12 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
           <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
             <Building2 className="h-4 w-4 text-primary" />
             <span className="text-xs font-bold text-slate-700">Khu liên hợp:</span>
-            <select
+            <SelectText
               className="bg-transparent text-xs font-extrabold text-slate-900 outline-none cursor-pointer"
               value={selectedKLH}
-              onChange={(e) => {
-                setSelectedKLH(e.target.value);
-                setFilterPlotKLH(e.target.value);
+              onChange={value => {
+                setSelectedKLH(value);
+                setFilterPlotKLH(value);
               }}
             >
               {complexOptions.map((k) => (
@@ -904,7 +859,7 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
                   {k.name}
                 </option>
               ))}
-            </select>
+            </SelectText>
           </div>
 
           <Button variant="outline" size="sm" icon={<Download className="w-4 h-4" />} onClick={handleExportCSV}>
@@ -1054,13 +1009,13 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
 
         {activeTab === 'construction' && (
           <div className="overflow-x-auto">
-            <DataTable data={filteredSites} columns={siteColumns} pageSize={15} showSearch={false} showExport={false} useGlobalFilters={false} />
+            <DataTable data={filteredSites} columns={siteColumns} showSearch={false} showExport={false} useGlobalFilters={false} />
           </div>
         )}
 
         {activeTab === 'transport' && (
           <div className="overflow-x-auto">
-            <DataTable data={filteredRoutes} columns={routeColumns} pageSize={15} showSearch={false} showExport={false} useGlobalFilters={false} />
+            <DataTable data={filteredRoutes} columns={routeColumns} showSearch={false} showExport={false} useGlobalFilters={false} />
           </div>
         )}
       </section>
@@ -1348,7 +1303,7 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Khu liên hợp:</label>
-              <select
+              <SelectText
                 name="complexCode"
                 defaultValue={editingSite?.complexCode || (selectedKLH !== 'ALL' ? selectedKLH : 'KOUN_MOM')}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -1356,11 +1311,11 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
                 <option value="KOUN_MOM">Khu liên hợp Koun Mom</option>
                 <option value="SNOUL">Khu liên hợp Snoul</option>
                 <option value="NAM_LAO">Khu liên hợp Nam Lào</option>
-              </select>
+              </SelectText>
             </div>
             <div>
               <label className="font-bold text-slate-700 block mb-1">Phân loại hạng mục:</label>
-              <select
+              <SelectText
                 name="category"
                 defaultValue={editingSite?.category || 'DAO_DAP'}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -1370,13 +1325,13 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
                 <option value="GIAO_THONG">3. Mở đường & Lu lèn</option>
                 <option value="HO_DAP">4. Hồ đập & Trạm bơm</option>
                 <option value="HA_TANG">5. Cầu cống & Hạ tầng</option>
-              </select>
+              </SelectText>
             </div>
             <div>
               <label className="font-bold text-slate-700 block mb-1">Đơn vị phụ trách thi công:</label>
               <input
                 name="unitOwner"
-                defaultValue={editingSite?.unitOwner || 'Đội Thi công Cơ giới 1'}
+                defaultValue={editingSite?.unitOwner || ''}
                 placeholder="VD: Đội Thi công Cơ giới 1..."
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-semibold focus:border-primary focus:outline-none h-9"
               />
@@ -1404,7 +1359,7 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
             </div>
             <div>
               <label className="font-bold text-slate-700 block mb-1">Trạng thái thi công:</label>
-              <select
+              <SelectText
                 name="status"
                 defaultValue={editingSite?.status || 'in_progress'}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -1412,7 +1367,7 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
                 <option value="in_progress">Đang thi công</option>
                 <option value="preparing">Chuẩn bị mặt bằng</option>
                 <option value="completed">Đã hoàn thành</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -1420,7 +1375,7 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
             <label className="font-bold text-slate-700 block mb-1">Đầu máy / Thiết bị cơ giới khuyến nghị:</label>
             <input
               name="recommendedMachines"
-              defaultValue={editingSite?.recommendedMachines || 'Máy đào 0.8m³, Xe ủi D6, Xe lu rung 14T'}
+              defaultValue={editingSite?.recommendedMachines || ''}
               placeholder="VD: Xe đào 0.8m3, Xe ủi D6..."
               className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:border-primary focus:outline-none h-9"
             />
@@ -1516,7 +1471,7 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Thuộc Khu liên hợp:</label>
-              <select
+              <SelectText
                 name="complexCode"
                 defaultValue={editingRoute?.complexCode || (selectedKLH !== 'ALL' ? selectedKLH : 'KOUN_MOM')}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -1524,7 +1479,7 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
                 <option value="KOUN_MOM">Khu liên hợp Koun Mom</option>
                 <option value="SNOUL">Khu liên hợp Snoul</option>
                 <option value="NAM_LAO">Khu liên hợp Nam Lào</option>
-              </select>
+              </SelectText>
             </div>
             <div>
               <label className="font-bold text-slate-700 block mb-1">Cự ly chuẩn (km):</label>
@@ -1553,7 +1508,7 @@ export const PlotsRoutesPage: React.FC<PlotsRoutesPageProps> = ({ defaultTab }) 
               <label className="font-bold text-slate-700 block mb-1">Mặt hàng chuyên chở:</label>
               <input
                 name="cargoType"
-                defaultValue={editingRoute?.cargoType || 'Chuối tươi xuất khẩu'}
+                defaultValue={editingRoute?.cargoType || ''}
                 placeholder="VD: Chuối tươi, Thân lá chuối, Thức ăn gia súc..."
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:border-primary focus:outline-none h-9"
               />

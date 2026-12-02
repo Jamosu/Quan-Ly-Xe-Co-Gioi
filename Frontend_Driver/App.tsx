@@ -206,7 +206,7 @@ export default function App() {
           vehicleId: session?.user?.assignedVehicleId || 1,
           emergencyType: type,
           description: desc || 'Tài xế kích hoạt SOS khẩn cấp ngoài hiện trường.',
-          lotLocation: 'Vị trí hiện trường KLH Koun Mom',
+          lotLocation: 'Vị trí hiện trường ứng dụng',
         },
         ...gps,
         note: `SOS: ${desc || type}`,

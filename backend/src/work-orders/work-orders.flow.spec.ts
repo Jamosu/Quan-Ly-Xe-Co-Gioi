@@ -1,4 +1,4 @@
-﻿import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import {
   Role,
   Unit,
@@ -9,6 +9,7 @@ import {
   WorkOrderStatus,
   WorkOrderType,
   VehicleOperationalDomain,
+  VehicleStatus,
 } from '@prisma/client';
 import { WorkOrdersService } from './work-orders.service';
 
@@ -17,6 +18,7 @@ const manager = { id: 10, role: Role.FARM_MANAGER, unit: Unit.KOUN_MOM };
 
 const baseOrder = (status: WorkOrderStatus, overrides: Record<string, unknown> = {}) => ({
   id: 7,
+  managementUnitId: 1,
   type: WorkOrderType.DISPATCH,
   unit: Unit.KOUN_MOM,
   status,
@@ -35,6 +37,9 @@ const transactionPrisma = (tx: Record<string, any>) => ({
 });
 
 const lockedTx = (order: ReturnType<typeof baseOrder>) => ({
+  fleetBorrowing: { findMany: jest.fn().mockResolvedValue([]) },
+  driverManagementUnit: { findUnique: jest.fn().mockResolvedValue({ id: 1, status: 'ACTIVE', complexCode: 'KOUN_MOM' }) },
+  driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([{ managementUnitId: 1, complexCode: 'KOUN_MOM', isManagerProjection: false }]) },
   $queryRaw: jest.fn().mockResolvedValue([{ id: order.id }]),
   operationalWorkOrder: {
     findUnique: jest.fn().mockResolvedValue(order),
@@ -127,6 +132,24 @@ describe('WorkOrdersService business-flow guards', () => {
 
     await expect(service.startExecution(order.id, {}, driver)).rejects.toThrow('ASSIGNED');
     expect(tx.operationalWorkOrder.update).not.toHaveBeenCalled();
+  });
+
+  it('activates the assigned vehicle only when the accepted order starts execution', async () => {
+    const order = baseOrder(WorkOrderStatus.DRIVER_ACCEPTED);
+    const tx = {
+      ...lockedTx(order),
+      workDriverAssignment: { findFirst: jest.fn().mockResolvedValue({ id: 51, driverId: driver.id }) },
+      workVehicleAssignment: { findFirst: jest.fn().mockResolvedValue({ id: 41, vehicleId: 501 }) },
+      workExecutionSegment: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 61 }) },
+      vehicle: { findUnique: jest.fn().mockResolvedValue({ id: 501, odoKm: 0 }), update: jest.fn() },
+      dispatchOrder: { updateMany: jest.fn() },
+      user: { update: jest.fn() },
+    };
+    const service = new WorkOrdersService(transactionPrisma(tx) as never, {} as never);
+    await service.startExecution(order.id, {}, driver);
+    expect(tx.operationalWorkOrder.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: WorkOrderStatus.IN_PROGRESS }) }));
+    expect(tx.vehicle.update).toHaveBeenCalledWith({ where: { id: 501 }, data: { status: VehicleStatus.HOAT_DONG } });
+    expect(tx.workOrderEvent.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: 'EXECUTION_START' }) }));
   });
 
   it('test_complete_requires_started', async () => {

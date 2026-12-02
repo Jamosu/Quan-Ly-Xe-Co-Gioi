@@ -1,9 +1,13 @@
+import { matchesCatalogRegionOwner } from '../common/utils/catalog-region-owner';
+import { headerViewScope } from '../common/utils/header-view-scope';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { DriverManagementLevel, DriverManagementUnitStatus, ManagementUnitManagerType, OperationalEntityType, Role, Unit } from '@prisma/client';
-import * as bcrypt from 'bcrypt';
+import { DriverManagementLevel, DriverManagementUnitStatus, ManagementUnitManagerType, OperationalEntityType, Prisma, Role, Unit } from '@prisma/client';
+import { setUnitDepots, setUnitPersonnel } from '../common/utils/unit-personnel';
+import { IT_GROUP, permits, usesFixedUnitScope } from '../permissions/permission-catalog';
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
-import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/management-scope';
+import { assertManagementUnitAccess, descendantManagementUnitIds, scopedManagementUnitIds } from '../common/utils/management-scope';
+import { liquidatedVehicleWhere } from '../common/utils/vehicle-lifecycle';
 import { AssignDriverManagementDto, CreateDriverManagementScopeDto, CreateDriverManagementUnitDto, CreateManagerAssignmentDto, DriverManagementUnitFilterDto, EndManagerAssignmentDto, ManagerAssignmentFilterDto, UpdateDriverManagementUnitDto } from './dto/driver-management.dto';
 
 @Injectable()
@@ -44,7 +48,9 @@ export class DriverManagementService {
   private async assertRead(actor: OperationalActor, complexCode: string, managementUnitId?: number, teamUnitId?: number | null) {
     if (actor.role !== Role.FARM_MANAGER) return;
     const scopes = (await this.scopes(actor))?.filter((scope) => scope.complexCode === complexCode) ?? [];
-    if (!scopes.some((scope) => this.scopeMatches(scope, complexCode, managementUnitId) || (teamUnitId && this.scopeMatches(scope, complexCode, teamUnitId)))) {
+    const directlyGranted = scopes.some((scope) => this.scopeMatches(scope, complexCode, managementUnitId) || (teamUnitId && this.scopeMatches(scope, complexCode, teamUnitId)));
+    const descendants = directlyGranted ? [] : await scopedManagementUnitIds(this.prisma, actor);
+    if (!directlyGranted && ![managementUnitId, teamUnitId].some(id => id != null && descendants?.includes(id))) {
       throw new ForbiddenException('Đơn vị nằm ngoài phạm vi quản lý được cấp.');
     }
   }
@@ -54,7 +60,7 @@ export class DriverManagementService {
     if (actor.role !== Role.FARM_MANAGER) throw new ForbiddenException('Bạn không có quyền quản trị danh mục hồ sơ tài xế.');
     const scopes = (await this.scopes(actor))?.filter((scope) => scope.complexCode === complexCode) ?? [];
     const allowed = scopes.some((scope) =>
-      (permission === 'catalog' ? scope.canManageCatalog : scope.canAssignDrivers) &&
+      (permission === 'catalog' ? scope.canManageCatalog || !!(actor.permissionGroupId && actor.permissionGroup?.isActive && ['create', 'edit'].some(action => permits(actor.permissionGroup.permissions, 'catalogs', action as 'create' | 'edit'))) : scope.canAssignDrivers) &&
       (this.scopeMatches(scope, complexCode, managementUnitId) || (teamUnitId && this.scopeMatches(scope, complexCode, teamUnitId))),
     );
     if (!allowed) throw new ForbiddenException('Đơn vị nằm ngoài phạm vi quản lý được cấp.');
@@ -62,21 +68,20 @@ export class DriverManagementService {
 
   async findUnits(filter: DriverManagementUnitFilterDto, actor: OperationalActor) {
     const now = new Date();
-    const actorScopes = await this.scopes(actor);
+    const rawScopes = await this.scopes(actor);
+    const groupCode = actor.permissionGroup?.code;
+    const actorScopes = usesFixedUnitScope(groupCode) ? (rawScopes || []).filter(scope => scope.managementUnitId != null)
+      : groupCode === IT_GROUP ? (rawScopes || []).filter(scope => scope.managementUnitId == null && !scope.isManagerProjection) : rawScopes;
     const allowedComplexes = actorScopes ? [...new Set(actorScopes.map((item) => item.complexCode))] : undefined;
     if (actorScopes && allowedComplexes!.length === 0) return [];
     if (filter.complexCode && allowedComplexes && !allowedComplexes.includes(filter.complexCode)) {
       throw new ForbiddenException('Không được xem danh mục ngoài phạm vi được cấp.');
     }
     const search = filter.search?.trim();
-    const scopedVisibility = actorScopes
-      ? actorScopes.map((scope) => scope.managementUnitId
-        ? { complexCode: scope.complexCode, OR: [{ id: scope.managementUnitId }, { parentId: scope.managementUnitId }] }
-        : { complexCode: scope.complexCode })
-      : null;
+    const scopedVisibility = actorScopes ? await scopedManagementUnitIds(this.prisma, actor) : null;
     const units = await this.prisma.driverManagementUnit.findMany({
       where: {
-        ...(scopedVisibility ? { OR: scopedVisibility } : {}),
+        ...(scopedVisibility ? { id: { in: scopedVisibility } } : {}),
         complexCode: filter.complexCode || (allowedComplexes?.length === 1 ? allowedComplexes[0] : undefined),
         level: filter.level,
         unitType: filter.unitType,
@@ -86,6 +91,8 @@ export class DriverManagementService {
       include: {
         parent: { select: { id: true, code: true, name: true } },
         mainDepot: { select: { id: true, code: true, name: true, complexCode: true, regionName: true, address: true } },
+        depots: { include: { depot: true } },
+        responsibleEmployee: { select: { id: true, empCode: true, fullName: true, phone: true, position: true, status: true } },
         managerAssignments: {
           where: {
             managerType: ManagementUnitManagerType.PRIMARY,
@@ -101,6 +108,7 @@ export class DriverManagementService {
         },
         children: {
           select: {
+            id: true,
             _count: {
               select: {
                 // Xe cơ giới có thể điều lệnh (không tính THIET_BI_PHU_TRO)
@@ -139,17 +147,42 @@ export class DriverManagementService {
       _count: { id: true },
     });
     const supportCountByUnit = new Map(supportVehicleGroups.map((g) => [g.managementUnitId, g._count.id]));
+    // Ancestors describe the selected rows; the display filter must not hide their region.
+    const hierarchy = units.length ? await headerViewScope.exit(async () => await this.prisma.driverManagementUnit.findMany({
+      where: { complexCode: { in: [...new Set(units.map(unit => unit.complexCode))] }, status: DriverManagementUnitStatus.ACTIVE },
+      select: { id: true, parentId: true, complexCode: true, code: true, name: true,
+        _count: { select: { vehicles: { where: { vehicleType: { isAssignable: true } } }, implements: true, workOrders: true,
+          teamAssignments: { where: { effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }] } } } },
+      },
+    })) : [];
+    const byId = new Map([...hierarchy, ...units].map(unit => [unit.id, unit]));
+    const resourceIds = [...new Set(units.flatMap(unit => descendantManagementUnitIds(hierarchy, [unit.id])))];
+    const [regionCatalog, vehicleRegions] = resourceIds.length ? await Promise.all([
+      this.prisma.catalogItem.findMany({ where: { type: 'REGION', status: 'HOAT_DONG' }, select: { code: true, name: true, parentCode: true, metadataJson: true } }),
+      this.prisma.vehicle.groupBy({ by: ['managementUnitId', 'complexCode', 'regionCode'], where: { managementUnitId: { in: resourceIds }, regionCode: { not: null, notIn: ['', 'Loại biên'] }, OR: [{ assignedUnitCode: null }, { NOT: liquidatedVehicleWhere }] }, _count: { id: true } }),
+    ]) : [[], []];
     return units.map((unit) => {
       const { managerAssignments, children, _count, ...rest } = unit as any;
+      const descendants = descendantManagementUnitIds(hierarchy, [unit.id]).filter(id => id !== unit.id).map(id => byId.get(id)!);
       // Xe cơ giới có thể điều lệnh (isAssignable=true)
       const ownVehicles = _count.vehicles as number;
-      const childVehicles: number = (children as any[]).reduce((sum: number, child: any) => sum + child._count.vehicles, 0);
+      const childVehicles = descendants.reduce((sum, child) => sum + child._count.vehicles, 0);
       // Thiết bị phụ trợ lưu trong bảng vehicles (isAssignable=false): tính từ groupBy query riêng
       const ownSupport = supportCountByUnit.get(unit.id) ?? 0;
-      const childSupport: number = (children as any[]).reduce((sum: number, child: any) => sum + (supportCountByUnit.get(child.id) ?? 0), 0);
+      const childSupport = descendants.reduce((sum, child) => sum + (supportCountByUnit.get(child.id) ?? 0), 0);
       // AgriculturalImplements
       const ownImpls = _count.implements as number;
-      const childImpls: number = (children as any[]).reduce((sum: number, child: any) => sum + child._count.implements, 0);
+      const childImpls = descendants.reduce((sum, child) => sum + child._count.implements, 0);
+      let ancestor = byId.get(unit.id);
+      const visited = new Set<number>();
+      let managementRegion: { code: string; name: string } | undefined;
+      while (ancestor && !visited.has(ancestor.id)) {
+        visited.add(ancestor.id);
+        const current = ancestor;
+        const region = regionCatalog.find(row => row.parentCode === current.complexCode && matchesCatalogRegionOwner(current, row));
+        if (region) { managementRegion = { code: region.code, name: region.name }; break; }
+        ancestor = ancestor.parentId ? byId.get(ancestor.parentId) : undefined;
+      }
       const primaryMgr = (managerAssignments as any[])[0] ?? null;
       const managerFullName = unit.managerName || primaryMgr?.manager?.fullName || null;
       const managerPhone = unit.managerPhone || primaryMgr?.manager?.phone || null;
@@ -173,144 +206,27 @@ export class DriverManagementService {
 
       return {
         ...rest,
+        managementRegion,
+        regions: regionCatalog.filter(region => vehicleRegions.some(group =>
+          group.complexCode === unit.complexCode && region.parentCode === unit.complexCode
+          && [unit.id, ...descendants.map(child => child.id)].includes(group.managementUnitId)
+          && group.regionCode === ((region.metadataJson as { vehicleRegionCode?: string } | null)?.vehicleRegionCode || region.code),
+        )).map(({ code, name }) => ({ code, name })),
         parent: unit.parent,
         mainDepot: unit.mainDepot,
         currentManager,
-        teamCount: _count.children as number,
+        teamCount: descendants.length,
         // Chỉ xe/máy thực sự điều lệnh được
         vehicleCount: ownVehicles + childVehicles,
         // Thiết bị phụ trợ = vehicle THIET_BI_PHU_TRO + AgriculturalImplement
         implementCount: ownSupport + childSupport + ownImpls + childImpls,
         totalEquipmentCount: ownVehicles + childVehicles + ownSupport + childSupport + ownImpls + childImpls,
         driverCount: unit.level === DriverManagementLevel.OWNER
-          ? _count.ownerAssignments + (children as any[]).reduce((sum: number, child: any) => sum + child._count.teamAssignments, 0)
+          ? _count.ownerAssignments + descendants.reduce((sum, child) => sum + child._count.teamAssignments, 0)
           : _count.teamAssignments,
-        workOrderCount: _count.workOrders + (children as any[]).reduce((sum: number, child: any) => sum + child._count.workOrders, 0),
+        workOrderCount: _count.workOrders + descendants.reduce((sum, child) => sum + child._count.workOrders, 0),
       };
     });
-  }
-
-  private async syncManagerPersonnel(
-    managerName: string,
-    managerPhone?: string | null,
-    complexCode?: string,
-    unitName?: string,
-    enterpriseName?: string,
-    unitId?: number,
-  ) {
-    try {
-      const name = managerName.trim();
-      const phone = managerPhone?.trim() || null;
-      if (!name) return;
-
-      // 1. Find or create user
-      let user = await this.prisma.user.findFirst({
-        where: {
-          OR: [
-            ...(phone ? [{ phone }] : []),
-            { fullName: name },
-          ],
-        },
-      });
-
-      if (!user) {
-        const cleanPhone = phone ? phone.replace(/[^0-9]/g, '') : '';
-        const username = cleanPhone ? `cgm.${cleanPhone}` : `cgm.${Date.now().toString().slice(-6)}`;
-        const existingUsername = await this.prisma.user.findUnique({ where: { username } });
-        const finalUsername = existingUsername ? `${username}.${Math.floor(Math.random() * 1000)}` : username;
-        const passwordHash = await bcrypt.hash('Thaco@123', 10);
-        const userCode = `CB-${Date.now().toString().slice(-6)}`;
-
-        let mappedUnit: Unit = Unit.KOUN_MOM;
-        if (complexCode === 'SNOUL') mappedUnit = Unit.SNOUL;
-        else if (complexCode === 'NAM_LAO') mappedUnit = Unit.NAM_LAO;
-
-        user = await this.prisma.user.create({
-          data: {
-            code: userCode,
-            username: finalUsername,
-            passwordHash,
-            fullName: name,
-            phone,
-            role: Role.FARM_MANAGER,
-            unit: mappedUnit,
-            isActive: true,
-          },
-        });
-      }
-
-      // 2. Find or create employeeRecord
-      const existingEmp = await this.prisma.employeeRecord.findFirst({
-        where: {
-          OR: [
-            ...(phone ? [{ phone }] : []),
-            { fullName: name },
-            { empCode: user.code },
-          ],
-        },
-      });
-
-      if (!existingEmp) {
-        await this.prisma.employeeRecord.create({
-          data: {
-            empCode: user.code,
-            fullName: name,
-            phone,
-            complex: complexCode || 'Koun Mom',
-            enterprise: enterpriseName || null,
-            team: unitName || null,
-            position: 'Đội trưởng / Người phụ trách cơ giới',
-            status: 'Hoạt động',
-            username: user.username,
-          },
-        });
-      } else {
-        await this.prisma.employeeRecord.update({
-          where: { id: existingEmp.id },
-          data: {
-            enterprise: enterpriseName || existingEmp.enterprise,
-            team: unitName || existingEmp.team,
-            phone: phone || existingEmp.phone,
-          },
-        });
-      }
-
-      // 3. Link managementUnitManagerAssignment if unitId given
-      if (unitId && user) {
-        const activeAssign = await this.prisma.managementUnitManagerAssignment.findFirst({
-          where: { managementUnitId: unitId, effectiveTo: null },
-        });
-        if (!activeAssign) {
-          await this.prisma.managementUnitManagerAssignment.create({
-            data: {
-              managementUnitId: unitId,
-              managerUserId: user.id,
-              managerType: ManagementUnitManagerType.PRIMARY,
-              effectiveFrom: new Date(),
-              assignedById: 1,
-              reason: 'Bổ nhiệm người phụ trách Đội cơ giới',
-            },
-          });
-        } else if (activeAssign.managerUserId !== user.id) {
-          await this.prisma.managementUnitManagerAssignment.update({
-            where: { id: activeAssign.id },
-            data: { effectiveTo: new Date(), reason: 'Thay đổi người phụ trách Đội cơ giới' },
-          });
-          await this.prisma.managementUnitManagerAssignment.create({
-            data: {
-              managementUnitId: unitId,
-              managerUserId: user.id,
-              managerType: ManagementUnitManagerType.PRIMARY,
-              effectiveFrom: new Date(),
-              assignedById: 1,
-              reason: 'Thay đổi người phụ trách Đội cơ giới',
-            },
-          });
-        }
-      }
-    } catch (syncErr) {
-      console.error('[DriverManagementService] syncManagerPersonnel error:', syncErr);
-    }
   }
 
   async createUnit(dto: CreateDriverManagementUnitDto, actor: OperationalActor) {
@@ -320,81 +236,57 @@ export class DriverManagementService {
     if (dto.level === DriverManagementLevel.TEAM) {
       if (!dto.parentId) throw new BadRequestException('Đội/Tổ phải trực thuộc một đơn vị chủ quản.');
       parent = await this.prisma.driverManagementUnit.findUnique({ where: { id: dto.parentId } });
-      if (!parent || parent.level !== DriverManagementLevel.OWNER || parent.complexCode !== complexCode) {
-        throw new BadRequestException('Đơn vị chủ quản không hợp lệ hoặc không cùng KLH.');
-      }
-    } else if (dto.parentId) {
-      throw new BadRequestException('Đơn vị chủ quản không được có đơn vị cha.');
-    }
-    if (dto.mainDepotId) {
-      const depot = await this.prisma.operationalLocation.findUnique({ where: { id: dto.mainDepotId } });
-      if (!depot || depot.complexCode !== complexCode) {
-        throw new BadRequestException('Bãi xe chính không tồn tại hoặc không thuộc cùng KLH.');
-      }
-    }
+      if (!parent || parent.level !== DriverManagementLevel.OWNER || parent.complexCode !== complexCode) throw new BadRequestException('Đơn vị chủ quản không hợp lệ hoặc không cùng KLH.');
+    } else if (dto.parentId) throw new BadRequestException('Đơn vị chủ quản không được có đơn vị cha.');
     await this.assertManage(actor, complexCode, parent?.id);
-    const exists = await this.prisma.driverManagementUnit.findFirst({ where: { complexCode, code } });
-    if (exists) throw new ConflictException('Mã đơn vị đã tồn tại trong KLH.');
-    const created = await this.prisma.driverManagementUnit.create({
-      data: {
-        ...dto,
-        complexCode,
-        code,
-        name: dto.name.trim(),
-        parentId: dto.parentId || null,
-        mainDepotId: dto.mainDepotId || null,
-        managerName: dto.managerName?.trim() || null,
-        managerPhone: dto.managerPhone?.trim() || null,
-      },
-      include: { parent: true, mainDepot: true },
-    });
-    if (dto.managerName?.trim()) {
-      await this.syncManagerPersonnel(
-        dto.managerName.trim(),
-        dto.managerPhone?.trim(),
-        complexCode,
-        created.name,
-        parent?.name,
-        created.id,
-      );
-    }
-    return created;
+    if (dto.managerName || dto.managerPhone) throw new BadRequestException('Tạo phạm vi và gắn bãi trước, sau đó chọn nhân viên phụ trách có sẵn.');
+    const depotIds = dto.depotIds || (dto.mainDepotId ? [dto.mainDepotId] : []);
+    if (!depotIds.length) throw new BadRequestException('Phạm vi phụ trách phải có ít nhất một bãi giữ xe.');
+    if (await this.prisma.driverManagementUnit.findFirst({ where: { complexCode, code } })) throw new ConflictException('Mã đơn vị đã tồn tại trong KLH.');
+    return this.prisma.$transaction(async tx => {
+      const { depotIds: ignoredDepots, ...data } = dto;
+      const created = await tx.driverManagementUnit.create({ data: { ...data, complexCode, code, name: dto.name.trim(), parentId: dto.parentId || null, mainDepotId: null, managerName: null, managerPhone: null } });
+      await setUnitDepots(tx, created.id, complexCode, depotIds, dto.mainDepotId);
+      return tx.driverManagementUnit.findUnique({ where: { id: created.id }, include: { parent: true, mainDepot: true, depots: { include: { depot: true } } } });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async updateUnit(id: number, dto: UpdateDriverManagementUnitDto, actor: OperationalActor) {
     const unit = await this.prisma.driverManagementUnit.findUnique({ where: { id }, include: { parent: true } });
-    if (!unit) throw new NotFoundException('Không tìm thấy đơn vị quản lý tài xế.');
+    if (!unit) throw new NotFoundException('Không tìm thấy phạm vi quản lý.');
     await this.assertManage(actor, unit.complexCode, unit.level === DriverManagementLevel.OWNER ? unit.id : unit.parentId || undefined);
-    if (dto.mainDepotId) {
-      const depot = await this.prisma.operationalLocation.findUnique({ where: { id: dto.mainDepotId } });
-      if (!depot || depot.complexCode !== unit.complexCode) {
-        throw new BadRequestException('Bãi xe chính không tồn tại hoặc không thuộc cùng KLH.');
+    const { managerEmployeeId, expectedEmployeeId, replaceExisting, reason, depotIds, managerName, managerPhone, ...unitDto } = dto;
+    const changingPerson = managerEmployeeId !== undefined || managerName === null && managerPhone === null;
+    if (changingPerson) {
+      if (Object.keys(unitDto).length || depotIds !== undefined) throw new BadRequestException('Thay người phụ trách không được đổi bãi hoặc thông tin đơn vị.');
+      return this.prisma.$transaction(async tx => {
+        if (managerEmployeeId != null && (managerName !== undefined || managerPhone !== undefined)) {
+          const employee = await tx.employeeRecord.findUnique({ where: { id: managerEmployeeId } });
+          if (!employee || managerName !== undefined && this.normalize(managerName) !== this.normalize(employee.fullName)
+            || managerPhone !== undefined && this.normalize(managerPhone) !== this.normalize(employee.phone)) throw new BadRequestException('Thông tin người phụ trách phải lấy từ hồ sơ nhân viên đã chọn.');
+        }
+        return setUnitPersonnel(tx, id, managerEmployeeId ?? null, { replaceExisting, expectedEmployeeId, reason: reason || 'Thay đổi nhân sự phụ trách' });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }
+    if (managerName !== undefined || managerPhone !== undefined) throw new BadRequestException('Chọn nhân viên bằng mã hồ sơ, không khai báo người phụ trách bằng tên hoặc SĐT.');
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM driver_management_units WHERE id = ${id} FOR UPDATE`;
+      const updated = await tx.driverManagementUnit.update({ where: { id }, data: { ...unitDto, name: dto.name?.trim(), mainDepotId: undefined } });
+      if (depotIds !== undefined) await setUnitDepots(tx, id, unit.complexCode, depotIds, dto.mainDepotId);
+      else if (dto.mainDepotId !== undefined) {
+        const links = await tx.managementUnitDepot.findMany({ where: { managementUnitId: id } });
+        await setUnitDepots(tx, id, unit.complexCode, [...new Set([...links.map(link => link.depotId), ...(dto.mainDepotId ? [dto.mainDepotId] : [])])], dto.mainDepotId);
       }
-    }
-    const updated = await this.prisma.driverManagementUnit.update({
-      where: { id },
-      data: {
-        ...dto,
-        name: dto.name?.trim(),
-        mainDepotId: dto.mainDepotId !== undefined ? (dto.mainDepotId || null) : undefined,
-        managerName: dto.managerName !== undefined ? (dto.managerName?.trim() || null) : undefined,
-        managerPhone: dto.managerPhone !== undefined ? (dto.managerPhone?.trim() || null) : undefined,
-      },
-      include: { parent: true, mainDepot: true },
-    });
-    if (dto.managerName?.trim()) {
-      await this.syncManagerPersonnel(
-        dto.managerName.trim(),
-        dto.managerPhone?.trim(),
-        updated.complexCode,
-        updated.name,
-        updated.parent?.name,
-        updated.id,
-      );
-    }
-    return updated;
+      return { ...updated, ...(await tx.driverManagementUnit.findUnique({ where: { id }, include: { parent: true, mainDepot: true, depots: { include: { depot: true } } } })) };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
+  async personnelHistory(id: number, actor: OperationalActor) {
+    const unit = await this.prisma.driverManagementUnit.findUnique({ where: { id } });
+    if (!unit) throw new NotFoundException('Không tìm thấy phạm vi phụ trách.');
+    await this.assertRead(actor, unit.complexCode, unit.level === 'OWNER' ? unit.id : unit.parentId, unit.id);
+    return this.prisma.unitPersonnelAssignment.findMany({ where: { managementUnitId: id }, orderBy: [{ startedAt: 'desc' }, { id: 'desc' }] });
+  }
   async deactivateUnit(id: number, actor: OperationalActor) {
     const unit = await this.prisma.driverManagementUnit.findUnique({ where: { id }, include: { children: { where: { status: DriverManagementUnitStatus.ACTIVE } } } });
     if (!unit) throw new NotFoundException('Không tìm thấy đơn vị quản lý tài xế.');
@@ -408,8 +300,10 @@ export class DriverManagementService {
       where: { id },
       include: {
         children: true,
+        vehicles: true, implements: true, workOrders: true, managerAssignments: true, accessScopes: true,
         ownerAssignments: true,
         teamAssignments: true,
+          _count: { select: { outgoingFleetTransfers: true, incomingFleetTransfers: true, personnelHistory: true, fleetDailyReports: true } },
       },
     });
     if (!unit) throw new NotFoundException('Không tìm thấy đơn vị quản lý tài xế.');
@@ -420,8 +314,9 @@ export class DriverManagementService {
     if (unit.ownerAssignments.length > 0 || unit.teamAssignments.length > 0) {
       throw new ConflictException('Không thể xóa đơn vị đã có dữ liệu phân công tài xế. Vui lòng chuyển trạng thái sang "Không hoạt động".');
     }
-    await this.prisma.managementUnitManagerAssignment.deleteMany({ where: { managementUnitId: id } });
-    return this.prisma.driverManagementUnit.delete({ where: { id } });
+    if (unit.vehicles.length || unit.implements.length || unit.workOrders.length || unit.managerAssignments.length || unit.accessScopes.length) throw new ConflictException('Phạm vi phụ trách đã có dữ liệu hoặc lịch sử. Hãy ngưng hoạt động.');
+      if (unit._count?.outgoingFleetTransfers || unit._count?.incomingFleetTransfers || unit._count?.personnelHistory || unit._count?.fleetDailyReports) throw new ConflictException('Đơn vị có lịch sử giao nhận, nhân sự hoặc báo cáo ngày. Hãy ngưng hoạt động để giữ lịch sử.');
+      return this.prisma.driverManagementUnit.delete({ where: { id } });
   }
 
   async assignDriver(dto: AssignDriverManagementDto, actor: OperationalActor) {
@@ -627,8 +522,10 @@ export class DriverManagementService {
 
   async createScope(dto: CreateDriverManagementScopeDto, actor: OperationalActor) {
     if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chỉ Quản trị hệ thống được cấp phạm vi quản lý ban đầu.');
-    const user = await this.prisma.user.findUnique({ where: { id: dto.userId } });
+    const user = await this.prisma.user.findUnique({ where: { id: dto.userId }, include: { permissionGroup: { select: { code: true } } } });
     if (!user || user.role !== Role.FARM_MANAGER) throw new BadRequestException('Chỉ có thể cấp phạm vi này cho Quản lý đơn vị.');
+    if (user.permissionGroup?.code === IT_GROUP)
+      throw new BadRequestException('Cập nhật KLH của CNTT trong Nhóm quyền hoặc Người dùng.');
     if (dto.managementUnitId) {
       const unit = await this.prisma.driverManagementUnit.findUnique({ where: { id: dto.managementUnitId } });
       if (!unit || unit.level !== DriverManagementLevel.OWNER || unit.complexCode !== dto.complexCode.trim().toUpperCase()) throw new BadRequestException('Đơn vị phạm vi không hợp lệ.');

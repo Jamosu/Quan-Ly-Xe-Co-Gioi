@@ -1,3 +1,6 @@
+import { useScopeCatalog } from '../../hooks/useScopeCatalog';
+import { SelectText } from '../../components/common/SelectText';
+import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
@@ -137,130 +140,10 @@ export interface KlhHierarchy {
   enterprises: EnterpriseOption[];
 }
 
-export const HIERARCHY_DATA: KlhHierarchy[] = [
-  {
-    code: 'KOUN_MOM',
-    name: 'Khu liên hợp Koun Mom',
-    enterprises: [
-      {
-        code: 'XN_KM_CH1',
-        name: 'Xí nghiệp Chuối Koun Mom 1',
-        farms: [
-          {
-            code: 'NT_KM_01',
-            name: 'Nông trường 1 (Vùng chuối A)',
-            plots: ['Lô A01 - A04', 'Lô A05 - A08', 'Lô A09 - A12', 'Lô A13 - A16'],
-          },
-          {
-            code: 'NT_KM_02',
-            name: 'Nông trường 2 (Vùng chuối B)',
-            plots: ['Lô B01 - B04', 'Lô B05 - B08', 'Lô B09 - B12'],
-          },
-          {
-            code: 'NT_KM_03',
-            name: 'Nông trường 3 (Vùng chuối C)',
-            plots: ['Lô C01 - C04', 'Lô C05 - C08'],
-          },
-        ],
-      },
-      {
-        code: 'XN_KM_CG',
-        name: 'Xí nghiệp Cơ giới Koun Mom',
-        farms: [
-          {
-            code: 'NT_KM_CG1',
-            name: 'Cụm Cơ giới Trung tâm',
-            plots: ['Toàn vùng Koun Mom', 'Lô D01 - D05', 'Khu trung tâm cơ giới'],
-          },
-          {
-            code: 'NT_KM_CG2',
-            name: 'Đội Khai hoang - San ủi',
-            plots: ['Khu mở rộng KH1', 'Khu mở rộng KH2'],
-          },
-        ],
-      },
-      {
-        code: 'XN_KM_CAT',
-        name: 'Xí nghiệp Cây ăn trái Koun Mom',
-        farms: [
-          {
-            code: 'NT_KM_XOAI',
-            name: 'Nông trường Xoài Keo',
-            plots: ['Lô X01 - X04', 'Lô X05 - X08'],
-          },
-          {
-            code: 'NT_KM_BUOI',
-            name: 'Nông trường Bưởi Da xanh',
-            plots: ['Lô BD01 - BD03', 'Lô BD04 - BD06'],
-          },
-        ],
-      },
-    ],
-  },
-  {
-    code: 'SNOUL',
-    name: 'Khu liên hợp Snoul',
-    enterprises: [
-      {
-        code: 'XN_SN_CH1',
-        name: 'Xí nghiệp Chuối Snoul 1',
-        farms: [
-          {
-            code: 'NT_SN_01',
-            name: 'Nông trường 1 Snoul',
-            plots: ['Lô S01 - S04', 'Lô S05 - S08'],
-          },
-          {
-            code: 'NT_SN_02',
-            name: 'Nông trường 2 Snoul',
-            plots: ['Lô S09 - S12', 'Lô S13 - S16'],
-          },
-        ],
-      },
-      {
-        code: 'XN_SN_CS',
-        name: 'Xí nghiệp Cao su Snoul',
-        farms: [
-          {
-            code: 'NT_SN_CS1',
-            name: 'Nông trường Cao su 1',
-            plots: ['Lô CS-01', 'Lô CS-02', 'Lô CS-03'],
-          },
-        ],
-      },
-    ],
-  },
-  {
-    code: 'NAM_LAO',
-    name: 'Khu liên hợp Nam Lào',
-    enterprises: [
-      {
-        code: 'XN_NL_01',
-        name: 'Xí nghiệp Nông nghiệp Nam Lào 1',
-        farms: [
-          {
-            code: 'NT_NL_01',
-            name: 'Nông trường Chuối Attapeu',
-            plots: ['Lô LA-01', 'Lô LA-02', 'Lô LA-03'],
-          },
-          {
-            code: 'NT_NL_02',
-            name: 'Nông trường Cây ăn trái Paksong',
-            plots: ['Lô PK-01', 'Lô PK-02'],
-          },
-        ],
-      },
-    ],
-  },
-];
+export const HIERARCHY_DATA: KlhHierarchy[] = [];
 
 // Danh mục Khu liên hợp chuẩn
-const KLH_OPTIONS = [
-  { code: 'ALL', name: 'Tất cả Khu liên hợp' },
-  { code: 'KOUN_MOM', name: 'Khu liên hợp Koun Mom' },
-  { code: 'SNOUL', name: 'Khu liên hợp Snoul' },
-  { code: 'NAM_LAO', name: 'Khu liên hợp Nam Lào' },
-];
+
 
 // Danh mục giai đoạn mùa vụ chuẩn
 export const STAGES: Record<string, { label: string; bg: string; text: string; border: string }> = {
@@ -270,98 +153,7 @@ export const STAGES: Record<string, { label: string; bg: string; text: string; b
 };
 
 // Danh mục công việc chuẩn tham chiếu cho kế hoạch nông nghiệp (Chỉ gồm Làm đất, Trồng mới, Thu hoạch)
-export const STANDARD_JOBS = [
-  {
-    code: 'CV-LD-01',
-    name: 'Cày lật phá lâm sâu 30cm',
-    stageCode: 'LAM_DAT',
-    stageName: '1. Làm đất',
-    implementGroup: 'Dàn cày 3 - 4 chảo',
-    recommendedVehicle: 'Máy kéo bánh hơi 70 - 90HP',
-    defaultQuota: 18.5,
-    defaultVehicles: 3,
-  },
-  {
-    code: 'CV-LD-02',
-    name: 'Bừa đĩa 24 chảo làm tơi đất',
-    stageCode: 'LAM_DAT',
-    stageName: '1. Làm đất',
-    implementGroup: 'Dàn bừa đĩa 24 chảo',
-    recommendedVehicle: 'Máy kéo bánh hơi 70 - 90HP',
-    defaultQuota: 15.0,
-    defaultVehicles: 2,
-  },
-  {
-    code: 'CV-LD-03',
-    name: 'Xới đất tơi xốp mặt luống',
-    stageCode: 'LAM_DAT',
-    stageName: '1. Làm đất',
-    implementGroup: 'Dàn xới đất phay',
-    recommendedVehicle: 'Máy kéo bánh hơi 50 - 70HP',
-    defaultQuota: 20.0,
-    defaultVehicles: 3,
-  },
-  {
-    code: 'CV-LD-04',
-    name: 'Lên luống trồng chuối chuẩn nông trường',
-    stageCode: 'LAM_DAT',
-    stageName: '1. Làm đất',
-    implementGroup: 'Dàn lên luống 2 tim',
-    recommendedVehicle: 'Máy kéo 70 - 90HP',
-    defaultQuota: 16.0,
-    defaultVehicles: 2,
-  },
-  {
-    code: 'CV-TM-01',
-    name: 'Khoan hố đặt bầu cây giống',
-    stageCode: 'TRONG_MOI',
-    stageName: '2. Trồng mới & Chăm sóc',
-    implementGroup: 'Dàn khoan hố tự hành',
-    recommendedVehicle: 'Máy kéo nhỏ 40 - 50HP',
-    defaultQuota: 8.5,
-    defaultVehicles: 2,
-  },
-  {
-    code: 'CV-TM-02',
-    name: 'Rải vôi bột & phân lót hữu cơ',
-    stageCode: 'TRONG_MOI',
-    stageName: '2. Trồng mới & Chăm sóc',
-    implementGroup: 'Dàn rải phân / vôi đĩa quay',
-    recommendedVehicle: 'Máy kéo 50 - 70HP',
-    defaultQuota: 25.0,
-    defaultVehicles: 3,
-  },
-  {
-    code: 'CV-TM-03',
-    name: 'Phun thuốc BVTV & dưỡng cây tự hành',
-    stageCode: 'TRONG_MOI',
-    stageName: '2. Trồng mới & Chăm sóc',
-    implementGroup: 'Dàn phun thuốc cần dài 12m',
-    recommendedVehicle: 'Máy kéo bánh cao 50 - 60HP',
-    defaultQuota: 12.0,
-    defaultVehicles: 2,
-  },
-  {
-    code: 'CV-TH-01',
-    name: 'Cắt buồng & gom kéo mooc về xưởng đóng gói',
-    stageCode: 'THU_HOACH',
-    stageName: '3. Thu hoạch',
-    implementGroup: 'Rơ-moóc chuyên dụng treo chuối',
-    recommendedVehicle: 'Máy kéo 50 - 70HP',
-    defaultQuota: 14.0,
-    defaultVehicles: 4,
-  },
-  {
-    code: 'CV-TH-02',
-    name: 'Băm nghiền thân cây chuối sau thu hoạch',
-    stageCode: 'THU_HOACH',
-    stageName: '3. Thu hoạch',
-    implementGroup: 'Dàn băm thân cây PTO',
-    recommendedVehicle: 'Máy kéo 70 - 90HP',
-    defaultQuota: 12.0,
-    defaultVehicles: 2,
-  },
-];
+export const STANDARD_JOBS = [];
 
 // Dữ liệu khởi tạo chuẩn: Kế hoạch sản xuất cơ giới Nông nghiệp (rỗng, không dùng dữ liệu ảo)
 export function generateInitialAgriPlans(): WeeklyPlanItem[] {
@@ -498,6 +290,7 @@ export function normalizePlanStatuses(items: WeeklyPlanItem[]): WeeklyPlanItem[]
 // MAIN COMPONENT: ProductionPlanPage
 // ============================================
 export const ProductionPlanPage: React.FC = () => {
+  const complexCatalog = useScopeCatalog('COMPLEX');
   const navigate = useNavigate();
   const [view, setView] = useState<'weekly_cards' | 'table'>('weekly_cards');
 
@@ -516,7 +309,7 @@ export const ProductionPlanPage: React.FC = () => {
             code: p.code,
             title: p.title,
             complexCode: p.complexCode || 'KOUN_MOM',
-            complexName: p.complexName || (p.complexCode === 'SNOUL' ? 'Khu liên hợp Snoul' : p.complexCode === 'NAM_LAO' ? 'Khu liên hợp Nam Lào' : 'Khu liên hợp Koun Mom'),
+            complexName: p.complexName || p.complexCode || 'Chưa xác định KLH',
             enterpriseCode: p.enterpriseCode || '',
             enterpriseName: p.enterpriseName || '',
             farmCode: p.farmCode || '',
@@ -1331,10 +1124,10 @@ export const ProductionPlanPage: React.FC = () => {
       align: 'center',
       render: (row) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa kế hoạch ${row.planCode}`}
         />
       ),
@@ -1407,7 +1200,7 @@ export const ProductionPlanPage: React.FC = () => {
         <StatCard
           label="Tổng kế hoạch tuần"
           value={totalStats.plansCount}
-          subValue={selectedKLH === 'ALL' ? 'Toàn bộ các Khu liên hợp' : KLH_OPTIONS.find((k) => k.code === selectedKLH)?.name}
+          subValue={selectedKLH === 'ALL' ? 'Toàn bộ các Khu liên hợp' : (complexCatalog || []).find((k) => k.code === selectedKLH)?.name}
           icon={<Layers className="h-5 w-5 text-blue-600" />}
         />
         <StatCard
@@ -1448,10 +1241,10 @@ export const ProductionPlanPage: React.FC = () => {
           {/* Select Giai đoạn */}
           <div className="flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100/70 transition-colors px-3 py-1.5 rounded-xl border border-slate-200 h-9">
             <Layers className="h-4 w-4 text-emerald-600 shrink-0" />
-            <select
+            <SelectText
               className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer pr-1"
               value={selectedStage}
-              onChange={(e) => setSelectedStage(e.target.value)}
+              onChange={value => setSelectedStage(value)}
             >
               <option value="ALL">Tất cả giai đoạn</option>
               {Object.entries(STAGES).map(([key, info]) => (
@@ -1459,16 +1252,16 @@ export const ProductionPlanPage: React.FC = () => {
                   {info.label}
                 </option>
               ))}
-            </select>
+            </SelectText>
           </div>
 
           {/* Select Trạng thái */}
           <div className="flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100/70 transition-colors px-3 py-1.5 rounded-xl border border-slate-200 h-9">
             <CheckCircle2 className="h-4 w-4 text-slate-500 shrink-0" />
-            <select
+            <SelectText
               className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer pr-1"
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
+              onChange={value => setSelectedStatus(value)}
             >
               <option value="ALL">Tất cả trạng thái</option>
               <option value="APPROVED">Đã duyệt / Sẵn sàng</option>
@@ -1476,7 +1269,7 @@ export const ProductionPlanPage: React.FC = () => {
               <option value="COMPLETED">Đã hoàn thành</option>
               <option value="OVERDUE">Quá hạn</option>
               <option value="DRAFT">Bản nháp</option>
-            </select>
+            </SelectText>
           </div>
         </div>
 
@@ -1503,11 +1296,11 @@ export const ProductionPlanPage: React.FC = () => {
             {/* Select Chọn Năm */}
             <div className="flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100/80 transition-colors px-2.5 py-1 rounded-xl border border-slate-200 h-8">
               <span className="text-xs font-bold text-slate-500">Năm:</span>
-              <select
+              <SelectText
                 className="bg-transparent text-xs font-extrabold text-slate-900 outline-none cursor-pointer"
                 value={selectedYear}
-                onChange={(e) => {
-                  setSelectedYear(Number(e.target.value));
+                onChange={value => {
+                  setSelectedYear(Number(value));
                   setFromWeekVal('ALL');
                   setToWeekVal('ALL');
                   setWeekFilterMode('ALL');
@@ -1518,7 +1311,7 @@ export const ProductionPlanPage: React.FC = () => {
                     {y}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
 
             {/* Cụm Từ Tuần ➔ Đến Tuần + Stepper: LUÔN NGANG NHAU (flex-nowrap shrink-0) KHÔNG BAO GIỜ BỊ XUỐNG DÒNG */}
@@ -1537,13 +1330,13 @@ export const ProductionPlanPage: React.FC = () => {
                   }`}
                 />
                 <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">Từ:</span>
-                <select
+                <SelectText
                   className={`bg-transparent text-xs font-extrabold outline-none cursor-pointer max-w-[210px] ${
                     fromWeekVal === String(currentIsoWeek) ? 'text-emerald-800 font-black' : 'text-slate-900'
                   }`}
                   value={fromWeekVal}
-                  onChange={(e) => {
-                    const val = e.target.value;
+                  onChange={value => {
+                    const val = value;
                     setFromWeekVal(val);
                     if (val === 'ALL' && toWeekVal === 'ALL') {
                       setWeekFilterMode('ALL');
@@ -1569,7 +1362,7 @@ export const ProductionPlanPage: React.FC = () => {
                       </option>
                     );
                   })}
-                </select>
+                </SelectText>
               </div>
 
               <span className="text-slate-400 font-bold text-xs shrink-0">➔</span>
@@ -1588,13 +1381,13 @@ export const ProductionPlanPage: React.FC = () => {
                   }`}
                 />
                 <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">Đến:</span>
-                <select
+                <SelectText
                   className={`bg-transparent text-xs font-extrabold outline-none cursor-pointer max-w-[210px] ${
                     toWeekVal === String(currentIsoWeek) ? 'text-emerald-800 font-black' : 'text-slate-900'
                   }`}
                   value={toWeekVal}
-                  onChange={(e) => {
-                    const val = e.target.value;
+                  onChange={value => {
+                    const val = value;
                     setToWeekVal(val);
                     if (fromWeekVal === 'ALL' && val === 'ALL') {
                       setWeekFilterMode('ALL');
@@ -1620,7 +1413,7 @@ export const ProductionPlanPage: React.FC = () => {
                       </option>
                     );
                   })}
-                </select>
+                </SelectText>
               </div>
 
               {/* Stepper Lùi / Tiến 1 Tuần */}
@@ -1788,7 +1581,7 @@ export const ProductionPlanPage: React.FC = () => {
 
           <div className="w-full bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
+              <ResponsiveTable className="w-full text-left text-xs border-collapse">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase tracking-wider text-[10px]">
                   <tr>
                     <th className="py-2.5 px-3 w-36 text-center">Tuần & Mã Kế Hoạch</th>
@@ -1883,7 +1676,7 @@ export const ProductionPlanPage: React.FC = () => {
                     ))
                   )}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
           </div>
         </div>
@@ -2029,7 +1822,7 @@ export const ProductionPlanPage: React.FC = () => {
 
                 {/* BẢNG DANH SÁCH NHIỀU CÔNG VIỆC TRONG TUẦN */}
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
+                  <ResponsiveTable className="w-full text-left text-xs border-collapse">
                     <thead className="bg-slate-100/75 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[10px]">
                       <tr>
                         <th className="py-2.5 px-3 w-10 text-center">STT</th>
@@ -2110,7 +1903,7 @@ export const ProductionPlanPage: React.FC = () => {
                         );
                       })}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
 
                 {/* FOOTER CỦA THẺ TUẦN (HIỂN THỊ GHI CHÚ CHUNG ĐA DÒNG RÕ RÀNG) */}
@@ -2199,10 +1992,10 @@ export const ProductionPlanPage: React.FC = () => {
                 <label className="font-bold text-slate-700 block mb-1 text-xs">
                   Chọn Năm: <span className="text-rose-500">*</span>
                 </label>
-                <select
+                <SelectText
                   value={formYear}
-                  onChange={(e) => {
-                    const y = Number(e.target.value);
+                  onChange={value => {
+                    const y = Number(value);
                     setFormYear(y);
                     const curW = getWeekNumber(new Date());
                     let nextW = formWeekNo;
@@ -2222,17 +2015,17 @@ export const ProductionPlanPage: React.FC = () => {
                 >
                   <option value={currentActualYear}>{currentActualYear}</option>
                   <option value={currentActualYear + 1}>{currentActualYear + 1}</option>
-                </select>
+                </SelectText>
               </div>
 
               <div className="sm:col-span-2">
                 <label className="font-bold text-slate-700 block mb-1 text-xs">
                   Chọn Tuần làm việc: <span className="text-rose-500">*</span>
                 </label>
-                <select
+                <SelectText
                   value={formWeekNo}
-                  onChange={(e) => {
-                    const wNo = Number(e.target.value);
+                  onChange={value => {
+                    const wNo = Number(value);
                     setFormWeekNo(wNo);
                     const targetW = formWeeks.find((w) => w.weekNumber === wNo) || formWeeks[0];
                     setPlanForm((prev) => ({
@@ -2248,7 +2041,7 @@ export const ProductionPlanPage: React.FC = () => {
                       {w.label}
                     </option>
                   ))}
-                </select>
+                </SelectText>
               </div>
             </div>
 
@@ -2264,10 +2057,10 @@ export const ProductionPlanPage: React.FC = () => {
                   <label className="font-bold text-slate-700 block mb-1 text-[11px]">
                     Thuộc Khu liên hợp: <span className="text-rose-500">*</span>
                   </label>
-                  <select
+                  <SelectText
                     value={planForm.complexCode}
-                    onChange={(e) => {
-                      const klhCode = e.target.value;
+                    onChange={value => {
+                      const klhCode = value;
                       const klh = HIERARCHY_DATA.find((k) => k.code === klhCode) || HIERARCHY_DATA[0];
                       const firstEnt = klh.enterprises[0];
                       const firstFarm = firstEnt?.farms[0];
@@ -2287,7 +2080,7 @@ export const ProductionPlanPage: React.FC = () => {
                         {k.name}
                       </option>
                     ))}
-                  </select>
+                  </SelectText>
                 </div>
 
                 {/* 2. Xí nghiệp */}
@@ -2295,10 +2088,10 @@ export const ProductionPlanPage: React.FC = () => {
                   <label className="font-bold text-slate-700 block mb-1 text-[11px]">
                     Xí nghiệp: <span className="text-rose-500">*</span>
                   </label>
-                  <select
+                  <SelectText
                     value={planForm.enterpriseCode}
-                    onChange={(e) => {
-                      const entCode = e.target.value;
+                    onChange={value => {
+                      const entCode = value;
                       const currentKlh = HIERARCHY_DATA.find((k) => k.code === planForm.complexCode) || HIERARCHY_DATA[0];
                       const ent = currentKlh.enterprises.find((item) => item.code === entCode) || currentKlh.enterprises[0];
                       const firstFarm = ent?.farms[0];
@@ -2317,7 +2110,7 @@ export const ProductionPlanPage: React.FC = () => {
                         {ent.name}
                       </option>
                     ))}
-                  </select>
+                  </SelectText>
                 </div>
 
                 {/* 3. Nông trường */}
@@ -2325,10 +2118,10 @@ export const ProductionPlanPage: React.FC = () => {
                   <label className="font-bold text-slate-700 block mb-1 text-[11px]">
                     Nông trường: <span className="text-rose-500">*</span>
                   </label>
-                  <select
+                  <SelectText
                     value={planForm.farmCode}
-                    onChange={(e) => {
-                      const fCode = e.target.value;
+                    onChange={value => {
+                      const fCode = value;
                       const farm = currentFarms.find((f) => f.code === fCode) || currentFarms[0];
                       const firstPlot = farm?.plots[0] || '';
                       setPlanForm((prev) => ({
@@ -2344,7 +2137,7 @@ export const ProductionPlanPage: React.FC = () => {
                         {f.name}
                       </option>
                     ))}
-                  </select>
+                  </SelectText>
                 </div>
 
                 {/* 4. Lô / Thửa */}
@@ -2398,7 +2191,7 @@ export const ProductionPlanPage: React.FC = () => {
             {/* BẢNG CÔNG VIỆC SOẠN THẢO */}
             <div className="rounded-xl border border-slate-200 overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
+                <ResponsiveTable className="w-full text-left text-xs border-collapse">
                   <thead className="bg-slate-100 text-slate-700 font-bold text-[11px]">
                     <tr>
                       <th className="p-2 w-8 text-center">#</th>
@@ -2420,9 +2213,9 @@ export const ProductionPlanPage: React.FC = () => {
 
                         {/* Chọn công việc */}
                         <td className="p-2">
-                          <select
+                          <SelectText
                             value={task.jobCode}
-                            onChange={(e) => handleChangeTaskJob(index, e.target.value)}
+                            onChange={value => handleChangeTaskJob(index, value)}
                             className="w-full rounded-lg border border-slate-200 p-1.5 text-xs font-bold text-slate-900 bg-white focus:border-primary focus:outline-none"
                           >
                             {STANDARD_JOBS.map((j) => (
@@ -2430,7 +2223,7 @@ export const ProductionPlanPage: React.FC = () => {
                                 {j.code}: {j.name} ({j.stageName})
                               </option>
                             ))}
-                          </select>
+                          </SelectText>
                           <span className="text-[10px] text-blue-700 font-semibold block mt-1">
                             {task.stageName}
                           </span>
@@ -2493,9 +2286,9 @@ export const ProductionPlanPage: React.FC = () => {
 
                         {/* Lịch trong tuần */}
                         <td className="p-2">
-                          <select
+                          <SelectText
                             value={task.scheduledDays}
-                            onChange={(e) => handleUpdateTaskField(index, 'scheduledDays', e.target.value)}
+                            onChange={value => handleUpdateTaskField(index, 'scheduledDays', value)}
                             className="w-full rounded-lg border border-slate-200 p-1.5 text-xs font-medium focus:border-primary focus:outline-none"
                           >
                             <option value="Thứ 2 - Thứ 4">Thứ 2 - Thứ 4</option>
@@ -2504,7 +2297,7 @@ export const ProductionPlanPage: React.FC = () => {
                             <option value="Thứ 5 - Thứ 7">Thứ 5 - Thứ 7</option>
                             <option value="Thứ 2 - Thứ 7">Thứ 2 - Thứ 7</option>
                             <option value="Cả tuần (T2 - CN)">Cả tuần (T2 - CN)</option>
-                          </select>
+                          </SelectText>
                         </td>
 
                         {/* Ghi chú */}
@@ -2531,7 +2324,7 @@ export const ProductionPlanPage: React.FC = () => {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
             </div>
 
@@ -2660,7 +2453,7 @@ export const ProductionPlanPage: React.FC = () => {
 
               <div className="rounded-xl border border-slate-200 overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
+                  <ResponsiveTable className="w-full text-left text-xs border-collapse">
                     <thead className="bg-slate-100 text-slate-700 font-bold text-[10px] uppercase">
                       <tr>
                         <th className="p-2.5 w-8 text-center">STT</th>
@@ -2714,7 +2507,7 @@ export const ProductionPlanPage: React.FC = () => {
                         );
                       })}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
               </div>
             </div>

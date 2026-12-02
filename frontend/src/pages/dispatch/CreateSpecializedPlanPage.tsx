@@ -1,3 +1,6 @@
+import { useScopeCatalog } from '../../hooks/useScopeCatalog';
+import { SelectText } from '../../components/common/SelectText';
+import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
   Calendar,
@@ -57,11 +60,7 @@ import {
   getStoredTransportRoutes,
 } from '../../data/dispatchPlanningData';
 
-const KLH_OPTIONS = [
-  { code: 'KOUN_MOM', name: 'Khu liên hợp Koun Mom' },
-  { code: 'SNOUL', name: 'Khu liên hợp Snoul' },
-  { code: 'NAM_LAO', name: 'Khu liên hợp Nam Lào' },
-];
+
 
 const CONSTRUCTION_CATEGORIES = [
   { code: 'SAN_GAT', name: 'San gạt & Lu lèn nền đường' },
@@ -94,6 +93,7 @@ export const formatDateTimeStr = (d?: string | Date): string => {
 };
 
 export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> = ({ kind }) => {
+  const complexCatalog = useScopeCatalog('COMPLEX');
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const editPlanId = searchParams.get('editPlanId');
@@ -112,7 +112,7 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
     operationsApi.plans({ limit: 100, planType }).then((response) => {
       setPlans(response.items.map((plan) => ({
         id: String(plan.id), code: plan.code, title: plan.title,
-        complexCode: (['KOUN_MOM', 'SNOUL', 'NAM_LAO'].includes(plan.complexCode) ? plan.complexCode : 'KOUN_MOM') as SpecializedWeeklyPlan['complexCode'], complexName: plan.complexName || plan.complexCode,
+        complexCode: plan.complexCode, complexName: plan.complexName || plan.complexCode,
         enterpriseName: plan.enterpriseName || '', farmName: plan.farmName || '',
         categoryCode: plan.categoryCode || 'ALL', categoryName: plan.categoryName || '',
         weekNumber: plan.weekNumber || getWeekNumber(plan.startDate), year: new Date(plan.startDate).getFullYear(),
@@ -182,19 +182,9 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
   });
 
   // Phân cấp đơn vị
-  const [complexCode, setComplexCode] = useState<'KOUN_MOM' | 'SNOUL' | 'NAM_LAO'>(() => {
-    return editingPlan?.complexCode || 'KOUN_MOM';
-  });
-
-  const [enterpriseName, setEnterpriseName] = useState<string>(() => {
-    if (editingPlan?.enterpriseName) return editingPlan.enterpriseName;
-    return isConstruction ? 'Ban Quản lý Xây dựng & Hạ tầng Koun Mom' : 'XN Vận tải Koun Mom';
-  });
-
-  const [farmName, setFarmName] = useState<string>(() => {
-    if (editingPlan?.farmName) return editingPlan.farmName;
-    return isConstruction ? 'Đội Xe Cơ giới Thi công Công trình 1' : 'Đội Vận chuyển Đường dài';
-  });
+  const [complexCode, setComplexCode] = useState(editingPlan?.complexCode || '');
+  const [enterpriseName, setEnterpriseName] = useState(editingPlan?.enterpriseName || '');
+  const [farmName, setFarmName] = useState(editingPlan?.farmName || '');
 
   // Hạng mục (Giai đoạn công việc lấy từ danh mục)
   const [categoryCode, setCategoryCode] = useState<string>(() => {
@@ -268,10 +258,7 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
       setStartDate(editingPlan.startDate);
       setEndDate(editingPlan.endDate);
       setComplexCode(editingPlan.complexCode);
-      setEnterpriseName(
-        editingPlan.enterpriseName ||
-          (isConstruction ? 'Ban Quản lý Xây dựng & Hạ tầng Koun Mom' : 'XN Vận tải Koun Mom')
-      );
+      setEnterpriseName(editingPlan.enterpriseName || '');
       setFarmName(
         editingPlan.farmName ||
           (isConstruction ? 'Đội Xe Cơ giới Thi công Công trình 1' : 'Đội Vận chuyển Đường dài')
@@ -351,11 +338,11 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
   // Options cho Khu liên hợp
   const complexOptions: SelectOption[] = useMemo(
     () =>
-      KLH_OPTIONS.map((k) => ({
+      (complexCatalog || []).map((k) => ({
         value: k.code,
         label: `${k.name} (${k.code})`,
       })),
-    []
+    [complexCatalog]
   );
 
   // Options cho Đội thi công cơ giới (Từ Tab 6 - Đội thi công cơ giới)
@@ -643,6 +630,10 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
 
   // Lưu kế hoạch (DRAFT hoặc APPROVED)
   const handleSave = async (targetStatus: SpecializedWeeklyPlan['status']) => {
+    if (!complexCode) {
+      alert('Vui lòng chọn Khu liên hợp!');
+      return;
+    }
     if (!planTitle.trim()) {
       alert('Vui lòng nhập Tên kế hoạch tuần!');
       return;
@@ -656,7 +647,7 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
       return;
     }
 
-    const currentKlhName = KLH_OPTIONS.find((k) => k.code === complexCode)?.name || 'Khu liên hợp Koun Mom';
+    const currentKlhName = (complexCatalog || []).find((k) => k.code === complexCode)?.name || complexCode;
     const catList = isConstruction ? CONSTRUCTION_CATEGORIES : TRANSPORT_CATEGORIES;
     const categoryName = catList.find((c) => c.code === categoryCode)?.name || 'Hạng mục cơ giới';
 
@@ -684,7 +675,7 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
     const payload = {
       code: normalizedPlan.code, title: normalizedPlan.title,
       planType: isConstruction ? 'CONSTRUCTION' : 'INTERNAL_TRANSPORT',
-      stage: isConstruction ? 'HAU_CAN' : 'VAN_CHUYEN', unit: 'KOUN_MOM',
+      stage: isConstruction ? 'HAU_CAN' : 'VAN_CHUYEN', unit: complexCode,
       lotPlot: tasks[0]?.location || 'Khu vực thực hiện', categoryCode, categoryName,
       complexCode, complexName: currentKlhName, enterpriseName, farmName,
       weekNumber: selectedWeekNumber,
@@ -1016,20 +1007,10 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
                   </label>
                   <SearchableSelect
                     value={complexCode}
-                    onChange={(val) => {
-                      const cCode = val as 'KOUN_MOM' | 'SNOUL' | 'NAM_LAO';
-                      setComplexCode(cCode);
-                      const defaultUnit =
-                        cCode === 'SNOUL'
-                          ? 'Ban Quản lý Xây dựng & Hạ tầng Snoul'
-                          : cCode === 'NAM_LAO'
-                          ? 'Ban Quản lý Xây dựng & Hạ tầng Nam Lào'
-                          : 'Ban Quản lý Xây dựng & Hạ tầng Koun Mom';
-                      setEnterpriseName(defaultUnit);
-                      const teams = getStoredConstructionTeams().filter((t) => t.complexCode === cCode);
-                      if (teams.length > 0) {
-                        setFarmName(teams[0].name);
-                      }
+                    onChange={(code) => {
+                      setComplexCode(code);
+                      setEnterpriseName('');
+                      setFarmName('');
                     }}
                     options={complexOptions}
                     placeholder="Chọn Khu liên hợp..."
@@ -1081,10 +1062,7 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
                   </label>
                   <SearchableSelect
                     value={complexCode}
-                    onChange={(val) => {
-                      const cCode = val as 'KOUN_MOM' | 'SNOUL' | 'NAM_LAO';
-                      setComplexCode(cCode);
-                    }}
+                    onChange={setComplexCode}
                     options={complexOptions}
                     placeholder="Chọn Khu liên hợp..."
                     disabled={isViewMode}
@@ -1102,7 +1080,7 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
                     value={enterpriseName}
                     disabled={isViewMode}
                     onChange={(e) => setEnterpriseName(e.target.value)}
-                    placeholder="VD: XN Vận tải Koun Mom"
+                    placeholder="Tên Xí nghiệp hoặc Ban vận tải"
                     className={`w-full h-9 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-800 focus:border-emerald-600 focus:outline-none shadow-2xs ${
                       isViewMode ? 'bg-slate-100 cursor-not-allowed' : 'bg-white'
                     }`}
@@ -1194,7 +1172,7 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
 
         <div className="w-full bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <ResponsiveTable className="w-full text-left text-xs border-collapse">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-extrabold uppercase tracking-wider text-[10px]">
                 <tr>
                   <th className="py-2.5 px-3 w-12 text-center">STT</th>
@@ -1348,10 +1326,10 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
                             <div className="space-y-1 min-w-[245px]">
                               <div className="flex items-center gap-1 bg-slate-50/90 p-1 rounded-xl border border-slate-200 shadow-2xs">
                                 <span className="text-[10px] font-extrabold text-slate-400 pl-1 shrink-0">Từ</span>
-                                <select
+                                <SelectText
                                   value={validFromDay}
                                   disabled={isViewMode}
-                                  onChange={(e) => handleUpdateScheduleDays(index, 'from', e.target.value, task.scheduledDays)}
+                                  onChange={value => handleUpdateScheduleDays(index, 'from', value, task.scheduledDays)}
                                   className={`w-full rounded-lg border border-slate-200 px-1 py-1 text-[11px] font-bold text-slate-800 focus:border-emerald-600 focus:outline-none ${
                                     isViewMode ? 'bg-slate-100 cursor-not-allowed' : 'bg-white cursor-pointer'
                                   }`}
@@ -1362,15 +1340,15 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
                                       {d} ({getDayDateShort(d, activeWeek)})
                                     </option>
                                   ))}
-                                </select>
+                                </SelectText>
 
                                 <span className="text-slate-400 font-black text-xs shrink-0 px-0.5">➔</span>
 
                                 <span className="text-[10px] font-extrabold text-slate-400 shrink-0">Đến</span>
-                                <select
+                                <SelectText
                                   value={validToDay}
                                   disabled={isViewMode}
-                                  onChange={(e) => handleUpdateScheduleDays(index, 'to', e.target.value, task.scheduledDays)}
+                                  onChange={value => handleUpdateScheduleDays(index, 'to', value, task.scheduledDays)}
                                   className={`w-full rounded-lg border border-slate-200 px-1 py-1 text-[11px] font-bold text-slate-800 focus:border-emerald-600 focus:outline-none ${
                                     isViewMode ? 'bg-slate-100 cursor-not-allowed' : 'bg-white cursor-pointer'
                                   }`}
@@ -1381,7 +1359,7 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
                                       {d} ({getDayDateShort(d, activeWeek)})
                                     </option>
                                   ))}
-                                </select>
+                                </SelectText>
                               </div>
 
                               {/* Badge hiển thị số ngày & ngày cụ thể gọn gàng */}
@@ -1432,7 +1410,7 @@ export const CreateSpecializedPlanPage: React.FC<{ kind: SpecializedPlanKind }> 
                   );
                 })}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         </div>
       </section>

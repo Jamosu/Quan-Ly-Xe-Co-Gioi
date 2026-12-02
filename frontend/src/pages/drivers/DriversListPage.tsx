@@ -1,3 +1,5 @@
+import { SelectText } from '../../components/common/SelectText';
+import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -53,16 +55,10 @@ import { StatusToggle } from '../../components/common/StatusToggle';
 import { Column, DataTable } from '../../components/data-display/DataTable';
 import { KPIGrid } from '../../components/data-display/KPIGrid';
 import { StatCard } from '../../components/data-display/StatCard';
-import { getStoredData } from '../../utils/storage';
 import { parseOperationalImport, toIsoDate } from '../../utils/operationalExcelTemplates';
 import { getEffectiveDriverManager, groupDriversByManagement } from './driverManagementGrouping';
 import { useManagementFilterCatalog } from '../../hooks/useManagementFilterCatalog';
 import {
-  mockComplexes,
-  mockEnterprises,
-  mockFarms,
-  mockTeams,
-  mockPositions,
   CatalogItem,
 } from '../../data/catalogData';
 
@@ -311,6 +307,7 @@ export const DriversListPage: React.FC = () => {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formStep, setFormStep] = useState(0);
   const [form, setForm] = useState(defaultForm());
+  const [vehicleToAdd, setVehicleToAdd] = useState('');
   const [saving, setSaving] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ url: string; title: string; subtitle?: string } | null>(null);
 
@@ -374,18 +371,14 @@ export const DriversListPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
 
   // Catalog Master Data for Form (Đồng bộ theo danh mục quản lý)
-  const [catalogComplexes, setCatalogComplexes] = useState<CatalogItem[]>(() =>
-    getStoredData('catalogs_complexes', mockComplexes)
-  );
-  const [catalogPositions, setCatalogPositions] = useState<CatalogItem[]>(() =>
-    getStoredData('catalogs_positions', mockPositions)
-  );
+  const [catalogComplexes, setCatalogComplexes] = useState<CatalogItem[]>([]);
+  const [catalogPositions, setCatalogPositions] = useState<CatalogItem[]>([]);
 
   useEffect(() => {
-    catalogsApi.getCatalogs('COMPLEX', 'catalogs_complexes', mockComplexes).then((data) => {
+    catalogsApi.getCatalogs('COMPLEX', 'catalogs_complexes').then((data) => {
       if (Array.isArray(data) && data.length > 0) setCatalogComplexes(data);
     });
-    catalogsApi.getCatalogs('POSITION', 'catalogs_positions', mockPositions).then((data) => {
+    catalogsApi.getCatalogs('POSITION', 'catalogs_positions').then((data) => {
       if (Array.isArray(data) && data.length > 0) setCatalogPositions(data);
     });
   }, []);
@@ -617,7 +610,6 @@ export const DriversListPage: React.FC = () => {
       }
     });
 
-    const catalogPositions = getStoredData<CatalogItem[]>('catalogs_positions', mockPositions);
     const posNames = new Set<string>();
     catalogPositions.forEach((p) => {
       if (p.name) posNames.add(p.name);
@@ -644,7 +636,7 @@ export const DriversListPage: React.FC = () => {
     });
 
     return list;
-  }, [klhFilteredDrivers]);
+  }, [klhFilteredDrivers, catalogPositions]);
 
   // Danh sách Hạng GPLX / Bằng máy (Chỉ những hạng có data)
   const licenseClassSelectOptions = useMemo(() => {
@@ -907,6 +899,7 @@ export const DriversListPage: React.FC = () => {
   };
 
   const openCreate = () => {
+    setVehicleToAdd('');
     setEditingId(null);
     setForm(defaultForm());
     setFormStep(0);
@@ -914,6 +907,7 @@ export const DriversListPage: React.FC = () => {
   };
 
   const openEdit = async (driver: DriverListItem | DriverProfile) => {
+    setVehicleToAdd('');
     const detail = 'kpis' in driver ? driver : await apiService.getDriverProfile(driver.id);
     setEditingId(detail.id);
 
@@ -1691,7 +1685,7 @@ export const DriversListPage: React.FC = () => {
 
         {/* HÀNG 3: CÁC Ô SELECT TEXT (DÙNG SEARCHABLE SELECT ĐÚNG 4 CỘT THEO HÌNH) */}
         {showAdvancedFilters && (
-          <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
+          <div className="advanced-filter-grid gap-3 border-t border-slate-100 pt-3">
             {/* 1. ĐƠN VỊ CHỦ QUẢN HỒ SƠ */}
             <div>
               <label className="mb-1 block text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
@@ -1912,7 +1906,7 @@ export const DriversListPage: React.FC = () => {
 
                           {!managerCollapsed && (
                             <div className="overflow-x-auto border-t border-slate-100">
-                              <table className="w-full min-w-[880px] text-left text-xs">
+                              <ResponsiveTable className="w-full min-w-[880px] text-left text-xs">
                                 <thead className="bg-slate-50 text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
                                   <tr>
                                     <th className="px-3 py-2">Nhân sự</th>
@@ -1957,7 +1951,7 @@ export const DriversListPage: React.FC = () => {
                                     </tr>
                                   ))}
                                 </tbody>
-                              </table>
+                              </ResponsiveTable>
                             </div>
                           )}
                         </div>
@@ -2567,7 +2561,7 @@ export const DriversListPage: React.FC = () => {
                       <div className="border-b border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-800">
                         Bảng chỉ số KPI hiệu suất lái xe theo tháng
                       </div>
-                      <table className="w-full text-xs text-left">
+                      <ResponsiveTable className="w-full text-xs text-left">
                         <thead className="bg-slate-50 text-[10px] uppercase text-slate-500 font-bold border-b border-slate-200">
                           <tr>
                             <th className="p-2.5">Tháng</th>
@@ -2602,7 +2596,7 @@ export const DriversListPage: React.FC = () => {
                             </tr>
                           )}
                         </tbody>
-                      </table>
+                      </ResponsiveTable>
                     </div>
 
                     {/* SOS / Sự cố */}
@@ -3086,16 +3080,16 @@ export const DriversListPage: React.FC = () => {
                         <TextField label="Bệnh viện / Cơ sở y tế khám" value={form.healthCheckHospital} placeholder="Bệnh viện đa khoa / Phòng khám..." onChange={(e) => setField('healthCheckHospital', e.target.value)} />
                         <label className="text-xs font-bold text-slate-700">
                           Phân loại sức khỏe
-                          <select
+                          <SelectText
                             value={form.healthClassification}
-                            onChange={(e) => setField('healthClassification', e.target.value)}
+                            onChange={value => setField('healthClassification', value)}
                             className="mt-1 h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-normal outline-none focus:border-primary focus:bg-white"
                           >
                             <option value="LOAI_1">Loại I - Rất khỏe (Đủ ĐK lái xe tải/container/máy kéo)</option>
                             <option value="LOAI_2">Loại II - Khỏe (Đủ ĐK lái xe và vận hành)</option>
                             <option value="LOAI_3">Loại III - Trung bình</option>
                             <option value="LOAI_4">Loại IV - Không đủ ĐK vận hành</option>
-                          </select>
+                          </SelectText>
                         </label>
                       </div>
                     </div>
@@ -3267,10 +3261,11 @@ export const DriversListPage: React.FC = () => {
                           </label>
                           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                             <div className="sm:col-span-8">
-                              <select
-                                id="select-vehicle-to-add"
+                              <SelectText
+                                aria-label="Xe cần gán cho tài xế"
                                 className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-normal outline-none focus:border-primary focus:bg-white"
-                                defaultValue=""
+                                value={vehicleToAdd}
+                                onChange={setVehicleToAdd}
                               >
                                 <option value="">-- Chọn xe/máy cày/xe ben/đầu kéo để gán quản lý --</option>
                                 {options.vehicles
@@ -3280,17 +3275,16 @@ export const DriversListPage: React.FC = () => {
                                       {vehicle.plate || vehicle.code} · {vehicle.name} ({vehicle.category || 'Cơ giới'})
                                     </option>
                                   ))}
-                              </select>
+                              </SelectText>
                             </div>
                             <div className="sm:col-span-4 flex items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const selectEl = document.getElementById('select-vehicle-to-add') as HTMLSelectElement | null;
-                                  const vId = Number(selectEl?.value);
+                                  const vId = Number(vehicleToAdd);
                                   if (vId) {
                                     addAssignedVehicle(vId, 'PRIMARY');
-                                    if (selectEl) selectEl.value = '';
+                                    setVehicleToAdd('');
                                   }
                                 }}
                                 disabled={primaryCount >= 2}
@@ -3302,11 +3296,10 @@ export const DriversListPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const selectEl = document.getElementById('select-vehicle-to-add') as HTMLSelectElement | null;
-                                  const vId = Number(selectEl?.value);
+                                  const vId = Number(vehicleToAdd);
                                   if (vId) {
                                     addAssignedVehicle(vId, 'SECONDARY');
-                                    if (selectEl) selectEl.value = '';
+                                    setVehicleToAdd('');
                                   }
                                 }}
                                 disabled={secondaryCount >= 2}
@@ -3407,11 +3400,11 @@ export const DriversListPage: React.FC = () => {
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <label className="text-xs font-bold text-slate-700">
                           Trạng thái ca vận hành
-                          <select value={form.currentShiftStatus} onChange={(e) => setField('currentShiftStatus', e.target.value)} className="mt-1 h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-normal outline-none focus:border-primary focus:bg-white">
+                          <SelectText value={form.currentShiftStatus} onChange={value => setField('currentShiftStatus', value)} className="mt-1 h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-normal outline-none focus:border-primary focus:bg-white">
                             {Object.entries(SHIFT_LABELS).map(([key, value]) => (
                               <option key={key} value={key}>{value}</option>
                             ))}
-                          </select>
+                          </SelectText>
                         </label>
                         <TextField label="Vị trí thực tế / Bãi đỗ xe" value={form.currentLocation} placeholder="Bãi xe KLH / Nông trường..." onChange={(e) => setField('currentLocation', e.target.value)} />
                         <div className="sm:col-span-2">

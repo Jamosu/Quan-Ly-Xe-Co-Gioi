@@ -494,8 +494,8 @@ export function HistoryCard({ order, onPress }: { order: LocalOrder; onPress: ()
 
   const vehicleDisplay = order.vehicle_code
     ? `${order.vehicle_code} • ${order.vehicle_name || 'Xe vận hành'}`
-    : 'MK-023 • John Deere 6120';
-  const plateDisplay = order.vehicle_plate || 'CHT-MĐA-001';
+    : order.vehicle_name || 'Chưa có xe';
+  const plateDisplay = order.vehicle_plate || '—';
 
   // Dates & Times
   const dateStr = formatDate(order.actual_start || order.planned_start, true, true);

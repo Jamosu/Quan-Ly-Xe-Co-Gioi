@@ -1,0 +1,21 @@
+CREATE TABLE `fleet_data_contacts` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `managementUnitId` INTEGER NOT NULL,
+  `userId` INTEGER NOT NULL,
+  `contactRole` VARCHAR(20) NOT NULL,
+  `effectiveFrom` DATETIME(3) NOT NULL,
+  `effectiveTo` DATETIME(3) NULL,
+  `revokedAt` DATETIME(3) NULL,
+  `reason` TEXT NOT NULL,
+  `assignedById` INTEGER NOT NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  INDEX `fleet_data_contact_effective_idx` (`managementUnitId`, `effectiveFrom`, `effectiveTo`),
+  INDEX `fleet_data_contacts_userId_idx` (`userId`),
+  INDEX `fleet_data_contacts_assignedById_idx` (`assignedById`),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `fleet_data_contacts_role_check` CHECK (`contactRole` IN ('PRIMARY', 'BACKUP')),
+  CONSTRAINT `fleet_data_contacts_dates_check` CHECK (`effectiveTo` IS NULL OR `effectiveTo` > `effectiveFrom`),
+  CONSTRAINT `fleet_data_contacts_managementUnitId_fkey` FOREIGN KEY (`managementUnitId`) REFERENCES `driver_management_units` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `fleet_data_contacts_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `fleet_data_contacts_assignedById_fkey` FOREIGN KEY (`assignedById`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

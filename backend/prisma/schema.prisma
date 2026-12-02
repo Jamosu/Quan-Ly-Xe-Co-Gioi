@@ -11,6 +11,11 @@ datasource db {
 // 1. ENUMS (PHÂN LOẠI & TRẠNG THÁI NGHIỆP VỤ)
 // ==========================================
 
+enum Application {
+  FLEET
+  UNIT_DISPATCH
+}
+
 enum Role {
   SUPER_ADMIN
   DISPATCHER
@@ -129,6 +134,7 @@ enum VehicleStatus {
   BAO_DUONG
   SUA_CHUA
   CHO_PHAN_CONG
+  DANG_XU_LY_XUONG
 }
 
 enum MaintenanceAlertTier {
@@ -164,18 +170,6 @@ enum EquipmentUsageMode {
   ATTACHABLE
   STANDALONE
   UNCLASSIFIED
-}
-
-enum ImplementStatus {
-  ATTACHED
-  IN_DEPOT
-  MAINTENANCE
-}
-
-enum TechnicalCondition {
-  GOOD
-  WORN_OUT
-  NEED_REPAIR
 }
 
 enum ProductionStage {
@@ -301,7 +295,13 @@ enum TransportFlowType {
 }
 
 enum OperationalEntityType {
+  EMPLOYEE_RECORD
+  FLEET_BORROWING
+  WORKSHOP_REQUEST
+  HTTP_REQUEST
+  FLEET_TRANSFER
   VEHICLE
+  IMPLEMENT
   VEHICLE_DRIVER_ASSIGNMENT
   MANAGEMENT_UNIT_MANAGER_ASSIGNMENT
   DRIVER_UNAVAILABILITY
@@ -442,6 +442,7 @@ enum RepairStatus {
 enum WorkshopRequestType {
   MAINTENANCE
   REPAIR
+  INSPECTION
 }
 
 enum WorkshopRequestSource {
@@ -546,6 +547,7 @@ enum WorkOrderCategory {
   CONSTRUCTION
   TRANSPORT
   RESCUE
+  UNIT_DISPATCH
 }
 
 enum WorkPriority {
@@ -701,14 +703,47 @@ enum WorkPauseReason {
 // ==========================================
 
 model User {
+  dataContacts FleetDataContact[] @relation("FleetContactUser")
+  assignedDataContacts FleetDataContact[] @relation("FleetContactAssigner")
+  enterpriseId String?
+  enterprise CatalogItem? @relation("EnterpriseAccounts", fields: [enterpriseId], references: [id], onDelete: Restrict)
+  @@index([enterpriseId])
+  technicalStandardsCreated FleetTechnicalStandard[] @relation("StandardCreator")
+  technicalStandardsApproved FleetTechnicalStandard[] @relation("StandardApprover")
+  reportWindows FleetReportWindow[]
+  meterChanges FleetMeterChange[]
+  dayReportsCreated FleetVehicleDayReport[] @relation("DayReportCreator")
+  dayReportsConfirmed FleetVehicleDayReport[] @relation("DayReportApprover")
+  fleetPlansCreated FleetWorkPlan[]
+  workBatchesCreated FleetWorkBatch[] @relation("WorkBatchCreator")
+  workBatchesUpdated FleetWorkBatch[] @relation("WorkBatchEditor")
+  workSchedulesCreated FleetWorkSchedule[]
+  fleetWorkCreated FleetWorkAssignment[] @relation("FleetWorkCreator")
+  fleetWorkUpdated FleetWorkAssignment[] @relation("FleetWorkEditor")
+  vehicleRequests FleetVehicleRequest[]
+  employeeRecordId Int?
+  employeeRecord EmployeeRecord? @relation("EmployeeAccounts", fields: [employeeRecordId], references: [id], onDelete: Restrict)
+  @@unique([employeeRecordId, application])
+  fleetReportsCreated FleetDailyReport[] @relation("FleetReportCreator")
+  fleetReportsUpdated FleetDailyReport[] @relation("FleetReportEditor")
+  fleetReportsConfirmed FleetDailyReport[] @relation("FleetReportReviewer")
+  permissionGroupId Int?
+  permissionGroup FleetPermissionGroup? @relation(fields: [permissionGroupId], references: [id], onDelete: Restrict)
+  supervisedDriverTeams DriverManagementUnit[] @relation("DriverTeamSupervisor")
+  createdBorrowings FleetBorrowing[] @relation("BorrowingCreator")
+  borrowingEvents FleetBorrowingEvent[] @relation("BorrowingEventActor")
+
+  dispatchSuggestions   DispatchCatalogSuggestion[] @relation("DispatchSuggestionSubmitter")
+  resolvedDispatchSuggestions DispatchCatalogSuggestion[] @relation("DispatchSuggestionResolver")
   id                    Int                    @id @default(autoincrement())
   code                  String                 @unique // Mã nhân sự / Mã TX: TX-NT1-001, CB-KLH-01
   username              String                 @unique
+  application           Application            @default(FLEET)
   passwordHash          String
   fullName              String
   phone                 String?
   role                  Role                   @default(DRIVER)
-  unit                  Unit                   @default(KOUN_MOM)
+  unit                  String                   @default("KOUN_MOM") @db.VarChar(191)
   employmentStatus      DriverEmploymentStatus @default(DANG_LAM_VIEC)
   joinedDate            DateTime               @default(now()) // Ngày gia nhập để tính thâm niên
   resignedDate          DateTime? // Ngày nghỉ việc (nếu DA_NGHI_VIEC)
@@ -745,6 +780,7 @@ model User {
   transportOrders                      TransportOrder[]                  @relation("DriverTransport")
   transportOrdersApproved              TransportOrder[]                  @relation("TransportApprover")
   operationalAuditLogs                 OperationalAuditLog[]             @relation("OperationalAuditActor")
+  fleetTransfers                       FleetTransfer[]
   operationConfirmationsCreated        OperationConfirmation[]           @relation("ConfirmationCreator")
   operationConfirmationsConfirmed      OperationConfirmation[]           @relation("ConfirmationConfirmer")
   transportImportBatches               TransportImportBatch[]            @relation("TransportImportActor")
@@ -797,12 +833,30 @@ model User {
   @@map("users")
 }
 
+model FleetPermissionGroup {
+  id Int @id @default(autoincrement())
+  code String @unique @db.VarChar(60)
+  name String @db.VarChar(191)
+  description String? @db.Text
+  isActive Boolean @default(true)
+  permissions Json
+  createdBy String @db.VarChar(191)
+  updatedBy String @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  users User[]
+}
+
 model VehicleType {
+  technicalStandards FleetTechnicalStandard[]
+  allowedWorkItems CatalogItem[] @relation("VehicleTypeAllowedWork")
+  vehicleRequests FleetVehicleRequest[]
   id                      Int                       @id @default(autoincrement())
   code                    String                    @unique
   name                    String
   assetGroup              String?
   category                VehicleCategory?
+  implementCategory       ImplementCategory?
   parentId                Int?
   defaultMaintenanceHours Float                     @default(250)
   defaultFuelQuotaRate    Float?
@@ -813,6 +867,8 @@ model VehicleType {
   isAssignable            Boolean                   @default(true)
   active                  Boolean                   @default(true)
   description             String?                   @db.Text
+  createdUser             String?
+  updatedUser             String?
   sourceLabels            Json?
   createdAt               DateTime                  @default(now())
   updatedAt               DateTime                  @updatedAt
@@ -820,6 +876,7 @@ model VehicleType {
   parent                   VehicleType?                        @relation("VehicleTypeHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
   children                 VehicleType[]                       @relation("VehicleTypeHierarchy")
   vehicles                 Vehicle[]
+  implements               AgriculturalImplement[]
   productionPlanItems      ProductionPlanItem[]
   requestedWorkOrders      OperationalWorkOrder[]              @relation("RequestedVehicleType")
   implementCompatibilities ImplementVehicleTypeCompatibility[]
@@ -869,7 +926,20 @@ model VehicleModel {
   @@map("vehicle_models")
 }
 
+enum RentalState {
+  ACTIVE
+  PAUSED
+}
+
 model Vehicle {
+  explanations FleetExceptionExplanation[]
+  fieldInspections FleetFieldInspection[]
+  meterChanges FleetMeterChange[]
+  dayReports FleetVehicleDayReport[]
+  fleetWorkAssignments FleetWorkAssignment[]
+  fleetDailyReports FleetDailyReport[]
+  borrowings FleetBorrowing[]
+
   id                Int             @id @default(autoincrement())
   code              String          @unique // Mã MMTB mới (TT, Mã MMTB mới)
   oldCode           String? // Mã MMTB cũ
@@ -880,8 +950,13 @@ model Vehicle {
   category          VehicleCategory
   vehicleTypeId     Int?
   assetGroup        String?
+  rentalContractNumber String? @db.VarChar(191)
+  rentalContractor  String?
+  rentalStartDate   DateTime?       @db.Date
+  rentalEndDate     DateTime?       @db.Date
+  rentalState       RentalState?
   vehicleSubtype    String?
-  unit              Unit            @default(KOUN_MOM)
+  unit              String            @default("KOUN_MOM") @db.VarChar(191)
   complexCode       String          @default("KOUN_MOM")
   assignedUnitCode  String? // Đơn vị sử dụng (CGTC DP, XN Chuối DP1...)
   managementUnitId  Int?
@@ -922,6 +997,7 @@ model Vehicle {
   nextRoadFeeDate      DateTime?
   sourceSheets         Json?
   importMetadata       Json?
+    catalogAttributes    Json? // Thông tin danh mục lặp lại theo DM MMTB TỔNG
 
   defaultDriverId       Int?
   secondaryDriverId     Int?
@@ -931,9 +1007,14 @@ model Vehicle {
   hoursSinceLastService Float                @default(0) // 0-250h
   alertTier             MaintenanceAlertTier @default(GREEN)
   odoKm                 Float                @default(0)
+  maintenanceHourStandardId Int?
+  maintenanceKmStandardId   Int?
+  maintenanceHourStartMeter Float?
+  maintenanceKmStartMeter   Float?
   fuelRateStandard      Float                @default(12.5) // L/h hoặc L/100km
 
   // GPS Sensor - để trống/optional, sẵn sàng gán sau
+  gpsIcon             String?   @db.VarChar(32) // Biểu tượng GPS do người dùng chọn
   gpsImei             String?
   fuelSensorImei      String?
   currentLat          Float?    @default(13.5678)
@@ -948,6 +1029,7 @@ model Vehicle {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  fleetTransfers FleetTransfer[]
 
   // Quan hệ
   vehicleType            VehicleType?              @relation(fields: [vehicleTypeId], references: [id], onDelete: SetNull)
@@ -964,6 +1046,8 @@ model Vehicle {
   feedTrips              InternalFeedTrip[]
   fuelTickets            FuelDispenseTicket[]
   maintenanceRecords     MaintenanceRecord[]
+  maintenanceHourStandard MaintenanceStandard? @relation("VehicleHourStandard", fields: [maintenanceHourStandardId], references: [id], onDelete: Restrict)
+  maintenanceKmStandard   MaintenanceStandard? @relation("VehicleKmStandard", fields: [maintenanceKmStandardId], references: [id], onDelete: Restrict)
   maintenanceOccurrences MaintenanceOccurrence[]
   bdc1Logs               Bdc1Log[]
   owedPartNotes          WorkshopOwedPartNote[]
@@ -971,6 +1055,10 @@ model Vehicle {
   workshopRequests       WorkshopRequest[]
   alertEvents            AlertEvent[]
   sosAlerts              DriverSosAlert[]
+  gpsGeofenceStates      GpsGeofenceSpeedState[]
+  gpsGeofences           GpsGeofenceVehicle[]
+  gpsTrackPoints         GpsTrackPoint[]
+  gpsTrackCoverage       GpsTrackCoverage[]
   driverAssignments      VehicleDriverAssignment[]
   workAssignments        WorkVehicleAssignment[]
   executionSegments      WorkExecutionSegment[]
@@ -981,6 +1069,7 @@ model Vehicle {
   @@index([category])
   @@index([vehicleTypeId])
   @@index([assetGroup])
+  @@index([rentalState, rentalEndDate])
   @@index([unit])
   @@index([complexCode])
   @@index([managementUnitId])
@@ -1004,14 +1093,23 @@ model Vehicle {
 }
 
 model AgriculturalImplement {
+  explanations FleetExceptionExplanation[]
+  fieldInspections FleetFieldInspection[]
+  meterChanges FleetMeterChange[]
+  dayReports FleetVehicleDayReport[]
+  fleetWorkAssignments FleetWorkAssignment[]
+  fleetDailyReports FleetDailyReport[]
+  borrowings FleetBorrowing[]
+
   id                 Int                @id @default(autoincrement())
   code               String             @unique // TB-DC-04, TB-BD-12, TB-RP-02
   name               String // Dàn cày 4 chảo Kubota, Dàn bừa đĩa 24 chảo
   category           ImplementCategory
-  unit               Unit
+  vehicleTypeId      Int?
+  vehicleType        VehicleType?       @relation(fields: [vehicleTypeId], references: [id], onDelete: SetNull)
+  unit               String @db.VarChar(191)
   currentVehicleId   Int?
-  status             ImplementStatus    @default(IN_DEPOT)
-  technicalCondition TechnicalCondition @default(GOOD)
+  status             VehicleStatus      @default(CHO_PHAN_CONG)
   standardPurpose    String? // Cày lật đất sâu 30cm, Phay xới đất tơi xốp
   attachedAt         DateTime?
   managerName        String? // Nhân sự quản lý (Nguyễn Tấn Triều...)
@@ -1021,8 +1119,18 @@ model AgriculturalImplement {
   managementUnitId   Int?
   usageMode          EquipmentUsageMode @default(UNCLASSIFIED)
   sourceGroup        String?
+  assetGroup         String?
+  rentalContractNumber String? @db.VarChar(191)
+  rentalContractor   String?
+  rentalStartDate    DateTime?          @db.Date
+  rentalEndDate      DateTime?          @db.Date
+  rentalState        RentalState?
+  totalMachineHours  Float?
+  odoKm              Float?
+    catalogAttributes  Json? // Thông tin danh mục lặp lại theo DM MMTB TỔNG
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
+  fleetTransfers     FleetTransfer[]
 
   // Quan hệ
   currentVehicle         Vehicle?                            @relation("VehicleImplement", fields: [currentVehicleId], references: [id], onDelete: SetNull)
@@ -1033,14 +1141,17 @@ model AgriculturalImplement {
   repairTickets          RepairTicket[]
   workshopRequests       WorkshopRequest[]
   owedPartNotes          WorkshopOwedPartNote[]
+  maintenanceOccurrences MaintenanceOccurrence[]
   alertEvents            AlertEvent[]
   managementUnit         DriverManagementUnit?               @relation(fields: [managementUnitId], references: [id], onDelete: SetNull)
 
   @@index([category])
+  @@index([vehicleTypeId])
   @@index([unit])
   @@index([status])
-  @@index([technicalCondition])
   @@index([usageMode])
+  @@index([assetGroup])
+  @@index([rentalState, rentalEndDate])
   @@index([assignedUnitCode])
   @@index([managementUnitId])
   @@map("agricultural_implements")
@@ -1088,7 +1199,7 @@ model ProductionPlan {
   code                  String          @unique // KH-2026-NT1-008
   title                 String // Kế hoạch làm đất vụ Chuối 2026 - NT1
   stage                 ProductionStage @default(LAM_DAT)
-  unit                  Unit            @default(KOUN_MOM)
+  unit                  String            @default("KOUN_MOM") @db.VarChar(191)
   lotPlot               String // Lô A01-A04, Khoảnh 4
   targetAreaHa          Float           @default(0)
   completedAreaHa       Float           @default(0)
@@ -1183,7 +1294,7 @@ model ProductionOrder {
   code         String    @unique
   planId       Int
   planItemId   Int?
-  unit         Unit
+  unit         String @db.VarChar(191)
   title        String
   location     String
   plannedStart DateTime?
@@ -1255,7 +1366,7 @@ model DispatchOrder {
   id                      Int                       @id @default(autoincrement())
   code                    String                    @unique // LC-2026-0512
   requesterId             Int
-  unit                    Unit
+  unit                    String @db.VarChar(191)
   purpose                 String // San gạt mặt bằng đường giao thông nội đồng Lô B
   origin                  String // Kho cơ giới Trung tâm
   destination             String // Lô B04 - NT2
@@ -1351,7 +1462,7 @@ model TransportOrder {
   flowType              TransportFlowType  @default(STANDARD)
   requestDate           DateTime?
   executionDate         DateTime?
-  unit                  Unit               @default(KOUN_MOM)
+  unit                  String               @default("KOUN_MOM") @db.VarChar(191)
   cargoType             String?
   tonnage               Float              @default(0)
   origin                String?
@@ -1459,10 +1570,199 @@ model TransportItem {
   @@map("transport_items")
 }
 
+/// Mỗi lần phân bổ/điều chuyển là hồ sơ riêng theo BRD II.3, II.5.
+model FleetExceptionExplanation {
+  id Int @id @default(autoincrement())
+  inspectionId Int? @unique
+  alertEventId Int? @unique
+  managementUnitId Int
+  complexCode String @db.VarChar(60)
+  vehicleId Int?
+  implementId Int?
+  assetCode String @db.VarChar(191)
+  assetName String @db.VarChar(191)
+  unitName String @db.VarChar(191)
+  title String @db.VarChar(500)
+  requestText String @db.Text
+  dueAt DateTime?
+  status String @default("WAITING") @db.VarChar(20)
+  sourceSnapshot Json
+  draft Json?
+  submissions Json
+  events Json
+  version Int @default(0)
+  createdById Int?
+  automatic Boolean @default(false)
+  recipientId Int?
+  assignmentCheckedAt DateTime?
+  createdByName String @db.VarChar(191)
+  updatedByName String @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  inspection FleetFieldInspection? @relation(fields: [inspectionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  linkedInspections FleetFieldInspection[] @relation("SharedInspectionExplanation")
+  alertEvent AlertEvent? @relation(fields: [alertEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  implement AgriculturalImplement? @relation(fields: [implementId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  documents FleetDocument[] @relation("ExplanationDocuments")
+
+  @@index([complexCode, status, createdAt])
+  @@index([managementUnitId, status])
+  @@index([vehicleId])
+  @@index([implementId])
+  @@index([status, automatic, assignmentCheckedAt], map: "uc21_assignment_retry_idx")
+  @@map("fleet_exception_explanations")
+}
+
+model FleetDocument {
+  explanations FleetExceptionExplanation[] @relation("ExplanationDocuments")
+  fieldInspections FleetFieldInspection[] @relation("FieldInspectionDocuments")
+  externalUrl String? @db.Text
+  id Int @id @default(autoincrement())
+  filename String @db.VarChar(191)
+  content Bytes @db.LongBlob
+  size Int
+  uploaderId Int
+  uploaderName String
+  uploaderCode String
+  createdAt DateTime @default(now())
+  note String? @db.Text
+  chunks FleetDocumentChunk[]
+  transfers FleetTransfer[] @relation("TransferDocuments")
+  borrowings FleetBorrowing[] @relation("BorrowingDocuments")
+  requests FleetVehicleRequest[] @relation("RequestDocuments")
+
+  @@map("fleet_documents")
+}
+
+model FleetExceptionReconcileLease {
+  managementUnitId Int @id
+  token String @db.VarChar(36)
+  expiresAt DateTime
+
+  @@map("fleet_exception_reconcile_leases")
+}
+
+model FleetDiaryReconcileJob {
+  managementUnitId Int
+  reportDate DateTime @db.Date
+  revision Int @default(1)
+  attempts Int @default(0)
+  runAfter DateTime @default(now())
+
+  @@id([managementUnitId, reportDate])
+  @@index([runAfter])
+  @@map("fleet_diary_reconcile_jobs")
+}
+
+model FleetFieldInspection {
+  explanation FleetExceptionExplanation?
+  sharedExplanationId Int?
+  sharedExplanation FleetExceptionExplanation? @relation("SharedInspectionExplanation", fields: [sharedExplanationId], references: [id], onDelete: Restrict)
+  requiresExplanation Boolean @default(false)
+  alertEventId Int?
+  alertEvent AlertEvent? @relation(fields: [alertEventId], references: [id], onDelete: Restrict)
+  id Int @id @default(autoincrement())
+  vehicleId Int?
+  implementId Int?
+  managementUnitId Int
+  complexCode String @db.VarChar(60)
+  assetCode String @db.VarChar(191)
+  assetName String @db.VarChar(191)
+  unitName String @db.VarChar(191)
+  inspectedAt DateTime
+  classification String @db.VarChar(30)
+  conclusion String @db.VarChar(30)
+  status String @default("OPEN") @db.VarChar(20)
+  dueAt DateTime?
+  detailsJson Json
+  events Json
+  version Int @default(0)
+  createdById Int
+  createdByName String @db.VarChar(191)
+  updatedByName String @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  implement AgriculturalImplement? @relation(fields: [implementId], references: [id], onDelete: Restrict)
+  managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict)
+  documents FleetDocument[] @relation("FieldInspectionDocuments")
+
+  @@index([complexCode, inspectedAt])
+  @@index([managementUnitId, status])
+  @@index([vehicleId])
+  @@index([implementId])
+  @@index([alertEventId])
+  @@map("fleet_field_inspections")
+}
+
+model FleetDocumentChunk {
+  documentId Int
+  position Int
+  content Bytes @db.MediumBlob
+  document FleetDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, position])
+  @@map("fleet_document_chunks")
+}
+
+model FleetTransfer {
+  workflowVersion Int @default(0)
+  workflow Json?
+  complexCode String?
+  effectiveTo DateTime?
+  requestId Int?
+  request FleetVehicleRequest? @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  documents FleetDocument[] @relation("TransferDocuments")
+  id               Int      @id @default(autoincrement())
+  kind             String   // INITIAL_ALLOCATION | TRANSFER
+  stage            String   // PENDING_CHECK | RETURNED | VALIDATED | HANDED_OVER | COMPLETED
+  vehicleId        Int?
+  implementId      Int?
+  assetCode        String
+  assetName        String
+  fromUnitId       Int?
+  fromUnitCode     String?
+  fromUnitName     String?
+  toUnitId         Int?
+  toUnitCode       String
+  toUnitName       String
+  requestedDate    DateTime
+  reason           String   @db.Text
+  handoverPerson   String?
+  receiverPerson   String
+  destination      String?
+  managerName      String?
+  managerPhone     String?
+  documentRef      String?  @db.Text
+  notes            String?  @db.Text
+  checkResult      String?  @db.Text
+  returnReason     String?  @db.Text
+  events           Json
+  sourceSnapshot   Json
+  createdById      Int
+  receivedAt       DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  vehicle   Vehicle?              @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  implement AgriculturalImplement? @relation(fields: [implementId], references: [id], onDelete: Restrict)
+  fromUnit  DriverManagementUnit? @relation("FleetTransferFromUnit", fields: [fromUnitId], references: [id], onDelete: Restrict)
+  toUnit    DriverManagementUnit? @relation("FleetTransferToUnit", fields: [toUnitId], references: [id], onDelete: Restrict)
+  createdBy User                  @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([vehicleId, stage])
+  @@index([implementId, stage])
+  @@index([toUnitId, stage])
+  @@index([createdAt])
+  @@map("fleet_transfers")
+}
+
 model OperationalAuditLog {
   id                           Int                   @id @default(autoincrement())
   entityType                   OperationalEntityType
-  entityId                     Int
+  entityId                     Int?
   actorId                      Int
   action                       String
   oldValue                     Json?
@@ -1475,6 +1775,7 @@ model OperationalAuditLog {
 
   @@index([entityType, entityId])
   @@index([actorId, createdAt])
+  @@index([createdAt, id])
   @@map("operational_audit_logs")
 }
 
@@ -1631,7 +1932,7 @@ model FuelWarehouse {
   type               WarehouseType @default(STATIONARY_TANK_45000L)
   capacityLiters     Float         @default(45000)
   currentStockLiters Float         @default(38500)
-  unit               Unit          @default(KOUN_MOM)
+  unit               String          @default("KOUN_MOM") @db.VarChar(191)
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
 
@@ -1677,10 +1978,12 @@ model MaintenanceStandard {
   id                 Int                       @id @default(autoincrement())
   code               String                    @unique
   name               String
-  vehicleTypeId      Int
+  vehicleTypeId      Int?
+  seriesCode         String
   metric             MaintenanceMetric
   version            Int                       @default(1)
   status             MaintenanceStandardStatus @default(DRAFT)
+  isDefault          Boolean                   @default(false)
   warningPercent     Float                     @default(80)
   explanationPercent Float                     @default(110)
   repeatAfterMax     Boolean                   @default(true)
@@ -1691,13 +1994,15 @@ model MaintenanceStandard {
   createdAt          DateTime                  @default(now())
   updatedAt          DateTime                  @updatedAt
 
-  vehicleType VehicleType             @relation(fields: [vehicleTypeId], references: [id], onDelete: Restrict)
+  vehicleType VehicleType?            @relation(fields: [vehicleTypeId], references: [id], onDelete: Restrict)
+  hourVehicles Vehicle[]              @relation("VehicleHourStandard")
+  kmVehicles Vehicle[]                @relation("VehicleKmStandard")
   milestones  MaintenanceMilestone[]
   occurrences MaintenanceOccurrence[]
   createdBy   User?                   @relation("MaintenanceStandardCreator", fields: [createdById], references: [id], onDelete: SetNull)
   updatedBy   User?                   @relation("MaintenanceStandardUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
 
-  @@unique([vehicleTypeId, version])
+  @@unique([seriesCode, version])
   @@index([vehicleTypeId, status])
   @@map("maintenance_standards")
 }
@@ -1724,7 +2029,8 @@ model MaintenanceMilestone {
 
 model MaintenanceOccurrence {
   id                  Int                         @id @default(autoincrement())
-  vehicleId           Int
+  vehicleId           Int?
+  implementId         Int?
   standardId          Int
   milestoneId         Int
   cycleIndex          Int                         @default(0)
@@ -1734,17 +2040,20 @@ model MaintenanceOccurrence {
   alertTier           MaintenanceAlertTier        @default(GREEN)
   progressPercent     Float                       @default(0)
   explanationRequired Boolean                     @default(false)
+  pausedBySelection   Boolean                     @default(false)
   completedAt         DateTime?
   createdAt           DateTime                    @default(now())
   updatedAt           DateTime                    @updatedAt
 
-  vehicle          Vehicle              @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  vehicle          Vehicle?             @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  implement        AgriculturalImplement? @relation(fields: [implementId], references: [id], onDelete: Restrict)
   standard         MaintenanceStandard  @relation(fields: [standardId], references: [id], onDelete: Restrict)
   milestone        MaintenanceMilestone @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
   records          MaintenanceRecord[]
   workshopRequests WorkshopRequest[]
 
   @@unique([vehicleId, milestoneId, cycleIndex])
+  @@unique([implementId, milestoneId, cycleIndex])
   @@index([vehicleId, status])
   @@index([alertTier, status])
   @@map("maintenance_occurrences")
@@ -1934,6 +2243,9 @@ model WorkshopRequest {
   completedAt             DateTime?
   cancelledAt             DateTime?
   cancellationReason      String?               @db.Text
+  lastProcessedAt         DateTime?
+  inspectionDate          DateTime?
+  inspectionExpiryDate    DateTime?
   createdAt               DateTime              @default(now())
   updatedAt               DateTime              @updatedAt
 
@@ -2051,7 +2363,106 @@ model AlertRule {
   @@map("alert_rules")
 }
 
+model GpsTrackPoint {
+  vehicleId     Int
+  imei          String   @db.VarChar(32)
+  time          DateTime @db.DateTime(3)
+  lat           Float
+  lng           Float
+  speed         Float?
+  accOn         Boolean?
+  retransmitted Boolean  @default(false)
+  positionType  String?
+  direction     Float?
+  satellite     Float?
+  ignition      String?
+  compacted     Boolean  @default(false)
+  vehicle       Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@id([vehicleId, imei, time])
+  @@index([compacted, time])
+  @@map("gps_track_points")
+}
+
+model GpsTrackCoverage {
+  vehicleId Int
+  imei      String   @db.VarChar(32)
+  begin     DateTime @db.DateTime(3)
+  end       DateTime @db.DateTime(3)
+  fetchedAt DateTime @default(now()) @db.DateTime(3)
+  vehicle   Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@id([vehicleId, imei, begin, end])
+  @@map("gps_track_coverage")
+}
+
+model GpsGeofence {
+  id          String   @id @default(uuid()) @db.VarChar(100)
+  name        String   @db.VarChar(80)
+  type        String   @db.VarChar(10)
+  points      Json
+  radius      Int?
+  alerts      Json
+  description String   @db.Text
+  active      Boolean  @default(true)
+  color       String   @default("#7c3aed") @db.VarChar(7)
+  createdUser String
+  updatedUser String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime?
+  vehicles    GpsGeofenceVehicle[]
+
+  @@index([deletedAt])
+  @@map("gps_geofences")
+}
+
+model GpsGeofenceVehicle {
+  fenceId      String   @db.VarChar(100)
+  vehicleId    Int
+  lastInside   Boolean?
+  lastSampleAt DateTime?
+  lastGpsImei  String?  @db.VarChar(32)
+  fence        GpsGeofence @relation(fields: [fenceId], references: [id], onDelete: Cascade)
+  vehicle      Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@id([fenceId, vehicleId])
+  @@index([vehicleId])
+  @@map("gps_geofence_vehicles")
+}
+
+model GpsGeofenceSpeedRule {
+  fenceId       String   @id @db.VarChar(100)
+  minSpeedKmH   Float?
+  maxSpeedKmH   Float?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  states        GpsGeofenceSpeedState[]
+
+  @@map("gps_geofence_speed_rules")
+}
+
+model GpsGeofenceSpeedState {
+  fenceId          String   @db.VarChar(100)
+  vehicleId        Int
+  gpsImei          String   @db.VarChar(32)
+  lastSampleAt     DateTime
+  violation        String?  @db.VarChar(5)
+  episodeStartedAt DateTime?
+  ruleUpdatedAt    DateTime
+  rule             GpsGeofenceSpeedRule @relation(fields: [fenceId], references: [fenceId], onDelete: Cascade)
+  vehicle          Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@id([fenceId, vehicleId])
+  @@index([vehicleId])
+  @@map("gps_geofence_speed_states")
+}
+
 model AlertEvent {
+  explanation FleetExceptionExplanation?
+  explanationClosedAt DateTime?
+  explanationRearmedAt DateTime?
+  fieldInspections FleetFieldInspection[]
   id               Int           @id @default(autoincrement())
   ruleId           Int?
   dedupeKey        String?       @unique
@@ -2069,8 +2480,13 @@ model AlertEvent {
   metricUnit       String?
   targetUrl        String?
   metadataJson     Json?
+  // Generated from UC19 evidence by the SQL migration.
+  exceptionPeriodStart    String?  @default(dbgenerated()) @db.VarChar(10)
+  exceptionPeriodEnd      String?  @default(dbgenerated()) @db.VarChar(10)
+  exceptionState          String?  @default(dbgenerated()) @db.VarChar(12)
+  exceptionScheduleActive Boolean? @default(dbgenerated())
   complexCode      String?
-  unit             Unit?
+  unit             String? @db.VarChar(191)
   managementUnitId Int?
   vehicleId        Int?
   implementId      Int?
@@ -2096,6 +2512,10 @@ model AlertEvent {
   @@index([complexCode, status])
   @@index([unit, status])
   @@index([managementUnitId, status])
+  @@index([sourceType, managementUnitId, alertType, occurredAt], map: "alert_events_exception_scope_idx")
+  @@index([sourceType, managementUnitId, exceptionPeriodEnd, exceptionPeriodStart, alertType, status, exceptionState], map: "alert_events_exception_period_idx")
+  @@index([sourceType, managementUnitId, alertType, exceptionScheduleActive, status], map: "alert_events_exception_schedule_idx")
+  @@index([sourceType, status, exceptionState, managementUnitId, exceptionPeriodEnd, exceptionPeriodStart, alertType, vehicleId, implementId], map: "alert_events_dashboard_counts_idx")
   @@index([vehicleId])
   @@index([implementId])
   @@index([driverId])
@@ -2146,6 +2566,23 @@ model DriverProfile {
 }
 
 model DriverManagementUnit {
+  dataContacts FleetDataContact[]
+  explanations FleetExceptionExplanation[]
+  fieldInspections FleetFieldInspection[]
+  reportWindows FleetReportWindow[]
+  meterChanges FleetMeterChange[]
+  vehicleDayReports FleetVehicleDayReport[]
+  executionPlans FleetWorkPlan[] @relation("PlanExecutor")
+  requestedPlans FleetWorkPlan[] @relation("PlanRequester")
+  workBatches FleetWorkBatch[]
+  fleetWorkAssignments FleetWorkAssignment[]
+  vehicleRequests FleetVehicleRequest[]
+  fleetDailyReports FleetDailyReport[]
+  teamLeaderUserId Int?
+  teamLeader User? @relation("DriverTeamSupervisor", fields: [teamLeaderUserId], references: [id], onDelete: SetNull)
+  lentBorrowings FleetBorrowing[] @relation("BorrowingFromUnit")
+  receivedBorrowings FleetBorrowing[] @relation("BorrowingToUnit")
+
   id          Int                        @id @default(autoincrement())
   complexCode String
   code        String
@@ -2154,6 +2591,7 @@ model DriverManagementUnit {
   unitType    DriverManagementUnitType
   parentId    Int?
   mainDepotId Int?
+  responsibleEmployeeId Int?
   status      DriverManagementUnitStatus @default(ACTIVE)
   description String?                    @db.Text
   managerName  String?
@@ -2164,6 +2602,9 @@ model DriverManagementUnit {
   parent             DriverManagementUnit?             @relation("DriverManagementHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
   children           DriverManagementUnit[]            @relation("DriverManagementHierarchy")
   mainDepot          OperationalLocation?              @relation("ManagementUnitMainDepot", fields: [mainDepotId], references: [id], onDelete: SetNull)
+  depots             ManagementUnitDepot[]
+  responsibleEmployee EmployeeRecord? @relation("CurrentUnitPersonnel", fields: [responsibleEmployeeId], references: [id], onDelete: Restrict)
+  personnelHistory   UnitPersonnelAssignment[]
   ownerAssignments   DriverManagementAssignment[]      @relation("DriverManagementOwnerUnit")
   teamAssignments    DriverManagementAssignment[]      @relation("DriverManagementTeamUnit")
   accessScopes       DriverManagementAccessScope[]
@@ -2172,12 +2613,46 @@ model DriverManagementUnit {
   implements         AgriculturalImplement[]
   workOrders         OperationalWorkOrder[]
   alertEvents        AlertEvent[]
+  outgoingFleetTransfers FleetTransfer[] @relation("FleetTransferFromUnit")
+  incomingFleetTransfers FleetTransfer[] @relation("FleetTransferToUnit")
 
   @@unique([complexCode, code])
+  @@index([teamLeaderUserId])
   @@index([complexCode, level, status])
   @@index([parentId])
   @@index([mainDepotId])
+  @@index([responsibleEmployeeId])
   @@map("driver_management_units")
+}
+
+model ManagementUnitDepot {
+  managementUnitId Int
+  depotId Int
+  managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Cascade)
+  depot OperationalLocation @relation(fields: [depotId], references: [id], onDelete: Restrict)
+
+  @@id([managementUnitId, depotId])
+  @@index([depotId])
+  @@map("management_unit_depots")
+}
+
+model UnitPersonnelAssignment {
+  id Int @id @default(autoincrement())
+  managementUnitId Int
+  employeeId Int
+  employeeCode String
+  employeeName String
+  employeePhone String?
+  position String?
+  startedAt DateTime @default(now())
+  endedAt DateTime?
+  reason String? @db.Text
+  managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict)
+  employee EmployeeRecord @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([managementUnitId, startedAt])
+  @@index([employeeId, endedAt])
+  @@map("unit_personnel_assignments")
 }
 
 model ManagementUnitManagerAssignment {
@@ -2326,9 +2801,13 @@ model SchedulingPolicy {
 }
 
 model OperationalWorkOrder {
+  clientRequestId        String? @unique
+  dispatchSuggestions    DispatchCatalogSuggestion[]
+  jobGroup               CatalogItem? @relation("DispatchJobGroup", fields: [jobGroupId], references: [id], onDelete: Restrict)
+  catalogJob             CatalogItem? @relation("DispatchCatalogJob", fields: [catalogJobId], references: [id], onDelete: Restrict)
   id                     Int                @id @default(autoincrement())
   type                   WorkOrderType
-  unit                   Unit
+  unit                   String @db.VarChar(191)
   managementUnitId       Int?
   category               WorkOrderCategory
   sourceType             DispatchSourceType @default(MANUAL)
@@ -2348,6 +2827,9 @@ model OperationalWorkOrder {
   workLat                Float?
   workLng                Float?
   jobCode                String?
+  jobGroupId             String?
+  catalogJobId           String?
+  jobGroupName           String?
   jobName                String
   jobDescription         String?            @db.Text
   shift                  String             @default("CA_NGAY")
@@ -2406,6 +2888,7 @@ model OperationalWorkOrder {
   @@index([unit, status, plannedStartAt, plannedEndAt], map: "owo_unit_status_planned_window_idx")
   @@index([managementUnitId])
   @@index([type, status])
+  @@index([jobGroupId, managementUnitId, plannedStartAt])
   @@index([category, sourceType])
   @@index([complexCode, enterpriseCode, farmCode])
   @@index([workLocationId])
@@ -2543,6 +3026,302 @@ model WorkPauseSession {
   @@map("work_pause_sessions")
 }
 
+enum FleetStandardStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+}
+
+model FleetTechnicalStandard {
+  fuelTolerancePercent Float?
+  id Int @id @default(autoincrement())
+  clientRequestId String @unique @db.VarChar(36)
+  complexCode String @db.VarChar(50)
+  vehicleTypeId Int
+  jobId String
+  outputUnit String @db.VarChar(50)
+  fuelBasis String @db.VarChar(20)
+  fuelRate Float
+  productivityRate Float
+  effectiveFrom DateTime @db.Date
+  documentNumber String @db.VarChar(191)
+  documentDate DateTime @db.Date
+  documentSigner String @db.VarChar(191)
+  documentPath String? @db.VarChar(500)
+  documentName String? @db.VarChar(255)
+  status FleetStandardStatus @default(DRAFT)
+  version Int @default(1)
+  createdById Int
+  approvedById Int?
+  approvedAt DateTime?
+  reviewReason String? @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  vehicleType VehicleType @relation(fields: [vehicleTypeId], references: [id], onDelete: Restrict)
+  job CatalogItem @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  createdBy User @relation("StandardCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  approvedBy User? @relation("StandardApprover", fields: [approvedById], references: [id], onDelete: Restrict)
+  @@index([complexCode, vehicleTypeId, jobId, status, effectiveFrom], map: "fleet_standard_selection_idx")
+  @@map("fleet_technical_standards")
+}
+
+model FleetReportWindow {
+  id Int @id @default(autoincrement())
+  managementUnitId Int
+  assetKey String @db.VarChar(50)
+  reportDate DateTime @db.Date
+  expiresAt DateTime
+  reason String @db.Text
+  createdById Int
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict)
+  @@index([managementUnitId, assetKey, reportDate, expiresAt], map: "fleet_report_window_lookup_idx")
+  @@map("fleet_report_windows")
+}
+
+model FleetDataContact {
+  id Int @id @default(autoincrement())
+  managementUnitId Int
+  userId Int
+  sourceCode String @default("XN") @db.VarChar(20)
+  delegatesContactId Int?
+  contactRole String @db.VarChar(20)
+  effectiveFrom DateTime
+  effectiveTo DateTime?
+  revokedAt DateTime?
+  reason String @db.Text
+  assignedById Int
+  createdAt DateTime @default(now())
+  managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict)
+  user User @relation("FleetContactUser", fields: [userId], references: [id], onDelete: Restrict)
+  assignedBy User @relation("FleetContactAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+  delegatesContact FleetDataContact? @relation("FleetContactDelegations", fields: [delegatesContactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  delegations FleetDataContact[] @relation("FleetContactDelegations")
+  @@index([managementUnitId, sourceCode, effectiveFrom, effectiveTo], map: "fleet_contact_source_effective_idx")
+  @@index([delegatesContactId])
+  @@index([managementUnitId, effectiveFrom, effectiveTo], map: "fleet_data_contact_effective_idx")
+  @@index([userId])
+  @@index([assignedById])
+  @@map("fleet_data_contacts")
+}
+
+model FleetMeterChange {
+  id Int @id @default(autoincrement())
+  clientRequestId String @unique @db.VarChar(36)
+  managementUnitId Int?
+  vehicleId Int?
+  implementId Int?
+  meterType String @db.VarChar(10)
+  oldReading Float
+  newReading Float
+  effectiveAt DateTime
+  reason String @db.Text
+  documentPath String? @db.VarChar(500)
+  documentName String? @db.VarChar(255)
+  createdById Int
+  createdAt DateTime @default(now())
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  implement AgriculturalImplement? @relation(fields: [implementId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  managementUnit DriverManagementUnit? @relation(fields: [managementUnitId], references: [id], onDelete: Restrict)
+  reports FleetDailyReport[]
+  @@index([vehicleId, meterType, effectiveAt])
+  @@index([implementId, meterType, effectiveAt])
+  @@map("fleet_meter_changes")
+}
+
+model FleetVehicleDayReport {
+  id Int @id @default(autoincrement())
+  clientRequestId String @unique @db.VarChar(36)
+  managementUnitId Int
+  assetKey String @db.VarChar(50)
+  vehicleId Int?
+  implementId Int?
+  reportDate DateTime @db.Date
+  activity String @db.VarChar(30)
+  reason String @db.Text
+  status DailyReportStatus @default(DRAFT)
+  version Int @default(1)
+  snapshotJson Json
+  createdById Int
+  confirmedById Int?
+  confirmedAt DateTime?
+  submittedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  implement AgriculturalImplement? @relation(fields: [implementId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User @relation("DayReportCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  confirmedBy User? @relation("DayReportApprover", fields: [confirmedById], references: [id], onDelete: Restrict)
+  @@unique([assetKey, reportDate])
+  @@index([managementUnitId, reportDate, status])
+  @@map("fleet_vehicle_day_reports")
+}
+
+model FleetWorkPlan {
+  requestingEnterpriseId String?
+  requestingEnterprise CatalogItem? @relation("PlanRequestingEnterprise", fields: [requestingEnterpriseId], references: [id], onDelete: Restrict)
+  @@index([requestingEnterpriseId, createdAt])
+  sourceUrl String? @db.Text
+  id Int @id @default(autoincrement())
+  clientRequestId String @unique @db.VarChar(36)
+  managementUnitId Int
+  requestingUnitId Int?
+  title String @db.VarChar(191)
+  sourceFilePath String? @db.VarChar(500)
+  sourceFileName String? @db.VarChar(255)
+  extractedText String? @db.LongText
+  itemsJson Json
+  extractionStatus String @db.VarChar(30)
+  reviewNotes String? @db.Text
+  version Int @default(1)
+  createdById Int
+  reviewedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  managementUnit DriverManagementUnit @relation("PlanExecutor", fields: [managementUnitId], references: [id], onDelete: Restrict)
+  requestingUnit DriverManagementUnit? @relation("PlanRequester", fields: [requestingUnitId], references: [id], onDelete: Restrict)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  batches FleetWorkBatch[]
+  @@index([managementUnitId, createdAt])
+  @@index([requestingUnitId, createdAt])
+  @@map("fleet_work_plans")
+}
+
+model FleetWorkBatch {
+  planId Int?
+  planItemKey String? @db.VarChar(36)
+  acceptanceJson Json?
+  plan FleetWorkPlan? @relation(fields: [planId], references: [id], onDelete: Restrict)
+  @@unique([planId, planItemKey])
+  id Int @id @default(autoincrement())
+  clientRequestId String @unique @db.VarChar(36)
+  managementUnitId Int
+  title String @db.VarChar(191)
+  planReference String? @db.VarChar(500)
+  jobId String
+  workLocation String @db.VarChar(1000)
+  targetQuantity Float
+  outputUnit String @db.VarChar(50)
+  startDate DateTime @db.Date
+  expectedEndDate DateTime? @db.Date
+  closedAt DateTime?
+  version Int @default(1)
+  createdById Int
+  updatedById Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  assignments FleetWorkAssignment[]
+  managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict)
+  job CatalogItem @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  createdBy User @relation("WorkBatchCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy User @relation("WorkBatchEditor", fields: [updatedById], references: [id], onDelete: Restrict)
+  @@index([managementUnitId, closedAt])
+  @@map("fleet_work_batches")
+}
+
+model FleetWorkSchedule {
+  id Int @id @default(autoincrement())
+  assignmentId Int
+  startAt DateTime
+  endAt DateTime
+  active Boolean @default(true)
+  reportable Boolean @default(true)
+  reason String? @db.Text
+  createdById Int
+  createdAt DateTime @default(now())
+  assignment FleetWorkAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  @@index([active, startAt, endAt])
+  @@index([assignmentId, reportable, startAt, endAt])
+  @@map("fleet_work_schedules")
+}
+
+model FleetWorkAssignment {
+  batchId Int?
+  continuationOfId Int?
+  batch FleetWorkBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  schedules FleetWorkSchedule[]
+  @@index([batchId])
+  dailyReports FleetDailyReport[]
+  id Int @id @default(autoincrement())
+  clientRequestId String @unique @db.VarChar(36)
+  managementUnitId Int
+  driverEmployeeId Int
+  vehicleId Int?
+  implementId Int?
+  jobId String
+  title String @db.VarChar(191)
+  workLocation String @db.VarChar(1000)
+  startAt DateTime
+  endAt DateTime
+  plannedQuantity Float?
+  outputUnit String? @db.VarChar(50)
+  notes String? @db.Text
+  snapshotJson Json
+  version Int @default(1)
+  createdById Int
+  updatedById Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict)
+  driverEmployee EmployeeRecord @relation(fields: [driverEmployeeId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fleet_work_assignments_vehicle_fkey")
+  implement AgriculturalImplement? @relation(fields: [implementId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  job CatalogItem @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  createdBy User @relation("FleetWorkCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy User @relation("FleetWorkEditor", fields: [updatedById], references: [id], onDelete: Restrict)
+  @@index([managementUnitId, startAt, endAt])
+  @@index([driverEmployeeId, startAt, endAt])
+  @@index([vehicleId, startAt, endAt])
+  @@index([implementId, startAt, endAt])
+  @@map("fleet_work_assignments")
+}
+
+model FleetDailyReport {
+  meterChangeId Int?
+  meterChange FleetMeterChange? @relation(fields: [meterChangeId], references: [id], onDelete: Restrict)
+  assignmentId Int?
+  operatorEmployeeId Int?
+  assignment FleetWorkAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  operatorEmployee EmployeeRecord? @relation(fields: [operatorEmployeeId], references: [id], onDelete: Restrict)
+  @@index([assignmentId, reportDate])
+  @@index([operatorEmployeeId, reportDate])
+  id Int @id @default(autoincrement())
+  clientRequestId String @unique @db.VarChar(36)
+  reportDate DateTime @db.Date
+  managementUnitId Int
+  vehicleId Int?
+  implementId Int?
+  jobId String
+  meterType String @db.VarChar(8)
+  status DailyReportStatus @default(DRAFT)
+  valuesJson Json
+  version Int @default(1)
+  createdById Int
+  updatedById Int
+  confirmedById Int?
+  submittedAt DateTime?
+  confirmedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  implement AgriculturalImplement? @relation(fields: [implementId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  job CatalogItem @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  createdBy User @relation("FleetReportCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy User @relation("FleetReportEditor", fields: [updatedById], references: [id], onDelete: Restrict)
+  confirmedBy User? @relation("FleetReportReviewer", fields: [confirmedById], references: [id], onDelete: Restrict)
+  @@index([managementUnitId, reportDate, status])
+  @@index([vehicleId, reportDate])
+  @@index([implementId, reportDate])
+  @@map("fleet_daily_reports")
+}
+
 model WorkDailyProgress {
   id                     Int      @id @default(autoincrement())
   workOrderId            Int
@@ -2566,6 +3345,11 @@ model WorkDailyProgress {
 }
 
 model DailyReport {
+  meterType          String?
+  actualHours        Float?
+  idleHours          Float?
+  fuelRate           Float?
+  receivedFuelLiters Float?
   id                 Int                       @id @default(autoincrement())
   dispatchOrderId    Int                       @unique
   workOrderId        Int
@@ -2629,7 +3413,7 @@ model OperationalLocation {
   code            String                  @unique
   name            String
   type            OperationalLocationType
-  unit            Unit?
+  unit            String? @db.VarChar(191)
   complexCode     String?
   enterpriseCode  String?
   farmCode        String?
@@ -2653,8 +3437,9 @@ model OperationalLocation {
   journeyDestinations         WorkJourneyLeg[]       @relation("JourneyDestinationLocation")
   workOrders                  OperationalWorkOrder[] @relation("WorkOrderLocation")
   managementUnits             DriverManagementUnit[] @relation("ManagementUnitMainDepot")
+  unitDepots                  ManagementUnitDepot[]
 
-  @@unique([name, complexCode])
+  @@unique([name, complexCode, enterpriseCode], map: "operational_locations_name_complex_enterprise_key")
   @@index([type, active])
   @@index([unit])
   @@index([complexCode])
@@ -2784,9 +3569,36 @@ enum CatalogType {
   PURCHASE_CONDITION
   SUPPLIER
   COMPANY_OWNER
+  VEHICLE_GROUP
+  ASSET_STATUS
+  INSPECTION_TYPE
+    CONTRACT_STATUS
+    ASSET_CLASSIFICATION
+    ASSET_CLASSIFICATION_NEW
+    ASSET_WORK
+    ASSET_OWNERSHIP
+    METER_STATUS
+    FUEL_TYPE
+  DISPATCH_JOB_GROUP
+  DISPATCH_JOB_ITEM
+  GPS_MAP_LAYER
+  GPS_VEHICLE_ICON
+  RENTAL_CONTRACTOR
+  MMTB_CODE
 }
 
 model CatalogItem {
+  enterpriseAccounts User[] @relation("EnterpriseAccounts")
+  enterprisePlans FleetWorkPlan[] @relation("PlanRequestingEnterprise")
+  hrmEmployeeLinks EmployeeHrmLink[]
+  technicalStandards FleetTechnicalStandard[]
+  workBatches FleetWorkBatch[]
+  fleetWorkAssignments FleetWorkAssignment[]
+  allowedVehicleTypes VehicleType[] @relation("VehicleTypeAllowedWork")
+  fleetDailyReports FleetDailyReport[]
+  groupedDispatchOrders OperationalWorkOrder[] @relation("DispatchJobGroup")
+  catalogDispatchOrders OperationalWorkOrder[] @relation("DispatchCatalogJob")
+  resolvedDispatchSuggestions DispatchCatalogSuggestion[]
   id                String      @id
   code              String
   name              String
@@ -2808,6 +3620,7 @@ model CatalogItem {
   phone             String?
   areaHa            Float?
   status            String      @default("HOAT_DONG")
+  metadataJson      Json?
   description       String?     @db.Text
   createdUser       String?     @default("admin")
   createdDate       String?
@@ -2829,6 +3642,7 @@ model CatalogItem {
 }
 
 model CompanyEntity {
+  hrmEmployeeLinks EmployeeHrmLink[]
   id              Int      @id @default(autoincrement())
   code            String   @unique
   name            String
@@ -2843,6 +3657,10 @@ model CompanyEntity {
 }
 
 model EmployeeRecord {
+  hrmLink EmployeeHrmLink?
+  operatingDailyReports FleetDailyReport[]
+  fleetWorkAssignments FleetWorkAssignment[]
+  accounts User[] @relation("EmployeeAccounts")
   id                    Int      @id @default(autoincrement())
   empCode               String   @unique
   fullName              String
@@ -2852,6 +3670,7 @@ model EmployeeRecord {
   farm                  String?
   team                  String?
   position              String?
+  isTeamLeader          Boolean  @default(false)
   licenseClass          String?
   licenseNumber         String?
   licenseExpiryDate     String?
@@ -2874,8 +3693,24 @@ model EmployeeRecord {
   allowancesJson        Json?
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
+  responsibleUnits      DriverManagementUnit[] @relation("CurrentUnitPersonnel")
+  responsibilityHistory UnitPersonnelAssignment[]
 
   @@map("employees")
+}
+
+model EmployeeHrmLink {
+  employeeId   Int      @id
+  sourceId     String   @unique @db.VarChar(64)
+  companyId    Int?
+  departmentId String?
+  employee     EmployeeRecord @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  company      CompanyEntity? @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  department   CatalogItem? @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+
+  @@index([companyId])
+  @@index([departmentId])
+  @@map("employee_hrm_links")
 }
 
 model PersonnelRecord {
@@ -2894,4 +3729,111 @@ model PersonnelRecord {
   updatedAt  DateTime @updatedAt
 
   @@map("personnel_partners")
+}
+
+model DispatchCatalogSuggestion {
+  id Int @id @default(autoincrement())
+  workOrderId Int
+  submittedById Int
+  jobGroupId String
+  jobName String
+  targetUnit String?
+  resolvedCatalogItemId String?
+  resolvedById Int?
+  resolvedAt DateTime?
+  createdAt DateTime @default(now())
+  workOrder OperationalWorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  submittedBy User @relation("DispatchSuggestionSubmitter", fields: [submittedById], references: [id], onDelete: Restrict)
+  resolvedBy User? @relation("DispatchSuggestionResolver", fields: [resolvedById], references: [id], onDelete: Restrict)
+  resolvedCatalogItem CatalogItem? @relation(fields: [resolvedCatalogItemId], references: [id], onDelete: Restrict)
+  @@unique([workOrderId, submittedById])
+  @@index([resolvedAt, createdAt])
+  @@map("dispatch_catalog_suggestions")
+}
+
+model FleetBorrowing {
+  workflow Json?
+  requestId Int?
+  request FleetVehicleRequest? @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  documents FleetDocument[] @relation("BorrowingDocuments")
+  id Int @id @default(autoincrement())
+  code String @unique
+  vehicleId Int?
+  implementId Int?
+  assetCode String
+  assetName String
+  assetSnapshot Json
+  fromUnitId Int
+  toUnitId Int
+  fromUnitName String
+  toUnitName String
+  complexCode String
+  startAt DateTime
+  endAt DateTime
+  purpose String @db.Text
+  stage String @default("PENDING_LENDER")
+  version Int @default(1)
+  createdById Int
+  approvedAt DateTime?
+  receivedAt DateTime?
+  returnedAt DateTime?
+  completedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  implement AgriculturalImplement? @relation(fields: [implementId], references: [id], onDelete: Restrict)
+  fromUnit DriverManagementUnit @relation("BorrowingFromUnit", fields: [fromUnitId], references: [id], onDelete: Restrict)
+  toUnit DriverManagementUnit @relation("BorrowingToUnit", fields: [toUnitId], references: [id], onDelete: Restrict)
+  createdBy User @relation("BorrowingCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  events FleetBorrowingEvent[]
+  @@index([vehicleId, stage, startAt, endAt])
+  @@index([implementId, stage, startAt, endAt])
+  @@index([fromUnitId, stage])
+  @@index([toUnitId, stage])
+  @@index([complexCode, createdAt])
+  @@map("fleet_borrowings")
+}
+
+model FleetBorrowingEvent {
+  id Int @id @default(autoincrement())
+  borrowingId Int
+  action String
+  fromStage String?
+  toStage String
+  actorId Int
+  actorSnapshot Json
+  note String @db.Text
+  createdAt DateTime @default(now())
+  borrowing FleetBorrowing @relation(fields: [borrowingId], references: [id], onDelete: Restrict)
+  actor User @relation("BorrowingEventActor", fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([borrowingId, id])
+  @@map("fleet_borrowing_events")
+}
+
+model FleetVehicleRequest {
+ documents FleetDocument[] @relation("RequestDocuments")
+ id Int @id @default(autoincrement())
+ managementUnitId Int
+ managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict)
+ createdById Int
+ createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+ vehicleTypeId Int
+ vehicleType VehicleType @relation(fields: [vehicleTypeId], references: [id], onDelete: Restrict)
+ quantity Int
+ startAt DateTime
+ endAt DateTime
+ purpose String @db.Text
+ reason String @db.Text
+ stage String @default("SUBMITTED")
+ plan String?
+ proposal String? @db.Text
+ decisionNote String? @db.Text
+ events Json
+ fulfilledAt DateTime?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ transfers FleetTransfer[]
+ borrowings FleetBorrowing[]
+ @@index([managementUnitId, stage])
+ @@map("fleet_vehicle_requests")
 }

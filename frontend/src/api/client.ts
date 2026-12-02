@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { cachedGetAdapter } from './cachedGetAdapter';
 import {
   VehicleGPS,
   VehicleProfile,
@@ -6,8 +7,6 @@ import {
   DispatchOrder,
   MaintenancePlan,
   WorkOrder,
-  FuelVoucher,
-  FuelTankStorage,
   DriverProfile,
   VehicleFilterOptions,
   VehicleListResponse,
@@ -16,10 +15,12 @@ import {
 } from '../types';
 import { useAppStore } from '../store/useAppStore';
 import { isLiquidatedAssignedUnit } from '../utils/vehicleLifecycle';
+import { gpsRateLimitDelay } from '../utils/errorCatalog';
+import { apiErrorMessage } from './apiError';
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
-  (import.meta.env.PROD ? 'https://backend-qlxcg.onrender.com/api' : 'http://localhost:3001/api');
+  (import.meta.env.PROD ? 'https://backend-qlxcg.onrender.com/api' : '/api');
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -31,6 +32,25 @@ export const apiClient = axios.create({
     'Content-Type': 'application/json',
   },
 });
+
+const apiGetCache = cachedGetAdapter(axios.getAdapter(apiClient.defaults.adapter), config => apiClient.getUri(config));
+apiClient.defaults.adapter = apiGetCache.adapter;
+const clearApiGetCache = apiGetCache.clear;
+if (typeof window !== 'undefined') {
+  window.addEventListener('auth-session-updated', clearApiGetCache);
+  window.addEventListener('thaco_refresh_current_page', clearApiGetCache);
+  window.addEventListener('operational-data-updated', clearApiGetCache);
+  window.addEventListener('storage', (event) => {
+    if (event.key === 'thaco_fleet_catalog_changed') clearApiGetCache();
+  });
+}
+
+const fleetCatalogChangeKey = 'thaco_fleet_catalog_changed';
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === fleetCatalogChangeKey && event.newValue) window.dispatchEvent(new Event('thaco_refresh_current_page'));
+  });
+}
 
 export const getSessionToken = (): string | null => {
   if (typeof window === 'undefined') return null;
@@ -62,15 +82,14 @@ apiClient.interceptors.request.use(async (config) => {
     config.headers.Authorization = `Bearer ${token}`;
   }
 
-  const savedKLH = typeof window !== 'undefined' ? localStorage.getItem('thaco_selected_klh') : null;
-  if (savedKLH && savedKLH !== 'ALL') {
-    const url = config.url || '';
-    if (url.includes('/vehicles') || url.includes('/dashboard') || url.includes('/dispatch-orders')) {
-      config.params = {
-        complexCode: savedKLH,
-        ...(config.params || {}),
-      };
-    }
+  const { selectedKLH, selectedRegion, selectedManagementUnit } = useAppStore.getState();
+  const reference = config.params?.headerScope === 'reference';
+  if (reference) { config.params = { ...config.params }; delete config.params.headerScope; }
+  const scopedRead = config.method === 'get' || config.method === 'post' && ['/dashboard/dispatch-report/exports', '/alerts/read-all'].includes(config.url || '');
+  if (scopedRead && !reference && !/^\/(auth|permission-groups)(\/|$)/.test(config.url || '')) {
+    if (selectedKLH !== 'ALL') config.headers.set('X-Fleet-Complex', selectedKLH);
+    if (selectedRegion !== 'ALL') config.headers.set('X-Fleet-Region', selectedRegion);
+    if (selectedManagementUnit !== 'ALL') config.headers.set('X-Fleet-Unit', selectedManagementUnit);
   }
 
   return config;
@@ -79,14 +98,24 @@ apiClient.interceptors.request.use(async (config) => {
 // Response interceptor to handle token refresh, retry network glitches during server restarts, and display header alert on error
 apiClient.interceptors.response.use(
   (response) => {
+    if (['post', 'put', 'patch', 'delete'].includes(response.config.method?.toLowerCase() || '') && response.config.url !== '/auth/heartbeat') {
+      clearApiGetCache();
+    }
+    if (typeof window !== 'undefined' && ['post', 'put', 'patch', 'delete'].includes(response.config.method || '') && /^\/(catalogs|vehicle-types|permission-groups)(\/|$)/.test(response.config.url || '')) {
+      window.dispatchEvent(new Event('thaco_fleet_catalog_changed'));
+      try { localStorage.setItem(fleetCatalogChangeKey, crypto.randomUUID()); } catch { /* Storage may be disabled; navigation and header refresh still reload catalogs. */ }
+      if (/^\/permission-groups(?:\/|$)/.test(response.config.url || ''))
+        window.dispatchEvent(new Event('thaco_permissions_changed'));
+    }
     // Tự động xóa thông báo lỗi kết nối nếu request đã thành công trở lại
     const currentAlert = useAppStore.getState().headerAlert;
-    if (currentAlert?.type === 'error' && (currentAlert.message.includes('Network Error') || currentAlert.message.includes('Lỗi kết nối'))) {
+    if (currentAlert?.source === 'connection' || (currentAlert?.source === 'gps-rate-limit' && /^\/gps(?:\/|$)/.test(response.config.url || ''))) {
       useAppStore.getState().setHeaderAlert(null);
     }
     return response;
   },
   async (error) => {
+    if (axios.isCancel(error)) return Promise.reject(error);
     const originalRequest = error.config as (typeof error.config & { _retryCount?: number }) | undefined;
 
     // Tự động retry tối đa 2 lần khi gặp Network Error (do backend đang restart trong lúc sửa code)
@@ -106,15 +135,25 @@ apiClient.interceptors.response.use(
     }
 
     const status = error.response?.status;
-    const errorData = error.response?.data;
-    const msg = errorData?.message || errorData?.error?.message || error.message || 'Không thể kết nối máy chủ.';
-    const cleanMsg = typeof msg === 'string' ? msg : JSON.stringify(msg);
-
-    // Bỏ qua hiển thị cảnh báo đỏ xâm lấn nếu là xung đột 409 (bản ghi/mã đã tồn tại) hoặc hủy request
-    if (status !== 409 && !axios.isCancel(error)) {
+    const gpsRateLimited = gpsRateLimitDelay(error) !== null;
+    const message = apiErrorMessage(error);
+    if (axios.isAxiosError(error)) {
+      error.message = message;
+      const data = error.response?.data;
+      if (error.response && (!Array.isArray(data?.message) || status === 402 || status === 429 || (status ?? 0) >= 500)) {
+        // Các màn hình cũ đọc message trực tiếp từ phản hồi thay vì gọi apiErrorMessage.
+        error.response.data = { ...(data && typeof data === 'object' && !Array.isArray(data) ? data : {}), message };
+      }
+    }
+    if (gpsRateLimited && originalRequest?.method?.toLowerCase() === 'get' && /^\/gps(?:\/|$)/.test(originalRequest.url || '')) {
+      if (useAppStore.getState().headerAlert?.source === 'gps-rate-limit') useAppStore.getState().setHeaderAlert(null);
+      return Promise.reject(error);
+    }
+    if (status !== 409) {
       useAppStore.getState().setHeaderAlert({
         type: 'error',
-        message: `Lỗi kết nối máy chủ (${status || 'Network'}): ${cleanMsg}`,
+        message,
+        source: gpsRateLimited ? 'gps-rate-limit' : isNetworkGlitch ? 'connection' : undefined,
       });
     }
 
@@ -136,7 +175,8 @@ const assetGroupLabels: Record<string, string> = {
   MAY_CONG_TRINH: 'Máy công trình',
   MAY_NONG_NGHIEP: 'Máy nông nghiệp',
   XE_VAN_TAI_CONG_VU: 'Xe vận tải & Công vụ',
-  THIET_BI_PHU_TRO: 'Máy móc & Phụ trợ',
+  THIET_BI_PHU_TRO: 'Thiết bị gắn/kéo theo xe',
+  TAI_SAN_KHAC: 'Tài sản khác',
 };
 
 const unwrapPayload = (response: any) => response.data?.data || response.data || {};
@@ -147,45 +187,43 @@ const mapVehicleResponse = (v: any): VehicleProfile => {
   id: `V${v.id}`,
   plateNumber: v.plate || 'Chưa gắn biển',
   internalCode: v.code,
+  createdAt: v.createdAt,
+  updatedAt: v.updatedAt,
   vehicleCategory: v.vehicleType?.name || vehicleCategoryLabels[v.category] || v.category || 'Phương tiện chuyên dùng',
   categoryCode: v.category,
   vehicleTypeId: v.vehicleType?.id || v.vehicleTypeId,
   vehicleTypeCode: v.vehicleType?.code,
   vehicleTypeName: v.vehicleType?.name,
-  assetGroup: v.assetGroup,
+  assetGroup: v.assetGroup !== undefined ? v.assetGroup : v.vehicleType?.assetGroup,
+  isAssignable: v.vehicleType?.isAssignable,
   vehicleSubtype: v.vehicleSubtype,
   brandModel: v.modelName ? `${v.name} (${v.modelName})` : v.name,
+  name: v.name,
   yearManufactured: v.manufactureYear || 0,
-  klhName: v.complexCode === 'KOUN_MOM' ? 'Khu liên hợp Koun Mom (Campuchia)' : (v.complexCode || 'Khu liên hợp Koun Mom'),
-  teamUnit: v.managementUnit?.name || v.assignedUnitCode || (
-    v.unit === 'KOUN_MOM' ? 'Đội cơ giới Nông trường 1' :
-    v.unit === 'KOUN_MOM' ? 'Đội cơ giới Nông trường 2' :
-    v.unit === 'KOUN_MOM' ? 'Xí nghiệp Chăn nuôi Bò' :
-    v.unit === 'KOUN_MOM' ? 'Xưởng BTSC' : 'Ban Ô tô Xe máy'
-  ),
+  klhName: v.complexName || v.complexCode || 'Chưa có dữ liệu',
+  teamUnit: v.managementUnit?.name || v.assignedUnitCode || 'Chưa phân bổ',
   currentDriver: v.defaultDriver?.fullName || 'Chưa gán',
-  status: v.status === 'HOAT_DONG' ? 'active' :
+  status: v.dailyWorkUntil && Date.parse(v.dailyWorkUntil) > Date.now() ? 'active' :
           v.status === 'BAO_DUONG' ? 'maintenance' :
           v.status === 'SUA_CHUA' ? 'repair' :
+          v.status === 'DANG_XU_LY_XUONG' ? 'workshop' :
           v.status === 'TAM_DUNG' ? 'standby' : 'idle',
   rawStatus: v.status,
+  dailyWorkUntil: v.dailyWorkUntil,
   currentOdoKm: v.odoKm || 0,
   currentEngineHours: v.totalMachineHours || 0,
   gpsImei: v.gpsImei || undefined,
   fuelSensorImei: v.fuelSensorImei || undefined,
   inspectionExpiry: v.inspectionExpiryDate ? new Date(v.inspectionExpiryDate).toLocaleDateString('vi-VN') : undefined,
+  inspectionExpiryDate: v.inspectionExpiryDate,
   insuranceExpiry: undefined,
   oldCode: v.oldCode,
   bravoCode: v.bravoCode,
   assetCode: v.assetCode,
   purchaseCondition: v.purchaseCondition,
   allocationDate: v.allocationDate ? new Date(v.allocationDate).toLocaleDateString('vi-VN') : undefined,
-  conditionStatus: v.conditionStatus || (
-    v.status === 'SUA_CHUA' ? 'Hư hỏng / Đang sửa chữa' :
-    v.status === 'BAO_DUONG' ? 'Đang bảo dưỡng' :
-    v.status === 'TAM_DUNG' ? (isLiquidated ? 'Đã loại biên / Thanh lý' : 'Tạm dừng') :
-    v.status === 'CHO_PHAN_CONG' ? 'Chờ phân công' : 'Bình thường'
-  ),
+  allocationDateRaw: v.allocationDate,
+  conditionStatus: v.conditionStatus || undefined,
   transferHistory: v.transferHistory,
   modelName: v.modelName,
   manufacturer: v.manufacturer,
@@ -193,15 +231,21 @@ const mapVehicleResponse = (v: any): VehicleProfile => {
   frameNumber: v.frameNumber,
   engineNumber: v.engineNumber,
   powerHp: v.powerHp,
-  fuelQuotaRate: v.fuelQuotaRate ?? v.fuelRateStandard,
+  fuelQuotaRate: v.fuelQuotaRate,
   fuelQuotaUnit: v.fuelQuotaUnit,
+  effectiveFuelQuotaRate: v.effectiveFuelQuotaRate ?? v.fuelQuotaRate,
+  effectiveFuelQuotaUnit: v.effectiveFuelQuotaUnit ?? v.fuelQuotaUnit,
+  fuelQuotaSource: v.fuelQuotaSource,
+  fuelQuotaBaseline: v.fuelQuotaBaseline,
   fuelTankCapacity: v.fuelTankCapacity,
   supplier: v.supplier,
   notes: v.notes,
   imageUrl: v.imageUrl,
   contractStatus: v.contractStatus,
+  catalogAttributes: v.catalogAttributes,
+  rentalContractNumber: v.rentalContractNumber, rentalContractor: v.rentalContractor, rentalStartDate: v.rentalStartDate, rentalEndDate: v.rentalEndDate, rentalState: v.rentalState,
   companyOwner: v.companyOwner,
-  assignedUnitCode: v.managementUnit?.name || v.assignedUnitCode,
+  assignedUnitCode: v.assignedUnitCode,
   isLiquidated,
   managementUnitId: v.managementUnit?.id || v.managementUnitId,
   complexCode: v.complexCode,
@@ -210,6 +254,9 @@ const mapVehicleResponse = (v: any): VehicleProfile => {
   maintenanceAlertTier: v.alertTier,
   hoursSinceLastService: v.hoursSinceLastService,
   lastGpsUpdate: v.lastGpsUpdate,
+  currentLat: v.currentLat,
+  currentLng: v.currentLng,
+  currentSpeedKmH: v.currentSpeedKmH,
   technicalSpecs: v.technicalSpecs,
   dimensions: v.dimensions,
   productivity: v.productivity,
@@ -219,10 +266,11 @@ const mapVehicleResponse = (v: any): VehicleProfile => {
   roadFeeExpiryDate: v.roadFeeExpiryDate,
   nextRoadFeeDate: v.nextRoadFeeDate,
   sourceSheets: Array.isArray(v.sourceSheets) ? v.sourceSheets : undefined,
-  managerName: v.managementUnit?.managerAssignments?.[0]?.manager?.fullName || v.managerName,
-  managerPhone: v.managementUnit?.managerAssignments?.[0]?.manager?.phone || v.managerPhone,
+  managerName: v.managementUnit ? v.managementUnit.responsibleEmployee?.fullName ?? v.managementUnit.managerName ?? '' : '',
+  managerPhone: v.managementUnit ? v.managementUnit.responsibleEmployee ? v.managementUnit.responsibleEmployee.phone ?? '' : v.managementUnit.managerPhone ?? '' : '',
   managerUserId: v.managementUnit?.managerAssignments?.[0]?.manager?.id || null,
-  currentLocationName: v.homeDepot?.name || v.managementUnit?.mainDepot?.name || v.currentLocationName,
+  currentLocationName: v.currentLocationName ?? v.homeDepot?.name,
+  homeDepotId: v.homeDepotId ?? v.homeDepot?.id ?? null,
   });
 };
 
@@ -234,49 +282,10 @@ export const apiService = {
     return res.data?.data || res.data;
   },
 
-  async getLiveFleet(): Promise<VehicleGPS[]> {
-    const res = await apiClient.get('/dashboard/live-fleet');
-    const items = res.data?.data || res.data || [];
-    return items.map((v: any) => ({
-      id: `V${v.id}`,
-      plateNumber: v.plate || '70C-000.00',
-      code: v.code || `TA-KM-${v.id}`,
-      driverName: v.defaultDriver?.fullName || 'Chưa phân công',
-      driverPhone: v.defaultDriver?.phone || '0908 xxx xxx',
-      vehicleType: v.category === 'MAY_KEO' ? 'Máy kéo nông nghiệp' :
-                   v.category === 'MAY_CAY' ? 'Máy cày nông nghiệp' :
-                   v.category === 'XE_CONTAINER' ? 'Xe tải Howo 4 chân' :
-                   v.category === 'XE_BEN' ? 'Xe ben Hyundai' :
-                   v.category === 'XE_BON' ? 'Xe bồn tưới nước' :
-                   v.category === 'XE_XUC' ? 'Máy xúc đào' :
-                   v.category === 'XE_NANG' ? 'Xe nâng hàng' : 'Xe cơ giới',
-      klhName: 'Khu liên hợp Koun Mom (Campuchia)',
-      subUnit: v.unit === 'KOUN_MOM' ? 'Nông trường Chuối 01' :
-               v.unit === 'KOUN_MOM' ? 'Nông trường Chuối 02' :
-               v.unit === 'KOUN_MOM' ? 'Xí nghiệp Chăn nuôi Bò' :
-               v.unit === 'KOUN_MOM' ? 'Trung tâm BTSC' : 'Ban Xe Cơ Giới',
-      status: v.status === 'HOAT_DONG' ? 'running' :
-              v.status === 'BAO_DUONG' ? 'maintenance' :
-              v.status === 'SUA_CHUA' ? 'maintenance' : 'idling',
-      speed: v.status === 'HOAT_DONG' ? 24 : 0,
-      engineRpm: v.status === 'HOAT_DONG' ? 1800 : 0,
-      fuelLevelPercent: 75,
-      fuelLiters: 180,
-      temperature: 82,
-      lat: v.currentLat || 13.5678,
-      lng: v.currentLng || 106.8901,
-      address: v.currentLocationName || 'Lô CN-A12 - KLH Koun Mom',
-      heading: 90,
-      lastUpdated: 'Vừa cập nhật',
-      todayKm: v.odoKm || 0,
-      todayEngineHours: v.totalMachineHours || 0,
-    }));
-  },
-
   // 2. Vehicles
   async getVehicles(params?: Record<string, unknown>): Promise<VehicleProfile[]> {
     const { page: _page, limit: _limit, ...filters } = params || {};
-    const pageSize = 200;
+    const pageSize = 1000;
     const firstResponse = await apiClient.get('/vehicles', {
       params: { ...filters, page: 1, limit: pageSize },
     });
@@ -305,6 +314,10 @@ export const apiService = {
     }
 
     return items.map(mapVehicleResponse);
+  },
+
+  async getVehicleProfile(id: number): Promise<VehicleProfile> {
+    return mapVehicleResponse(unwrapPayload(await apiClient.get(`/vehicles/${id}`)));
   },
 
   async getVehiclesPage(params?: Record<string, unknown>): Promise<VehicleListResponse> {
@@ -343,15 +356,18 @@ export const apiService = {
     }
   },
 
-  async updateVehicle(id: number | string, data: Record<string, unknown>): Promise<VehicleProfile> {
+  async updateVehicle(id: number | string, data: Record<string, unknown>, evidence?: { documentUrl: string; reason: string; expectedUpdatedAt: string }): Promise<VehicleProfile> {
     const numericId = typeof id === 'string' ? parseInt(id.replace(/\D/g, ''), 10) : id;
-    const response = await apiClient.patch(`/vehicles/${numericId}`, data);
+    let response;
+    if (evidence) {
+      response = await apiClient.patch(`/vehicles/${numericId}/fuel-evidence`, { data, ...evidence });
+    } else response = await apiClient.patch(`/vehicles/${numericId}`, data);
     const payload = unwrapPayload(response);
     return mapVehicleResponse(payload);
   },
 
-  async createVehicle(data: Record<string, unknown>): Promise<VehicleProfile> {
-    const response = await apiClient.post('/vehicles', data);
+  async createVehicle(data: Record<string, unknown>, importRow = false): Promise<VehicleProfile> {
+    const response = await apiClient.post(importRow ? '/vehicles/import-row' : '/vehicles', data);
     const payload = unwrapPayload(response);
     return mapVehicleResponse(payload);
   },
@@ -428,150 +444,6 @@ export const apiService = {
     return unwrapPayload(response);
   },
 
-  // 3. Production Plans
-  async getProductionPlans(): Promise<ProductionPlan[]> {
-    const res = await apiClient.get('/production-plans');
-    const items = res.data?.data?.items || res.data?.data || res.data || [];
-    return items.map((p: any) => ({
-      id: `PP${p.id}`,
-      planCode: p.code,
-      plotName: p.lotPlot,
-      cropType: 'Chuối Nam Mỹ Foc TR4',
-      stage: p.stage === 'LAM_DAT' ? 'Cày ải & Làm đất' :
-             p.stage === 'TRONG_MOI' ? 'Bón lót & Lên luống' : 'Thu hoạch xuất khẩu',
-      startDate: p.startDate ? new Date(p.startDate).toLocaleDateString('vi-VN') : '15/08/2026',
-      endDate: p.endDate ? new Date(p.endDate).toLocaleDateString('vi-VN') : '25/08/2026',
-      targetAreaHa: p.targetAreaHa || 0,
-      completedAreaHa: p.completedAreaHa || 0,
-      assignedTractorsCount: p.assignedVehiclesCount || 0,
-      quotaFuelLiters: p.fuelQuotaLiters || 0,
-      actualFuelLiters: p.fuelUsedLiters || 0,
-      status: p.status === 'COMPLETED' ? 'completed' :
-              p.status === 'IN_PROGRESS' ? 'in_progress' : 'pending',
-    }));
-  },
-
-  // 4. Dispatch Orders
-  async getDispatchOrders(): Promise<DispatchOrder[]> {
-    const res = await apiClient.get('/dispatch-orders');
-    const items = res.data?.data?.items || res.data?.data || res.data || [];
-    return items.map((d: any) => ({
-      id: `DO${d.id}`,
-      orderCode: d.code,
-      vehiclePlate: d.vehicle?.plate || '70C-xxx.xx',
-      vehicleCode: d.vehicle?.code || 'TA-KM-000',
-      driverName: d.driver?.fullName || 'Tài xế',
-      departurePoint: d.origin,
-      destinationPoint: d.destination,
-      departureTime: d.departureTime ? new Date(d.departureTime).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '06:30',
-      purpose: d.purpose,
-      approvedBy: 'Trần Quốc Đạt (Trưởng ban)',
-      status: d.status === 'RUNNING' ? 'running' :
-              d.status === 'APPROVED' ? 'approved' :
-              d.status === 'COMPLETED' ? 'completed' : 'pending',
-    }));
-  },
-
-  // 5. Fuel Warehouses & Tickets
-  async getFuelTanks(): Promise<FuelTankStorage[]> {
-    const res = await apiClient.get('/fuel/warehouses');
-    const items = res.data?.data || res.data || [];
-    return items.map((w: any) => ({
-      id: `FT${w.id}`,
-      tankName: w.name,
-      klhName: 'Khu liên hợp Koun Mom (Campuchia)',
-      fuelType: 'Diesel DO 0.05S',
-      capacityLiters: w.capacityLiters || 45000,
-      currentLiters: w.currentStockLiters || 38000,
-      lastRefilledDate: '22/08/2026',
-      status: 'normal',
-    }));
-  },
-
-  async getFuelVouchers(): Promise<FuelVoucher[]> {
-    const res = await apiClient.get('/fuel/tickets');
-    const items = res.data?.data?.items || res.data?.data || res.data || [];
-    return items.map((t: any) => ({
-      id: `FV${t.id}`,
-      voucherCode: t.ticketCode,
-      vehiclePlate: t.vehicle?.plate || '70C-xxx.xx',
-      driverName: t.driver?.fullName || 'Tài xế',
-      dispensedLiters: t.dispensedLiters || 0,
-      quotaLiters: t.quotaLiters || 0,
-      varianceLiters: t.varianceLiters || 0,
-      stationName: t.warehouse?.name || 'Kho Xăng Dầu T1',
-      date: t.dispensedAt ? new Date(t.dispensedAt).toLocaleDateString('vi-VN') : '23/08/2026',
-      status: t.isExcess ? 'warning' : 'approved',
-    }));
-  },
-
-  // 6. Maintenance & Repairs
-  async getMaintenancePlans(): Promise<MaintenancePlan[]> {
-    const res = await apiClient.get('/maintenance/records');
-    const items = res.data?.data?.items || res.data?.data || res.data || [];
-    return items.map((m: any) => ({
-      id: `MP${m.id}`,
-      planCode: `BD-250H-00${m.id}`,
-      vehiclePlate: m.vehicle?.plate || '70A-xxx.xx',
-      vehicleName: m.vehicle?.name || 'Máy kéo',
-      maintenanceType: 'Bảo dưỡng định kỳ Cấp 2 (250h)',
-      currentEngineHours: m.currentHours || 0,
-      nextServiceDueHours: (m.currentHours || 0) + (m.hoursToNextService || 250),
-      hoursRemaining: m.hoursToNextService || 0,
-      urgencyTier: m.alertTier === 'RED' ? 'red' :
-                   m.alertTier === 'AMBER' ? 'amber' : 'green',
-      status: m.status === 'COMPLETED' ? 'completed' :
-              m.status === 'IN_SERVICE' ? 'in_progress' : 'scheduled',
-      assignedWorkshop: 'Trung tâm BTSC Koun Mom',
-    }));
-  },
-
-  async getWorkOrders(): Promise<WorkOrder[]> {
-    const res = await apiClient.get('/repairs');
-    const items = res.data?.data?.items || res.data?.data || res.data || [];
-    return items.map((r: any) => ({
-      id: `WO${r.id}`,
-      orderCode: r.code,
-      vehiclePlate: r.vehicle?.plate || '70C-xxx.xx',
-      issueDescription: r.issueDescription,
-      reportedBy: r.reportedByDriver?.fullName || 'Tài xế báo hỏng',
-      technician: r.assignedTechnician?.fullName || 'Vũ Mạnh Hùng',
-      priority: r.repairTier === 'SOS_CUU_HO' ? 'urgent' :
-                r.repairTier === 'DAI_TU' ? 'high' : 'medium',
-      stage: r.status === 'RECEIVED' ? 'tiep_nhan' :
-             r.status === 'IN_REPAIR' ? 'dang_sua' :
-             r.status === 'WAITING_PARTS' ? 'cho_vat_tu' : 'hoan_thanh',
-      estimatedCostVnd: r.estimatedCostVnd || 0,
-      createdDate: r.receivedDate ? new Date(r.receivedDate).toLocaleDateString('vi-VN') : '23/08/2026',
-    }));
-  },
-
-  // 7. Driver KPI & Profiles
-  async getDriverRankings(): Promise<DriverProfile[]> {
-    const res = await apiClient.get('/driver-kpi/leaderboard-summary');
-    const items = res.data?.data?.items || res.data?.data || res.data || [];
-    return items.map((k: any) => ({
-      id: `D${k.driverId}`,
-      fullName: k.driverName || 'Lái xe THACO',
-      empCode: `TX-00${k.driverId}`,
-      phone: '0912 xxx xxx',
-      assignedVehicle: `70C-00${k.driverId}`,
-      klhName: 'Khu liên hợp Koun Mom',
-      teamUnit: 'Đội cơ giới Nông trường 1',
-      licenseClass: 'Hạng C / Máy nông nghiệp',
-      licenseExpiry: '15/12/2027',
-      kpiTripsCount: k.tripsCount || 0,
-      kpiDistanceKm: k.distanceKm || 0,
-      kpiMachineHours: k.machineHours || 0,
-      kpiFuelSavedLiters: k.fuelSavedLiters || 0,
-      kpiScore: k.totalScore || 90,
-      kpiRankGrade: k.rankGrade === 'HANG_A' ? 'A (Xuất sắc)' :
-                    k.rankGrade === 'HANG_B' ? 'B (Khá)' : 'C (Đạt)',
-      rewardBonusVnd: k.bonusAmountVnd || 1000000,
-      status: 'active',
-    }));
-  },
-
   // 8. Agricultural Implements & Attachments (Hồ sơ Nông Cụ & Thiết Bị Đính Kèm)
   async getImplements(params?: {
     page?: number;
@@ -586,10 +458,10 @@ export const apiService = {
     return res.data?.data || res.data;
   },
 
-  async getAllImplements(params?: { search?: string; status?: string; category?: string; unit?: string; usageMode?: string; assetScope?: 'ALL' | 'VEHICLE_RELATED' | 'OTHER'; managerUserId?: number; managementUnitId?: number }) {
+  async getAllImplements(params?: { ownership?: string; rentalStatus?: string; search?: string; status?: string; category?: string; unit?: string; regionCode?: string; usageMode?: string; assetScope?: 'ALL' | 'VEHICLE_RELATED' | 'OTHER'; managerUserId?: number; managementUnitId?: number }) {
     const cleanParams = { ...params };
     if (cleanParams.assetScope === 'ALL') delete cleanParams.assetScope;
-    const firstRes = await apiClient.get('/implements', { params: { ...cleanParams, page: 1, limit: 200 } });
+    const firstRes = await apiClient.get('/implements', { params: { ...cleanParams, page: 1, limit: 1000 } });
     const firstData = firstRes.data?.data || firstRes.data;
     const items = [...(firstData?.items || [])];
     const totalPages = firstData?.pagination?.totalPages || 1;
@@ -598,7 +470,7 @@ export const apiService = {
       const pagePromises = [];
       for (let p = 2; p <= totalPages; p++) {
         pagePromises.push(
-          apiClient.get('/implements', { params: { ...cleanParams, page: p, limit: 200 } })
+          apiClient.get('/implements', { params: { ...cleanParams, page: p, limit: 1000 } })
         );
       }
       const pageResults = await Promise.all(pagePromises);
@@ -623,7 +495,6 @@ export const apiService = {
       categories: Array<{ code: string; count: number }>;
       managers: Array<{ id: number; name: string; phone?: string | null; implementCount: number }>;
       statuses: string[];
-      technicalConditions: string[];
       usageModes: string[];
     };
   },
@@ -668,8 +539,8 @@ export const apiService = {
     return res.data?.data || res.data;
   },
 
-  async createImplement(data: any) {
-    const res = await apiClient.post('/implements', data);
+  async createImplement(data: any, importRow = false) {
+    const res = await apiClient.post(importRow ? '/implements/import-row' : '/implements', data);
     return res.data?.data || res.data;
   },
 

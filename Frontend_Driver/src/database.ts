@@ -93,61 +93,6 @@ export async function initializeDatabase() {
   }
   await db.execAsync('PRAGMA user_version = 3');
 
-  // Dọn dẹp các lệnh mẫu cũ đã bị xóa trên server (xóa các bảng phụ trước để không vi phạm FOREIGN KEY)
-  await db.runAsync(
-    "DELETE FROM work_breaks WHERE work_session_id IN (SELECT id FROM work_sessions WHERE dispatch_order_key IN (SELECT local_key FROM dispatch_orders WHERE code IN ('LDX-20260912-001', 'VD-20260912-002')))"
-  );
-  await db.runAsync(
-    "DELETE FROM work_pauses WHERE work_session_id IN (SELECT id FROM work_sessions WHERE dispatch_order_key IN (SELECT local_key FROM dispatch_orders WHERE code IN ('LDX-20260912-001', 'VD-20260912-002')))"
-  );
-  await db.runAsync(
-    "DELETE FROM work_sessions WHERE dispatch_order_key IN (SELECT local_key FROM dispatch_orders WHERE code IN ('LDX-20260912-001', 'VD-20260912-002'))"
-  );
-  await db.runAsync(
-    "DELETE FROM daily_progress WHERE dispatch_order_key IN (SELECT local_key FROM dispatch_orders WHERE code IN ('LDX-20260912-001', 'VD-20260912-002'))"
-  );
-  await db.runAsync(
-    "DELETE FROM dispatch_events WHERE dispatch_order_key IN (SELECT local_key FROM dispatch_orders WHERE code IN ('LDX-20260912-001', 'VD-20260912-002'))"
-  );
-  await db.runAsync(
-    "DELETE FROM attachments WHERE dispatch_order_key IN (SELECT local_key FROM dispatch_orders WHERE code IN ('LDX-20260912-001', 'VD-20260912-002'))"
-  );
-  await db.runAsync("DELETE FROM dispatch_orders WHERE code IN ('LDX-20260912-001', 'VD-20260912-002')");
-
-  // Khởi tạo sẵn 2 dữ liệu mẫu hoàn thành cho Lịch sử nhiệm vụ nếu chưa có
-  const completedCount = await db.getFirstAsync<{ count: number }>(
-    "SELECT COUNT(*) AS count FROM dispatch_orders WHERE local_status IN ('COMPLETED','DELIVERED','ACCEPTED','CLOSED')"
-  );
-  if ((completedCount?.count ?? 0) === 0) {
-    await db.runAsync(
-      `INSERT OR IGNORE INTO dispatch_orders (
-        local_key, server_id, order_type, code, title, origin, destination,
-        planned_start, planned_end, actual_start, actual_end, server_status, local_status,
-        vehicle_id, vehicle_code, vehicle_plate, vehicle_name, version,
-        server_updated_at, local_updated_at, sync_status, raw_json
-      ) VALUES
-      (
-        'TRANSPORT:101', 101, 'TRANSPORT', 'VD-20260911-001',
-        'Vận chuyển 15 tấn chuối xuất khẩu về Xưởng đóng gói',
-        'Nông trường 1 • Lô Chuối C03', 'Xưởng đóng gói KLH Koun Mom',
-        '2026-09-11T07:30:00.000Z', '2026-09-11T11:00:00.000Z',
-        '2026-09-11T07:35:00.000Z', '2026-09-11T10:45:00.000Z',
-        'DELIVERED', 'DELIVERED', 1, 'MK-023', 'CHT-MĐA-001', 'John Deere 6120',
-        1, '2026-09-11T10:50:00.000Z', '2026-09-11T10:50:00.000Z', 'SYNCED',
-        '{"tonnage":15.0,"completedTonnage":15.0,"cargoType":"Chuối Nam Mỹ xuất khẩu"}'
-      ),
-      (
-        'DISPATCH:102', 102, 'DISPATCH', 'LDX-20260910-002',
-        'Cày lật đất chuẩn bị gieo trồng Lô B02',
-        'Bãi đỗ cơ giới KLH Koun Mom', 'Nông trường 1 • Lô B02',
-        '2026-09-10T06:30:00.000Z', '2026-09-10T11:30:00.000Z',
-        '2026-09-10T06:30:00.000Z', '2026-09-10T11:15:00.000Z',
-        'COMPLETED', 'COMPLETED', 1, 'MK-023', 'CHT-MĐA-001', 'John Deere 6120',
-        1, '2026-09-10T11:20:00.000Z', '2026-09-10T11:20:00.000Z', 'SYNCED',
-        '{"areaHa":10.0,"completedAreaHa":10.0,"purpose":"Cày lật đất 3 chảo"}'
-      )`
-    );
-  }
 }
 
 export async function setMeta(key: string, value: string) {
@@ -170,7 +115,7 @@ export async function saveDriver(driver: Driver) {
      name=excluded.name, phone=excluded.phone, unit_id=excluded.unit_id, status=excluded.status,
      assigned_vehicle_id=excluded.assigned_vehicle_id, avatar_url=excluded.avatar_url, updated_at=excluded.updated_at`,
     driver.id, driver.code || `TX-${driver.id}`, driver.username, driver.fullName, driver.phone ?? null,
-    driver.klhName || driver.unit || 'KLH Koun Mom', driver.currentShiftStatus ?? null, driver.assignedVehicleId ?? null, driver.avatarUrl ?? null, new Date().toISOString(),
+    driver.klhName || driver.unit || '', driver.currentShiftStatus ?? null, driver.assignedVehicleId ?? null, driver.avatarUrl ?? null, new Date().toISOString(),
   );
   await setMeta('current_driver_id', String(driver.id));
 }
@@ -211,6 +156,10 @@ export async function listOrders(scope: 'today' | 'upcoming' | 'history' = 'toda
   return db.getAllAsync<LocalOrder>(
     `SELECT * FROM dispatch_orders
      WHERE local_status IN ('COMPLETED','DELIVERED','ACCEPTED','CLOSED','CANCELLED')
+       AND NOT ((local_key = 'TRANSPORT:101' AND code = 'VD-20260911-001'
+                 AND raw_json = '{"tonnage":15.0,"completedTonnage":15.0,"cargoType":"Chuối Nam Mỹ xuất khẩu"}')
+             OR (local_key = 'DISPATCH:102' AND code = 'LDX-20260910-002'
+                 AND raw_json = '{"areaHa":10.0,"completedAreaHa":10.0,"purpose":"Cày lật đất 3 chảo"}'))
      ORDER BY COALESCE(actual_end, planned_end, planned_start) DESC LIMIT 100`,
   );
 }

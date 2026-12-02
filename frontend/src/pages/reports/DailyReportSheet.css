@@ -1,0 +1,55 @@
+.daily-entry-sheet .data-table-scroll { max-height: 65vh; overflow: auto; cursor: grab; }
+.daily-entry-dragging .data-table-scroll { cursor: grabbing; user-select: none; }
+.daily-entry-sheet th { background: #e2efda; text-align: center; }
+.daily-entry-sheet td, .daily-entry-sheet th { border: 1px solid #94a38c; padding: 5px 4px; }
+.daily-entry-sheet tr[data-entry-locked="true"] td { background: #f8fafc; color: #94a3b8; }
+.daily-entry-sheet input, .daily-entry-sheet textarea { cursor: text; }
+.daily-entry-sheet button, .daily-entry-sheet select { cursor: pointer; }
+.daily-list-sheet .data-table-scroll { max-height: 65vh; overflow: auto; cursor: grab; }
+.daily-list-sheet th { background: #e2efda; }
+.daily-list-sheet td, .daily-list-sheet th { border: 1px solid #94a38c; padding: 8px 5px; }
+.daily-list-sheet .daily-report-number { min-height: 32px; min-width: 32px; }
+.daily-list-sheet .daily-report-empty-row { height: 40px; }
+.daily-list-sheet .daily-report-empty-row td::before { display: none !important; }
+.daily-entry-sheet input:focus, .daily-entry-sheet textarea:focus, .daily-entry-sheet select:focus { outline: none !important; box-shadow: none !important; }
+.daily-entry-sheet td input, .daily-entry-sheet td textarea, .daily-entry-sheet td select { border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
+.daily-entry-sheet td:focus-within { outline: 1px solid #059669; outline-offset: -1px; }
+.daily-entry-sheet input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.daily-entry-sheet input[type="number"]::-webkit-inner-spin-button, .daily-entry-sheet input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+@media (min-width: 1024px) {
+  .daily-list-sheet .data-table[data-layout][data-view="all"] .data-table-grid { display: table; width: 100% !important; min-width: 2800px !important; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+  .daily-list-sheet .data-table[data-view="all"] thead { display: table-header-group; position: sticky; top: 0; z-index: 3; clip-path: none; width: auto; height: auto; overflow: visible; }
+  .daily-list-sheet .data-table[data-view="all"] tbody { display: table-row-group; }
+  .daily-list-sheet .data-table[data-view="all"] tr { display: table-row; padding: 0; }
+  .daily-list-sheet .data-table[data-view="all"] th:not([hidden]), .daily-list-sheet .data-table[data-view="all"] td:not([hidden]) { display: table-cell !important; width: auto !important; min-width: 0 !important; vertical-align: top; }
+  .daily-list-sheet .data-table[data-view="all"] td::before { display: none !important; }
+  .daily-list-sheet .data-table[data-view="all"] td:first-child, .daily-list-sheet .data-table[data-view="all"] thead tr:first-child th:first-child { position: sticky; left: 0; width: 48px !important; background: #f0fdf4; z-index: 2; }
+  .daily-list-sheet .data-table[data-view="all"] .data-table-grid .daily-entry-actions { position: sticky; right: 0; width: 150px !important; background: white; z-index: 2; box-shadow: -2px 0 4px #0001; }
+  .daily-list-sheet .data-table[data-view="all"] .data-table-grid th.daily-entry-actions { background: #e2efda; }
+  .daily-entry-sheet .data-table[data-layout][data-view] .data-table-grid { display: table; width: 100% !important; min-width: 2864px !important; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+  .daily-entry-sheet .data-table[data-layout] .data-table-grid thead { display: table-header-group; position: sticky; top: 0; z-index: 3; clip-path: none; width: auto; height: auto; overflow: visible; }
+  .daily-entry-sheet .data-table[data-layout] .data-table-grid tbody { display: table-row-group; }
+  .daily-entry-sheet .data-table[data-layout] .data-table-grid tr { display: table-row; padding: 0; }
+  .daily-entry-sheet .data-table[data-layout] .data-table-grid th:not([hidden]), .daily-entry-sheet .data-table[data-layout] .data-table-grid td:not([hidden]) { display: table-cell !important; min-width: 0 !important; width: auto !important; vertical-align: top; }
+  .daily-entry-sheet .data-table[data-layout] .data-table-grid th:not([hidden]) { padding-block: 8px; vertical-align: middle; font-size: 12px; }
+  .daily-entry-sheet .data-table[data-layout] .data-table-grid td::before { display: none; }
+  .daily-entry-sheet .data-table-grid th:first-child { width: 45px; }
+  .daily-entry-sheet .data-table-grid .daily-entry-actions { position: sticky; right: 0; background: white; z-index: 2; box-shadow: -2px 0 4px #0001; }
+  .daily-entry-sheet .data-table-grid thead .daily-entry-actions { background: #e2efda; }
+  .daily-entry-sheet .data-table[data-layout] .data-table-grid input, .daily-entry-sheet .data-table[data-layout] .data-table-grid textarea, .daily-entry-sheet .data-table[data-layout] .data-table-grid select { min-height: 28px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-size: 12px; font-weight: 400; }
+  .daily-entry-sheet .data-table-grid td:focus-within { outline: 1px solid #059669; outline-offset: -1px; }
+  .daily-entry-sheet .data-table-grid tr[data-entry-locked="true"] { height: 25px; }
+}
+@media (max-width: 1023px) {
+  .daily-list-sheet .data-table-grid { zoom: 1 !important; }
+  .daily-list-sheet .daily-report-empty-row td:not(:first-child) { display: none !important; }
+  .daily-list-sheet .data-table-scroll { max-height: none; }
+  .daily-list-sheet .daily-report-number, .daily-list-sheet .daily-entry-actions button { min-height: 44px; min-width: 44px; }
+  .daily-entry-sheet .data-table-grid { zoom: 1 !important; }
+  .daily-entry-sheet .data-table-grid tr[data-entry-active="false"] { display: none !important; }
+  .daily-entry-sheet .data-table-scroll { max-height: none; }
+  .daily-entry-sheet .data-table-grid input, .daily-entry-sheet .data-table-grid select { min-width: 0; max-width: 100%; font-size: 16px; }
+  .daily-entry-sheet .data-table-grid .searchable-select-control { min-height: 44px; }
+  .daily-entry-sheet .data-table-grid .searchable-select-control > span { font-size: 16px; }
+  .daily-entry-sheet .daily-entry-actions button { min-height: 44px; min-width: 44px; }
+}
