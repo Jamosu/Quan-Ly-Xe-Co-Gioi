@@ -1,0 +1,55 @@
+@font-face {
+  font-family: "Fleet Catalog Khmer";
+  font-style: normal;
+  font-weight: 400 750;
+  font-display: swap;
+  src: url("/fonts/noto-sans-khmer.woff2") format("woff2");
+  unicode-range: U+1780-17FF, U+19E0-19FF;
+}
+.fleet-catalog-work-name:lang(km) { font-family: "Fleet Catalog Khmer", system-ui, sans-serif; }
+
+@media (max-width: 767px) {
+  .fleet-work-catalog .data-table-toolbar { padding: 12px; gap: 10px; }
+  .fleet-work-catalog .data-table-filters { padding: 12px; }
+  .fleet-work-catalog .data-table-filters > * + * { margin-top: 10px; }
+  .fleet-work-catalog .data-table-search-controls { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; }
+  .fleet-work-catalog .data-table-search-controls > label { min-width: 0; }
+  .fleet-work-catalog .data-table-search-controls > button { padding: 0; font-size: 0; }
+  .fleet-work-catalog .data-table-search-controls > button > span { font-size: 10px; }
+  .fleet-work-catalog .data-table-search-controls input { font-size: 16px; }
+  .fleet-work-catalog .data-table-content { background: #f4f6f5; padding: 8px; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] .data-table-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    margin-bottom: 10px;
+    padding: 16px;
+    border: 1px solid #dce5df;
+    border-radius: 14px;
+    background: white;
+  }
+  .fleet-work-catalog .data-table[data-layout="stacked"] .data-table-row td { padding: 0; font-size: 13px; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] .data-table-row > td:first-child { display: none !important; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="code"] { grid-area: 1 / 1; align-self: center; color: #356249; font-size: 12px; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="status"] { grid-area: 1 / 2; justify-self: end; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="status"] > span:last-child { font-size: 10px; padding: 4px 8px; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="name"] { grid-area: 2 / 1 / 3 / -1; font-size: 16px; line-height: 1.45; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="parentName"] { grid-area: 3 / 1 / 4 / -1; color: #64748b; font-size: 12px; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="targetUnit"] { grid-area: 4 / 1; align-self: center; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="user"] { grid-area: 4 / 2; display: flex !important; align-items: center; gap: 4px; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="attributes"] { grid-column: 1 / -1; font-size: 12px; color: #475569; line-height: 1.65; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="actions"] { grid-column: 1 / -1; border-top: 1px solid #edf2ee; padding-top: 10px; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="actions"] > div { justify-content: flex-end; gap: 8px; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="actions"] button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 40px; min-width: 52px; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 9px; background: #f8fafc; font-size: 12px; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="actions"] button svg { height: 16px; width: 16px; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] button[title="Xem chi tiết"]::after { content: "Xem"; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] button[title="Chỉnh sửa"]::after { content: "Sửa"; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] button[title="Xóa"]::after { content: "Xóa"; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="code"] > .data-table-label,
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="name"] > .data-table-label,
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="status"] > .data-table-label,
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="actions"] > .data-table-label { display: none; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="parentName"] > .data-table-label,
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="targetUnit"] > .data-table-label,
+  .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="user"] > .data-table-label { display: inline; margin: 0 6px 0 0; font-size: 11px; font-weight: 500; }
+  .fleet-work-catalog .data-table[data-layout="stacked"] .data-table-row td[hidden] { display: none !important; }
+}

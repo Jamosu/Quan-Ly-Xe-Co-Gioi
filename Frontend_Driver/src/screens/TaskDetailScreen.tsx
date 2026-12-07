@@ -246,7 +246,7 @@ export function TaskDetailScreen({ route, navigation }: NativeStackScreenProps<T
   const assignedDate = rawOrder.assignedAt || rawOrder.createdAt || null;
   const acceptedDate = rawOrder.driverAcceptedAt || events.find((e) => e.event_type === 'ORDER_ACCEPTED')?.occurred_at || null;
   const dispatcherName = rawOrder.requester?.fullName || (rawOrder.assignedBy ? rawOrder.assignedBy.fullName : 'Bộ phận Điều độ');
-  const unitName = rawOrder.unit ? (rawOrder.unit === 'KOUN_MOM' ? 'KLH Koun Mom' : rawOrder.unit) : 'KLH Koun Mom';
+  const unitName = operationalWorkOrder.managementUnit?.name || rawOrder.complexName || rawOrder.complexCode || rawOrder.unit || 'Chưa xác định KLH';
   const workDateText = formatDayDate(order.planned_start);
   const isTodayWork = isTodayDate(order.planned_start);
   const startOfToday = new Date();

@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { Unit } from '@prisma/client';
 import { EventEmitter } from 'events';
 import { OperationalActor, hasGlobalOperationalAccess } from '../common/utils/operational-access';
 
@@ -8,7 +7,7 @@ export type OperationalRealtimeEvent = {
   entityType: string;
   entityId?: number;
   orderId?: number;
-  unit?: Unit;
+  unit?: string;
   changedAt: string;
 };
 

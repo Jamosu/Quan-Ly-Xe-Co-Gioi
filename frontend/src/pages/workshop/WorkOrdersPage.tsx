@@ -1,9 +1,11 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useState, useEffect } from 'react';
 import { FilterBar } from '../../components/filters/FilterBar';
 import { DataTable, Column } from '../../components/data-display/DataTable';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
+import { DetailField, DetailSection } from '../../components/fleet/FleetDetailLayout';
 import { StatCard } from '../../components/data-display/StatCard';
 import { KPIGrid } from '../../components/data-display/KPIGrid';
 import { apiClient } from '../../api/client';
@@ -205,20 +207,13 @@ export const WorkOrdersPage: React.FC = () => {
           subtitle={`Xe: ${selectedOrder.vehicleCode} (${selectedOrder.vehicleModel})`}
           size="md"
         >
-          <div className="space-y-3.5 text-xs text-slate-700">
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex justify-between"><span>Hạng mục công việc:</span> <b className="text-slate-900">{selectedOrder.taskTitle}</b></div>
-              <div className="flex justify-between"><span>Phân luồng:</span> <b>{selectedOrder.repairChannel === 'warranty_vendor' ? 'Bảo hành NCC (BM03)' : 'Nội bộ Xưởng'}</b></div>
-              <div className="flex justify-between"><span>Kỹ thuật viên phụ trách:</span> <b className="text-primary">{selectedOrder.technicianName}</b></div>
-              <div className="flex justify-between"><span>Vật tư xuất kho:</span> <span>{selectedOrder.partsUsed}</span></div>
-              <div className="flex justify-between"><span>Chi phí dự kiến:</span> <strong className="text-emerald-700">{selectedOrder.estimatedCostVND}</strong></div>
-            </div>
-            <div className="flex justify-end pt-2">
-              <Button variant="primary" size="sm" onClick={() => setSelectedOrder(null)}>
-                Đóng
-              </Button>
-            </div>
-          </div>
+          <DetailSection title="Chi tiết phiếu sửa chữa" columns={2}>
+            <DetailField label="Hạng mục công việc" value={selectedOrder.taskTitle} className="sm:col-span-2" />
+            <DetailField label="Phân luồng" value={selectedOrder.repairChannel === 'warranty_vendor' ? 'Bảo hành NCC (BM03)' : 'Nội bộ Xưởng'} />
+            <DetailField label="KTV phụ trách" value={selectedOrder.technicianName} />
+            <DetailField label="Vật tư xuất kho" value={selectedOrder.partsUsed} />
+            <DetailField label="Chi phí dự kiến" value={selectedOrder.estimatedCostVND} mono />
+          </DetailSection>
         </Modal>
       )}
 
@@ -229,50 +224,51 @@ export const WorkOrdersPage: React.FC = () => {
         title="Tạo Phiếu Sửa Chữa Mới (BM02)"
         subtitle="Phân công thợ máy và tạo lệnh xuất kho vật tư phụ tùng"
         size="md"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setShowAddModal(false)}>Hủy</Button>
+            <Button variant="primary" size="sm" onClick={() => setShowAddModal(false)}>Lập Phiếu Giao Việc</Button>
+          </>
+        }
       >
-        <div className="space-y-3 text-xs">
-          <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-4 text-xs">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="font-bold text-slate-700 block mb-1">Chọn xe sửa chữa:</label>
-              <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
+              <label className="font-bold text-slate-700 block mb-1.5">Chọn xe sửa chữa:</label>
+              <SelectText className="w-full p-2.5 border border-slate-200 rounded-xl bg-white">
                 <option>XC-JD-024 (John Deere 140HP)</option>
                 <option>XC-NH-031 (New Holland 110HP)</option>
                 <option>XT-HW-102 (Howo 4 chân)</option>
-              </select>
+              </SelectText>
             </div>
             <div>
-              <label className="font-bold text-slate-700 block mb-1">Phân luồng sửa chữa:</label>
-              <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
+              <label className="font-bold text-slate-700 block mb-1.5">Phân luồng sửa chữa:</label>
+              <SelectText className="w-full p-2.5 border border-slate-200 rounded-xl bg-white">
                 <option>Nội bộ Xưởng BTSC</option>
                 <option>Bảo hành NCC (BM03)</option>
                 <option>Gia công cơ khí ngoài</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 
           <div>
-            <label className="font-bold text-slate-700 block mb-1">Nội dung công việc:</label>
-            <input type="text" placeholder="Ví dụ: Thay bộ lá côn & mâm ép máy kéo" className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50 font-bold" />
+            <label className="font-bold text-slate-700 block mb-1.5">Nội dung công việc:</label>
+            <input type="text" placeholder="Ví dụ: Thay bộ lá côn & mâm ép máy kéo" className="w-full p-2.5 border border-slate-200 rounded-xl bg-white font-medium" />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="font-bold text-slate-700 block mb-1">KTV chính phụ trách:</label>
-              <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
+              <label className="font-bold text-slate-700 block mb-1.5">KTV chính phụ trách:</label>
+              <SelectText className="w-full p-2.5 border border-slate-200 rounded-xl bg-white">
                 <option>Đỗ Thanh Hải (Tổ Gầm Máy)</option>
                 <option>Huỳnh Tấn Đạt (Tổ Thủy Lực)</option>
                 <option>Nguyễn Thành Long (Tổ Điện - Lạnh)</option>
-              </select>
+              </SelectText>
             </div>
             <div>
-              <label className="font-bold text-slate-700 block mb-1">Chi phí dự kiến (VNĐ):</label>
-              <input type="text" placeholder="Ví dụ: 3.500.000" className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50 font-bold font-mono" />
+              <label className="font-bold text-slate-700 block mb-1.5">Chi phí dự kiến (VNĐ):</label>
+              <input type="text" placeholder="Ví dụ: 3.500.000" className="w-full p-2.5 border border-slate-200 rounded-xl bg-white font-semibold font-mono" />
             </div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-3">
-            <Button variant="outline" size="sm" onClick={() => setShowAddModal(false)}>Hủy</Button>
-            <Button variant="primary" size="sm" onClick={() => setShowAddModal(false)}>Lập Phiếu Giao Việc</Button>
           </div>
         </div>
       </Modal>

@@ -12,7 +12,7 @@ export interface AuditUserPopoverProps {
   className?: string;
 }
 
-function formatDateString(val?: string | Date | null, fallback: string = '14-03-2026'): string {
+function formatDateString(val?: string | Date | null, fallback: string = '—'): string {
   if (!val) return fallback;
   if (val instanceof Date) {
     return val.toISOString().slice(0, 10);
@@ -95,10 +95,10 @@ export const AuditUserPopover: React.FC<AuditUserPopoverProps> = ({
     };
   }, [isOpen, updatePosition]);
 
-  const displayCreatedDate = formatDateString(createdDate, '14-03-2026');
-  const displayCreatedUser = createdUser || 'admin';
-  const displayUpdatedDate = formatDateString(updatedDate, '01-08-2026');
-  const displayUpdatedUser = updatedUser || 'admin';
+  const displayCreatedDate = formatDateString(createdDate, '—');
+  const displayCreatedUser = createdUser || '—';
+  const displayUpdatedDate = formatDateString(updatedDate, '—');
+  const displayUpdatedUser = updatedUser || '—';
 
   return (
     <div

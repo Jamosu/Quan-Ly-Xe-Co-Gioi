@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
-import { AlertCategory, AlertSeverity, AlertStatus, DispatchSourceType, DispatchStatus, DriverEmploymentStatus, DriverKpiEventType, DriverShiftStatus, EquipmentUsageMode, ImplementRequirement, ImplementStatus, OperationalEntityType, PlanType, Prisma, Role, TechnicalCondition, TransportStatus, VehicleOperationalDomain, VehicleStatus, WorkAssignmentMode, WorkAssignmentStatus, WorkOrderCategory, WorkOrderStatus, WorkOrderType } from '@prisma/client';
+import { AlertCategory, AlertSeverity, AlertStatus, DispatchSourceType, DispatchStatus, DriverEmploymentStatus, DriverKpiEventType, DriverShiftStatus, EquipmentUsageMode, ImplementRequirement, OperationalEntityType, PlanType, Prisma, Role, TransportStatus, VehicleOperationalDomain, VehicleStatus, WorkAssignmentMode, WorkAssignmentStatus, WorkOrderCategory, WorkOrderStatus, WorkOrderType } from '@prisma/client';
 import { assertOperationalAccess, OperationalActor, scopedUnit } from '../common/utils/operational-access';
 import { DISPATCH_DELAY_SCAN_INTERVAL_MS, DISPATCH_FIRST_DELAY_MINUTES, DISPATCH_REOPEN_TOTAL_MINUTES } from '../common/constants/dispatch-delay-policy';
 import { PrismaService } from '../prisma/prisma.service';
+import { backendDispatchScope } from '../common/utils/backend-application';
 import { AssignDispatchDto } from './dto/assign-dispatch.dto';
 import { AvailableResourcesDto } from './dto/available-resources.dto';
 import { CreateDispatchOrderDto } from './dto/create-dispatch-order.dto';
@@ -120,7 +121,7 @@ export class DispatchOrdersService implements OnModuleInit, OnModuleDestroy {
   /** Tự sửa dữ liệu cũ do worker từng tiếp tục tính trễ sau khi tài xế đã nhận lệnh. */
   private async repairAcceptedDelayState() {
     const staleOrders = await this.prisma.dispatchOrder.findMany({
-      where: { driverAcceptedAt: { not: null }, isDelayed: true },
+      where: { AND: [backendDispatchScope()], driverAcceptedAt: { not: null }, isDelayed: true },
       select: { id: true },
     });
     if (!staleOrders.length) return 0;
@@ -406,7 +407,7 @@ export class DispatchOrdersService implements OnModuleInit, OnModuleDestroy {
       if (!implement) reasons.push({ resourceType: 'IMPLEMENT', resourceId: input.implementId, rule: 'NOT_FOUND', message: 'Không tìm thấy nông cụ hoặc thiết bị phụ trợ.' });
       else if (context?.managementUnitId && implement.managementUnitId !== context.managementUnitId) {
         reasons.push({ resourceType: 'IMPLEMENT', resourceId: implement.id, rule: 'MANAGEMENT_UNIT_MISMATCH', message: 'Thiết bị không thuộc khu vực quản lý của lệnh.' });
-      } else if (implement.status === ImplementStatus.MAINTENANCE || implement.technicalCondition !== TechnicalCondition.GOOD) {
+      } else if (implement.status !== VehicleStatus.CHO_PHAN_CONG && implement.status !== VehicleStatus.HOAT_DONG) {
         reasons.push({ resourceType: 'IMPLEMENT', resourceId: implement.id, rule: 'STATUS', message: 'Nông cụ đang bảo trì, hư hỏng hoặc không đủ điều kiện vận hành.' });
       } else if (implement.usageMode !== EquipmentUsageMode.ATTACHABLE) {
         reasons.push({ resourceType: 'IMPLEMENT', resourceId: implement.id, rule: 'IMPLEMENT_NOT_ATTACHABLE', message: 'Thiết bị không phải loại gắn kèm hoặc chưa được phân loại.' });
@@ -460,9 +461,8 @@ export class DispatchOrdersService implements OnModuleInit, OnModuleDestroy {
           where: {
             managementUnitId: query.managementUnitId,
             usageMode: EquipmentUsageMode.ATTACHABLE,
-            status: ImplementStatus.IN_DEPOT,
+            status: VehicleStatus.CHO_PHAN_CONG,
             currentVehicleId: null,
-            technicalCondition: TechnicalCondition.GOOD,
             compatibleVehicleTypes: { some: { vehicleTypeId: { in: vehicleTypeIds } } },
           },
           include: { compatibleVehicleTypes: true },
@@ -711,6 +711,7 @@ export class DispatchOrdersService implements OnModuleInit, OnModuleDestroy {
 
     const ordersToReopen = await this.prisma.dispatchOrder.findMany({
       where: {
+        AND: [backendDispatchScope()],
         status: { in: reopenableStatuses },
         departureTime: { lte: reopenThreshold },
         driverAcceptedAt: null,
@@ -828,6 +829,7 @@ export class DispatchOrdersService implements OnModuleInit, OnModuleDestroy {
 
     const warningOrders = await this.prisma.dispatchOrder.findMany({
       where: {
+        AND: [backendDispatchScope()],
         status: { in: activeStatuses },
         vehicleId: { not: null },
         driverId: { not: null },

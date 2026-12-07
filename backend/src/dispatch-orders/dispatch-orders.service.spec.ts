@@ -1,4 +1,4 @@
-import { DispatchStatus, DriverEmploymentStatus, DriverLicenseClass, DriverShiftStatus, ImplementRequirement, ImplementStatus, Role, TechnicalCondition, VehicleOperationalDomain, VehicleStatus } from '@prisma/client';
+import { DispatchStatus, DriverEmploymentStatus, DriverLicenseClass, DriverShiftStatus, ImplementRequirement, Role, VehicleOperationalDomain, VehicleStatus } from '@prisma/client';
 import { DispatchOrdersService } from './dispatch-orders.service';
 import { ProxyDispatchProgressAction } from './dto/proxy-progress.dto';
 
@@ -171,7 +171,7 @@ describe('DispatchOrdersService resource validation', () => {
       user: { findUnique: jest.fn().mockResolvedValue({ id: 2, role: Role.DRIVER, employmentStatus: DriverEmploymentStatus.DANG_LAM_VIEC, currentShiftStatus: DriverShiftStatus.SAN_SANG, licenseExpiryDate: new Date('2027-01-01'), healthCheckExpiryDate: new Date('2027-01-01') }) },
       agriculturalImplement: { findUnique: jest.fn(({ where }: any) => where.code
         ? Promise.resolve(null)
-        : Promise.resolve({ id: 3, status: ImplementStatus.IN_DEPOT, technicalCondition: TechnicalCondition.GOOD })) },
+        : Promise.resolve({ id: 3, status: VehicleStatus.CHO_PHAN_CONG })) },
       dispatchOrder: { findFirst: jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 99 }) },
       transportOrder: { findFirst: jest.fn().mockResolvedValue(null) },
       operationalWorkOrder: { findMany: jest.fn().mockResolvedValue([]) },

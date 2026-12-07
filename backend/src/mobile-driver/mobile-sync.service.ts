@@ -1,5 +1,5 @@
 import { HttpException, Injectable, NotFoundException } from '@nestjs/common';
-import { EvidenceLocationStatus, MobileSyncEventStatus, Prisma, Role, Unit, WorkBreakType, WorkEvidenceType, WorkPauseReason } from '@prisma/client';
+import { EvidenceLocationStatus, MobileSyncEventStatus, Prisma, Role, WorkBreakType, WorkEvidenceType, WorkPauseReason } from '@prisma/client';
 import 'multer';
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
@@ -15,7 +15,7 @@ type OrderSnapshot = {
   status: string;
   version: number;
   workOrderId: number | null;
-  unit: Unit;
+  unit: string;
   updatedAt: Date;
 };
 

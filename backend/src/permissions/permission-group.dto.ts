@@ -1,0 +1,54 @@
+import {
+  ArrayNotEmpty,
+  ArrayUnique,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  Min,
+  MinLength,
+} from "class-validator";
+import { PartialType } from "@nestjs/swagger";
+
+export class CreatePermissionGroupDto {
+  @IsString() @Matches(/^[A-Z0-9_-]{2,60}$/) code: string;
+  @IsString() @IsNotEmpty() @MaxLength(191) name: string;
+  @IsString() @IsOptional() @MaxLength(2000) description?: string;
+  @IsBoolean() @IsOptional() isActive?: boolean;
+  @IsObject() permissions: Record<string, string[]>;
+}
+export class UpdatePermissionGroupDto extends PartialType(
+  CreatePermissionGroupDto,
+) {}
+export class AssignPermissionGroupDto {
+  @IsOptional() @IsArray() @ArrayNotEmpty() @ArrayUnique() @Matches(/^[\w-]{1,100}$/, { each: true }) complexes?: string[];
+  @IsOptional() @IsIn(['UNIT', 'COMPLEX']) scopeLevel?: 'UNIT' | 'COMPLEX';
+  @IsOptional() @IsArray() @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) managementUnitIds?: number[];
+  @IsOptional() @IsString() @MaxLength(191) enterpriseId?: string;
+  @IsInt() @Min(1) groupId: number;
+}
+export class CreateEntryAccountDto {
+  @IsOptional() @IsString() @MaxLength(191) enterpriseId?: string;
+  @IsInt() @Min(1) employeeRecordId: number;
+  @IsOptional() @IsIn(['FARM_MANAGER','WORKSHOP_MANAGER','DRIVER']) role?: 'FARM_MANAGER'|'WORKSHOP_MANAGER'|'DRIVER';
+  @IsString() @Matches(/^[a-zA-Z0-9._-]{3,100}$/) username: string;
+  @IsString() @IsNotEmpty() @MaxLength(191) fullName: string;
+  @IsString() @MinLength(6) @MaxLength(128) password: string;
+  @IsInt() @Min(1) groupId: number;
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @Matches(/^[\w-]{1,100}$/, { each: true })
+  complexes: string[];
+  @IsArray()
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @IsOptional()
+  managementUnitIds?: number[];
+}

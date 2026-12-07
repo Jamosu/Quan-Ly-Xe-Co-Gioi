@@ -1,0 +1,136 @@
+.fleet-assets-overview {
+  container-type: inline-size;
+}
+
+.fleet-assets-overview,
+.fleet-assets-deadlines {
+  display: grid;
+  gap: 6px;
+}
+
+.fleet-assets-panel {
+  container-type: inline-size;
+  min-width: 0;
+  padding: 4px 10px 7px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.fleet-assets-panel-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  margin-bottom: 4px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.fleet-assets-panel-heading h2 {
+  display: flex;
+  flex: 1 1 130px;
+  align-items: center;
+  gap: 6px;
+  padding-block: 3px;
+  color: #17382b;
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 1.3;
+}
+
+.fleet-assets-panel-heading h2 svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: #237552;
+}
+
+.fleet-assets-overview-toggle,
+.fleet-assets-clear {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 8px;
+  border-radius: 7px;
+  color: #237552;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.fleet-assets-overview-toggle {
+  margin-inline-start: auto;
+}
+
+.fleet-assets-overview-toggle:hover,
+.fleet-assets-clear:hover {
+  background: #edf7f1;
+}
+
+.fleet-assets-overview-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.fleet-assets-overview .fleet-summary-card {
+  min-width: 0;
+}
+
+.fleet-assets-overview button:focus-visible {
+  outline: 2px solid #059669;
+  outline-offset: 2px;
+}
+
+.fleet-assets-overview .fleet-summary-scope {
+  display: none;
+}
+
+.fleet-assets-overview .fleet-summary-value {
+  line-height: 1.15;
+}
+
+.fleet-assets-overview .fleet-summary-label {
+  line-height: 1.35;
+}
+
+.fleet-assets-overview .fleet-summary-detail {
+  line-height: 1.35;
+}
+
+.fleet-assets-group-icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  place-items: center;
+  border: 1px solid;
+  border-radius: 9px;
+}
+
+.fleet-assets-group-card .fleet-summary-label {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+@container (min-width: 970px) {
+  .fleet-assets-deadlines {
+    grid-auto-flow: column;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  }
+
+  .fleet-assets-deadlines:has(> :only-child) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fleet-assets-deadlines .fleet-summary-label {
+    min-height: 2.6em;
+  }
+}
+
+@media (max-width: 767px) {
+  .fleet-assets-overview-toggle,
+  .fleet-assets-clear {
+    min-height: 44px;
+  }
+}

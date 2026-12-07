@@ -1,3 +1,4 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -37,7 +38,7 @@ import {
   getStoredStages,
 } from '../../data/jobCatalogData';
 import { catalogsApi } from '../../api/catalogsApi';
-import { CatalogItem, mockComplexes } from '../../data/catalogData';
+import { CatalogItem } from '../../data/catalogData';
 import { getStoredData } from '../../utils/storage';
 import {
   AgriculturalPlotItem,
@@ -397,7 +398,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
 
   // 1. Danh mục Khu liên hợp lấy từ http://localhost:5173/danh-muc/quan-ly-du-an?tab=khu-lien-hop
   const [complexCatalog, setComplexCatalog] = useState<CatalogItem[]>(() =>
-    getStoredData<CatalogItem[]>('catalogs_complexes', mockComplexes)
+    getStoredData<CatalogItem[]>('catalogs_complexes', [])
   );
 
   const complexOptions = useMemo<{ code: string; name: string }[]>(() => {
@@ -456,7 +457,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
   // Tải danh mục Khu liên hợp (COMPLEX), Giai đoạn (JOB_TYPE), Nông cụ (VEHICLE_CATEGORY), Công việc (JOB_ITEM), Lệnh (ORDER_TYPE), Tuyến đường (ROUTE) từ API Backend
   useEffect(() => {
     // 1. Khu liên hợp (Lấy từ Danh mục dự án / Khu liên hợp)
-    catalogsApi.getCatalogs('COMPLEX', 'catalogs_complexes', mockComplexes).then((items) => {
+    catalogsApi.getCatalogs('COMPLEX', 'catalogs_complexes').then((items) => {
       if (Array.isArray(items) && items.length > 0) {
         setComplexCatalog(items);
       }
@@ -1742,10 +1743,10 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
     const code = (formData.get('code') as string)?.trim().toUpperCase();
     const name = (formData.get('name') as string)?.trim();
     const complexCode = (formData.get('complexCode') as any) || 'KOUN_MOM';
-    const enterpriseName = (formData.get('enterpriseName') as string)?.trim() || 'Xí nghiệp Trồng trọt Chuối Koun Mom';
-    const farmName = (formData.get('farmName') as string)?.trim() || 'Nông trường Chuối 1';
+    const enterpriseName = (formData.get('enterpriseName') as string)?.trim() || '';
+    const farmName = (formData.get('farmName') as string)?.trim() || '';
     const areaHa = Number(formData.get('areaHa')) || 0;
-    const cropType = (formData.get('cropType') as string)?.trim() || 'Chuối Nam Mỹ Foc TR4';
+    const cropType = (formData.get('cropType') as string)?.trim() || '';
     const irrigationSystem = (formData.get('irrigationSystem') as string)?.trim() || 'Tưới nhỏ giọt bù áp tự động Netafim';
     const soilCondition = (formData.get('soilCondition') as string)?.trim() || 'Đất đỏ bazan giàu hữu cơ';
     const status = (formData.get('status') as any) || 'active';
@@ -1826,8 +1827,8 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
     const code = (formData.get('code') as string)?.trim().toUpperCase();
     const name = (formData.get('name') as string)?.trim();
     const complexCode = (formData.get('complexCode') as any) || 'KOUN_MOM';
-    const enterpriseName = (formData.get('enterpriseName') as string)?.trim() || 'Xí nghiệp Trồng trọt Chuối Koun Mom';
-    const farmName = (formData.get('farmName') as string)?.trim() || 'Nông trường Chuối 1';
+    const enterpriseName = (formData.get('enterpriseName') as string)?.trim() || '';
+    const farmName = (formData.get('farmName') as string)?.trim() || '';
     const leaderName = (formData.get('leaderName') as string)?.trim() || '';
     const leaderPhone = (formData.get('leaderPhone') as string)?.trim() || '';
     const machineCount = (formData.get('machineCount') as string)?.trim() || '';
@@ -2310,10 +2311,10 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
       width: '45px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -2403,10 +2404,10 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
       width: '45px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -2497,10 +2498,10 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
       width: '45px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -2631,10 +2632,10 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
       width: '45px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -2761,10 +2762,10 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
       width: '45px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -2898,10 +2899,10 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
       width: '45px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -3050,10 +3051,10 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
       width: '45px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -3195,10 +3196,10 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
       width: '45px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -3348,10 +3349,10 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
       width: '50px',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -3912,7 +3913,6 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <DataTable
                 data={filteredJobs}
                 columns={jobColumns}
-                pageSize={20}
                 showSearch={false}
                 showExport={false}
                 useGlobalFilters={false}
@@ -3929,7 +3929,6 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
             <DataTable
               data={filteredStages}
               columns={stageColumns}
-              pageSize={20}
               showSearch={false}
               showExport={false}
               useGlobalFilters={false}
@@ -3945,7 +3944,6 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
             <DataTable
               data={filteredImplements}
               columns={implementColumns}
-              pageSize={20}
               showSearch={false}
               showExport={false}
               useGlobalFilters={false}
@@ -3961,7 +3959,6 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
             <DataTable
               data={filteredOrderTypes}
               columns={orderTypeColumns}
-              pageSize={20}
               showSearch={false}
               showExport={false}
               useGlobalFilters={false}
@@ -3977,7 +3974,6 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
             <DataTable
               data={filteredRoutes}
               columns={routeColumns}
-              pageSize={20}
               showSearch={false}
               showExport={false}
               useGlobalFilters={false}
@@ -4102,7 +4098,6 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <DataTable
                 data={filteredSites}
                 columns={siteColumns}
-                pageSize={20}
                 showSearch={false}
                 showExport={false}
                 useGlobalFilters={false}
@@ -4230,7 +4225,6 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <DataTable
                 data={filteredPlots}
                 columns={plotColumns}
-                pageSize={20}
                 showSearch={false}
                 showExport={false}
                 useGlobalFilters={false}
@@ -4465,7 +4459,6 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <DataTable
                 data={selectedJobPlanType === 'NONG_NGHIEP' ? filteredAgriTeams : (filteredTeams as any)}
                 columns={selectedJobPlanType === 'NONG_NGHIEP' ? (agriTeamColumns as any) : (teamColumns as any)}
-                pageSize={20}
                 showSearch={false}
                 showExport={false}
                 useGlobalFilters={false}
@@ -4594,14 +4587,14 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <label className="font-bold text-slate-700 block mb-1">
                 Loại luồng của JOB_ITEM:
               </label>
-              <select
+              <SelectText
                 value={formRouteFlowType}
-                onChange={(event) => setFormRouteFlowType(event.target.value as 'ONE_WAY' | 'TWO_WAY')}
+                onChange={value => setFormRouteFlowType(value as 'ONE_WAY' | 'TWO_WAY')}
                 className="w-full rounded-xl border border-blue-200 bg-white p-2 font-bold text-xs text-blue-900 focus:border-blue-600 focus:outline-none h-9"
               >
                 <option value="ONE_WAY">Một chiều</option>
                 <option value="TWO_WAY">Đối lưu — có hàng chiều về</option>
-              </select>
+              </SelectText>
             </div>
           )}
 
@@ -4875,7 +4868,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
             <label className="font-bold text-slate-700 block mb-1">Đầu máy / Xe phù hợp tương thích:</label>
             <input
               name="compatibleVehicles"
-              defaultValue={editingImplement?.compatibleVehicles || 'Máy kéo 70 - 90HP'}
+              defaultValue={editingImplement?.compatibleVehicles || ''}
               placeholder="VD: Máy kéo 70 - 90HP hoặc Máy đào PC200..."
               className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:border-primary focus:outline-none h-9"
             />
@@ -4939,7 +4932,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
             </div>
             <div>
               <label className="font-bold text-slate-700 block mb-1">Nhóm lệnh cốt lõi (3+1):</label>
-              <select
+              <SelectText
                 name="orderGroup"
                 defaultValue={editingOrderType?.orderGroup || 'NONG_NGHIEP'}
                 className="w-full rounded-xl border border-slate-200 p-2 font-bold text-xs focus:border-primary focus:outline-none h-9"
@@ -4948,18 +4941,18 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
                 <option value="CONG_TRINH">Xe Công trình</option>
                 <option value="VAN_TAI">Xe Vận tải</option>
                 <option value="CUU_HO">Xe Cứu hộ (SOS)</option>
-              </select>
+              </SelectText>
             </div>
             <div>
               <label className="font-bold text-slate-700 block mb-1">Trạng thái áp dụng:</label>
-              <select
+              <SelectText
                 name="status"
                 defaultValue={editingOrderType?.status || 'active'}
                 className="w-full rounded-xl border border-slate-200 p-2 font-bold text-xs focus:border-primary focus:outline-none h-9"
               >
                 <option value="active">Hiệu lực</option>
                 <option value="inactive">Tạm ngưng</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -5155,7 +5148,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Thuộc Khu liên hợp:</label>
-              <select
+              <SelectText
                 name="complexCode"
                 defaultValue={editingRoute?.complexCode || (selectedKLH !== 'ALL' ? selectedKLH : 'KOUN_MOM')}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -5163,7 +5156,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
                 {complexOptions.filter((k) => k.code !== 'ALL').map((k) => (
                   <option key={k.code} value={k.code}>{k.name}</option>
                 ))}
-              </select>
+              </SelectText>
             </div>
 
             <div>
@@ -5206,14 +5199,14 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
           <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3 space-y-3">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Loại tuyến:</label>
-              <select
+              <SelectText
                 name="routeFlowType"
                 defaultValue={editingRoute?.routeFlowType || 'ONE_WAY'}
                 className="w-full rounded-xl border border-blue-200 bg-white p-2 text-xs font-bold text-blue-900 focus:border-blue-600 focus:outline-none h-9"
               >
                 <option value="ONE_WAY">Một chiều</option>
                 <option value="TWO_WAY">Đối lưu — có hàng chiều về</option>
-              </select>
+              </SelectText>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -5307,7 +5300,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Thuộc Khu liên hợp:</label>
-              <select
+              <SelectText
                 name="complexCode"
                 defaultValue={editingSite?.complexCode || (selectedKLH !== 'ALL' ? selectedKLH : 'KOUN_MOM')}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -5315,12 +5308,12 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
                 {complexOptions.filter((k) => k.code !== 'ALL').map((k) => (
                   <option key={k.code} value={k.code}>{k.name}</option>
                 ))}
-              </select>
+              </SelectText>
             </div>
 
             <div>
               <label className="font-bold text-slate-700 block mb-1">Phân loại hạng mục:</label>
-              <select
+              <SelectText
                 name="category"
                 defaultValue={editingSite?.category || 'DAO_DAP'}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -5330,12 +5323,12 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
                 <option value="GIAO_THONG">Làm đường giao thông nội bộ</option>
                 <option value="HO_DAP">Hồ đập chứa nước & Trạm bơm</option>
                 <option value="HA_TANG">Hạ tầng kỹ thuật phụ trợ</option>
-              </select>
+              </SelectText>
             </div>
 
             <div>
               <label className="font-bold text-slate-700 block mb-1">Trạng thái:</label>
-              <select
+              <SelectText
                 name="status"
                 defaultValue={editingSite?.status || 'in_progress'}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -5343,7 +5336,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
                 <option value="in_progress">Đang thi công</option>
                 <option value="preparing">Chuẩn bị thi công</option>
                 <option value="completed">Đã nghiệm thu</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -5353,7 +5346,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <input
                 name="unitOwner"
                 required
-                defaultValue={editingSite?.unitOwner || 'Ban Quản lý Dự án & Hạ tầng Koun Mom'}
+                defaultValue={editingSite?.unitOwner || ''}
                 placeholder="VD: Ban Quản lý Xây dựng & Hạ tầng Koun Mom"
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-medium focus:border-primary focus:outline-none h-9"
               />
@@ -5478,7 +5471,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Thuộc Khu liên hợp:</label>
-              <select
+              <SelectText
                 name="complexCode"
                 defaultValue={editingTeam?.complexCode || (selectedKLH !== 'ALL' ? selectedKLH : 'KOUN_MOM')}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -5486,7 +5479,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
                 {complexOptions.filter((k) => k.code !== 'ALL').map((k) => (
                   <option key={k.code} value={k.code}>{k.name}</option>
                 ))}
-              </select>
+              </SelectText>
             </div>
 
             <div className="sm:col-span-2">
@@ -5494,7 +5487,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <input
                 name="managingUnit"
                 required
-                defaultValue={editingTeam?.managingUnit || 'Ban Quản lý Xây dựng & Hạ tầng Koun Mom'}
+                defaultValue={editingTeam?.managingUnit || ''}
                 placeholder="VD: Ban Quản lý Xây dựng & Hạ tầng Koun Mom"
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-medium focus:border-primary focus:outline-none h-9"
               />
@@ -5525,7 +5518,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
 
             <div>
               <label className="font-bold text-slate-700 block mb-1">Trạng thái đội:</label>
-              <select
+              <SelectText
                 name="status"
                 defaultValue={editingTeam?.status || 'active'}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -5533,7 +5526,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
                 <option value="active">Đang thi công</option>
                 <option value="busy">Đang bận dự án khác</option>
                 <option value="maintenance">Bảo dưỡng / Sửa chữa</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -5641,7 +5634,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Thuộc Khu liên hợp:</label>
-              <select
+              <SelectText
                 name="complexCode"
                 defaultValue={editingPlot?.complexCode || (selectedKLH !== 'ALL' ? selectedKLH : 'KOUN_MOM')}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -5649,7 +5642,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
                 {complexOptions.filter((k) => k.code !== 'ALL').map((k) => (
                   <option key={k.code} value={k.code}>{k.name}</option>
                 ))}
-              </select>
+              </SelectText>
             </div>
 
             <div>
@@ -5657,7 +5650,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <input
                 name="enterpriseName"
                 required
-                defaultValue={editingPlot?.enterpriseName || 'Xí nghiệp Trồng trọt Chuối Koun Mom'}
+                defaultValue={editingPlot?.enterpriseName || ''}
                 placeholder="VD: Xí nghiệp Trồng trọt Chuối Koun Mom"
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-medium focus:border-primary focus:outline-none h-9"
               />
@@ -5668,7 +5661,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <input
                 name="farmName"
                 required
-                defaultValue={editingPlot?.farmName || 'Nông trường Chuối 1'}
+                defaultValue={editingPlot?.farmName || ''}
                 placeholder="VD: Nông trường Chuối 1"
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-medium focus:border-primary focus:outline-none h-9"
               />
@@ -5694,7 +5687,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <input
                 name="cropType"
                 required
-                defaultValue={editingPlot?.cropType || 'Chuối Nam Mỹ Foc TR4'}
+                defaultValue={editingPlot?.cropType || ''}
                 placeholder="VD: Chuối Nam Mỹ, Cỏ Mulato II..."
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:border-primary focus:outline-none h-9"
               />
@@ -5702,7 +5695,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
 
             <div>
               <label className="font-bold text-slate-700 block mb-1">Trạng thái canh tác:</label>
-              <select
+              <SelectText
                 name="status"
                 defaultValue={editingPlot?.status || 'active'}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -5710,7 +5703,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
                 <option value="active">Đang canh tác</option>
                 <option value="preparing">Đang làm đất</option>
                 <option value="replanting">Tái canh</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -5719,7 +5712,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <label className="font-bold text-slate-700 block mb-1">Hệ thống tưới tiêu:</label>
               <input
                 name="irrigationSystem"
-                defaultValue={editingPlot?.irrigationSystem || 'Tưới nhỏ giọt bù áp tự động Netafim'}
+                defaultValue={editingPlot?.irrigationSystem || ''}
                 placeholder="VD: Tưới nhỏ giọt bù áp, tưới phun mưa..."
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:border-primary focus:outline-none h-9"
               />
@@ -5729,7 +5722,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <label className="font-bold text-slate-700 block mb-1">Địa hình / Loại đất:</label>
               <input
                 name="soilCondition"
-                defaultValue={editingPlot?.soilCondition || 'Đất đỏ bazan giàu hữu cơ'}
+                defaultValue={editingPlot?.soilCondition || ''}
                 placeholder="VD: Đất đỏ bazan, dốc 3-5 độ..."
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:border-primary focus:outline-none h-9"
               />
@@ -5807,7 +5800,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Thuộc Khu liên hợp:</label>
-              <select
+              <SelectText
                 name="complexCode"
                 defaultValue={editingAgriTeam?.complexCode || (selectedKLH !== 'ALL' ? selectedKLH : 'KOUN_MOM')}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -5815,7 +5808,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
                 {complexOptions.filter((k) => k.code !== 'ALL').map((k) => (
                   <option key={k.code} value={k.code}>{k.name}</option>
                 ))}
-              </select>
+              </SelectText>
             </div>
 
             <div>
@@ -5823,7 +5816,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <input
                 name="enterpriseName"
                 required
-                defaultValue={editingAgriTeam?.enterpriseName || 'Xí nghiệp Trồng trọt Chuối Koun Mom'}
+                defaultValue={editingAgriTeam?.enterpriseName || ''}
                 placeholder="VD: Xí nghiệp Trồng trọt Chuối Koun Mom"
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-medium focus:border-primary focus:outline-none h-9"
               />
@@ -5834,7 +5827,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
               <input
                 name="farmName"
                 required
-                defaultValue={editingAgriTeam?.farmName || 'Nông trường Chuối 1'}
+                defaultValue={editingAgriTeam?.farmName || ''}
                 placeholder="VD: Nông trường Chuối 1"
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-medium focus:border-primary focus:outline-none h-9"
               />
@@ -5865,7 +5858,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
 
             <div>
               <label className="font-bold text-slate-700 block mb-1">Trạng thái hoạt động:</label>
-              <select
+              <SelectText
                 name="status"
                 defaultValue={editingAgriTeam?.status || 'active'}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-bold focus:border-primary focus:outline-none h-9"
@@ -5873,7 +5866,7 @@ export const JobTypesPage: React.FC<JobTypesPageProps> = ({ defaultDomain }) => 
                 <option value="active">Sẵn sàng / Đang vận hành</option>
                 <option value="busy">Đang làm ca ngoài đồng</option>
                 <option value="maintenance">Bảo dưỡng thiết bị</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 

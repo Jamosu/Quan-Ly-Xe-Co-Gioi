@@ -105,6 +105,7 @@ enum VehicleStatus {
   BAO_DUONG
   SUA_CHUA
   CHO_PHAN_CONG
+  DANG_XU_LY_XUONG
 }
 
 enum MaintenanceAlertTier {
@@ -140,18 +141,6 @@ enum EquipmentUsageMode {
   ATTACHABLE
   STANDALONE
   UNCLASSIFIED
-}
-
-enum ImplementStatus {
-  ATTACHED
-  IN_DEPOT
-  MAINTENANCE
-}
-
-enum TechnicalCondition {
-  GOOD
-  WORN_OUT
-  NEED_REPAIR
 }
 
 enum ProductionStage {
@@ -774,8 +763,7 @@ model AgriculturalImplement {
   category           ImplementCategory
   unit               Unit
   currentVehicleId   Int?
-  status             ImplementStatus    @default(IN_DEPOT)
-  technicalCondition TechnicalCondition @default(GOOD)
+  status             VehicleStatus      @default(CHO_PHAN_CONG)
   standardPurpose    String? // Cày lật đất sâu 30cm, Phay xới đất tơi xốp
   attachedAt         DateTime?
   managerName        String? // Nhân sự quản lý (Nguyễn Tấn Triều...)

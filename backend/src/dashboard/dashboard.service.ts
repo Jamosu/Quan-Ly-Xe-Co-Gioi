@@ -1,6 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
-  ImplementStatus,
   MaintenanceAlertTier,
   PlanStatus,
   RepairStatus,
@@ -132,6 +131,7 @@ export class DashboardService {
       standbyVehicles,
       maintenanceVehicles,
       repairVehicles,
+      workshopVehicles,
       totalImplements,
       attachedImplements,
       totalPlans,
@@ -151,8 +151,9 @@ export class DashboardService {
       this.prisma.vehicle.count({ where: { ...vehicleWhere, status: VehicleStatus.TAM_DUNG } }),
       this.prisma.vehicle.count({ where: { ...vehicleWhere, status: VehicleStatus.BAO_DUONG } }),
       this.prisma.vehicle.count({ where: { ...vehicleWhere, status: VehicleStatus.SUA_CHUA } }),
+      this.prisma.vehicle.count({ where: { ...vehicleWhere, status: VehicleStatus.DANG_XU_LY_XUONG } }),
       this.prisma.agriculturalImplement.count({ where: implementWhere }),
-      this.prisma.agriculturalImplement.count({ where: { ...implementWhere, status: ImplementStatus.ATTACHED } }),
+      this.prisma.agriculturalImplement.count({ where: { ...implementWhere, currentVehicleId: { not: null } } }),
       this.prisma.productionPlan.count({ where: planWhere }),
       this.prisma.productionPlan.count({ where: { ...planWhere, status: PlanStatus.IN_PROGRESS } }),
       this.prisma.productionPlan.count({ where: { ...planWhere, status: PlanStatus.COMPLETED } }),
@@ -202,6 +203,7 @@ export class DashboardService {
           stopped: standbyVehicles,
           maintenance: maintenanceVehicles,
           repair: repairVehicles,
+          workshop: workshopVehicles,
           availabilityRate: `${availabilityRate}%`,
           gpsEquipped: gpsEquippedVehicles,
           noGps: noGpsVehicles,

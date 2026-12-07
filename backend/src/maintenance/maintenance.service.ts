@@ -2,11 +2,13 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import {
   AlertCategory,
   AlertSeverity,
+  AlertStatus,
   MaintenanceAlertTier,
   MaintenanceMetric,
   MaintenanceOccurrenceStatus,
   MaintenanceStandardStatus,
   MaintenanceStatus,
+  OperationalEntityType,
   Prisma,
   Role,
   VehicleStatus,
@@ -15,7 +17,8 @@ import {
   WorkshopRequestType,
 } from '@prisma/client';
 import { AlertsService } from '../alerts/alerts.service';
-import { OperationalActor } from '../common/utils/operational-access';
+import { schedulingPolicyForUnit } from '../common/utils/scheduling-policy';
+import { hasGlobalOperationalAccess, OperationalActor, scopedUnit } from '../common/utils/operational-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { calculateOccurrenceState, currentCycleIndex, ENGINE_HOUR_MILESTONES, ODOMETER_KM_MILESTONES } from './maintenance-calculator';
 import { CompleteMaintenanceDto } from './dto/complete-maintenance.dto';
@@ -25,6 +28,11 @@ import { CreateOwedPartDto } from './dto/create-owed-part.dto';
 import { MaintenanceFilterDto } from './dto/maintenance-filter.dto';
 import { SubmitBdc1Dto } from './dto/submit-bdc1.dto';
 import { WorkshopService } from '../workshop/workshop.service';
+import { scopedManagementUnitIds } from '../common/utils/management-scope';
+import { entryComplexes } from '../permissions/entry-scope';
+import { receivedLoanProfileScope } from '../vehicles/fleet-profile-history-access';
+import { VehicleMaintenanceStandardsDto } from './dto/vehicle-maintenance-standards.dto';
+import { ImplementMaintenanceMeterDto } from './dto/implement-maintenance-meter.dto';
 
 const DEFAULT_BDC1_CHECKLIST = {
   clean_vehicle: false,
@@ -58,45 +66,38 @@ export class MaintenanceService {
     };
   }
 
-  listStandards(vehicleTypeId?: number) {
+  listStandards() {
     return this.prisma.maintenanceStandard.findMany({
-      where: { vehicleTypeId },
-      include: { vehicleType: true, milestones: { orderBy: { sequence: 'asc' } }, updatedBy: { select: { id: true, fullName: true } } },
-      orderBy: [{ vehicleTypeId: 'asc' }, { version: 'desc' }],
+      where: { vehicleTypeId: null },
+      include: { milestones: { orderBy: { sequence: 'asc' } }, updatedBy: { select: { id: true, fullName: true } }, createdBy: { select: { fullName: true } } },
+      orderBy: [{ metric: 'asc' }, { seriesCode: 'asc' }, { version: 'desc' }],
     });
   }
 
   async createStandard(dto: CreateMaintenanceStandardDto, actor: OperationalActor) {
-    if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chỉ quản trị viên được cấu hình định mức bảo dưỡng.');
-    const vehicleType = await this.prisma.vehicleType.findUnique({ where: { id: dto.vehicleTypeId } });
-    if (!vehicleType) throw new NotFoundException(`Không tìm thấy loại xe #${dto.vehicleTypeId}.`);
-    const meterValues = dto.milestones.map((item) => item.meterValue);
-    if (new Set(meterValues).size !== meterValues.length) throw new BadRequestException('Các mốc bảo dưỡng không được trùng nhau.');
+    if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chỉ quản trị viên hoặc nhân sự điều hành được cấu hình định mức bảo dưỡng.');
+    if (!dto.code.trim() || !dto.name.trim()) throw new BadRequestException('Mã và tên bộ quy định là bắt buộc.');
     const ordered = [...dto.milestones].sort((a, b) => a.meterValue - b.meterValue);
-    const latest = await this.prisma.maintenanceStandard.aggregate({ where: { vehicleTypeId: dto.vehicleTypeId }, _max: { version: true } });
-    return this.prisma.maintenanceStandard.create({
-      data: {
-        code: dto.code,
-        name: dto.name,
-        vehicleTypeId: dto.vehicleTypeId,
-        metric: dto.metric,
-        version: (latest._max.version || 0) + 1,
-        warningPercent: dto.warningPercent ?? 80,
-        explanationPercent: dto.explanationPercent ?? 110,
-        repeatAfterMax: dto.repeatAfterMax ?? true,
-        bdc1ChecklistJson: dto.bdc1ChecklistJson as Prisma.InputJsonValue | undefined,
-        createdById: actor.id,
-        updatedById: actor.id,
-        milestones: {
-          create: ordered.map((item, index) => ({
-            sequence: index + 1,
-            meterValue: item.meterValue,
-            label: item.label,
-            checklistTemplateJson: item.checklistTemplateJson as Prisma.InputJsonValue | undefined,
-          })),
+    if (!ordered.length || ordered.some(item => !Number.isFinite(item.meterValue) || item.meterValue <= 0) || new Set(ordered.map(item => item.meterValue)).size !== ordered.length) throw new BadRequestException('Các mốc phải là số dương, không trùng nhau.');
+    return this.prisma.$transaction(async db => {
+      const source = dto.sourceStandardId ? await db.maintenanceStandard.findUnique({ where: { id: dto.sourceStandardId } }) : null;
+      if (dto.sourceStandardId && (!source || source.vehicleTypeId !== null)) throw new NotFoundException('Không tìm thấy bộ quy định nguồn.');
+      if (source && source.metric !== dto.metric) throw new BadRequestException('Phiên bản mới phải giữ cách tính của bộ nguồn.');
+      const seriesCode = source?.seriesCode || dto.code.trim();
+      const latest = await db.maintenanceStandard.aggregate({ where: { seriesCode }, _max: { version: true } });
+      if (!source && latest._max.version) throw new BadRequestException('Mã bộ đã tồn tại; chọn tạo phiên bản từ bộ đã lưu.');
+      return db.maintenanceStandard.create({
+        data: {
+          code: dto.code.trim(), name: dto.name.trim(), seriesCode, vehicleTypeId: null,
+          metric: dto.metric, version: (latest._max.version || 0) + 1,
+          warningPercent: dto.warningPercent ?? 80, explanationPercent: dto.explanationPercent ?? 110,
+          repeatAfterMax: dto.repeatAfterMax ?? true,
+          bdc1ChecklistJson: dto.bdc1ChecklistJson as Prisma.InputJsonValue | undefined,
+          createdById: actor.id, updatedById: actor.id,
+          milestones: { create: ordered.map((item, index) => ({ sequence: index + 1, meterValue: item.meterValue, label: item.label, checklistTemplateJson: item.checklistTemplateJson as Prisma.InputJsonValue | undefined })) },
         },
-      },
-      include: { milestones: { orderBy: { sequence: 'asc' } }, vehicleType: true },
+        include: { milestones: { orderBy: { sequence: 'asc' } } },
+      });
     });
   }
 
@@ -104,10 +105,12 @@ export class MaintenanceService {
     if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chỉ quản trị viên được cấu hình định mức bảo dưỡng.');
     const standard = await this.prisma.maintenanceStandard.findUnique({ where: { id }, include: { milestones: true } });
     if (!standard) throw new NotFoundException(`Không tìm thấy định mức #${id}.`);
-    if (standard.status === MaintenanceStandardStatus.ACTIVE) {
+    if (standard.status !== MaintenanceStandardStatus.DRAFT) {
       throw new BadRequestException('Không sửa trực tiếp phiên bản đang áp dụng. Hãy tạo phiên bản mới để giữ lịch sử.');
     }
-    if (dto.vehicleTypeId && dto.vehicleTypeId !== standard.vehicleTypeId) throw new BadRequestException('Không được chuyển phiên bản định mức sang loại xe khác.');
+    if (standard.vehicleTypeId !== null) throw new BadRequestException('Bộ theo loại xe đã được lưu vào lịch sử.');
+    if (dto.metric && dto.metric !== standard.metric) throw new BadRequestException('Không được đổi cách tính của một bộ quy định.');
+    if ((dto.code !== undefined && !dto.code.trim()) || (dto.name !== undefined && !dto.name.trim())) throw new BadRequestException('Mã và tên bộ quy định là bắt buộc.');
     return this.prisma.$transaction(async (tx) => {
       if (dto.milestones) {
         const ordered = [...dto.milestones].sort((a, b) => a.meterValue - b.meterValue);
@@ -140,86 +143,201 @@ export class MaintenanceService {
     const standard = await this.prisma.maintenanceStandard.findUnique({ where: { id }, include: { milestones: true } });
     if (!standard) throw new NotFoundException(`Không tìm thấy định mức #${id}.`);
     if (!standard.milestones.length) throw new BadRequestException('Định mức phải có ít nhất một mốc bảo dưỡng.');
-    const updated = await this.prisma.$transaction(async (tx) => {
-      await tx.maintenanceStandard.updateMany({
-        where: { vehicleTypeId: standard.vehicleTypeId, status: MaintenanceStandardStatus.ACTIVE, id: { not: id } },
-        data: { status: MaintenanceStandardStatus.INACTIVE },
-      });
-      return tx.maintenanceStandard.update({
-        where: { id },
-        data: { status: MaintenanceStandardStatus.ACTIVE, activatedAt: new Date(), updatedById: actor.id },
-        include: { milestones: { orderBy: { sequence: 'asc' } }, vehicleType: true },
-      });
+    if (standard.vehicleTypeId !== null) throw new BadRequestException('Bộ theo loại xe đã được lưu vào lịch sử.');
+    return this.prisma.maintenanceStandard.update({
+      where: { id }, data: { status: MaintenanceStandardStatus.ACTIVE, activatedAt: new Date(), updatedById: actor.id },
+      include: { milestones: { orderBy: { sequence: 'asc' } } },
     });
-    const vehicles = await this.prisma.vehicle.findMany({ where: { vehicleTypeId: standard.vehicleTypeId }, select: { id: true } });
-    for (const vehicle of vehicles) await this.refreshVehicleOccurrences(vehicle.id);
-    return updated;
+  }
+
+  async appliedStandards(vehicleTypeId?: number | null) {
+    const standards = await this.prisma.maintenanceStandard.findMany({
+      where: { status: MaintenanceStandardStatus.ACTIVE, OR: [{ isDefault: true }, ...(vehicleTypeId ? [{ vehicleTypeId }] : [])] },
+      include: { milestones: { where: { active: true }, orderBy: { meterValue: 'asc' } } },
+      orderBy: { version: 'desc' },
+    });
+    return [MaintenanceMetric.ENGINE_HOUR, MaintenanceMetric.ODOMETER_KM].flatMap((metric) => {
+      const matches = standards.filter((item) => item.metric === metric && item.milestones.length);
+      const selected = matches.find((item) => item.vehicleTypeId === vehicleTypeId) || matches.find((item) => item.isDefault);
+      return selected ? [selected] : [];
+    });
+  }
+
+  async deactivateStandard(id: number, actor: OperationalActor) {
+    const item = await this.prisma.maintenanceStandard.findUnique({ where: { id } });
+    if (!item) throw new NotFoundException('Không tìm thấy định mức bảo dưỡng.');
+    return this.prisma.maintenanceStandard.update({ where: { id }, data: { status: MaintenanceStandardStatus.INACTIVE, updatedById: actor.id } });
+  }
+
+  async removeStandard(id: number) {
+    const item = await this.prisma.maintenanceStandard.findUnique({ where: { id }, include: { _count: { select: { occurrences: true, hourVehicles: true, kmVehicles: true } } } });
+    if (!item) throw new NotFoundException('Không tìm thấy định mức bảo dưỡng.');
+    if (item.status === MaintenanceStandardStatus.ACTIVE || item._count.occurrences || item._count.hourVehicles || item._count.kmVehicles) throw new BadRequestException('Định mức đang áp dụng hoặc đã có lịch sử. Hãy ngưng hoạt động.');
+    return this.prisma.maintenanceStandard.delete({ where: { id } });
+  }
+
+  private async assertVehicleAccess(vehicleId: number, actor: OperationalActor, profileRead = false) {
+    const units = hasGlobalOperationalAccess(actor) || actor.role === Role.DRIVER ? [] : await scopedManagementUnitIds(this.prisma, actor) ?? [];
+    const scope: Prisma.VehicleWhereInput = hasGlobalOperationalAccess(actor) ? {}
+      : actor.role === Role.DRIVER ? { OR: [{ defaultDriverId: actor.id }, { secondaryDriverId: actor.id }, { assignedUsers: { some: { id: actor.id } } }] }
+      : { OR: [{ managementUnitId: { in: units } },
+        ...(profileRead && actor.permissionGroupId ? [{ managementUnitId: null, complexCode: { in: await entryComplexes(this.prisma, actor) } }, ...receivedLoanProfileScope(actor, units)] : [])] };
+    if (!await this.prisma.vehicle.findFirst({ where: { id: vehicleId, ...scope }, select: { id: true } })) throw new NotFoundException('Không tìm thấy xe trong phạm vi được phân quyền.');
+  }
+
+  async assignedStandards(vehicleId: number, db: Prisma.TransactionClient = this.prisma) {
+    const vehicle = await db.vehicle.findUnique({ where: { id: vehicleId }, include: {
+      maintenanceHourStandard: { include: { milestones: { where: { active: true }, orderBy: { meterValue: 'asc' } } } },
+      maintenanceKmStandard: { include: { milestones: { where: { active: true }, orderBy: { meterValue: 'asc' } } } },
+    } });
+    if (!vehicle) throw new NotFoundException('Không tìm thấy xe.');
+    const standards = [vehicle.maintenanceHourStandard, vehicle.maintenanceKmStandard].filter((item): item is NonNullable<typeof item> => !!item);
+    return { vehicle, standards };
+  }
+
+  async setVehicleStandards(vehicleId: number, dto: VehicleMaintenanceStandardsDto, actor: OperationalActor) {
+    if (actor.role !== Role.SUPER_ADMIN && actor.role !== Role.DISPATCHER && actor.role !== Role.FARM_MANAGER) throw new ForbiddenException('Không có quyền chỉnh cấu hình xe.');
+    await this.assertVehicleAccess(vehicleId, actor);
+    const cancelled = await this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM vehicles WHERE id = ${vehicleId} FOR UPDATE`;
+      const vehicle = await tx.vehicle.findUniqueOrThrow({ where: { id: vehicleId } });
+      for (const [id, previous, metric] of [[dto.hourStandardId, vehicle.maintenanceHourStandardId, MaintenanceMetric.ENGINE_HOUR], [dto.kmStandardId, vehicle.maintenanceKmStandardId, MaintenanceMetric.ODOMETER_KM]] as const) {
+        if (id === null) continue;
+        const standard = await tx.maintenanceStandard.findUnique({ where: { id } });
+        if (!standard || standard.vehicleTypeId !== null || standard.metric !== metric || (id !== previous && standard.status !== MaintenanceStandardStatus.ACTIVE) || standard.status === MaintenanceStandardStatus.DRAFT) throw new BadRequestException('Chọn đúng một bộ đang hoạt động cho mỗi cách tính giờ/km.');
+      }
+      const oldValue = { hourStandardId: vehicle.maintenanceHourStandardId, kmStandardId: vehicle.maintenanceKmStandardId };
+      if (dto.hourStandardId === oldValue.hourStandardId && dto.kmStandardId === oldValue.kmStandardId) return [];
+      const selectedIds = [dto.hourStandardId, dto.kmStandardId].filter((id): id is number => id !== null);
+      const unused = await tx.maintenanceOccurrence.findMany({ where: { vehicleId, standardId: { notIn: selectedIds }, status: { notIn: [MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED] }, records: { none: {} }, workshopRequests: { none: {} } }, select: { id: true } });
+      await tx.maintenanceOccurrence.updateMany({ where: { id: { in: unused.map(item => item.id) } }, data: { status: MaintenanceOccurrenceStatus.CANCELLED, alertTier: MaintenanceAlertTier.GREEN, pausedBySelection: true } });
+      await tx.vehicle.update({ where: { id: vehicleId }, data: {
+        maintenanceHourStandardId: dto.hourStandardId, maintenanceKmStandardId: dto.kmStandardId,
+        ...(dto.hourStandardId !== oldValue.hourStandardId ? { maintenanceHourStartMeter: dto.hourStandardId === null ? null : vehicle.totalMachineHours } : {}),
+        ...(dto.kmStandardId !== oldValue.kmStandardId ? { maintenanceKmStartMeter: dto.kmStandardId === null ? null : vehicle.odoKm } : {}),
+      } });
+      await tx.operationalAuditLog.create({ data: { entityType: OperationalEntityType.MAINTENANCE, entityId: vehicleId, actorId: actor.id, action: 'VEHICLE_STANDARDS_CHANGED', oldValue, newValue: { hourStandardId: dto.hourStandardId, kmStandardId: dto.kmStandardId } } });
+      return unused;
+    });
+    for (const occurrence of cancelled) await this.alerts.resolveByDedupeKey(`MAINTENANCE:OCCURRENCE:${occurrence.id}`);
+    return this.getVehicleMaintenanceSummary(vehicleId, actor);
   }
 
   async refreshVehicleOccurrences(vehicleId: number) {
-    const vehicle = await this.prisma.vehicle.findUnique({
-      where: { id: vehicleId },
-      include: { vehicleType: { include: { maintenanceStandards: { where: { status: MaintenanceStandardStatus.ACTIVE }, include: { milestones: { where: { active: true }, orderBy: { meterValue: 'asc' } } }, take: 1 } } } },
-    });
-    if (!vehicle) throw new NotFoundException(`Không tìm thấy phương tiện #${vehicleId}.`);
-    const standard = vehicle.vehicleType?.maintenanceStandards[0];
-    if (!standard?.milestones.length) return { mode: 'LEGACY_250H', occurrences: [] };
+    const { vehicle, standards } = await this.assignedStandards(vehicleId);
+    if (!standards.length) {
+      await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { alertTier: MaintenanceAlertTier.GREEN } });
+      return { mode: 'UNCONFIGURED', alertTier: MaintenanceAlertTier.GREEN, standards, occurrences: [] };
+    }
+    return this.refreshAssetOccurrences({ ...vehicle, vehicleId, implementId: undefined }, standards);
+  }
 
-    const currentMeter = standard.metric === MaintenanceMetric.ENGINE_HOUR ? vehicle.totalMachineHours : vehicle.odoKm;
-    const maximum = standard.milestones[standard.milestones.length - 1].meterValue;
-    const cycleIndex = standard.repeatAfterMax ? currentCycleIndex(currentMeter, maximum) : 0;
+  async refreshImplementOccurrences(implementId: number) {
+    const implement = await this.prisma.agriculturalImplement.findUnique({ where: { id: implementId } });
+    if (!implement) throw new NotFoundException(`Không tìm thấy nông cụ #${implementId}.`);
+    return this.refreshAssetOccurrences({ ...implement, vehicleId: undefined, implementId }, await this.appliedStandards());
+  }
+
+  async updateImplementMeters(implementId: number, dto: ImplementMaintenanceMeterDto, actor: OperationalActor) {
+    if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chỉ quản trị viên được cập nhật bộ đếm nông cụ.');
+    if (dto.totalMachineHours === undefined && dto.odoKm === undefined) throw new BadRequestException('Nhập ít nhất một chỉ số thực tế.');
+    if ([dto.totalMachineHours, dto.odoKm].some((value) => value !== undefined && (value === null || !Number.isFinite(value) || value < 0))) throw new BadRequestException('Chỉ số phải là số không âm.');
+    const implement = await this.prisma.agriculturalImplement.findUnique({ where: { id: implementId } });
+    if (!implement) throw new NotFoundException('Không tìm thấy nông cụ.');
+    if ((dto.totalMachineHours !== undefined && implement.totalMachineHours !== null && dto.totalMachineHours < implement.totalMachineHours) || (dto.odoKm !== undefined && implement.odoKm !== null && dto.odoKm < implement.odoKm)) throw new BadRequestException('Bộ đếm tích lũy không được giảm.');
+    await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.agriculturalImplement.updateMany({ where: { id: implementId, totalMachineHours: implement.totalMachineHours, odoKm: implement.odoKm }, data: dto });
+      if (!changed.count) throw new BadRequestException('Chỉ số đã được cập nhật bởi người khác. Vui lòng tải lại.');
+      await tx.operationalAuditLog.create({ data: { entityType: OperationalEntityType.MAINTENANCE, entityId: implementId, actorId: actor.id, action: 'IMPLEMENT_METERS_UPDATED', oldValue: { assetType: 'IMPLEMENT', totalMachineHours: implement.totalMachineHours, odoKm: implement.odoKm }, newValue: { assetType: 'IMPLEMENT', ...dto } } });
+    });
+    return this.refreshImplementOccurrences(implementId);
+  }
+
+  async getPolicyCoverage() {
+    const [defaults, vehicles, equipmentCount, pendingMeters, hourVehicles, kmVehicles] = await Promise.all([
+      this.appliedStandards(), this.prisma.vehicle.count(), this.prisma.agriculturalImplement.count(),
+      this.prisma.agriculturalImplement.count({ where: { OR: [{ totalMachineHours: null }, { odoKm: null }] } }),
+      this.prisma.vehicle.count({ where: { maintenanceHourStandardId: { not: null } } }),
+      this.prisma.vehicle.count({ where: { maintenanceKmStandardId: { not: null } } }),
+    ]);
+    return { defaults, vehicles, implements: equipmentCount, pendingMeters, hourVehicles, kmVehicles };
+  }
+
+  private async refreshAssetOccurrences(
+    asset: { vehicleId?: number; implementId?: number; code: string; plate?: string | null; unit: string; complexCode?: string; totalMachineHours: number | null; odoKm: number | null; maintenanceHourStartMeter?: number | null; maintenanceKmStartMeter?: number | null },
+    standards: Awaited<ReturnType<MaintenanceService['appliedStandards']>>,
+  ) {
+    const { vehicleId, implementId } = asset;
     const occurrences = [];
-    for (let cycle = 0; cycle <= cycleIndex; cycle += 1) {
+    for (const standard of standards) {
+    const currentMeter = standard.metric === MaintenanceMetric.ENGINE_HOUR ? asset.totalMachineHours : asset.odoKm;
+    if (currentMeter === null || currentMeter === undefined) continue;
+    const startMeter = standard.metric === MaintenanceMetric.ENGINE_HOUR ? asset.maintenanceHourStartMeter : asset.maintenanceKmStartMeter;
+    const maximum = standard.milestones[standard.milestones.length - 1].meterValue;
+    const cycleIndex = standard.repeatAfterMax ? Math.max(currentCycleIndex(currentMeter, maximum), Math.floor((startMeter ?? 0) / maximum)) : 0;
+    const outstanding = await this.prisma.maintenanceOccurrence.findMany({ where: { vehicleId: vehicleId ?? null, implementId: implementId ?? null, standardId: standard.id, status: { notIn: [MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED] } }, select: { cycleIndex: true } });
+    // Do not invent missed maintenance for cycles before policy enrollment.
+    for (const cycle of new Set([cycleIndex, ...outstanding.map((item) => item.cycleIndex)])) {
     const cycleBase = cycle * maximum;
     for (let index = 0; index < standard.milestones.length; index += 1) {
       const milestone = standard.milestones[index];
-      const previousDueMeter = cycleBase + (index === 0 ? 0 : standard.milestones[index - 1].meterValue);
+      const previousDueMeter = Math.max(startMeter ?? 0, cycleBase + (index === 0 ? 0 : standard.milestones[index - 1].meterValue));
       const dueMeter = cycleBase + milestone.meterValue;
+      // A new selection starts at the current reading; prior milestones remain historical.
+      if (startMeter != null && dueMeter <= startMeter) continue;
       const state = calculateOccurrenceState(currentMeter, previousDueMeter, dueMeter, standard.warningPercent, standard.explanationPercent);
-      const existing = await this.prisma.maintenanceOccurrence.findUnique({ where: { vehicleId_milestoneId_cycleIndex: { vehicleId, milestoneId: milestone.id, cycleIndex: cycle } } });
-      const occurrence = existing?.status === MaintenanceOccurrenceStatus.COMPLETED
+      const where: Prisma.MaintenanceOccurrenceWhereUniqueInput = vehicleId
+        ? { vehicleId_milestoneId_cycleIndex: { vehicleId, milestoneId: milestone.id, cycleIndex: cycle } }
+        : { implementId_milestoneId_cycleIndex: { implementId: implementId!, milestoneId: milestone.id, cycleIndex: cycle } };
+      const existing = await this.prisma.maintenanceOccurrence.findUnique({ where });
+      const resumeSelection = existing?.pausedBySelection && existing.status === MaintenanceOccurrenceStatus.CANCELLED;
+      const closed = existing && !resumeSelection && ([MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED] as MaintenanceOccurrenceStatus[]).includes(existing.status);
+      const occurrence = closed
         ? existing
         : await this.prisma.maintenanceOccurrence.upsert({
-            where: { vehicleId_milestoneId_cycleIndex: { vehicleId, milestoneId: milestone.id, cycleIndex: cycle } },
-            create: { vehicleId, standardId: standard.id, milestoneId: milestone.id, cycleIndex: cycle, previousDueMeter, dueMeter, ...state },
-            update: { previousDueMeter, dueMeter, ...state },
+            where,
+            create: { vehicleId, implementId, standardId: standard.id, milestoneId: milestone.id, cycleIndex: cycle, previousDueMeter, dueMeter, ...state },
+            update: { previousDueMeter, dueMeter, ...state, pausedBySelection: false, status: existing && !resumeSelection && ([MaintenanceOccurrenceStatus.SCHEDULED, MaintenanceOccurrenceStatus.IN_SERVICE, MaintenanceOccurrenceStatus.CANCELLED] as MaintenanceOccurrenceStatus[]).includes(existing.status) ? existing.status : state.status },
           });
       occurrences.push({ ...occurrence, milestone });
       const dedupeKey = `MAINTENANCE:OCCURRENCE:${occurrence.id}`;
-      if (occurrence.status !== MaintenanceOccurrenceStatus.COMPLETED && state.alertTier !== MaintenanceAlertTier.GREEN) {
+      if (!closed && state.alertTier !== MaintenanceAlertTier.GREEN) {
         const unitLabel = standard.metric === MaintenanceMetric.ENGINE_HOUR ? 'giờ' : 'km';
         await this.alerts.emit({
           ruleCode: 'MAINTENANCE_BDC2_DUE', dedupeKey, sourceType: 'MaintenanceOccurrence', sourceId: String(occurrence.id),
           category: AlertCategory.MAINTENANCE, alertType: state.explanationRequired ? 'BDC2_OVER_110_PERCENT' : 'BDC2_DUE',
           severity: state.alertTier === MaintenanceAlertTier.RED ? AlertSeverity.CRITICAL : AlertSeverity.WARNING,
           title: state.alertTier === MaintenanceAlertTier.RED ? `Đến hạn BDC2 ${milestone.label || milestone.meterValue}` : `Sắp đến BDC2 ${milestone.label || milestone.meterValue}`,
-          message: `${vehicle.plate || vehicle.code}: ${currentMeter.toLocaleString('vi-VN')} / ${dueMeter.toLocaleString('vi-VN')} ${unitLabel} (${state.progressPercent}%).${state.explanationRequired ? ' Bắt buộc lập biên bản giải trình.' : ''}`,
+          message: `${asset.plate || asset.code}: ${currentMeter.toLocaleString('vi-VN')} / ${dueMeter.toLocaleString('vi-VN')} ${unitLabel} (${state.progressPercent}%).${state.explanationRequired ? ' Bắt buộc lập biên bản giải trình.' : ''}`,
           metricValue: currentMeter, thresholdValue: dueMeter, metricUnit: unitLabel,
-          targetUrl: `/xuong-btsc/ke-hoach?occurrenceId=${occurrence.id}`, vehicleId,
-          unit: vehicle.unit, complexCode: vehicle.complexCode,
+          targetUrl: `/xuong-btsc/ke-hoach?occurrenceId=${occurrence.id}`, vehicleId, implementId,
+          unit: asset.unit, complexCode: asset.complexCode,
           metadataJson: { occurrenceId: occurrence.id, progressPercent: state.progressPercent, explanationRequired: state.explanationRequired },
         });
-      } else if (state.alertTier === MaintenanceAlertTier.GREEN || occurrence.status === MaintenanceOccurrenceStatus.COMPLETED) {
+      } else if (state.alertTier === MaintenanceAlertTier.GREEN || closed) {
         await this.alerts.resolveByDedupeKey(dedupeKey);
       }
     }
     }
-    const pending = occurrences.filter((item) => item.status !== MaintenanceOccurrenceStatus.COMPLETED);
+    }
+    const pending = occurrences.filter((item) => ![MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED].includes(item.status));
     const alertTier = pending.some((item) => item.alertTier === MaintenanceAlertTier.RED)
       ? MaintenanceAlertTier.RED
       : pending.some((item) => item.alertTier === MaintenanceAlertTier.AMBER) ? MaintenanceAlertTier.AMBER : MaintenanceAlertTier.GREEN;
-    await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { alertTier } });
-    return { mode: 'STANDARD', standard, currentMeter, occurrences };
+    if (vehicleId) await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { alertTier } });
+    return { mode: 'STANDARD', alertTier, standard: standards[0], standards, occurrences };
   }
 
   async createRecord(dto: CreateMaintenanceDto, actor: OperationalActor) {
-    const vehicle = await this.prisma.vehicle.findUnique({ where: { id: dto.vehicleId } });
-    if (!vehicle) throw new NotFoundException(`Không tìm thấy phương tiện #${dto.vehicleId}`);
-    this.assertRecordAccess(actor, vehicle.unit);
+    if (dto.issueDescription !== undefined && !dto.issueDescription.trim()) throw new BadRequestException('Nhập nội dung tiếp nhận bảo dưỡng.');
+    if ((!dto.vehicleId && !dto.implementId) || (dto.vehicleId && dto.implementId)) throw new BadRequestException('Chọn chính xác một xe hoặc nông cụ.');
+    const asset = dto.vehicleId ? await this.prisma.vehicle.findUnique({ where: { id: dto.vehicleId } }) : await this.prisma.agriculturalImplement.findUnique({ where: { id: dto.implementId } });
+    if (!asset) throw new NotFoundException('Không tìm thấy tài sản cần bảo dưỡng.');
+    this.assertRecordAccess(actor, asset.unit);
     const technicianId = actor.id;
     const occurrence = dto.occurrenceId ? await this.prisma.maintenanceOccurrence.findUnique({ where: { id: dto.occurrenceId }, include: { standard: true, milestone: true } }) : null;
-    if (dto.occurrenceId && (!occurrence || occurrence.vehicleId !== dto.vehicleId)) throw new BadRequestException('Kỳ bảo dưỡng không thuộc phương tiện đã chọn.');
-    if (occurrence?.status === MaintenanceOccurrenceStatus.COMPLETED) throw new BadRequestException('Kỳ bảo dưỡng đã hoàn thành.');
+    if (dto.occurrenceId && (!occurrence || (occurrence.vehicleId ?? null) !== (dto.vehicleId ?? null) || (occurrence.implementId ?? null) !== (dto.implementId ?? null))) throw new BadRequestException('Kỳ bảo dưỡng không thuộc tài sản đã chọn.');
+    if (occurrence && [MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED].some(status => status === occurrence.status)) throw new BadRequestException('Kỳ bảo dưỡng đã đóng.');
     const metric = occurrence?.standard.metric || MaintenanceMetric.ENGINE_HOUR;
     if (metric === MaintenanceMetric.ENGINE_HOUR && dto.currentHours === undefined) throw new BadRequestException('Phải nhập chỉ số giờ máy hiện tại.');
     if (metric === MaintenanceMetric.ODOMETER_KM && dto.currentKm === undefined) throw new BadRequestException('Phải nhập chỉ số ODO hiện tại.');
@@ -229,13 +347,14 @@ export class MaintenanceService {
       type: WorkshopRequestType.MAINTENANCE,
       source: occurrence ? WorkshopRequestSource.MAINTENANCE_PLAN : WorkshopRequestSource.MANUAL,
       vehicleId: dto.vehicleId,
+      implementId: dto.implementId,
       maintenanceOccurrenceId: occurrence?.id,
       assignedTechnicianId: technicianId,
-      issueDescription: occurrence?.milestone.label
-        ? `Bảo dưỡng ${occurrence.milestone.label} cho ${vehicle.plate || vehicle.code}.`
-        : `Bảo dưỡng định kỳ cho ${vehicle.plate || vehicle.code}.`,
-      currentHours: dto.currentHours ?? vehicle.totalMachineHours,
-      currentKm: dto.currentKm ?? vehicle.odoKm,
+      issueDescription: dto.issueDescription?.trim() || (occurrence?.milestone.label
+        ? `Bảo dưỡng ${occurrence.milestone.label} cho ${asset.code}.`
+        : `Bảo dưỡng định kỳ cho ${asset.code}.`),
+      currentHours: dto.currentHours ?? asset.totalMachineHours ?? undefined,
+      currentKm: dto.currentKm ?? asset.odoKm ?? undefined,
       checklistJson: checklist as Record<string, unknown>,
       plannedStartAt: dto.plannedStartAt,
       plannedEndAt: dto.plannedEndAt,
@@ -320,11 +439,13 @@ export class MaintenanceService {
 
   async completeMaintenance(id: number, dto: CompleteMaintenanceDto, actor: OperationalActor) {
     const record = await this.findOneRecord(id);
-    if (!record.vehicle) throw new BadRequestException('Phiếu bảo dưỡng thiết bị không có bộ đếm giờ máy/km để hoàn tất qua API BDC2.');
-    this.assertRecordAccess(actor, record.vehicle.unit);
+    const asset = record.vehicle || record.implement;
+    if (!asset) throw new BadRequestException('Phiếu không có tài sản cần bảo dưỡng.');
+    this.assertRecordAccess(actor, asset.unit);
     if (record.status === WorkshopRequestStatus.COMPLETED) throw new BadRequestException('Phiếu bảo dưỡng đã hoàn thành.');
     const metric = record.maintenanceOccurrence?.standard.metric || MaintenanceMetric.ENGINE_HOUR;
-    const completionMeter = metric === MaintenanceMetric.ODOMETER_KM ? record.vehicle.odoKm : record.vehicle.totalMachineHours;
+    const completionMeter = metric === MaintenanceMetric.ODOMETER_KM ? asset.odoKm : asset.totalMachineHours;
+    if (completionMeter === null) throw new BadRequestException('Cập nhật chỉ số giờ máy/km trước khi hoàn tất bảo dưỡng.');
     const completionState = record.maintenanceOccurrence
       ? calculateOccurrenceState(completionMeter, record.maintenanceOccurrence.previousDueMeter, record.maintenanceOccurrence.dueMeter)
       : null;
@@ -345,11 +466,13 @@ export class MaintenanceService {
         type: WorkshopRequestType.REPAIR,
         source: WorkshopRequestSource.MAINTENANCE_PLAN,
         vehicleId: record.vehicleId || undefined,
+        implementId: record.implementId || undefined,
         assignedTechnicianId: actor.id,
         issueDescription: `[Phát sinh từ bảo dưỡng ${record.code}]: ${dto.defectDescription}`,
       }, actor);
     }
-    await this.refreshVehicleOccurrences(record.vehicleId as number);
+    if (record.vehicleId) await this.refreshVehicleOccurrences(record.vehicleId);
+    else if (record.implementId) await this.refreshImplementOccurrences(record.implementId);
     return {
       message: generatedRepair ? `Đã hoàn thành bảo dưỡng và tạo yêu cầu sửa chữa ${generatedRepair.code}.` : 'Đã hoàn tất bảo dưỡng và lưu vào lý lịch xe.',
       maintenanceRecord: updatedRecord,
@@ -368,11 +491,11 @@ export class MaintenanceService {
   }
 
   async ensureBdc1ForOperation(vehicleId: number, driverId?: number, markSkipped = true) {
-    const vehicle = await this.prisma.vehicle.findUnique({ where: { id: vehicleId }, include: { vehicleType: { include: { maintenanceStandards: { where: { status: MaintenanceStandardStatus.ACTIVE }, take: 1 } } } } });
+    const vehicle = await this.prisma.vehicle.findUnique({ where: { id: vehicleId } });
     if (!vehicle) throw new NotFoundException(`Không tìm thấy phương tiện #${vehicleId}.`);
-    const policy = await this.prisma.schedulingPolicy.findUnique({ where: { unit: vehicle.unit }, select: { timezone: true } });
+    const policy = await schedulingPolicyForUnit(this.prisma, vehicle.unit);
     const operatingDate = this.operatingDate(new Date(), policy?.timezone);
-    const checklist = vehicle.vehicleType?.maintenanceStandards[0]?.bdc1ChecklistJson || DEFAULT_BDC1_CHECKLIST;
+    const checklist = (await this.assignedStandards(vehicleId)).standards[0]?.bdc1ChecklistJson || DEFAULT_BDC1_CHECKLIST;
     const log = await this.prisma.bdc1Log.upsert({
       where: { vehicleId_operatingDate: { vehicleId, operatingDate } },
       create: { vehicleId, performerId: driverId, operatingDate, openingMachineHours: vehicle.totalMachineHours, openingOdoKm: vehicle.odoKm, checklistJson: checklist, skippedAt: markSkipped ? new Date() : undefined, skipReason: markSkipped ? 'Bắt đầu công việc khi chưa hoàn tất BDC1' : undefined },
@@ -402,42 +525,60 @@ export class MaintenanceService {
     return updated;
   }
 
-  async getUpcomingSchedule() {
-    // Occurrences are synchronized when a standard is activated and when vehicle
-    // telemetry is updated. A read endpoint must not refresh every vehicle: the
+  async getUpcomingSchedule(actor?: OperationalActor) {
+    // Occurrences are synchronized when selections or telemetry change.
+    // A read endpoint must not refresh every vehicle: the
     // catalog contains thousands of assets and the previous sequential loop made
     // this request exceed the frontend timeout.
-    const [occurrences, legacy] = await Promise.all([
+    const defaults = await this.appliedStandards();
+    const unit = actor ? scopedUnit(actor) : undefined;
+    const vehicleScope: Prisma.VehicleWhereInput | undefined = actor?.role === Role.DRIVER
+      ? { OR: [{ defaultDriverId: actor.id }, { secondaryDriverId: actor.id }, { assignedUsers: { some: { id: actor.id } } }] }
+      : unit ? { unit } : undefined;
+    const implementScope: Prisma.AgriculturalImplementWhereInput | undefined = actor?.role === Role.DRIVER
+      ? { currentVehicle: { is: vehicleScope } } : unit ? { unit } : undefined;
+    const [occurrences, pendingMeters] = await Promise.all([
       this.prisma.maintenanceOccurrence.findMany({
-        where: { status: { notIn: [MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED] } },
-        include: { vehicle: { include: { defaultDriver: { select: { id: true, fullName: true, phone: true } }, vehicleType: true } }, standard: true, milestone: true, records: { where: { status: { not: MaintenanceStatus.COMPLETED } }, take: 1 } },
+        where: { status: { notIn: [MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED] }, OR: [{ vehicleId: { not: null } }, { implementId: { not: null }, standard: { status: MaintenanceStandardStatus.ACTIVE } }], ...(vehicleScope ? { AND: [{ OR: [{ vehicle: vehicleScope }, { implement: implementScope }] }] } : {}) },
+        include: {
+          vehicle: { select: { id: true, plate: true, code: true, name: true, unit: true, complexCode: true, assignedUnitCode: true, managerName: true, managerPhone: true, totalMachineHours: true, odoKm: true, maintenanceHourStandardId: true, maintenanceKmStandardId: true, vehicleType: { select: { name: true } } } },
+          implement: { select: { id: true, code: true, name: true, totalMachineHours: true, odoKm: true } },
+          standard: { select: { id: true, metric: true, name: true, version: true } },
+          milestone: { select: { id: true, meterValue: true, label: true } },
+          records: { where: { status: { not: MaintenanceStatus.COMPLETED } }, select: { id: true, status: true }, take: 1 },
+        },
         orderBy: [{ alertTier: 'desc' }, { dueMeter: 'asc' }],
       }),
-      this.prisma.vehicle.findMany({
-        where: {
-          hoursSinceLastService: { gt: 0 },
-          OR: [
-            { vehicleTypeId: null },
-            { vehicleType: { maintenanceStandards: { none: { status: MaintenanceStandardStatus.ACTIVE } } } },
-          ],
-        },
-        include: { vehicleType: true, defaultDriver: { select: { id: true, fullName: true, phone: true } } },
-        orderBy: [{ alertTier: 'desc' }, { hoursSinceLastService: 'desc' }],
-      }),
+      defaults.length ? this.prisma.agriculturalImplement.findMany({ where: { AND: implementScope ? [implementScope] : undefined, OR: [{ totalMachineHours: null }, { odoKm: null }] }, select: { id: true, code: true, name: true, totalMachineHours: true, odoKm: true }, orderBy: { code: 'asc' } }) : Promise.resolve([]),
     ]);
-    return { occurrences, legacy };
+    return { occurrences: occurrences.filter(item => !item.vehicle || [item.vehicle.maintenanceHourStandardId, item.vehicle.maintenanceKmStandardId].includes(item.standardId)), legacy: [], pendingMeters };
   }
 
-  async getVehicleMaintenanceSummary(vehicleId: number) {
-    await this.refreshVehicleOccurrences(vehicleId);
-    const [standard, occurrences, bdc1Logs, records, alerts] = await Promise.all([
-      this.prisma.maintenanceStandard.findFirst({ where: { vehicleType: { vehicles: { some: { id: vehicleId } } }, status: MaintenanceStandardStatus.ACTIVE }, include: { milestones: { orderBy: { sequence: 'asc' } } } }),
+  async getVehicleMaintenanceSummary(vehicleId: number, actor?: OperationalActor, refresh = true) {
+    if (actor) await this.assertVehicleAccess(vehicleId, actor, !refresh);
+    if (refresh) await this.refreshVehicleOccurrences(vehicleId);
+    const activeAlerts = { vehicleId, status: { in: [AlertStatus.OPEN, AlertStatus.IN_PROGRESS] } };
+    const maintenance = { category: AlertCategory.MAINTENANCE };
+    const diary: Prisma.AlertEventWhereInput = { OR: [{ sourceType: 'FLEET_UC19', alertType: 'MISSING' }, { alertType: 'DIARY_OVERDUE' }] };
+    const orderAlerts = { occurredAt: 'desc' } as const;
+    const [{ vehicle, standards }, occurrences, bdc1Logs, records, legacyMaintenance, legacyRepairs, maintenanceAlerts, diaryAlerts, otherAlerts] = await Promise.all([
+      this.assignedStandards(vehicleId),
       this.prisma.maintenanceOccurrence.findMany({ where: { vehicleId }, include: { milestone: true, standard: true }, orderBy: { dueMeter: 'asc' } }),
       this.prisma.bdc1Log.findMany({ where: { vehicleId }, include: { performer: { select: { id: true, fullName: true } } }, orderBy: { operatingDate: 'desc' }, take: 30 }),
-      this.prisma.workshopRequest.findMany({ where: { vehicleId, type: WorkshopRequestType.MAINTENANCE }, include: { assignedTechnician: { select: { id: true, fullName: true } }, maintenanceOccurrence: { include: { milestone: true } }, documents: true }, orderBy: { createdAt: 'desc' }, take: 50 }),
-      this.prisma.alertEvent.findMany({ where: { vehicleId, status: { in: ['OPEN', 'IN_PROGRESS'] } }, orderBy: { occurredAt: 'desc' }, take: 50 }),
+      this.prisma.workshopRequest.findMany({ where: { vehicleId, type: { in: [WorkshopRequestType.MAINTENANCE, WorkshopRequestType.REPAIR] } }, include: { assignedTechnician: { select: { id: true, fullName: true } }, maintenanceOccurrence: { include: { milestone: true } }, documents: true }, orderBy: { createdAt: 'desc' }, take: 50 }),
+      this.prisma.maintenanceRecord.findMany({ where: { vehicleId }, select: { id: true, level: true, status: true, conclusion: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 50 }),
+      this.prisma.repairTicket.findMany({ where: { vehicleId }, select: { id: true, code: true, status: true, issueDescription: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 50 }),
+      this.prisma.alertEvent.findMany({ where: { ...activeAlerts, ...maintenance }, orderBy: orderAlerts, take: 50 }),
+      this.prisma.alertEvent.findMany({ where: { ...activeAlerts, ...diary }, orderBy: orderAlerts, take: 50 }),
+      this.prisma.alertEvent.findMany({ where: { ...activeAlerts, NOT: [maintenance, diary] }, orderBy: orderAlerts, take: 50 }),
     ]);
-    return { mode: standard ? 'STANDARD' : 'LEGACY_250H', standard, occurrences, bdc1Logs, records, alerts };
+    const history = [
+      ...records.map(row => ({ key: `workshop-${row.id}`, label: row.code, description: row.issueDescription, status: row.status, date: row.createdAt })),
+      ...legacyMaintenance.map(row => ({ key: `maintenance-${row.id}`, label: `Bảo dưỡng ${row.level}`, description: row.conclusion, status: row.status, date: row.createdAt })),
+      ...legacyRepairs.map(row => ({ key: `repair-${row.id}`, label: row.code, description: row.issueDescription, status: row.status, date: row.createdAt })),
+    ].sort((a, b) => b.date.getTime() - a.date.getTime());
+    const alerts = [...maintenanceAlerts, ...diaryAlerts, ...otherAlerts].sort((a, b) => +b.occurredAt - +a.occurredAt);
+    return { mode: standards.length ? 'STANDARD' : 'UNCONFIGURED', hourStandardId: vehicle.maintenanceHourStandardId, kmStandardId: vehicle.maintenanceKmStandardId, totalMachineHours: vehicle.totalMachineHours, odoKm: vehicle.odoKm, standard: standards[0], standards, occurrences, bdc1Logs, records, history, alerts };
   }
 
   async createOwedPartNote(dto: CreateOwedPartDto) {

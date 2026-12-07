@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { VehicleStatus } from '@prisma/client';
-import { IsEnum, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
 export class UpdateTelemetryDto {
   @ApiPropertyOptional({ example: 13.5678, description: 'Vĩ độ GPS' })
@@ -26,11 +26,13 @@ export class UpdateTelemetryDto {
   @ApiPropertyOptional({ example: 2.5, description: 'Số giờ máy tăng thêm trong ca' })
   @IsOptional()
   @IsNumber()
+  @Min(0)
   addedMachineHours?: number;
 
   @ApiPropertyOptional({ example: 35.0, description: 'Số km di chuyển tăng thêm' })
   @IsOptional()
   @IsNumber()
+  @Min(0)
   addedOdoKm?: number;
 
   @ApiPropertyOptional({ enum: VehicleStatus })

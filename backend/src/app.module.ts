@@ -1,4 +1,9 @@
+import { backendApplication } from './common/utils/backend-application';
 import { Module } from '@nestjs/common';
+import { PermissionGroupsModule } from './permissions/permission-groups.controller';
+import { FleetPermissionGuard } from './permissions/permission.guard';
+import { AuditModule } from './audit/audit.module';
+import { ApplicationGuard } from './common/guards/application.guard';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { AuthModule } from './auth/auth.module';
@@ -6,7 +11,6 @@ import { CatalogsModule } from './catalogs/catalogs.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { DispatchOrdersModule } from './dispatch-orders/dispatch-orders.module';
 import { DriverKpiModule } from './driver-kpi/driver-kpi.module';
-import { FuelModule } from './fuel/fuel.module';
 import { ImplementsModule } from './implements/implements.module';
 import { InternalFeedModule } from './internal-feed/internal-feed.module';
 import { MaintenanceModule } from './maintenance/maintenance.module';
@@ -28,6 +32,11 @@ import { OperationalLocationsModule } from './operational-locations/operational-
 import { DriverManagementModule } from './driver-management/driver-management.module';
 import { WorkshopModule } from './workshop/workshop.module';
 import { OperationalRealtimeModule } from './operational-realtime/operational-realtime.module';
+import { GpsModule } from './gps/gps.module';
+import { DailyReportsModule } from './daily-reports/daily-reports.module';
+import { FleetWorkModule } from './fleet-work/fleet-work.module';
+import { FieldInspectionsModule } from './field-inspections/field-inspections.controller';
+import { ExplanationsModule } from './exception-explanations/explanations.controller';
 
 @Module({
   imports: [
@@ -36,33 +45,29 @@ import { OperationalRealtimeModule } from './operational-realtime/operational-re
       envFilePath: ['.env', '.env.example'],
     }),
     PrismaModule,
+    PermissionGroupsModule,
+    AuditModule,
     AuthModule,
     UsersModule,
     VehiclesModule,
     ImplementsModule,
-    ProductionPlansModule,
-    DispatchOrdersModule,
-    TransportModule,
-    InternalFeedModule,
-    FuelModule,
     MaintenanceModule,
-    OperationConfirmationsModule,
-    RepairsModule,
-    DriverKpiModule,
     DashboardModule,
-    MobileDriverModule,
     CatalogsModule,
     AvailabilityModule,
-    WorkOrdersModule,
-    VehicleDriverAssignmentsModule,
     AlertsModule,
     OperationalLocationsModule,
     DriverManagementModule,
     WorkshopModule,
     OperationalRealtimeModule,
+    GpsModule,
+    ...(backendApplication() !== 'UNIT_DISPATCH' ? [DailyReportsModule, FleetWorkModule, FieldInspectionsModule, ExplanationsModule] : []),
+    ...(backendApplication() === 'UNIT_DISPATCH' ? [ProductionPlansModule, DispatchOrdersModule, TransportModule, InternalFeedModule, OperationConfirmationsModule, DriverKpiModule, MobileDriverModule, WorkOrdersModule, VehicleDriverAssignmentsModule, RepairsModule] : []),
   ],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: ApplicationGuard },
+    { provide: APP_GUARD, useClass: FleetPermissionGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
 })

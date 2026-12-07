@@ -56,6 +56,7 @@ package-lock.json.bak
 
 # --- Builds and dist ---
 dist/
+dist-dev/
 build/
 out/
 graphify-out/*

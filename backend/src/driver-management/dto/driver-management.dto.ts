@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsDateString, IsEnum, IsInt, IsNotEmpty, IsOptional, IsString, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsDateString, IsEnum, IsInt, IsNotEmpty, IsOptional, IsString, Min, ValidateIf } from 'class-validator';
 import { DriverManagementLevel, DriverManagementUnitStatus, DriverManagementUnitType, ManagementUnitManagerType } from '@prisma/client';
 
 export class DriverManagementUnitFilterDto {
@@ -12,6 +12,7 @@ export class DriverManagementUnitFilterDto {
 }
 
 export class CreateDriverManagementUnitDto {
+  @ApiPropertyOptional({ type: [Number] }) @IsOptional() @IsArray() @ArrayNotEmpty() @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) depotIds?: number[];
   @ApiProperty() @IsString() @IsNotEmpty() complexCode: string;
   @ApiProperty() @IsString() @IsNotEmpty() code: string;
   @ApiProperty() @IsString() @IsNotEmpty() name: string;
@@ -25,6 +26,13 @@ export class CreateDriverManagementUnitDto {
 }
 
 export class UpdateDriverManagementUnitDto {
+  @ValidateIf((_, value) => value !== undefined) @IsArray() @ArrayMaxSize(200) @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) plannerEmployeeIds?: number[];
+  @ValidateIf((_, value) => value !== undefined) @IsArray() @ArrayMaxSize(200) @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) expectedPlannerEmployeeIds?: number[];
+  @ApiPropertyOptional({ type: [Number] }) @IsOptional() @IsArray() @ArrayNotEmpty() @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) depotIds?: number[];
+  @ApiPropertyOptional() @ValidateIf((_, value) => value !== undefined && value !== null) @Type(() => Number) @IsInt() @Min(1) managerEmployeeId?: number | null;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() replaceExisting?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsString() reason?: string;
+  @ApiPropertyOptional() @ValidateIf((_, value) => value !== undefined && value !== null) @Type(() => Number) @IsInt() @Min(1) expectedEmployeeId?: number | null;
   @ApiPropertyOptional() @IsOptional() @IsString() @IsNotEmpty() name?: string;
   @ApiPropertyOptional({ enum: DriverManagementUnitType }) @IsOptional() @IsEnum(DriverManagementUnitType) unitType?: DriverManagementUnitType;
   @ApiPropertyOptional({ enum: DriverManagementUnitStatus }) @IsOptional() @IsEnum(DriverManagementUnitStatus) status?: DriverManagementUnitStatus;

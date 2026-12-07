@@ -1,3 +1,4 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -1666,8 +1667,8 @@ export const DispatchOrdersPage: React.FC = () => {
         <AuditUserPopover
           createdDate={row.createdAt || row.departureTime || '—'}
           createdUser={row.createdBy?.fullName || row.requester?.fullName || 'Chưa xác định'}
-          updatedDate={row.approvedAt || row.departureTime || '01-08-2026'}
-          updatedUser="admin"
+          updatedDate={row.approvedAt || row.departureTime || '—'}
+          updatedUser="—"
           title={`Xem thông tin lệnh điều xe ${row.code}`}
         />
       ),
@@ -1941,8 +1942,8 @@ export const DispatchOrdersPage: React.FC = () => {
         <AuditUserPopover
           createdDate={row.createdAt || row.departureTime || '—'}
           createdUser={row.createdBy?.fullName || row.requester?.fullName || 'Chưa xác định'}
-          updatedDate={row.approvedAt || row.departureTime || '01-08-2026'}
-          updatedUser="admin"
+          updatedDate={row.approvedAt || row.departureTime || '—'}
+          updatedUser="—"
           title={`Xem thông tin lệnh hoàn tất ${row.code}`}
         />
       ),
@@ -2057,7 +2058,45 @@ export const DispatchOrdersPage: React.FC = () => {
 
       {/* 3. KPI Summary Cards 8 nhóm chuẩn hóa 4x2 */}
       <KPIGrid cols={4}>
-        {/* Hàng 1: Toàn bộ | Lệnh trễ phân công | Đôn đốc | Kế hoạch tuần tới */}
+        {/* Hàng 1: Chờ duyệt phân công | Đã phân công | Đang vận hành | Nghiệm thu */}
+        <StatCard
+          label="Chờ duyệt / gán xe & tài xế"
+          value={statusCounts.CHUA_PHAN_CONG}
+          icon={<Clock className="h-5 w-5 text-amber-600" />}
+          pillText="Chờ duyệt phân công"
+          pillVariant="warning"
+          onClick={() => setStatusFilter(statusFilter === 'CHUA_PHAN_CONG' ? 'ALL' : 'CHUA_PHAN_CONG')}
+          className={statusFilter === 'CHUA_PHAN_CONG' ? 'ring-2 ring-amber-500/30 border-amber-500' : ''}
+        />
+        <StatCard
+          label="Đã điều xe & gán nhiệm vụ"
+          value={statusCounts.DA_GIAO_VIEC}
+          icon={<Send className="h-5 w-5 text-indigo-600" />}
+          pillText="Đã phân công"
+          pillVariant="neutral"
+          onClick={() => setStatusFilter(statusFilter === 'DA_GIAO_VIEC' ? 'ALL' : 'DA_GIAO_VIEC')}
+          className={statusFilter === 'DA_GIAO_VIEC' ? 'ring-2 ring-indigo-500/30 border-indigo-500' : ''}
+        />
+        <StatCard
+          label="Phương tiện đang thực hiện"
+          value={statusCounts.DANG_LAM_VIEC}
+          icon={<Activity className="h-5 w-5 text-emerald-600" />}
+          pillText="Đang vận hành"
+          pillVariant="success"
+          onClick={() => setStatusFilter(statusFilter === 'DANG_LAM_VIEC' ? 'ALL' : 'DANG_LAM_VIEC')}
+          className={statusFilter === 'DANG_LAM_VIEC' ? 'ring-2 ring-emerald-500/30 border-emerald-500' : ''}
+        />
+        <StatCard
+          label="Đã hoàn thành & nghiệm thu"
+          value={statusCounts.COMPLETED}
+          icon={<CheckCircle2 className="h-5 w-5 text-teal-600" />}
+          pillText="Nghiệm thu"
+          pillVariant="success"
+          onClick={() => setStatusFilter(statusFilter === 'COMPLETED' ? 'ALL' : 'COMPLETED')}
+          className={statusFilter === 'COMPLETED' ? 'ring-2 ring-teal-500/30 border-teal-500' : ''}
+        />
+
+        {/* Hàng 2: Toàn bộ | Lệnh trễ phân công | Đôn đốc | Kế hoạch tuần tới */}
         <StatCard
           label={selectedDate === 'ALL' ? 'Tổng lệnh điều xe' : `Tổng lệnh (${selectedDate})`}
           value={statusCounts.ALL}
@@ -2104,44 +2143,6 @@ export const DispatchOrdersPage: React.FC = () => {
           }}
           className={statusFilter === 'FUTURE_UNASSIGNED' ? 'ring-2 ring-purple-500/30 border-purple-500' : ''}
         />
-
-        {/* Hàng 2: Chờ duyệt phân công | Đã phân công | Đang vận hành | Nghiệm thu */}
-        <StatCard
-          label="Chờ duyệt / gán xe & tài xế"
-          value={statusCounts.CHUA_PHAN_CONG}
-          icon={<Clock className="h-5 w-5 text-amber-600" />}
-          pillText="Chờ duyệt phân công"
-          pillVariant="warning"
-          onClick={() => setStatusFilter(statusFilter === 'CHUA_PHAN_CONG' ? 'ALL' : 'CHUA_PHAN_CONG')}
-          className={statusFilter === 'CHUA_PHAN_CONG' ? 'ring-2 ring-amber-500/30 border-amber-500' : ''}
-        />
-        <StatCard
-          label="Đã điều xe & gán nhiệm vụ"
-          value={statusCounts.DA_GIAO_VIEC}
-          icon={<Send className="h-5 w-5 text-indigo-600" />}
-          pillText="Đã phân công"
-          pillVariant="neutral"
-          onClick={() => setStatusFilter(statusFilter === 'DA_GIAO_VIEC' ? 'ALL' : 'DA_GIAO_VIEC')}
-          className={statusFilter === 'DA_GIAO_VIEC' ? 'ring-2 ring-indigo-500/30 border-indigo-500' : ''}
-        />
-        <StatCard
-          label="Phương tiện đang thực hiện"
-          value={statusCounts.DANG_LAM_VIEC}
-          icon={<Activity className="h-5 w-5 text-emerald-600" />}
-          pillText="Đang vận hành"
-          pillVariant="success"
-          onClick={() => setStatusFilter(statusFilter === 'DANG_LAM_VIEC' ? 'ALL' : 'DANG_LAM_VIEC')}
-          className={statusFilter === 'DANG_LAM_VIEC' ? 'ring-2 ring-emerald-500/30 border-emerald-500' : ''}
-        />
-        <StatCard
-          label="Đã hoàn thành & nghiệm thu"
-          value={statusCounts.COMPLETED}
-          icon={<CheckCircle2 className="h-5 w-5 text-teal-600" />}
-          pillText="Nghiệm thu"
-          pillVariant="success"
-          onClick={() => setStatusFilter(statusFilter === 'COMPLETED' ? 'ALL' : 'COMPLETED')}
-          className={statusFilter === 'COMPLETED' ? 'ring-2 ring-teal-500/30 border-teal-500' : ''}
-        />
       </KPIGrid>
 
       {/* 4. Filter Bar theo chuẩn Enterprise (Hình 2: Grid trường có tiêu đề + Hàng nút thao tác) */}
@@ -2180,9 +2181,9 @@ export const DispatchOrdersPage: React.FC = () => {
               Hạng mục công việc
             </label>
             <div className="relative">
-              <select
+              <SelectText
                 value={selectedPurpose}
-                onChange={(e) => setSelectedPurpose(e.target.value)}
+                onChange={value => setSelectedPurpose(value)}
                 className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 px-3 text-xs font-semibold text-slate-800 focus:bg-white focus:border-primary focus:outline-none transition-colors cursor-pointer truncate shadow-2xs"
               >
                 <option value="ALL">Tất cả hạng mục ({availablePurposes.length})</option>
@@ -2191,7 +2192,7 @@ export const DispatchOrdersPage: React.FC = () => {
                     {p}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -2201,9 +2202,9 @@ export const DispatchOrdersPage: React.FC = () => {
               Phương tiện / Thiết bị
             </label>
             <div className="relative">
-              <select
+              <SelectText
                 value={selectedVehicle}
-                onChange={(e) => setSelectedVehicle(e.target.value)}
+                onChange={value => setSelectedVehicle(value)}
                 className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 px-3 text-xs font-semibold text-slate-800 focus:bg-white focus:border-primary focus:outline-none transition-colors cursor-pointer truncate shadow-2xs"
               >
                 <option value="ALL">Tất cả xe / máy ({availableVehicles.length})</option>
@@ -2212,7 +2213,7 @@ export const DispatchOrdersPage: React.FC = () => {
                     {v.label}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -2222,9 +2223,9 @@ export const DispatchOrdersPage: React.FC = () => {
               Tài xế / Lái xe
             </label>
             <div className="relative">
-              <select
+              <SelectText
                 value={selectedDriver}
-                onChange={(e) => setSelectedDriver(e.target.value)}
+                onChange={value => setSelectedDriver(value)}
                 className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 px-3 text-xs font-semibold text-slate-800 focus:bg-white focus:border-primary focus:outline-none transition-colors cursor-pointer truncate shadow-2xs"
               >
                 <option value="ALL">Tất cả tài xế ({availableDrivers.length})</option>
@@ -2233,7 +2234,7 @@ export const DispatchOrdersPage: React.FC = () => {
                     {d}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -2243,10 +2244,10 @@ export const DispatchOrdersPage: React.FC = () => {
               Tuần kế hoạch (từ → đến)
             </label>
             <div className="flex items-center gap-1">
-              <select
+              <SelectText
                 value={weekFrom}
-                onChange={(e) => {
-                  const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
+                onChange={value => {
+                  const val = value === 'ALL' ? 'ALL' : Number(value);
                   if (val === 'ALL') {
                     setWeekFrom('ALL');
                     setWeekTo('ALL');
@@ -2266,12 +2267,12 @@ export const DispatchOrdersPage: React.FC = () => {
                     {w.label}
                   </option>
                 ))}
-              </select>
+              </SelectText>
               <span className="text-slate-400 text-xs font-bold shrink-0">→</span>
-              <select
+              <SelectText
                 value={weekTo}
-                onChange={(e) => {
-                  const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
+                onChange={value => {
+                  const val = value === 'ALL' ? 'ALL' : Number(value);
                   if (val === 'ALL') {
                     setWeekFrom('ALL');
                     setWeekTo('ALL');
@@ -2291,7 +2292,7 @@ export const DispatchOrdersPage: React.FC = () => {
                     {w.label}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
         </div>
@@ -2420,9 +2421,9 @@ export const DispatchOrdersPage: React.FC = () => {
         {(view === 'table' || view === 'daily_timeline') && (
           <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-1.5 shadow-xs flex-wrap">
             <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Lọc trạng thái:</span>
-            <select
+            <SelectText
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={value => setStatusFilter(value)}
               className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-900 focus:border-primary focus:outline-none cursor-pointer"
             >
               <option value="ALL">Toàn bộ trạng thái ({statusCounts.ALL})</option>
@@ -2435,7 +2436,7 @@ export const DispatchOrdersPage: React.FC = () => {
               <option value="DANG_LAM_VIEC">Đang vận hành ({statusCounts.DANG_LAM_VIEC})</option>
               <option value="COMPLETED">Nghiệm thu ({statusCounts.COMPLETED})</option>
               <option value="CANCELLED">Lệnh đã hủy ({statusCounts.CANCELLED})</option>
-            </select>
+            </SelectText>
           </div>
         )}
       </div>
@@ -3253,9 +3254,9 @@ export const DispatchOrdersPage: React.FC = () => {
               <label className="mb-1.5 block font-bold text-slate-800">
                 Nguyên nhân xác nhận thay <span className="text-rose-600">*</span>
               </label>
-              <select
+              <SelectText
                 value={proxyAcceptReason}
-                onChange={(e) => setProxyAcceptReason(e.target.value)}
+                onChange={value => setProxyAcceptReason(value)}
                 className="w-full h-9 text-xs border border-slate-300 rounded-lg px-2.5 bg-white mb-2 focus:ring-1 focus:ring-primary focus:outline-none"
               >
                 <option value="Tài xế đã nhận lệnh trực tiếp/qua bộ đàm">Tài xế đã nhận lệnh trực tiếp/qua bộ đàm</option>
@@ -3263,7 +3264,7 @@ export const DispatchOrdersPage: React.FC = () => {
                 <option value="Điện thoại tài xế hết pin/hỏng thiết bị">Điện thoại tài xế hết pin/hỏng thiết bị</option>
                 <option value="Tài xế chưa cài app/không sử dụng smartphone">Tài xế chưa cài app/không sử dụng smartphone</option>
                 <option value="Khác (nhập chi tiết)">Khác (nhập chi tiết)</option>
-              </select>
+              </SelectText>
               {proxyAcceptReason.startsWith('Khác') && (
                 <input
                   type="text"

@@ -1,0 +1,68 @@
+.work-plan-scroll {
+  max-inline-size: 100%;
+  max-block-size: min(60vh, 38rem);
+  overflow: auto;
+  border: 1px solid #aebfba;
+  border-radius: 0.65rem;
+}
+.work-plan-grid {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 61rem;
+  border-spacing: 0;
+  color: #16342b;
+}
+.work-plan-grid th, .work-plan-grid td {
+  border-inline-end: 1px solid #cbd8d4;
+  border-block-end: 1px solid #cbd8d4;
+  padding: 0;
+  vertical-align: top;
+}
+.work-plan-grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0.55rem 0.4rem;
+  background: #e7f2ed;
+  color: #134735;
+  vertical-align: middle;
+}
+.work-plan-grid tbody th { padding: 0.65rem 0.25rem; background: #f4f8f6; }
+.work-plan-grid td:focus-within { box-shadow: inset 0 0 0 2px #097558; }
+.work-plan-grid td[data-invalid="true"] { background: #fff2f1; }
+.work-plan-grid input, .work-plan-grid textarea, .work-plan-grid select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.6rem;
+  background: transparent;
+  color: inherit;
+  padding: 0.5rem;
+  border: 0;
+  outline: none;
+}
+.work-plan-grid textarea { resize: vertical; }
+.work-plan-grid select { min-height: 2rem; font-size: 0.8rem; }
+.operation-sheet { text-align: left; background: #fff; }
+.operation-sheet thead th { padding-inline: 0.65rem; }
+.operation-sheet tbody tr:nth-child(even) { background: #f8fbf9; }
+.operation-sheet td.operation-sheet-value, .operation-sheet span.operation-sheet-value {
+  padding: 0.65rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.operation-sheet textarea { min-height: 3.5rem; }
+@media (max-width: 640px) {
+  .work-plan-grid input, .work-plan-grid textarea { font-size: 16px; }
+}
+
+
+.operation-sheet thead { position: sticky; top: 0; z-index: 2; }
+.operation-sheet thead th { position: static; }
+.operation-sheet thead.sheet-group-head th { text-align: center; line-height: 1.2; padding: 0.42rem 0.35rem; }
+.operation-sheet thead.sheet-group-head th[scope="colgroup"] { background: #d9e9de; }
+.operation-sheet .searchable-select-form { display: flex; width: 100%; padding-inline-end: 0.3rem; }
+.operation-sheet .searchable-select-form:focus-within { box-shadow: none; }
+.operation-sheet td > input[type="checkbox"] { width: 1rem; min-height: 1rem; margin: 0.7rem auto; }
+.operation-sheet td.operation-sheet-value { padding: 0.48rem; }
+

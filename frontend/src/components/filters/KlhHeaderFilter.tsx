@@ -1,8 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ChevronDown } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
-import { catalogsApi } from '../../api/catalogsApi';
-import { mockComplexes } from '../../data/catalogData';
+import { useScopeCatalog } from '../../hooks/useScopeCatalog';
+import { driverManagementApi } from '../../api/driverManagementApi';
 
 export interface KlhItem {
   id: string;
@@ -12,53 +11,51 @@ export interface KlhItem {
 
 const DEFAULT_KLH_LIST: KlhItem[] = [
   { id: 'ALL', name: 'Tất cả Khu liên hợp', code: 'ALL' },
-  { id: 'KOUN_MOM', name: 'Khu liên hợp Koun Mom', code: 'KOUN_MOM' },
-  { id: 'SNOUL', name: 'Khu liên hợp Snoul', code: 'SNOUL' },
-  { id: 'NAM_LAO', name: 'Khu liên hợp Nam Lào', code: 'NAM_LAO' },
 ];
 
 export const KlhHeaderFilter: React.FC = () => {
-  const { selectedKLH, setSelectedKLH } = useAppStore();
+  const { selectedKLH, setSelectedKLH, setSelectedRegion, currentUser } = useAppStore();
+  const catalog = useScopeCatalog('COMPLEX');
+  const [scope, setScope] = useState<{ userId: string; complexes: string[] } | null>(null);
   const [isOpen, setIsOpen] = useState(false);
-  const [klhList, setKlhList] = useState<KlhItem[]>(DEFAULT_KLH_LIST);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const unrestricted = !currentUser || ['SUPER_ADMIN', 'DISPATCHER'].includes(currentUser.role) && currentUser.application !== 'UNIT_DISPATCH';
+  const useUnitScope = !unrestricted && currentUser?.role === 'FARM_MANAGER';
+  const accountComplex = catalog?.find(row => row.code === currentUser?.complexCode || row.code === currentUser?.unit || row.name === currentUser?.unit);
+  const grantedCodes = unrestricted ? null : useUnitScope
+    ? scope?.userId === String(currentUser?.id) ? scope.complexes : undefined
+    : accountComplex ? [accountComplex.code] : [];
 
-  // Load from Catalogs ("danh mục quản lý") to ensure database reality
   useEffect(() => {
-    let isMounted = true;
-    const loadCatalogs = async () => {
-      try {
-        const complexes = await catalogsApi.getCatalogs('COMPLEX', 'catalogs_complexes', mockComplexes);
-        if (complexes && complexes.length > 0 && isMounted) {
-          const mapped: KlhItem[] = [
-            { id: 'ALL', name: 'Tất cả Khu liên hợp', code: 'ALL' },
-            ...complexes.map((c) => ({
-              id: c.code || c.id,
-              name: c.name,
-              code: c.code || c.id,
-            })),
-          ];
-          // Ensure Koun Mom, Snoul, Nam Lao exist in list
-          const hasKM = mapped.some((m) => m.id === 'KOUN_MOM' || m.id === 'KLH_KM');
-          const hasSN = mapped.some((m) => m.id === 'SNOUL' || m.id === 'KLH_SN');
-          const hasNL = mapped.some((m) => m.id === 'NAM_LAO' || m.id === 'KLH_NL');
-
-          if (!hasKM || !hasSN || !hasNL) {
-            setKlhList(DEFAULT_KLH_LIST);
-          } else {
-            setKlhList(mapped);
-          }
-        }
-      } catch {
-        if (isMounted) setKlhList(DEFAULT_KLH_LIST);
-      }
+    if (!useUnitScope || !currentUser) return;
+    let active = true;
+    const userId = String(currentUser.id);
+    const load = () => {
+      driverManagementApi.getUnits({ status: 'ACTIVE', headerScope: 'reference' }).then(units => {
+        if (active) setScope({ userId, complexes: [...new Set(units.map(unit => unit.complexCode))] });
+      }).catch(() => { if (active) setScope({ userId, complexes: [] }); });
     };
-
-    loadCatalogs();
+    load();
+    window.addEventListener('thaco_refresh_current_page', load);
+    window.addEventListener('thaco_fleet_catalog_changed', load);
     return () => {
-      isMounted = false;
+      active = false;
+      window.removeEventListener('thaco_refresh_current_page', load);
+      window.removeEventListener('thaco_fleet_catalog_changed', load);
     };
-  }, []);
+  }, [useUnitScope, currentUser?.id]);
+
+  const visible = catalog?.filter(row => grantedCodes === null || grantedCodes?.includes(row.code)) ?? [];
+  const klhList = [...DEFAULT_KLH_LIST, ...visible.map(({ id, code, name }) => ({ id, code, name }))];
+  const validSelection = visible.some(row => row.code === selectedKLH);
+  const singleScope = !unrestricted && visible.length === 1 ? visible[0].code : undefined;
+  const target = singleScope || (validSelection ? selectedKLH : 'ALL');
+  useEffect(() => {
+    if (!catalog || grantedCodes === undefined || target === selectedKLH) return;
+    setSelectedKLH(target); setSelectedRegion('ALL'); setIsOpen(false);
+    window.dispatchEvent(new CustomEvent('thaco_klh_changed', { detail: { klh: target } }));
+    window.dispatchEvent(new CustomEvent('thaco_region_changed', { detail: { region: 'ALL', klh: target } }));
+  }, [catalog, grantedCodes, target, selectedKLH, setSelectedKLH, setSelectedRegion]);
 
   // Handle outside click & Esc
   useEffect(() => {
@@ -83,40 +80,30 @@ export const KlhHeaderFilter: React.FC = () => {
     };
   }, [isOpen]);
 
-const normalizeKlhCode = (val?: string) => {
-  if (!val || val === 'ALL') return 'ALL';
-  const u = val.toUpperCase();
-  if (u === 'KOUN_MOM' || u === 'KM' || u === 'KLH_KM') return 'KOUN_MOM';
-  if (u === 'SNOUL' || u === 'SN' || u === 'KLH_SN') return 'SNOUL';
-  if (u === 'NAM_LAO' || u === 'NL' || u === 'KLH_NL') return 'NAM_LAO';
-  return val;
-};
+  const currentItem = klhList.find(item => item.code === selectedKLH) || DEFAULT_KLH_LIST[0];
 
-  // Determine current active item
-  const normalizedCurrent = normalizeKlhCode(selectedKLH);
-  const currentItem =
-    klhList.find((item) => normalizeKlhCode(item.code || item.id) === normalizedCurrent) ||
-    DEFAULT_KLH_LIST.find((item) => normalizeKlhCode(item.code || item.id) === normalizedCurrent) ||
-    DEFAULT_KLH_LIST[0];
-
-  const handleSelect = (item: KlhItem) => {
-    const code = normalizeKlhCode(item.code || item.id);
+  const handleSelect = ({ code }: KlhItem) => {
     setSelectedKLH(code);
+    setSelectedRegion('ALL');
     setIsOpen(false);
 
-    // Dispatch a custom window event so all pages can immediately re-fetch
+    // Dispatch custom window events so all pages can immediately re-fetch
     window.dispatchEvent(new CustomEvent('thaco_klh_changed', { detail: { klh: code } }));
+    window.dispatchEvent(new CustomEvent('thaco_region_changed', { detail: { region: 'ALL', klh: code } }));
   };
 
+  if (!unrestricted && visible.length <= 1) return null;
+
   return (
-    <div className="relative inline-block text-left" ref={dropdownRef}>
+    <div className="relative inline-block min-w-0 max-w-full text-left" ref={dropdownRef}>
       {/* Trigger Button - Exactly matching user screenshot */}
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
-        className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#f0f6f2] hover:bg-[#e6f1e9] border border-[#d2e4d8] text-slate-900 font-bold text-xs sm:text-[13px] tracking-tight cursor-pointer shadow-2xs select-none transition-all duration-150"
+        title={currentItem.name}
+        className="flex w-full max-w-full items-center justify-between md:justify-start gap-1.5 sm:gap-2.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#f0f6f2] hover:bg-[#e6f1e9] border border-[#d2e4d8] text-slate-900 font-bold text-xs sm:text-[13px] tracking-tight cursor-pointer shadow-2xs select-none transition-all duration-150"
       >
         {/* Hierarchy / Sitemap Organization Tree Icon */}
         <svg
@@ -136,24 +123,18 @@ const normalizeKlhCode = (val?: string) => {
         </svg>
 
         {/* Selected Label */}
-        <span className="whitespace-nowrap">{currentItem.name}</span>
+        <span className="min-w-0 flex-1 truncate text-left md:flex-initial md:whitespace-nowrap">{currentItem.name}</span>
 
-        {/* Chevron Dropdown Icon */}
-        <ChevronDown
-          className={`w-3.5 h-3.5 text-slate-700 transition-transform duration-200 shrink-0 ${
-            isOpen ? 'rotate-180' : ''
-          }`}
-        />
       </button>
 
       {/* Dropdown Menu - Exactly matching user screenshot */}
       {isOpen && (
         <div
           role="listbox"
-          className="absolute left-0 top-full mt-1.5 min-w-[210px] w-max bg-white rounded-lg shadow-xl border border-slate-200/90 py-1 z-50 animate-in fade-in zoom-in-95 duration-100"
+          className="absolute left-0 top-full mt-1.5 min-w-[210px] w-max max-w-[calc(100vw-24px)] bg-white rounded-lg shadow-xl border border-slate-200/90 py-1 z-50 animate-in fade-in zoom-in-95 duration-100"
         >
           {klhList.map((item) => {
-            const isSelected = normalizeKlhCode(item.code || item.id) === normalizedCurrent;
+            const isSelected = item.code === currentItem.code;
 
             return (
               <button

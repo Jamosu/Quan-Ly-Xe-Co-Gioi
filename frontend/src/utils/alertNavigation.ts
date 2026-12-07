@@ -7,11 +7,56 @@ export const ALERT_CATEGORY_LABELS: Record<string, string> = {
   MAINTENANCE: 'Bảo dưỡng',
   EQUIPMENT: 'Thiết bị',
   DISPATCH: 'Điều xe',
-  FUEL: 'Nhiên liệu',
   GPS: 'GPS',
-  COMPLIANCE: 'Hồ sơ tài xế',
+  COMPLIANCE: 'Hạn thuê Xe/MMTB',
   SYSTEM: 'Hệ thống',
 };
+
+export const ALERT_PURPOSE_LABELS = {
+  SOS: 'Cứu hộ SOS',
+  MAINTENANCE: 'Bảo dưỡng',
+  DIARY: 'Nhật ký',
+  SCHEDULE: 'Chưa giao việc',
+  EXPLANATION: 'Giải trình ngoại lệ',
+  HANDOVER: 'Phân bổ & Bàn giao',
+  BORROWING: 'Mượn & Trả xe',
+  GPS: 'GPS & Hành trình',
+  RENTAL: 'Hạn thuê Xe/MMTB',
+  FUEL: 'Nhiên liệu',
+  PURPOSE: 'Mục đích bàn giao',
+  EQUIPMENT: 'Thiết bị',
+  DISPATCH: 'Điều xe',
+  SYSTEM: 'Hệ thống',
+} as const;
+
+export type AlertPurpose = keyof typeof ALERT_PURPOSE_LABELS;
+
+export function alertPurpose(alert: AlertItem): AlertPurpose {
+  if (alert.sourceType === 'FLEET_UC21_NOTICE') return 'EXPLANATION';
+  if (['FLEET_COMPLIANCE', 'FLEET_DIARY_REVIEW', 'FLEET_DIARY_REMINDER'].includes(alert.sourceType || '') || alert.alertType === 'DIARY_OVERDUE') return 'DIARY';
+  if (alert.sourceType === 'FLEET_UC19') {
+    const evidence = alert.metadataJson?.evidence as { details?: { reportOverdue?: boolean; scheduleGap?: { active?: boolean } } } | undefined;
+    if (alert.alertType === 'MISSING') return evidence?.details?.reportOverdue === false && evidence.details.scheduleGap?.active ? 'SCHEDULE' : 'DIARY';
+    if (alert.alertType === 'PURPOSE' || alert.alertType === 'FUEL' || alert.alertType === 'GPS') return alert.alertType;
+  }
+  if (alert.sourceType === 'FLEET_ALLOCATION_NOTICE' || alert.alertType === 'ALLOCATION_WORKFLOW') return 'HANDOVER';
+  if (alert.sourceType === 'FLEET_BORROWING_REMINDER') return 'BORROWING';
+  if (alert.alertType === 'RENTAL_EXPIRED') return 'RENTAL';
+  const category = alert.category;
+  if (category === 'MAINTENANCE' || category === 'SOS' || category === 'GPS' || category === 'EQUIPMENT' || category === 'DISPATCH' || category === 'FUEL') return category;
+  return 'SYSTEM';
+}
+
+export function groupAlertPurposes(alerts: AlertItem[]) {
+  const groups = new Map<AlertPurpose, AlertItem[]>();
+  for (const alert of alerts) {
+    const purpose = alertPurpose(alert);
+    const items = groups.get(purpose) ?? [];
+    items.push(alert);
+    groups.set(purpose, items);
+  }
+  return groups;
+}
 
 const severityRank: Record<AlertItem['severity'], number> = {
   CRITICAL: 0,
@@ -41,7 +86,13 @@ const safeInternalUrl = (value?: string) => {
 
 export const resolveAlertTarget = (alert: AlertItem) => {
   if (alert.category === 'SOS' && alert.sourceId) return `/gps/realtime?sosId=${encodeURIComponent(String(alert.sourceId))}`;
-  return safeInternalUrl(alert.targetUrl) || `/canh-bao/chua-xu-ly?alertId=${encodeURIComponent(String(alert.id))}`;
+  const target = safeInternalUrl(alert.targetUrl);
+  if (alert.category === 'DISPATCH' && target && /^\/lenh-dieu-xe(?:\/|[?#]|$)/.test(target)) {
+    const params = new URLSearchParams({ source: alert.alertType === 'SLA_DELAYED' ? 'internal' : 'production' });
+    if (alert.vehicle?.code) params.set('equipmentCode', alert.vehicle.code);
+    return `/bao-cao/danh-sach-lenh-dieu-xe?${params}`;
+  }
+  return target || `/canh-bao/chua-xu-ly?alertId=${encodeURIComponent(String(alert.id))}`;
 };
 
 export const navigateToAlert = async (

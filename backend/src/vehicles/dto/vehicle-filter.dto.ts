@@ -1,10 +1,19 @@
+import { complexCodePattern } from '../../common/utils/active-complex';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { MaintenanceAlertTier, Unit, VehicleCategory, VehicleOperationalDomain, VehicleStatus } from '@prisma/client';
-import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { MaintenanceAlertTier, VehicleCategory, VehicleOperationalDomain, VehicleStatus } from '@prisma/client';
+import { Matches, IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 
 export class VehicleFilterDto extends PaginationDto {
+  @ApiPropertyOptional({ enum: ['KLH', 'THUÊ'] })
+  @IsOptional() @IsIn(['KLH', 'THUÊ'])
+  ownership?: 'KLH' | 'THUÊ';
+
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'EXPIRED', 'MISSING_DATES', 'PAUSED'] })
+  @IsOptional() @IsIn(['ACTIVE', 'EXPIRED', 'MISSING_DATES', 'PAUSED'])
+  rentalStatus?: 'ACTIVE' | 'EXPIRED' | 'MISSING_DATES' | 'PAUSED';
+
   @ApiPropertyOptional({ description: 'ID xí nghiệp/khu vực quản lý chính thức' })
   @IsOptional()
   @Type(() => Number)
@@ -45,10 +54,10 @@ export class VehicleFilterDto extends PaginationDto {
   @IsEnum(VehicleCategory)
   category?: VehicleCategory;
 
-  @ApiPropertyOptional({ enum: Unit, description: 'Đơn vị quản lý enum' })
+  @ApiPropertyOptional({ description: 'Mã Khu liên hợp hiện hành' })
   @IsOptional()
-  @IsEnum(Unit)
-  unit?: Unit;
+  @Matches(complexCodePattern)
+  unit?: string;
 
   @ApiPropertyOptional({ example: 'DP', description: 'Mã khu vực (DP, LP, AD)' })
   @IsOptional()

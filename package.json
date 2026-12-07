@@ -4,8 +4,8 @@
   "description": "THACO AGRI Fleet Management System - Modern React SPA & Mockup Platform",
   "scripts": {
     "free-port": "node scripts/free-port.js 3001 5173",
-    "dev": "npm run free-port && npm run dev:frontend",
-    "dev:all": "npm run free-port && concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev": "npm run dev:frontend",
+    "dev:all": "node scripts/dev-all.js",
     "dev:backend": "npm run dev --prefix backend",
     "dev:frontend": "npm run dev --prefix frontend",
     "build": "npm run build --prefix backend && npm run build --prefix frontend",
@@ -18,8 +18,5 @@
     "db:generate": "npm run prisma:generate --prefix backend",
     "import:vehicles": "npm run import:vehicles --prefix backend",
     "start:backend": "npm run start:prod --prefix backend"
-  },
-  "devDependencies": {
-    "vite": "^5.4.21"
   }
 }

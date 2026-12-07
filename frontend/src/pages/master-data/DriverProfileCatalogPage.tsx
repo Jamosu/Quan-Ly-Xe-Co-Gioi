@@ -1,3 +1,5 @@
+import { SelectText } from '../../components/common/SelectText';
+import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -1194,7 +1196,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                     </div>
 
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[900px] text-left text-xs">
+                      <ResponsiveTable className="w-full min-w-[900px] text-left text-xs">
                         <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
                           <tr>
                             <th className="py-2.5 px-3 text-center w-12">STT</th>
@@ -1230,10 +1232,10 @@ export const DriverProfileCatalogPage: React.FC = () => {
                               </td>
                               <td className="py-2.5 px-3 text-center">
                                 <AuditUserPopover
-                                  createdDate={(unit as any).createdAt || '14-03-2026'}
-                                  createdUser="admin"
-                                  updatedDate={(unit as any).updatedAt || '01-08-2026'}
-                                  updatedUser="admin"
+                                  createdDate={(unit as any).createdAt || '—'}
+                                  createdUser="—"
+                                  updatedDate={(unit as any).updatedAt || '—'}
+                                  updatedUser="—"
                                   title={`Xem thông tin tạo/sửa của ${unit.name}`}
                                 />
                               </td>
@@ -1250,7 +1252,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                             </tr>
                           ))}
                         </tbody>
-                      </table>
+                      </ResponsiveTable>
                     </div>
                     {!loading && visibleUnits.length === 0 && (
                       <div className="p-10 text-center text-xs text-slate-500">
@@ -1273,7 +1275,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                     </div>
 
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[900px] text-left text-xs">
+                      <ResponsiveTable className="w-full min-w-[900px] text-left text-xs">
                         <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
                           <tr>
                             <th className="py-2.5 px-3 text-center w-12">STT</th>
@@ -1307,10 +1309,10 @@ export const DriverProfileCatalogPage: React.FC = () => {
                               </td>
                               <td className="py-2.5 px-3 text-center">
                                 <AuditUserPopover
-                                  createdDate={item.createdAt || '14-03-2026'}
-                                  createdUser={item.createdUser || 'admin'}
+                                  createdDate={item.createdAt || '—'}
+                                  createdUser={item.createdUser || '—'}
                                   updatedDate={item.updatedAt || '15-09-2026'}
-                                  updatedUser={item.updatedUser || 'admin'}
+                                  updatedUser={item.updatedUser || '—'}
                                   title={`Thông tin hạng ${item.name}`}
                                 />
                               </td>
@@ -1331,7 +1333,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                             </tr>
                           ))}
                         </tbody>
-                      </table>
+                      </ResponsiveTable>
                     </div>
                   </div>
                 )}
@@ -1349,7 +1351,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                     </div>
 
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[900px] text-left text-xs">
+                      <ResponsiveTable className="w-full min-w-[900px] text-left text-xs">
                         <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
                           <tr>
                             <th className="py-2.5 px-3 text-center w-12">STT</th>
@@ -1377,10 +1379,10 @@ export const DriverProfileCatalogPage: React.FC = () => {
                               </td>
                               <td className="py-2.5 px-3 text-center">
                                 <AuditUserPopover
-                                  createdDate={item.createdAt || '14-03-2026'}
-                                  createdUser={item.createdUser || 'admin'}
+                                  createdDate={item.createdAt || '—'}
+                                  createdUser={item.createdUser || '—'}
                                   updatedDate={item.updatedAt || '15-09-2026'}
-                                  updatedUser={item.updatedUser || 'admin'}
+                                  updatedUser={item.updatedUser || '—'}
                                   title={`Thông tin tình trạng ${item.name}`}
                                 />
                               </td>
@@ -1401,7 +1403,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                             </tr>
                           ))}
                         </tbody>
-                      </table>
+                      </ResponsiveTable>
                     </div>
                   </div>
                 )}
@@ -1419,7 +1421,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                     </div>
 
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[900px] text-left text-xs">
+                      <ResponsiveTable className="w-full min-w-[900px] text-left text-xs">
                         <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
                           <tr>
                             <th className="py-2.5 px-3 text-center w-12">STT</th>
@@ -1457,10 +1459,10 @@ export const DriverProfileCatalogPage: React.FC = () => {
                               </td>
                               <td className="py-2.5 px-3 text-center">
                                 <AuditUserPopover
-                                  createdDate={item.createdAt || '14-03-2026'}
-                                  createdUser={item.createdUser || 'admin'}
+                                  createdDate={item.createdAt || '—'}
+                                  createdUser={item.createdUser || '—'}
                                   updatedDate={item.updatedAt || '15-09-2026'}
-                                  updatedUser={item.updatedUser || 'admin'}
+                                  updatedUser={item.updatedUser || '—'}
                                   title={`Thông tin trạng thái ${item.name}`}
                                 />
                               </td>
@@ -1481,7 +1483,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                             </tr>
                           ))}
                         </tbody>
-                      </table>
+                      </ResponsiveTable>
                     </div>
                   </div>
                 )}
@@ -1499,7 +1501,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                     </div>
 
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[900px] text-left text-xs">
+                      <ResponsiveTable className="w-full min-w-[900px] text-left text-xs">
                         <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
                           <tr>
                             <th className="py-2.5 px-3 text-center w-12">STT</th>
@@ -1533,10 +1535,10 @@ export const DriverProfileCatalogPage: React.FC = () => {
                               </td>
                               <td className="py-2.5 px-3 text-center">
                                 <AuditUserPopover
-                                  createdDate={item.createdAt || '14-03-2026'}
-                                  createdUser={item.createdUser || 'admin'}
+                                  createdDate={item.createdAt || '—'}
+                                  createdUser={item.createdUser || '—'}
                                   updatedDate={item.updatedAt || '15-09-2026'}
-                                  updatedUser={item.updatedUser || 'admin'}
+                                  updatedUser={item.updatedUser || '—'}
                                   title={`Thông tin loại ${item.name}`}
                                 />
                               </td>
@@ -1557,7 +1559,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                             </tr>
                           ))}
                         </tbody>
-                      </table>
+                      </ResponsiveTable>
                     </div>
                   </div>
                 )}
@@ -1577,10 +1579,10 @@ export const DriverProfileCatalogPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block mb-1 font-bold text-slate-700">Khu liên hợp</label>
-              <select
+              <SelectText
                 disabled={Boolean(editingUnit)}
                 value={unitForm.complexCode}
-                onChange={(e) => setUnitForm({ ...unitForm, complexCode: e.target.value })}
+                onChange={value => setUnitForm({ ...unitForm, complexCode: value })}
                 className="w-full h-9 rounded-lg border border-slate-300 px-2 bg-white"
               >
                 {catalogComplexes.map((c) => (
@@ -1588,13 +1590,13 @@ export const DriverProfileCatalogPage: React.FC = () => {
                     {c.code} - {c.name}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
             <div>
               <label className="block mb-1 font-bold text-slate-700">Loại đơn vị</label>
-              <select
+              <SelectText
                 value={unitForm.unitType}
-                onChange={(e) => setUnitForm({ ...unitForm, unitType: e.target.value as DriverManagementUnitType })}
+                onChange={value => setUnitForm({ ...unitForm, unitType: value as DriverManagementUnitType })}
                 className="w-full h-9 rounded-lg border border-slate-300 px-2 bg-white"
               >
                 {Object.entries(TYPE_LABELS).map(([k, v]) => (
@@ -1602,7 +1604,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                     {v}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -1633,10 +1635,10 @@ export const DriverProfileCatalogPage: React.FC = () => {
           {unitForm.level === 'TEAM' && (
             <div>
               <label className="block mb-1 font-bold text-slate-700">Đơn vị chủ quản trực tiếp</label>
-              <select
+              <SelectText
                 required
                 value={unitForm.parentId}
-                onChange={(e) => setUnitForm({ ...unitForm, parentId: e.target.value })}
+                onChange={value => setUnitForm({ ...unitForm, parentId: value })}
                 className="w-full h-9 rounded-lg border border-slate-300 px-2 bg-white"
               >
                 <option value="">Chọn đơn vị chủ quản...</option>
@@ -1647,7 +1649,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                       {u.name} ({u.code})
                     </option>
                   ))}
-              </select>
+              </SelectText>
             </div>
           )}
 
@@ -1752,17 +1754,16 @@ export const DriverProfileCatalogPage: React.FC = () => {
             </div>
             <div>
               <label className="block mb-1 font-bold text-slate-700">Phân nhóm bằng lái</label>
-              <select
+              <SelectText
                 value={licenseClassForm.category}
-                onChange={(e) =>
-                  setLicenseClassForm({ ...licenseClassForm, category: e.target.value as any })
+                onChange={value => setLicenseClassForm({ ...licenseClassForm, category: value as any })
                 }
                 className="w-full h-9 rounded-lg border border-slate-300 px-2 bg-white"
               >
                 <option value="ROAD_LICENSE">GPLX đường bộ</option>
                 <option value="AGRI_MACHINERY">Cơ giới nông nghiệp</option>
                 <option value="CONSTRUCTION">Máy công trình</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -1886,16 +1887,16 @@ export const DriverProfileCatalogPage: React.FC = () => {
             </div>
             <div>
               <label className="block mb-1 font-bold text-slate-700">Màu sắc cảnh báo</label>
-              <select
+              <SelectText
                 value={complianceForm.badgeVariant}
-                onChange={(e) => setComplianceForm({ ...complianceForm, badgeVariant: e.target.value as any })}
+                onChange={value => setComplianceForm({ ...complianceForm, badgeVariant: value as any })}
                 className="w-full h-9 rounded-lg border border-slate-300 px-2 bg-white"
               >
                 <option value="green">Xanh lá (Hợp lệ)</option>
                 <option value="amber">Vàng (Cảnh báo gia hạn)</option>
                 <option value="red">Đỏ (Nguy hiểm / Hết hạn)</option>
                 <option value="gray">Xám (Thiếu dữ liệu)</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -2015,14 +2016,14 @@ export const DriverProfileCatalogPage: React.FC = () => {
             </div>
             <div>
               <label className="block mb-1 font-bold text-slate-700">Cho phép điều xe</label>
-              <select
+              <SelectText
                 value={employmentForm.canDispatch ? 'true' : 'false'}
-                onChange={(e) => setEmploymentForm({ ...employmentForm, canDispatch: e.target.value === 'true' })}
+                onChange={value => setEmploymentForm({ ...employmentForm, canDispatch: value === 'true' })}
                 className="w-full h-9 rounded-lg border border-slate-300 px-2 bg-white"
               >
                 <option value="true">Có (Được nhận xe & lệnh)</option>
                 <option value="false">Không (Khóa điều xe)</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -2130,14 +2131,14 @@ export const DriverProfileCatalogPage: React.FC = () => {
             </div>
             <div>
               <label className="block mb-1 font-bold text-slate-700">Cấp phân nhóm</label>
-              <select
+              <SelectText
                 value={unitTypeForm.level}
-                onChange={(e) => setUnitTypeForm({ ...unitTypeForm, level: e.target.value as any })}
+                onChange={value => setUnitTypeForm({ ...unitTypeForm, level: value as any })}
                 className="w-full h-9 rounded-lg border border-slate-300 px-2 bg-white"
               >
                 <option value="OWNER">Cấp 2 - Đơn vị chủ quản</option>
                 <option value="TEAM">Cấp 3 - Đội/Tổ trực thuộc</option>
-              </select>
+              </SelectText>
             </div>
           </div>
 

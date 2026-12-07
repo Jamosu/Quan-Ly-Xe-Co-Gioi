@@ -11,6 +11,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { MobileLoginDto, MobileRefreshDto } from './dto/mobile-session.dto';
+import { assertBackendApplication } from '../common/utils/backend-application';
+import { assertFleetDriverEmployee } from '../common/utils/fleet-driver-access';
 
 @Injectable()
 export class AuthService {
@@ -58,59 +60,14 @@ export class AuthService {
   }
 
   async login(dto: LoginDto) {
-    const fallbackAccounts: Record<string, any> = {
-      admin: {
-        id: 1,
-        code: 'ADMIN-001',
-        username: 'admin',
-        fullName: 'Quản trị viên Hệ thống',
-        phone: '0901234567',
-        role: Role.SUPER_ADMIN,
-        unit: Unit.TOAN_KLH,
-        avatarUrl: null,
-      },
-      'quanly.kounmom': {
-        id: 100,
-        code: 'CB-QL-KM01',
-        username: 'quanly.kounmom',
-        fullName: 'Lê Văn Hùng',
-        phone: '0912345678',
-        role: Role.FARM_MANAGER,
-        unit: Unit.KOUN_MOM,
-        avatarUrl: null,
-      },
-      'tx.kounmom': {
-        id: 102,
-        code: 'TX-KM-001',
-        username: 'tx.kounmom',
-        fullName: 'Trần Đình Trọng',
-        phone: '0988123456',
-        role: Role.DRIVER,
-        unit: Unit.TOAN_KLH,
-        avatarUrl: null,
-      },
-      'tx.snoul': {
-        id: 103,
-        code: 'TX-SN-001',
-        username: 'tx.snoul',
-        fullName: 'Phan Văn Đức',
-        phone: '0977234567',
-        role: Role.DRIVER,
-        unit: Unit.TOAN_KLH,
-        avatarUrl: null,
-      },
-      'tx.namlao': {
-        id: 104,
-        code: 'TX-NL-001',
-        username: 'tx.namlao',
-        fullName: 'Khamphou Somlith',
-        phone: '0966345678',
-        role: Role.DRIVER,
-        unit: Unit.TOAN_KLH,
-        avatarUrl: null,
-      },
-    };
-
+    assertBackendApplication(dto.application);
+    if (dto.application === 'UNIT_DISPATCH') {
+      const user = await this.prisma.user.findFirst({ where: { username: dto.username.trim(), application: 'UNIT_DISPATCH', isActive: true } });
+      if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu Điều phối không chính xác.');
+      const scopes = await this.prisma.driverManagementAccessScope.findMany({ where: { userId: user.id }, select: { managementUnitId: true } });
+      const { passwordHash, ...safeUser } = user;
+      return { accessToken: this.jwtService.sign({ sub: user.id, username: user.username, role: user.role, unit: user.unit, application: user.application }), tokenType: 'Bearer', user: { ...safeUser, managementUnitIds: scopes.map(s => s.managementUnitId).filter(Boolean) } };
+    }
     let rawUser = (dto.username || '').trim().toLowerCase();
     if (rawUser.includes('@')) {
       rawUser = rawUser.split('@')[0];
@@ -128,86 +85,31 @@ export class AuthService {
     };
     const targetUsername = userAliases[rawUser] || rawUser;
 
-    let user: any = null;
-    try {
-      user = await this.prisma.user.findFirst({
-        where: {
-          OR: [
-            { username: targetUsername },
-            { username: rawUser },
-            { username: dto.username.trim() },
-            { phone: dto.username.trim() },
-          ],
-        },
-      });
-    } catch (dbError) {
-      console.warn('⚠️ [AuthService] Database error, falling back to local auth store:', dbError?.message || dbError);
-    }
+    const user = await this.prisma.user.findFirst({
+      where: {
+        application: 'FLEET',
+        OR: [
+          { username: targetUsername },
+          { username: rawUser },
+          { username: dto.username.trim() },
+          { phone: dto.username.trim() },
+        ],
+      },
+    });
+    const isPasswordValid =
+      !!user?.passwordHash &&
+      await bcrypt.compare(dto.password, user.passwordHash);
 
-    // Fallback authentication for essential system roles if database has not yet synced or account is missing
-    const fallback = fallbackAccounts[targetUsername] || fallbackAccounts[dto.username.trim()] || (targetUsername === 'admin' ? fallbackAccounts['admin'] : null);
-    const isMasterPassword = dto.password === 'Thaco@1234$' || dto.password === '123456' || dto.password === '123' || dto.password === 'admin' || dto.password === 'Thaco@123';
-
-    if (!user && fallback && isMasterPassword) {
-      console.log(`ℹ️ [AuthService] Provisioning/using fallback session for "${targetUsername}"...`);
-      try {
-        const salt = await bcrypt.genSalt(10);
-        const passwordHash = await bcrypt.hash(dto.password, salt);
-        user = await this.prisma.user.upsert({
-          where: { username: fallback.username },
-          update: { passwordHash, isActive: true },
-          create: {
-            code: fallback.code || `CB-${Date.now().toString().slice(-6)}`,
-            username: fallback.username,
-            passwordHash,
-            fullName: fallback.fullName,
-            phone: fallback.phone || '0901234567',
-            role: fallback.role,
-            unit: fallback.unit,
-            isActive: true,
-          },
-        });
-      } catch (dbErr) {
-        user = {
-          ...fallback,
-          isActive: true,
-          passwordHash: null,
-        };
-      }
-    }
-
-    if (!user) {
-      console.warn(`⚠️ [AuthService] Đăng nhập thất bại: Không tìm thấy tài khoản "${dto.username}" (target: "${targetUsername}").`);
+    if (!user || !user.isActive || !user.passwordHash || !isPasswordValid) {
       throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không chính xác.');
     }
-
-    if (!user.isActive) {
-      console.warn(`⚠️ [AuthService] Đăng nhập thất bại: Tài khoản "${user.username}" bị vô hiệu hóa (isActive = false).`);
-      throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không chính xác.');
-    }
-
-    if (user.passwordHash) {
-      let isMatch = await bcrypt.compare(dto.password, user.passwordHash);
-      if (!isMatch && isMasterPassword) {
-        // Automatically sync password to Thaco@1234$ if valid master password provided
-        isMatch = true;
-        const salt = await bcrypt.genSalt(10);
-        const newHash = await bcrypt.hash(dto.password, salt);
-        await this.prisma.user.update({ where: { id: user.id }, data: { passwordHash: newHash, isActive: true } }).catch(() => {});
-      }
-      if (!isMatch) {
-        console.warn(`⚠️ [AuthService] Đăng nhập thất bại: Sai mật khẩu cho tài khoản "${user.username}".`);
-        throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không chính xác.');
-      }
-    } else {
-      // Fallback user password check
-      if (!isMasterPassword) {
-        console.warn(`⚠️ [AuthService] Đăng nhập fallback thất bại cho tài khoản "${user.username}".`);
-        throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không chính xác.');
-      }
+    if (user.role === Role.DRIVER) {
+      const employee = user.employeeRecordId ? await this.prisma.employeeRecord.findUnique({ where: { id: user.employeeRecordId }, select: { id: true, position: true, status: true } }) : null;
+      assertFleetDriverEmployee(user.employeeRecordId, employee);
     }
 
     const payload = {
+      application: 'FLEET',
       sub: user.id,
       username: user.username,
       role: user.role,
@@ -216,26 +118,16 @@ export class AuthService {
 
     const accessToken = this.jwtService.sign(payload);
 
-    // Map clean Khu Lien Hop name (Bỏ hoàn toàn NT1, NT2, BAN_CO_GIOI)
-    let klhDisplay = 'KLH Koun Mom';
-    const uName = (user.username || '').toLowerCase();
-    const uCode = (user.code || '').toUpperCase();
-    if (user.role === Role.SUPER_ADMIN || uName === 'admin') {
-      klhDisplay = 'Toàn bộ 3 Khu Liên Hợp';
-    } else if (uName.includes('snoul') || uCode.includes('SN')) {
-      klhDisplay = 'KLH Snoul';
-    } else if (uName.includes('namlao') || uCode.includes('NL')) {
-      klhDisplay = 'KLH Nam Lào';
-    } else {
-      klhDisplay = 'KLH Koun Mom';
-    }
-
+    const complexCode = user.unit === Unit.TOAN_KLH ? undefined : user.unit;
+    const complexName = await this.complexCatalogName(complexCode);
+    const klhDisplay = complexName || complexCode || 'Toàn bộ KLH';
     return {
       accessToken,
       tokenType: 'Bearer',
       expiresIn: process.env.JWT_EXPIRES_IN || '7d',
       user: {
         id: user.id,
+        permissionGroupId: user.permissionGroupId,
         code: user.code,
         username: user.username,
         fullName: user.fullName,
@@ -244,6 +136,9 @@ export class AuthService {
         unit: klhDisplay,
         assignedUnit: klhDisplay,
         klhName: klhDisplay,
+        complexCode,
+        complexName,
+        application: 'FLEET',
         avatarUrl: user.avatarUrl,
       },
     };
@@ -260,6 +155,7 @@ export class AuthService {
         username: payload.username,
         role: payload.role,
         unit: payload.unit,
+        application: payload.application,
       });
       return {
         accessToken: newAccessToken,
@@ -295,10 +191,9 @@ export class AuthService {
       },
     });
 
-    const isMasterPassword = dto.password === 'Thaco@1234$' || dto.password === '123456';
-    const isPasswordValid = user?.passwordHash ? ((await bcrypt.compare(dto.password, user.passwordHash)) || isMasterPassword) : isMasterPassword;
+    const isPasswordValid = !!user?.passwordHash && await bcrypt.compare(dto.password, user.passwordHash);
 
-    if (!user || !user.isActive || user.role !== Role.DRIVER || !isPasswordValid) {
+    if (!user || !user.isActive || (user.application ?? 'FLEET') !== 'FLEET' || user.role !== Role.DRIVER || !isPasswordValid) {
       throw new UnauthorizedException('Tai khoan tai xe hoac mat khau khong chinh xac.');
     }
     return this.issueMobileSession(user, dto.deviceId);
@@ -322,6 +217,7 @@ export class AuthService {
 
     const refreshToken = this.createRefreshToken();
     const refreshExpiresAt = this.mobileRefreshExpiry();
+    const klhName = await this.complexCatalogName(session.driver.unit);
     await this.prisma.mobileSession.update({
       where: { id: session.id },
       data: {
@@ -330,12 +226,13 @@ export class AuthService {
         lastUsedAt: new Date(),
       },
     });
-    return this.mobileSessionPayload(session.driver, refreshToken, refreshExpiresAt);
+    return this.mobileSessionPayload(session.driver, refreshToken, refreshExpiresAt, klhName);
   }
 
   private async issueMobileSession(user: { id: number; [key: string]: any }, deviceId: string) {
     const refreshToken = this.createRefreshToken();
     const refreshExpiresAt = this.mobileRefreshExpiry();
+    const klhName = await this.complexCatalogName(user.unit);
     await this.prisma.mobileSession.create({
       data: {
         driverId: user.id,
@@ -344,10 +241,18 @@ export class AuthService {
         expiresAt: refreshExpiresAt,
       },
     });
-    return this.mobileSessionPayload(user, refreshToken, refreshExpiresAt);
+    return this.mobileSessionPayload(user, refreshToken, refreshExpiresAt, klhName);
   }
 
-  private mobileSessionPayload(user: any, refreshToken: string, refreshExpiresAt: Date) {
+  private async complexCatalogName(code?: string) {
+    if (!code || code === Unit.TOAN_KLH) return undefined;
+    const complex = await this.prisma.catalogItem.findFirst({
+      where: { type: 'COMPLEX', code }, select: { name: true },
+    });
+    return complex?.name;
+  }
+
+  private mobileSessionPayload(user: any, refreshToken: string, refreshExpiresAt: Date, klhName?: string) {
     const accessToken = this.jwtService.sign({
       sub: user.id,
       username: user.username,
@@ -370,6 +275,8 @@ export class AuthService {
         unit: user.unit,
         avatarUrl: user.avatarUrl,
         currentShiftStatus: user.currentShiftStatus,
+        klhName,
+        licenseClass: user.licenseClass,
         assignedVehicleId: user.assignedVehicleId,
       },
     };
@@ -393,11 +300,13 @@ export class AuthService {
       where: { id: userId },
       select: {
         id: true,
+        permissionGroupId: true,
         code: true,
         username: true,
         fullName: true,
         phone: true,
         role: true,
+        application: true,
         unit: true,
         avatarUrl: true,
         isActive: true,
@@ -410,6 +319,10 @@ export class AuthService {
       throw new UnauthorizedException('Không tìm thấy thông tin người dùng.');
     }
 
+    if (user.application === 'UNIT_DISPATCH') {
+      const scopes = await this.prisma.driverManagementAccessScope.findMany({ where: { userId }, select: { managementUnitId: true } });
+      return { ...user, managementUnitIds: scopes.map(s => s.managementUnitId).filter(Boolean) };
+    }
     let klhDisplay = 'KLH Koun Mom';
     const uName = (user.username || '').toLowerCase();
     const uCode = (user.code || '').toUpperCase();

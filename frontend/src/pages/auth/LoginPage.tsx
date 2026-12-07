@@ -1,17 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Lock,
   UserPlus,
   User,
   Shield,
-  Smartphone,
   Eye,
   EyeOff,
   AlertCircle,
   ArrowRight,
   Loader2,
-  ExternalLink,
   Tractor,
   Truck,
   Gauge,
@@ -20,99 +18,80 @@ import {
   MapPin,
   Activity,
   CheckCircle2,
+  BookOpen,
+  HelpCircle,
 } from 'lucide-react';
-import { apiClient, setSessionAuth, clearSessionAuth } from '../../api/client';
+import { apiClient, setSessionAuth } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
+import { Modal } from '../../components/common/Modal';
+import { COMMON_SYSTEM_ERRORS } from '../../utils/errorCatalog';
+import { apiErrorMessage } from '../../api/apiError';
+
+interface QuickLoginAccount {
+  name: string;
+  role: string;
+  username: string;
+  icon?: 'truck';
+}
+
+const MAIN_SAMPLE_ACCOUNTS: QuickLoginAccount[] = [
+  { name: 'Lãnh đạo KLH', role: 'A01 · Tài khoản mẫu', username: 'demo.a01' },
+  { name: 'Giám đốc Ban Cơ giới', role: 'A02 · Tài khoản mẫu', username: 'demo.a02' },
+  { name: 'Chuyên viên Ban Cơ giới', role: 'A03 · Tài khoản mẫu', username: 'demo.a03' },
+  { name: 'Trưởng Cơ giới XN Chuối DP1', role: 'A04 · Tài khoản mẫu', username: 'demo.a04.dp1' },
+  { name: 'Kế hoạch XN Chuối DP1', role: 'A05 · Tài khoản mẫu', username: 'demo.a05' },
+  { name: 'Tài xế báo cáo ngày', role: 'Tài xế · Tài khoản mẫu', username: 'taixe.mau', icon: 'truck' },
+];
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const setSelectedKLH = useAppStore((s) => s.setSelectedKLH);
 
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const usernameField = useRef<HTMLInputElement>(null);
+  const passwordField = useRef<HTMLInputElement>(null);
+  const showDemo = import.meta.env.DEV && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+  const inDemo = showDemo && import.meta.env.VITE_FLEET_PRESENTATION_DEMO === '1';
+  const [demoAccounts, setDemoAccounts] = useState<QuickLoginAccount[]>([]);
+  useEffect(() => {
+    if (!inDemo) return;
+    const controller = new AbortController();
+    const url = '/api/presentation-demo/accounts';
+    void fetch(url, { signal: controller.signal }).then(async response => {
+      if (response.ok) setDemoAccounts(await response.json());
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [inDemo]);
+  const sampleAccounts = inDemo ? demoAccounts : showDemo ? MAIN_SAMPLE_ACCOUNTS : [];
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [driverBlockedModal, setDriverBlockedModal] = useState<{
-    show: boolean;
-    fullName?: string;
-    username?: string;
-    driverCode?: string;
-  }>({ show: false });
-
+  const [showErrorModal, setShowErrorModal] = useState(false);
+  const [errorFilter, setErrorFilter] = useState('');
   const redirectUrl = (location.state as any)?.from?.pathname || '/dashboard';
 
-  useEffect(() => {
-    if ((location.state as any)?.driverBlocked) {
-      clearSessionAuth();
-      setErrorMessage(
-        'Tài khoản tài xế chỉ có quyền đăng nhập trên App Mobile Lái xe, không được phép truy cập cổng Web.'
-      );
-    }
-  }, [location]);
-
-  const performLogin = async (loginUser: string, loginPass: string, klhCode?: string) => {
+  const performLogin = async (loginUser: string, loginPass?: string) => {
     setLoading(true);
     setErrorMessage('');
 
-    const cleanUser = loginUser.trim().toLowerCase();
-
-
-
     try {
-      const res = await apiClient.post('/auth/login', {
-        username: loginUser.trim(),
-        password: loginPass,
-      });
+      const res = loginPass === undefined
+        ? await apiClient.post('/presentation-demo/login', { username: loginUser })
+        : await apiClient.post('/auth/login', { username: loginUser.trim(), password: loginPass });
 
       const data = res.data?.data || res.data;
       if (!data?.accessToken) {
         throw new Error('Máy chủ không trả về token xác thực.');
       }
 
-      // Nếu là tài xế (DRIVER) -> Tự động lưu phiên và chuyển hướng thẳng vào App Mobile Lái Xe
-      if (data?.user?.role === 'DRIVER') {
-        setSessionAuth(data.accessToken, {
-          ...data.user,
-          complexCode: data.user.unit || 'KOUN_MOM',
-        });
-        navigate('/mobile/driver', { replace: true });
-        return;
-      }
+      setSessionAuth(data.accessToken, data.user);
+      setSelectedKLH(data.user?.role === 'SUPER_ADMIN' ? 'ALL' : data.user?.complexCode || 'ALL');
 
-      // Xác định KLH tự động theo tài khoản
-      const targetKLH =
-        klhCode ||
-        (loginUser.includes('snoul')
-          ? 'SNOUL'
-          : loginUser.includes('namlao')
-          ? 'NAM_LAO'
-          : loginUser.includes('kounmom')
-          ? 'KOUN_MOM'
-          : 'ALL');
-
-      setSessionAuth(data.accessToken, {
-        ...data.user,
-        complexCode: targetKLH,
-      });
-
-      if (targetKLH) {
-        setSelectedKLH(targetKLH);
-      }
-
-      navigate(redirectUrl, { replace: true });
-    } catch (err: any) {
-      const msg =
-        err.response?.data?.message ||
-        err.message ||
-        'Tên đăng nhập hoặc mật khẩu không chính xác.';
-      setErrorMessage(
-        typeof msg === 'string'
-          ? msg
-          : 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.'
-      );
+      if (data.user?.role === 'DRIVER') window.location.assign('/nhat-ky-tai-xe.html');
+      else navigate(redirectUrl, { replace: true });
+    } catch (error) {
+      setErrorMessage(apiErrorMessage(error));
     } finally {
       setLoading(false);
     }
@@ -120,17 +99,34 @@ export const LoginPage: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username.trim() || !password) {
+    const username = usernameField.current?.value.trim();
+    const password = passwordField.current?.value;
+    if (!username || !password) {
       setErrorMessage('Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.');
       return;
     }
-    performLogin(username, password);
+    void performLogin(username, password);
+  };
+
+  const selectAccount = (username: string) => {
+    const userInput = usernameField.current;
+    const passwordInput = passwordField.current;
+    if (!userInput || !passwordInput) return;
+
+    if (userInput.value.trim().toLowerCase() === username && passwordInput.value) {
+      void performLogin(username, passwordInput.value);
+      return;
+    }
+    userInput.value = username;
+    passwordInput.value = '';
+    setErrorMessage('');
+    passwordInput.focus();
   };
 
   return (
-    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-white select-none font-sans">
+    <div className="login-page min-h-screen w-full flex flex-col lg:flex-row bg-white select-none font-sans">
       {/* Left Full-Height Banner Column */}
-      <div className="lg:w-[54%] xl:w-[58%] min-h-[420px] lg:min-h-screen flex flex-col justify-between p-8 sm:p-12 lg:p-16 relative bg-gradient-to-b from-[#f8fafc] via-[#f1f5f9]/70 to-emerald-50/50 border-b lg:border-b-0 lg:border-r border-slate-200/80 overflow-hidden">
+      <div className="login-intro lg:w-[54%] xl:w-[58%] min-h-[420px] lg:min-h-screen flex flex-col justify-between p-8 sm:p-12 lg:p-16 relative bg-gradient-to-b from-[#f8fafc] via-[#f1f5f9]/70 to-emerald-50/50 border-b lg:border-b-0 lg:border-r border-slate-200/80 overflow-hidden">
         
         {/* Top Branding Area */}
         <div className="relative z-10">
@@ -157,7 +153,7 @@ export const LoginPage: React.FC = () => {
             QUẢN LÝ HIỆU QUẢ HƠN.
           </h1>
           <p className="mt-3 text-xs sm:text-sm text-slate-500 max-w-md leading-relaxed font-medium">
-            Nền tảng số hóa quản trị đội xe cơ giới, máy nông nghiệp và điều hành vận hành tập trung.
+            Quản lý tập trung Xe/MMTB, phân bổ, giám sát GPS và theo dõi tình trạng tài sản.
           </p>
 
           {/* Functional Pillars / Capabilities (No data records) */}
@@ -172,7 +168,7 @@ export const LoginPage: React.FC = () => {
             </div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-xs font-semibold text-slate-700 shadow-2xs">
               <Activity className="w-3.5 h-3.5 text-amber-600" />
-              <span>Điều phối lệnh xe</span>
+              <span>Phân bổ & Điều chuyển</span>
             </div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-xs font-semibold text-slate-700 shadow-2xs">
               <Wrench className="w-3.5 h-3.5 text-slate-600" />
@@ -229,7 +225,7 @@ export const LoginPage: React.FC = () => {
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <div className="flex items-center gap-1.5">
                   <div className="w-2 h-2 rounded-full bg-emerald-500" />
-                  <span className="text-[11px] font-bold text-slate-700">Điều phối cơ giới</span>
+                  <span className="text-[11px] font-bold text-slate-700">Quản lý cơ giới</span>
                 </div>
                 <Truck className="w-3.5 h-3.5 text-slate-400" />
               </div>
@@ -295,15 +291,26 @@ export const LoginPage: React.FC = () => {
               Đăng nhập
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-2">
-              Sử dụng tài khoản quản lý / điều hành để đăng nhập.
+              Sử dụng tài khoản được cấp để truy cập hệ thống.
             </p>
           </div>
 
-          {/* Error Message */}
           {errorMessage && (
-            <div className="mt-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs sm:text-sm font-medium flex items-center gap-2.5 animate-in fade-in">
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-              <span>{errorMessage}</span>
+            <div className="mt-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm font-medium space-y-1.5 animate-in fade-in">
+              <div className="flex items-center justify-between gap-2 border-b border-rose-200/80 pb-1.5">
+                <div className="flex items-center gap-2 font-bold text-rose-900">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                  <span>Chưa đăng nhập được</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowErrorModal(true)}
+                  className="text-[11px] underline text-rose-700 hover:text-rose-900 font-semibold cursor-pointer shrink-0"
+                >
+                  Bảng tra cứu lỗi
+                </button>
+              </div>
+              <p role="alert" className="text-xs text-rose-700">{errorMessage}</p>
             </div>
           )}
 
@@ -311,7 +318,7 @@ export const LoginPage: React.FC = () => {
           <form onSubmit={handleSubmit} className="mt-6 sm:mt-8 space-y-4 sm:space-y-5">
             {/* Username Input */}
             <div className="space-y-1.5">
-              <label className="block text-xs sm:text-sm font-bold text-slate-800">
+              <label htmlFor="login-username" className="block text-xs sm:text-sm font-bold text-slate-800">
                 Tài khoản
               </label>
               <div className="relative">
@@ -319,10 +326,12 @@ export const LoginPage: React.FC = () => {
                   <UserPlus className="w-4 h-4" />
                 </div>
                 <input
+                  ref={usernameField}
+                  id="login-username"
+                  name="username"
+                  autoComplete="username"
                   type="text"
                   required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
                   placeholder="Nhập tên đăng nhập (VD: admin, long.ct)"
                   className="w-full bg-[#f0f4f9] hover:bg-[#e9eff6] focus:bg-white text-slate-800 pl-11 pr-4 py-3 sm:py-3.5 rounded-xl text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-[#007A33]/30 border border-transparent focus:border-[#007A33] transition-all placeholder:text-slate-400"
                 />
@@ -331,7 +340,7 @@ export const LoginPage: React.FC = () => {
 
             {/* Password Input */}
             <div className="space-y-1.5">
-              <label className="block text-xs sm:text-sm font-bold text-slate-800">
+              <label htmlFor="login-password" className="block text-xs sm:text-sm font-bold text-slate-800">
                 Mật khẩu
               </label>
               <div className="relative">
@@ -339,10 +348,12 @@ export const LoginPage: React.FC = () => {
                   <Lock className="w-4 h-4" />
                 </div>
                 <input
+                  ref={passwordField}
+                  id="login-password"
+                  name="password"
+                  autoComplete="current-password"
                   type={showPassword ? 'text' : 'password'}
                   required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••••••"
                   className="w-full bg-[#f0f4f9] hover:bg-[#e9eff6] focus:bg-white text-slate-800 pl-11 pr-11 py-3 sm:py-3.5 rounded-xl text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-[#007A33]/30 border border-transparent focus:border-[#007A33] transition-all placeholder:text-slate-400"
                 />
@@ -399,83 +410,78 @@ export const LoginPage: React.FC = () => {
             </button>
           </form>
 
-          {/* Divider "hoặc" */}
           <div className="relative flex py-5 sm:py-6 items-center">
-            <div className="flex-grow border-t border-slate-200"></div>
-            <span className="flex-shrink mx-3 text-xs text-slate-400 uppercase tracking-wider">
-              hoặc
-            </span>
-            <div className="flex-grow border-t border-slate-200"></div>
+            <span className="flex-grow border-t border-slate-200" />
+            <span className="mx-3 text-xs text-slate-500">Chọn tài khoản</span>
+            <span className="flex-grow border-t border-slate-200" />
           </div>
 
-          {/* Quick login accounts */}
-          <div className="flex flex-wrap items-center justify-center gap-2.5 mb-4">
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                setUsername('admin');
-                setPassword('123');
-                void performLogin('admin', '123', 'ALL');
-              }}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition-colors flex items-center gap-1.5 cursor-pointer"
-              title="Đăng nhập tài khoản Admin mẫu"
-            >
-              <Shield className="w-3.5 h-3.5 text-[#007A33]" />
-              <span>Admin</span>
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                setUsername('quanly.toanhe');
-                setPassword('123');
-                void performLogin('quanly.toanhe', '123', 'ALL');
-              }}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              title="Đăng nhập nhân sự quản lý toàn hệ thống"
-            >
-              <User className="w-3.5 h-3.5 text-[#007A33]" />
-              <span>Nhân sự quản lý</span>
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                setUsername('quanly.kounmom');
-                setPassword('123');
-                void performLogin('quanly.kounmom', '123', 'KOUN_MOM');
-              }}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              title="Đăng nhập nhân sự quản lý cơ giới và khu vực"
-            >
-              <User className="w-3.5 h-3.5 text-[#007A33]" />
-              <span>Quản lý cơ giới & khu vực</span>
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                setUsername('km.tx001');
-                const pass = 'Thaco@1234' + String.fromCharCode(36);
-                setPassword(pass);
-                void performLogin('km.tx001', pass, 'KOUN_MOM');
-              }}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-300 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              title="Đăng nhập tài xế Nguyễn Văn Minh (Làm đất Koun Mom)"
-            >
-              <Smartphone className="w-3.5 h-3.5 text-[#007A33]" />
-              <span>Tài xế Nguyễn Văn Minh</span>
-            </button>
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 mb-4">
+            {[
+              { name: 'Admin', role: 'Quản trị hệ thống', username: 'admin', icon: 'shield' },
+              { name: 'Quản lý phần mềm', role: 'Điều hành', username: 'quanly.toanhe' },
+            ].map(account => (
+              <button
+                key={account.username}
+                type="button"
+                disabled={loading}
+                onClick={() => selectAccount(account.username)}
+                className="min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition-colors flex items-center gap-2.5 disabled:opacity-60 text-left"
+              >
+                {account.icon ? <Shield className="size-4 shrink-0 text-[#007A33]" /> : <User className="size-4 shrink-0 text-[#007A33]" />}
+                <span className="min-w-0">
+                  <span className="block text-sm font-bold">{account.name}</span>
+                  <span className="block text-xs text-slate-600">{account.role}</span>
+                </span>
+              </button>
+            ))}
           </div>
 
-          <a href="/mobile/driver" className="mb-4 flex items-center justify-center gap-1 text-xs font-semibold text-[#007A33] hover:underline">
-            Mở App Lái Xe <ArrowRight className="w-3 h-3" />
-          </a>
+          {!!sampleAccounts.length && (
+            <section aria-label={inDemo ? 'Tài khoản Demo' : 'Tài khoản mẫu'} className="mb-4">
+              <h2 className="mb-2 text-xs font-semibold text-slate-600">
+                {inDemo ? 'Tài khoản Demo' : 'Tài khoản mẫu · Bản chính'}
+              </h2>
+              <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2">
+                {sampleAccounts.map(account => {
+                  const Icon = account.icon === 'truck' ? Truck : User;
+                  const className = 'min-h-[52px] px-3 py-2.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition-colors flex items-center gap-2.5 disabled:opacity-60 text-left';
+                  const content = (
+                    <>
+                      <Icon className="size-4 shrink-0 text-[#007A33]" />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-bold">{account.name}</span>
+                        <span className="block text-xs text-slate-600">{account.role}</span>
+                      </span>
+                    </>
+                  );
+                  return (
+                    <button key={account.username} id={account.username} type="button" disabled={loading} className={className}
+                      onClick={() => inDemo ? void performLogin(account.username) : selectAccount(account.username)}>
+                      {content}
+                    </button>
+                  );
+                })}
+              </div>
+              {!inDemo && <p className="mt-2 text-xs text-slate-500">Chọn tài khoản rồi nhập mật khẩu hiện có để đăng nhập bản chính.</p>}
+            </section>
+          )}
 
-          {/* Support Box */}
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm text-slate-600 leading-relaxed">
-            <span className="font-bold text-slate-800">Cần hỗ trợ?</span> Liên hệ Ban Chuyển Đổi Số THACO AGRI để được cấp quyền truy cập.
+
+
+          {/* Support Box & Error Catalog Quick Link */}
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm text-slate-600 leading-relaxed flex items-center justify-between gap-3">
+            <div>
+              <span className="font-bold text-slate-800">Cần hỗ trợ?</span> Liên hệ Ban Chuyển Đổi Số THACO AGRI để được cấp quyền truy cập.
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowErrorModal(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 shadow-xs shrink-0 cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-primary" />
+              <span>Tra cứu mã lỗi</span>
+            </button>
           </div>
         </div>
 
@@ -485,43 +491,68 @@ export const LoginPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Driver Blocked Warning Modal */}
-      {driverBlockedModal.show && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-amber-200 space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
-              <Smartphone className="w-6 h-6" />
-            </div>
-            <div className="text-center">
-              <h3 className="text-base font-bold text-slate-900">
-                Tài Khoản Chỉ Dùng Trên App Mobile
-              </h3>
-              <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                Tài khoản <b>{driverBlockedModal.username}</b> là tài khoản dành riêng cho{' '}
-                <b>Tài xế cơ giới</b> trên Ứng dụng Di động.
-                <br />
-                Hệ thống <b>không cho phép đăng nhập trên Cổng thông tin Web</b>.
-              </p>
-            </div>
-            <div className="flex gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setDriverBlockedModal({ show: false })}
-                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors"
-              >
-                Đóng lại
-              </button>
-              <a
-                href="/mobile/driver"
-                className="flex-1 py-2.5 rounded-xl bg-[#007A33] hover:bg-[#00662a] text-xs font-bold text-white flex items-center justify-center gap-1 transition-colors shadow-xs"
-              >
-                <span>Mở App Lái Xe</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </div>
+      {/* Error Catalog Modal */}
+      <Modal
+        isOpen={showErrorModal}
+        onClose={() => setShowErrorModal(false)}
+        title="Danh mục mã lỗi hệ thống THACO AGRI Fleet"
+        subtitle="Mạng, đăng nhập và máy chủ"
+        size="2xl"
+      >
+        <div className="space-y-4">
+          <div className="relative">
+            <input
+              type="text"
+              value={errorFilter}
+              onChange={(e) => setErrorFilter(e.target.value)}
+              placeholder="Tìm kiếm theo mã lỗi (ERR_NETWORK, 401, 500...) hoặc tên lỗi..."
+              className="h-10 w-full rounded-xl border border-slate-200 px-3.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/30"
+            />
+          </div>
+
+          <div className="overflow-x-auto max-h-[460px] rounded-xl border border-slate-200">
+            <table className="min-w-full divide-y divide-slate-200 text-xs">
+              <thead className="bg-slate-100 sticky top-0 font-bold text-slate-700">
+                <tr>
+                  <th className="px-3 py-2.5 text-left w-32">Mã lỗi</th>
+                  <th className="px-3 py-2.5 text-left w-44">Tên lỗi</th>
+                  <th className="px-3 py-2.5 text-left">Nguyên nhân</th>
+                  <th className="px-3 py-2.5 text-left">Cách khắc phục</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {COMMON_SYSTEM_ERRORS.filter((err) => {
+                  if (!errorFilter.trim()) return true;
+                  const term = errorFilter.trim().toLowerCase();
+                  return (
+                    err.code.toLowerCase().includes(term) ||
+                    err.name.toLowerCase().includes(term) ||
+                    err.cause.toLowerCase().includes(term)
+                  );
+                }).map((err) => (
+                  <tr key={err.code} className="hover:bg-slate-50 transition-colors">
+                    <td className="px-3 py-2.5 font-mono font-bold text-rose-700 whitespace-nowrap align-top">
+                      <span className="inline-block px-2 py-0.5 rounded bg-rose-50 border border-rose-200">
+                        {err.code}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 font-semibold text-slate-900 align-top">
+                      {err.name}
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-600 leading-relaxed align-top">
+                      {err.cause}
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-800 font-medium leading-relaxed align-top">
+                      {err.remedy}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
-      )}
+      </Modal>
+
     </div>
   );
 };

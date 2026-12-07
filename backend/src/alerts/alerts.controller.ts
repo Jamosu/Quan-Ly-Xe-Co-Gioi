@@ -1,5 +1,7 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { CatalogWrite } from '../common/guards/catalog-write.guard';
+import { CreateAlertRuleDto } from './dto/update-alert-rule.dto';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { OperationalActor } from '../common/utils/operational-access';
 import { AlertsService } from './alerts.service';
@@ -31,7 +33,20 @@ export class AlertsController {
     return this.alertsService.getRules();
   }
 
+  @Post('rules')
+  @CatalogWrite()
+  createRule(@Body() dto: CreateAlertRuleDto, @CurrentUser() actor: OperationalActor) { return this.alertsService.createRule(dto, actor); }
+
+  @Post('rules/:id/deactivate')
+  @CatalogWrite('deactivate')
+  deactivate(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.alertsService.updateRule(id, { status: 'DISABLED' }, actor); }
+
+  @Delete('rules/:id')
+  @CatalogWrite('delete')
+  removeRule(@Param('id', ParseIntPipe) id: number) { return this.alertsService.removeRule(id); }
+
   @Patch('rules/:id')
+  @CatalogWrite()
   @ApiOperation({ summary: 'Cập nhật quy tắc cảnh báo (chỉ SUPER_ADMIN)' })
   updateRule(
     @Param('id', ParseIntPipe) id: number,

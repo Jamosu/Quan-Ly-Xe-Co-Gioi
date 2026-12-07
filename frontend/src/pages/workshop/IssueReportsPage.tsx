@@ -1,9 +1,12 @@
+import { ListKanbanSwitch } from '../../components/data-display/ListKanbanSwitch';
+import { SelectText } from '../../components/common/SelectText';
 import React, { useState, useEffect } from 'react';
 import { FilterBar } from '../../components/filters/FilterBar';
 import { DataTable, Column } from '../../components/data-display/DataTable';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
+import { DetailField, DetailSection } from '../../components/fleet/FleetDetailLayout';
 import { StatCard } from '../../components/data-display/StatCard';
 import { KPIGrid } from '../../components/data-display/KPIGrid';
 import { apiClient } from '../../api/client';
@@ -16,7 +19,6 @@ import {
   Truck,
   CheckCircle2,
   Layers,
-  Kanban as KanbanIcon,
   FileText,
 } from 'lucide-react';
 
@@ -33,7 +35,7 @@ interface IssueReportItem {
 }
 
 export const IssueReportsPage: React.FC = () => {
-  const [activeView, setActiveView] = useState<'kanban' | 'table'>('kanban');
+  const [activeView, setActiveView] = useState<'table' | 'kanban'>('table');
   const [selectedReport, setSelectedReport] = useState<IssueReportItem | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [reportsList, setReportsList] = useState<IssueReportItem[]>([]);
@@ -190,36 +192,7 @@ export const IssueReportsPage: React.FC = () => {
       </KPIGrid>
 
       {/* View Switcher */}
-      <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-2">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setActiveView('kanban')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
-              activeView === 'kanban'
-                ? 'bg-primary text-white shadow-sm'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-            }`}
-          >
-            <KanbanIcon className="w-3.5 h-3.5" />
-            Luồng Tiếp Nhận & Phân Loại (Kanban)
-          </button>
-          <button
-            onClick={() => setActiveView('table')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
-              activeView === 'table'
-                ? 'bg-primary text-white shadow-sm'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5" />
-            Bảng Danh Sách Phiếu BM09 (Table)
-          </button>
-        </div>
-
-        <span className="text-xs font-bold text-slate-500 hidden sm:inline">
-          Tổng cộng: <b>6 phiếu tiếp nhận</b>
-        </span>
-      </div>
+      <ListKanbanSwitch view={activeView === 'table' ? 'list' : 'kanban'} onChange={mode => setActiveView(mode === 'list' ? 'table' : 'kanban')} />
 
       {/* KANBAN VIEW */}
       {activeView === 'kanban' && (
@@ -298,20 +271,13 @@ export const IssueReportsPage: React.FC = () => {
           subtitle={`${selectedReport.title}`}
           size="md"
         >
-          <div className="space-y-3.5 text-xs text-slate-700">
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex justify-between"><span>Phương tiện báo hỏng:</span> <strong className="text-primary">{selectedReport.vehicleCode}</strong></div>
-              <div className="flex justify-between"><span>Vị trí hiện trường:</span> <b>{selectedReport.location}</b></div>
-              <div className="flex justify-between"><span>Người báo / Diễn biến:</span> <span>{selectedReport.reporterName}</span></div>
-              <div className="flex justify-between"><span>Thời gian ghi nhận:</span> <span>{selectedReport.timeStr}</span></div>
-              <div className="flex justify-between"><span>Phân loại mức độ:</span> <b>{selectedReport.severity === 'heavy' ? 'Sự cố nặng (Cần chuyển xưởng)' : 'Sự cố nhẹ (Xử lý tại chỗ ≤15p)'}</b></div>
-            </div>
-            <div className="flex justify-end pt-2">
-              <Button variant="primary" size="sm" onClick={() => setSelectedReport(null)}>
-                Đóng
-              </Button>
-            </div>
-          </div>
+          <DetailSection title="Thông tin sự cố hiện trường" columns={2}>
+            <DetailField label="Phương tiện báo hỏng" value={selectedReport.vehicleCode} mono />
+            <DetailField label="Vị trí hiện trường" value={selectedReport.location} />
+            <DetailField label="Người báo / Diễn biến" value={selectedReport.reporterName} />
+            <DetailField label="Thời gian ghi nhận" value={selectedReport.timeStr} />
+            <DetailField label="Phân loại mức độ" value={selectedReport.severity === 'heavy' ? 'Sự cố nặng (Cần chuyển xưởng)' : 'Sự cố nhẹ (Xử lý tại chỗ ≤15p)'} className="sm:col-span-2" />
+          </DetailSection>
         </Modal>
       )}
 
@@ -322,39 +288,40 @@ export const IssueReportsPage: React.FC = () => {
         title="Tạo Yêu Cầu Sửa Chữa Mới (BM09)"
         subtitle="Tiếp nhận phản ánh hỏng hóc hoặc sự cố máy cơ giới ngoài hiện trường"
         size="md"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setShowAddModal(false)}>Hủy</Button>
+            <Button variant="primary" size="sm" onClick={() => setShowAddModal(false)}>Phát Lệnh Sửa Chữa</Button>
+          </>
+        }
       >
-        <div className="space-y-3 text-xs">
+        <div className="space-y-4 text-xs">
           <div>
-            <label className="font-bold text-slate-700 block mb-1">Xe cơ giới gặp sự cố:</label>
-            <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
+            <label className="font-bold text-slate-700 block mb-1.5">Xe cơ giới gặp sự cố:</label>
+            <SelectText className="w-full p-2.5 border border-slate-200 rounded-xl bg-white">
               <option>XC-NH-031 (Máy kéo New Holland 110HP)</option>
               <option>XT-HW-108 (Xe tải Howo 4 chân 15T)</option>
               <option>XC-KB-042 (Máy kéo Kubota M7040)</option>
-            </select>
+            </SelectText>
           </div>
 
           <div>
-            <label className="font-bold text-slate-700 block mb-1">Mô tả chi tiết sự cố:</label>
-            <input type="text" placeholder="Ví dụ: Bục ống tuy-ô thủy lực dàn cày nâng hạ" className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50 font-bold" />
+            <label className="font-bold text-slate-700 block mb-1.5">Mô tả chi tiết sự cố:</label>
+            <input type="text" placeholder="Ví dụ: Bục ống tuy-ô thủy lực dàn cày nâng hạ" className="w-full p-2.5 border border-slate-200 rounded-xl bg-white font-medium" />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="font-bold text-slate-700 block mb-1">Vị trí hiện trường:</label>
-              <input type="text" placeholder="Ví dụ: Lô CN-B06 NT1" className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50" />
+              <label className="font-bold text-slate-700 block mb-1.5">Vị trí hiện trường:</label>
+              <input type="text" placeholder="Ví dụ: Lô CN-B06 NT1" className="w-full p-2.5 border border-slate-200 rounded-xl bg-white" />
             </div>
             <div>
-              <label className="font-bold text-slate-700 block mb-1">Phân loại chẩn đoán:</label>
-              <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
+              <label className="font-bold text-slate-700 block mb-1.5">Phân loại chẩn đoán:</label>
+              <SelectText className="w-full p-2.5 border border-slate-200 rounded-xl bg-white">
                 <option>Sự cố nhẹ (Xử lý tại chỗ ≤ 15 phút)</option>
                 <option>Sự cố nặng (Cần cẩu kéo xe về xưởng)</option>
-              </select>
+              </SelectText>
             </div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-3">
-            <Button variant="outline" size="sm" onClick={() => setShowAddModal(false)}>Hủy</Button>
-            <Button variant="primary" size="sm" onClick={() => setShowAddModal(false)}>Phát Lệnh Sửa Chữa</Button>
           </div>
         </div>
       </Modal>

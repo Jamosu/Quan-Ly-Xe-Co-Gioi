@@ -1,0 +1,92 @@
+/* The user requested Excel's wide, merged headers, including horizontal scrolling. */
+.dispatch-report-excel .data-table-scroll {
+  max-height: 65vh;
+  overflow: auto;
+  cursor: grab;
+  user-select: none;
+}
+
+.dispatch-report-dragging .data-table-scroll {
+  cursor: grabbing;
+}
+
+.dispatch-report-excel .data-table[data-layout="table"][data-view="primary"] .data-table-grid {
+  border-collapse: collapse;
+}
+
+.dispatch-report-excel .data-table[data-layout="table"][data-view="primary"] .data-table-grid :is(th, td):not([hidden]),
+.dispatch-report-excel .data-table[data-view="all"] .data-table-grid :is(th, td),
+.dispatch-report-excel .data-table[data-layout="stacked"][data-view="primary"] .data-table-row td:not([hidden]) {
+  border: 1px solid #94a38c;
+}
+
+.dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid {
+  display: table;
+  width: 100% !important;
+  min-width: 3000px !important;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-family: Cambria, Georgia, serif;
+  font-size: 13px;
+}
+
+.dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid thead {
+  position: static;
+  display: table-header-group;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip-path: none;
+  background: #e2efda;
+}
+
+.dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid tbody {
+  display: table-row-group;
+}
+
+.dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid tr {
+  display: table-row;
+  padding: 0;
+}
+
+.dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid th,
+.dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid td {
+  display: table-cell !important;
+  width: var(--compact-column-width, auto) !important;
+  min-width: 0 !important;
+  padding: 10px 8px;
+  text-align: center;
+  vertical-align: middle;
+  white-space: normal;
+}
+
+.dispatch-report-excel th {
+  font-weight: 700;
+}
+
+.dispatch-report-excel .data-table[data-view="all"] td::before {
+  display: none !important;
+}
+
+.dispatch-report-excel .dispatch-report-column-numbers td {
+  padding: 4px 8px !important;
+  background: #f3f6e8;
+  font-weight: 700;
+}
+
+.dispatch-report-excel .dispatch-report-blank-row {
+  height: 38px;
+}
+
+.dispatch-report-excel .data-table[data-view="primary"] .dispatch-report-column-numbers,
+.dispatch-report-excel .data-table[data-view="primary"] .dispatch-report-blank-row {
+  display: none !important;
+}
+
+.dispatch-report-excel .data-table td.dispatch-report-empty-message {
+  padding: 24px !important;
+  color: #6f7c75;
+  text-align: left;
+  font-family: Inter, sans-serif;
+}

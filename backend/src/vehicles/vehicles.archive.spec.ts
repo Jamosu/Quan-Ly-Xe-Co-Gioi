@@ -19,7 +19,7 @@ describe('VehiclesService archive', () => {
       vehicle: { update: jest.fn().mockResolvedValue(updated) },
       operationalAuditLog: { create: jest.fn().mockResolvedValue({ id: 1 }) },
     };
-    const prisma = { $transaction: jest.fn((callback) => callback(tx)) };
+    const prisma = { fleetTransfer: { count: jest.fn().mockResolvedValue(0) }, $transaction: jest.fn((callback) => callback(tx)) };
     const service = new VehiclesService(prisma as any, {} as any);
     jest.spyOn(service, 'findOne').mockResolvedValue(current as any);
 
@@ -35,7 +35,7 @@ describe('VehiclesService archive', () => {
 
   it('is idempotent for an already archived vehicle', async () => {
     const archived = { ...current, status: VehicleStatus.TAM_DUNG, assignedUnitCode: 'Loại biên', managementUnitId: null, defaultDriverId: null, secondaryDriverId: null };
-    const prisma = { $transaction: jest.fn() };
+    const prisma = { fleetTransfer: { count: jest.fn().mockResolvedValue(0) }, $transaction: jest.fn() };
     const service = new VehiclesService(prisma as any, {} as any);
     jest.spyOn(service, 'findOne').mockResolvedValue(archived as any);
 

@@ -1,3 +1,4 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
@@ -27,7 +28,7 @@ import { KPIGrid } from '../../components/data-display/KPIGrid';
 import { StatCard } from '../../components/data-display/StatCard';
 import { operationsApi } from '../../api/operations';
 import { apiClient } from '../../api/client';
-import { KLH_OPTIONS } from '../../data/locationCatalogData';
+import { useScopeCatalog } from '../../hooks/useScopeCatalog';
 import { getVehicleFuelQuotaRate } from '../../components/dispatch/WorkflowActionPanel';
 import { matchesKLH } from '../../utils/filterUtils';
 import { useAppStore } from '../../store/useAppStore';
@@ -105,6 +106,7 @@ export const CompletedOrdersPage: React.FC<CompletedOrdersPageProps> = ({ initia
     return initialScope;
   }, [location.pathname, initialScope]);
 
+  const complexOptions = useScopeCatalog('COMPLEX') || [];
   const [scope, setScope] = useState<CompletedOrderScope>(derivedScope);
   const [orders, setOrders] = useState<CompletedOrderRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -255,29 +257,6 @@ export const CompletedOrdersPage: React.FC<CompletedOrdersPageProps> = ({ initia
             planTitle: item.productionOrder?.plan?.title,
           });
         });
-      }
-
-      // Fallback dữ liệu mock nếu chưa có dữ liệu API hoàn thành
-      if (list.length === 0) {
-        try {
-          const raw = localStorage.getItem('thaco_all_dispatch_orders_master_v4');
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) {
-              parsed.forEach((item: any) => {
-                if (['COMPLETED', 'ACCEPTED', 'CLOSED', 'HOAN_THANH', 'DELIVERED'].includes(item.status)) {
-                  list.push({
-                    ...item,
-                    categoryLabel: item.orderCategory === 'CONG_TRINH' ? 'Công trình ca máy' : item.orderCategory === 'VAN_CHUYEN' ? 'Vận hành vận chuyển' : 'Nông nghiệp',
-                    completedAt: item.completedAt || item.plannedEndTime || item.departureTime,
-                  });
-                }
-              });
-            }
-          }
-        } catch {
-          // ignore
-        }
       }
 
       setOrders(list);
@@ -679,10 +658,10 @@ export const CompletedOrdersPage: React.FC<CompletedOrdersPageProps> = ({ initia
       align: 'center',
       render: (row) => (
         <AuditUserPopover
-          createdDate={row.departureTime || row.completedAt || '14-03-2026'}
-          createdUser="admin"
-          updatedDate={row.completedAt || row.departureTime || '01-08-2026'}
-          updatedUser="admin"
+          createdDate={row.departureTime || row.completedAt || '—'}
+          createdUser="—"
+          updatedDate={row.completedAt || row.departureTime || '—'}
+          updatedUser="—"
           title={`Xem thông tin việc hoàn tất ${row.code}`}
         />
       ),
@@ -869,18 +848,18 @@ export const CompletedOrdersPage: React.FC<CompletedOrdersPageProps> = ({ initia
               <Building2 className="h-3.5 w-3.5 text-primary" />
               <span>Khu liên hợp:</span>
             </label>
-            <select
+            <SelectText
               value={selectedKLH}
-              onChange={(e) => handleKlhChange(e.target.value)}
+              onChange={value => handleKlhChange(value)}
               className="w-full h-9 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 shadow-2xs focus:border-primary focus:outline-none"
             >
               <option value="ALL">-- Tất cả Khu liên hợp --</option>
-              {KLH_OPTIONS.map((k) => (
+              {complexOptions.map((k) => (
                 <option key={k.code} value={k.code}>
                   {k.name}
                 </option>
               ))}
-            </select>
+            </SelectText>
           </div>
 
           {/* Lọc Ngày */}

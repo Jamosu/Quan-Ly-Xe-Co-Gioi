@@ -1,3 +1,4 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -414,7 +415,7 @@ export const DriverMobileWorkPage: React.FC = () => {
       </div>}
       {mobilePanel?.orderId === order.id && mobilePanel.kind === 'INCIDENT' && <div className="mt-4 space-y-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs">
         <b>Báo hỏng tài sản đang sử dụng</b>
-        <select className="w-full rounded-lg border p-2" value={incidentForm.assetType} onChange={(e) => setIncidentForm({ ...incidentForm, assetType: e.target.value as 'VEHICLE' | 'IMPLEMENT' })}><option value="VEHICLE">Xe · {vehicle?.code}</option>{implement && <option value="IMPLEMENT">Thiết bị phụ trợ · {implement.code} · {implement.name}</option>}</select>
+        <SelectText className="w-full rounded-lg border p-2" value={incidentForm.assetType} onChange={value => setIncidentForm({ ...incidentForm, assetType: value as 'VEHICLE' | 'IMPLEMENT' })}><option value="VEHICLE">Xe · {vehicle?.code}</option>{implement && <option value="IMPLEMENT">Thiết bị phụ trợ · {implement.code} · {implement.name}</option>}</SelectText>
         <textarea rows={3} placeholder="Mô tả tình trạng hư hỏng *" className="w-full rounded-lg border p-2" value={incidentForm.description} onChange={(e) => setIncidentForm({ ...incidentForm, description: e.target.value })} />
         <input placeholder="Vị trí hiện trường" className="w-full rounded-lg border p-2" value={incidentForm.location} onChange={(e) => setIncidentForm({ ...incidentForm, location: e.target.value })} />
         <label className="block rounded-lg border border-dashed border-rose-300 bg-white p-2"><Camera size={15} className="mr-1 inline" />Ảnh hiện trường<input className="mt-1 block w-full" type="file" accept="image/*" capture="environment" onChange={(e) => setFormPhoto(e.target.files?.[0])} /></label>

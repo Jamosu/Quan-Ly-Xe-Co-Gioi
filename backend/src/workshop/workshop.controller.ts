@@ -51,27 +51,31 @@ export class WorkshopController {
   }
 
   @Post('candidates/confirm')
+  @Roles(Role.SUPER_ADMIN, Role.WORKSHOP_MANAGER)
   @ApiOperation({ summary: 'Xác nhận một hoặc nhiều tài sản trong hàng chờ thành yêu cầu xưởng' })
   confirm(@Body() dto: ConfirmWorkshopCandidatesDto, @CurrentUser() actor: OperationalActor) {
     return this.workshop.confirmCandidates(dto, actor);
   }
 
   @Post('requests')
+  @Roles(Role.SUPER_ADMIN, Role.WORKSHOP_MANAGER)
   create(@Body() dto: CreateWorkshopRequestDto, @CurrentUser() actor: OperationalActor) {
     return this.workshop.create(dto, actor);
   }
 
   @Get('requests/:id')
   findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) {
-    return this.workshop.findOne(id, actor);
+    return this.workshop.detail(id, actor);
   }
 
   @Patch('requests/:id')
+  @Roles(Role.SUPER_ADMIN, Role.WORKSHOP_MANAGER)
   update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateWorkshopRequestDto, @CurrentUser() actor: OperationalActor) {
     return this.workshop.update(id, dto, actor);
   }
 
   @Patch('requests/:id/documents/:type')
+  @Roles(Role.SUPER_ADMIN, Role.WORKSHOP_MANAGER)
   updateDocument(
     @Param('id', ParseIntPipe) id: number,
     @Param('type', new ParseEnumPipe(WorkshopDocumentType)) type: WorkshopDocumentType,

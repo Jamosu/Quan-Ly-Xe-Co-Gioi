@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { MaintenanceMetric } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsBoolean, IsEnum, IsInt, IsNumber, IsObject, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsBoolean, IsEnum, IsInt, IsNumber, IsObject, IsOptional, IsString, Max, Min, MinLength, ValidateNested } from 'class-validator';
 
 export class MaintenanceMilestoneInputDto {
   @ApiProperty({ example: 250 })
@@ -23,16 +23,20 @@ export class MaintenanceMilestoneInputDto {
 export class CreateMaintenanceStandardDto {
   @ApiProperty()
   @IsString()
+  @MinLength(1)
   code: string;
 
   @ApiProperty()
   @IsString()
+  @MinLength(1)
   name: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Bộ nguồn khi tạo phiên bản mới' })
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
-  vehicleTypeId: number;
+  @Min(1)
+  sourceStandardId?: number;
 
   @ApiProperty({ enum: MaintenanceMetric })
   @IsEnum(MaintenanceMetric)
