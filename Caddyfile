@@ -1,6 +1,9 @@
+{
+ default_sni {$HOST_IP}
+}
 https://{$HOST_IP}:3120 {
  tls internal
- respond /api/auth/register 403
+ respond /api/auth/register* 403
  handle /api/* {
   reverse_proxy api:3001
  }
