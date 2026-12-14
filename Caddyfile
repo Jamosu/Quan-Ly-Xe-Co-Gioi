@@ -3,7 +3,9 @@
 }
 https://{$HOST_IP}:3120 {
  tls internal
- respond /api/auth/register* 403
+ handle /api/auth/register* {
+  respond 403
+ }
  handle /api/* {
   reverse_proxy api:3001
  }
