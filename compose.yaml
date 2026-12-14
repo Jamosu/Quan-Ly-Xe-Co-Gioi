@@ -1,0 +1,49 @@
+name: fleet
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: fleet
+      MYSQL_USER: fleet
+      MYSQL_PASSWORD: ${DB_PASS:?}
+      MYSQL_ROOT_PASSWORD: ${ROOT_PASS:?}
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 5s
+      retries: 30
+  api:
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: mysql://fleet:${DB_PASS:?}@db:3306/fleet
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_EXPIRES_IN: 7d
+      CORS_ORIGIN: https://${HOST_IP:?}:3120
+      PORT: "3001"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - uploads:/app/uploads
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    environment:
+      HOST_IP: ${HOST_IP:?}
+    ports:
+      - "${HOST_IP:?}:3120:3120"
+    volumes:
+      - tls:/data
+    depends_on:
+      - api
+volumes:
+  db:
+  uploads:
+  tls:

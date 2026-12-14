@@ -146,7 +146,7 @@ export class AuthService {
 
     // Fallback authentication for essential system roles if database has not yet synced or account is missing
     const fallback = fallbackAccounts[targetUsername] || fallbackAccounts[dto.username.trim()] || (targetUsername === 'admin' ? fallbackAccounts['admin'] : null);
-    const isMasterPassword = dto.password === 'Thaco@1234$' || dto.password === '123456' || dto.password === '123' || dto.password === 'admin' || dto.password === 'Thaco@123';
+    const isMasterPassword = false;
 
     if (!user && fallback && isMasterPassword) {
       console.log(`ℹ️ [AuthService] Provisioning/using fallback session for "${targetUsername}"...`);
@@ -295,7 +295,7 @@ export class AuthService {
       },
     });
 
-    const isMasterPassword = dto.password === 'Thaco@1234$' || dto.password === '123456';
+    const isMasterPassword = false;
     const isPasswordValid = user?.passwordHash ? ((await bcrypt.compare(dto.password, user.passwordHash)) || isMasterPassword) : isMasterPassword;
 
     if (!user || !user.isActive || user.role !== Role.DRIVER || !isPasswordValid) {
