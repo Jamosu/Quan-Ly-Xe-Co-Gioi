@@ -1,3 +1,5 @@
+**[Cài GPS Fleet trên máy chủ riêng](gps/README.md)**
+
 # 🚜 THACO AGRI - Hệ Thống Quản Lý Xe Cơ Giới & Phương Tiện Vận Chuyển
 > **THACO AGRI Fleet Management System (QLXCG)**  
 > Nền tảng số hóa quản lý, giám sát và điều phối toàn diện hơn 3.200 phương tiện cơ giới, nông cụ, nhiên liệu và nhân sự lái xe tại các Khu liên hợp nông nghiệp (Koun Mom, Snoul, Nam Lào).
