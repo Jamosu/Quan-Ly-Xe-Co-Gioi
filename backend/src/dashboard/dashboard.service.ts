@@ -1,5 +1,7 @@
+import { PendingReads } from '../common/utils/pending-reads';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
+  Prisma,
   ImplementStatus,
   MaintenanceAlertTier,
   PlanStatus,
@@ -238,6 +240,8 @@ export class DashboardService {
     };
   }
 
+  private readonly pendingMap = new PendingReads<Awaited<ReturnType<DashboardService['readMap']>>>();
+
   async getLiveFleetMap(unit?: Unit, complexCode?: string, managementUnitId?: number, actor?: OperationalActor) {
     if (managementUnitId && actor) await assertManagementUnitAccess(this.prisma, actor, managementUnitId);
     let managementUnitIds: number[] | undefined;
@@ -256,6 +260,10 @@ export class DashboardService {
     }
     if (managementUnitIds) where.managementUnitId = { in: managementUnitIds };
 
+    return this.pendingMap.run([where], () => this.readMap(where));
+  }
+
+  private async readMap(where: Prisma.VehicleWhereInput) {
     return this.prisma.vehicle.findMany({
       where,
       select: {

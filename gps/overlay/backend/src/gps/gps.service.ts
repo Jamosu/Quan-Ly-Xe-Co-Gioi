@@ -1,3 +1,4 @@
+import { PendingReads } from '../common/utils/pending-reads';
 import { entryComplexes } from '../permissions/entry-scope';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
@@ -131,16 +132,33 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
     return { AND: [gpsVehicleWhere, ...(allowedIds ? [received.length ? { OR: [{ managementUnitId: { in: allowedIds } }, ...received] } : { managementUnitId: { in: allowedIds } }] : []), ...(complexCode && complexCode !== 'ALL' ? [{ complexCode }] : []), ...(regionCode && regionCode !== 'ALL' ? [{ regionCode }] : [])] };
   }
 
+  private readonly pendingLive = new PendingReads<Awaited<ReturnType<GpsService['readLive']>>>();
+
   async live(actor: OperationalActor, complexCode?: string, regionCode?: string, linkedOnly = false) {
     const scope = await this.vehicleWhere(actor, complexCode, regionCode);
-    const vehicles = await withVehicleFuelQuotas(this.prisma, await this.prisma.vehicle.findMany({ where: linkedOnly ? { AND: [scope, { gpsImei: { not: null } }] } : scope, select: vehicleSelect, orderBy: { code: 'asc' } }));
-    const [catalogs, vehicleTypes] = await Promise.all([
+    return this.pendingLive.run([scope, linkedOnly], () => this.readLive(scope, linkedOnly));
+  }
+
+  private async readLive(scope: Prisma.VehicleWhereInput, linkedOnly: boolean) {
+    const profiles = Promise.resolve(this.prisma.vehicle.findMany({ where: linkedOnly ? { AND: [scope, { gpsImei: { not: null } }] } : scope, select: vehicleSelect, orderBy: { code: 'asc' } }));
+    const [vehicles, catalogs, vehicleTypes] = await Promise.all([
+      profiles.then(rows => withVehicleFuelQuotas(this.prisma, rows)),
       this.prisma.catalogItem.findMany({
         where: { OR: [{ type: { in: ['COMPLEX', 'REGION'] }, status: 'HOAT_DONG' }, { type: 'GPS_VEHICLE_ICON' }] },
         select: { type: true, code: true, name: true, parentCode: true, metadataJson: true, status: true, deletedUser: true },
       }),
       this.prisma.vehicleType.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
     ]);
+    const complexes = new Map<string, string>();
+    const regions = new Map<string, Map<string, string>>();
+    for (const entry of catalogs) {
+      if (entry.type === 'COMPLEX' && !complexes.has(entry.code)) complexes.set(entry.code, entry.name);
+      if (entry.type !== 'REGION' || entry.parentCode == null) continue;
+      const code = (entry.metadataJson as { vehicleRegionCode?: string } | null)?.vehicleRegionCode || entry.code;
+      const names = regions.get(entry.parentCode) ?? new Map<string, string>();
+      if (!names.has(code)) names.set(code, entry.name);
+      regions.set(entry.parentCode, names);
+    }
     return {
       speedAlerts: await this.speed.active(vehicles.map(vehicle => vehicle.id)),
       speedError: this.speedError,
@@ -158,12 +176,9 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
         const state = !vehicle.gpsImei ? 'UNLINKED' : this.lastError || !sample ? 'UNAVAILABLE'
           : sample.expired ? 'EXPIRED' : !sample.activated ? 'INACTIVE' : sample.online === false ? 'OFFLINE'
           : !sample.gpsTime ? 'NO_FIX' : sample.online === true ? 'ONLINE' : 'UNAVAILABLE';
-        const complex = catalogs.find(item => item.type === 'COMPLEX' && item.code === vehicle.complexCode);
-        const region = catalogs.find(item => item.type === 'REGION' && item.parentCode === vehicle.complexCode
-          && ((item.metadataJson as Prisma.JsonObject | null)?.vehicleRegionCode || item.code) === vehicle.regionCode);
         const device = vehicle.gpsImei ? this.deviceMetadata.get(vehicle.gpsImei) : undefined;
         const currentSample = sample?.gpsTime?.getTime() === new Date(vehicle.lastGpsUpdate ?? '').getTime() && sample?.lat === vehicle.currentLat && sample?.lng === vehicle.currentLng;
-        return { ...profile, ownership: rentalOwnership(vehicle.catalogAttributes) ?? null, complexName: complex?.name ?? null, regionName: region?.name ?? null, assignedUnit: vehicle.assignedUnitCode, connectionState: state, deviceModel: sample?.model ?? (typeof device?.mcType === 'string' ? device.mcType : null), sim: typeof device?.sim === 'string' ? device.sim : null, heartbeatTime: sample?.heartbeatTime ?? null, accOn: sample?.accOn ?? null, satellites: sample?.satellites ?? null,
+        return { ...profile, ownership: rentalOwnership(vehicle.catalogAttributes) ?? null, complexName: complexes.get(vehicle.complexCode) ?? null, regionName: vehicle.regionCode == null ? null : regions.get(vehicle.complexCode)?.get(vehicle.regionCode) ?? null, assignedUnit: vehicle.assignedUnitCode, connectionState: state, deviceModel: sample?.model ?? (typeof device?.mcType === 'string' ? device.mcType : null), sim: typeof device?.sim === 'string' ? device.sim : null, heartbeatTime: sample?.heartbeatTime ?? null, accOn: sample?.accOn ?? null, satellites: sample?.satellites ?? null,
           tracksolidDevice: device ?? null, tracksolidLocation: sample?.source ?? null,
           headingDegrees: sample?.gpsTime?.getTime() === new Date(vehicle.lastGpsUpdate ?? '').getTime() ? sample.headingDegrees : null,
           offlineOver7Days: gpsOfflineOver7Days(state, sample?.heartbeatTime ?? null, vehicle.lastGpsUpdate),
@@ -179,7 +194,7 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
   async devices(actor: OperationalActor) {
     this.assertConnectionRole(actor, true);
     const [devices, vehicles] = await Promise.all([
-      this.tracksolid.listDevices(), this.prisma.vehicle.findMany({ where: await this.vehicleWhere(actor), select: vehicleSelect }),
+      this.tracksolid.listDevices(), this.prisma.vehicle.findMany({ where: await this.vehicleWhere(actor), select: { id: true, code: true, plate: true, gpsImei: true } }),
     ]);
     const inaccessibleLinks = actor.role === Role.SUPER_ADMIN || actor.role === Role.DISPATCHER ? [] : await this.prisma.vehicle.findMany({ where: { gpsImei: { not: null }, NOT: { id: { in: vehicles.map(row => row.id) } } }, select: { gpsImei: true } });
     const hiddenImeis = new Set(inaccessibleLinks.map(row => row.gpsImei));
@@ -283,7 +298,7 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async fences(actor: OperationalActor, complexCode?: string, regionCode?: string) {
-    const vehicles = await this.prisma.vehicle.findMany({ where: await this.vehicleWhere(actor, complexCode, regionCode), select: vehicleSelect });
+    const vehicles = await this.prisma.vehicle.findMany({ where: await this.vehicleWhere(actor, complexCode, regionCode), select: { id: true, code: true, plate: true } });
     const unscoped = await scopedManagementUnitIds(this.prisma, actor) === null;
     const global = unscoped && (!complexCode || complexCode === 'ALL') && (!regionCode || regionCode === 'ALL');
     const [fences, speedRules] = await Promise.all([
@@ -291,7 +306,8 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
       this.speed.rules(),
     ]);
     return fences.flatMap(fence => {
-      const related = vehicles.filter(vehicle => fence.vehicles.some(link => link.vehicleId === vehicle.id));
+      const linkedIds = new Set(fence.vehicles.map(link => link.vehicleId));
+      const related = vehicles.filter(vehicle => linkedIds.has(vehicle.id));
       if (!global && !related.length && !(unscoped && !fence.vehicles.length)) return [];
       const { points } = fenceGeometry(fence);
       const rule = speedRules.find(item => item.fenceId === fence.id);

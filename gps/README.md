@@ -11,7 +11,7 @@ python3 gps/prepare.py ../fleet-gps
 cd ../fleet-gps
 ```
 
-Lệnh lấy hai thư mục backend và frontend từ commit công khai cố định, sau đó chép các tệp cập nhật trong overlay. Nếu thiếu commit, Git sẽ tải từ GitHub. Lệnh dừng nếu thư mục đích đã tồn tại và không kết nối database.
+Lệnh lấy hai thư mục backend và frontend từ commit công khai cố định, sau đó chép các tệp trong overlay và áp dụng login.patch cho bản cố định này. Nếu thiếu commit, Git sẽ tải từ GitHub. Lệnh dừng nếu thư mục đích đã tồn tại và không kết nối database.
 
 ## Cấu hình
 
@@ -53,3 +53,17 @@ Cần database Fleet tương thích cùng tài khoản, quyền và danh mục x
 - Mặc định giữ nguyên bảy ngày gần nhất. Các ngày đủ dữ liệu sau đó được giảm đều 30% một lần, giữ điểm đầu và cuối. Kiểm tra thiết lập nếu máy chủ đã có chính sách riêng.
 - **Bật GPS_HISTORY_PURGE_AFTER_TWO_MONTHS cho phép tự xóa dữ liệu GPS quá hai tháng lịch theo UTC+7.** Sao lưu trước khi bật. Khi tắt chế độ này, lịch sử có thể truy vấn nhà cung cấp và giới hạn bảy ngày mỗi lượt.
 - Mở /doi-xe/gps-cam-bien để kiểm tra định vị và kết nối cuối. Trong /gps/playback chọn khoảng ngày, thêm giờ nếu cần và kiểm tra đoạn đã đi màu cam, đoạn còn lại màu xanh.
+
+## Đăng nhập và kiểm tra hiệu năng
+
+Từ lần sai thứ năm liên tiếp, API trả HTTP 401 kèm mã `LOGIN_HELP` và web hiện thông báo liên hệ Chuyên viên cơ giới hoặc CNTT. Người dùng được thử lại ngay. Bộ đếm theo ứng dụng và tên đăng nhập đã chuẩn hóa, đặt lại sau khi đăng nhập thành công. Mỗi tiến trình API giữ tối đa 10.000 khóa trong bộ nhớ và mất bộ đếm khi khởi động lại.
+
+Báo cáo đội xe, GPS trực tiếp và lịch sử lưu cục bộ dùng chung truy vấn đang chạy khi phạm vi dữ liệu và điều kiện lọc trùng nhau. Kết quả hoặc lỗi không được lưu lại cho lần đọc kế tiếp.
+
+Để đo trên máy phát triển, dùng bản backend đã build và MySQL cục bộ có sẵn schema `fleet_test` tương thích. Từ thư mục backend sau khi chuẩn bị mã, chạy lệnh sau với tệp cấu hình local.
+
+```sh
+node tests/fleet-read-load.cjs .env 1,10,25,50
+```
+
+Script chỉ đọc dữ liệu thử qua service và Prisma, không gọi nhà cung cấp GPS. Mỗi mức tải chạy ba lượt, báo thời gian p50 và p95 theo mili giây cùng số truy vấn SQL. Phần lịch sử chỉ chạy khi có điểm GPS còn trong thời hạn. Phép đo không bao gồm HTTP, đăng nhập hoặc thời gian trình duyệt hiển thị.

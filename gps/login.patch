@@ -1,0 +1,137 @@
+--- a/backend/src/auth/auth.service.ts
++++ b/backend/src/auth/auth.service.ts
+@@ -61,3 +61,23 @@
+
++  // Advisory only. Bound memory, keep no passwords, never deny a valid login.
++  private readonly failures = new Map<string, number>();
++
++  private loginKey(username: string, application = 'FLEET') {
++    return createHash('sha256').update(application + ':' + username.trim().toLowerCase()).digest('hex');
++  }
++
++  private invalidLogin(key: string, message: string): never {
++    const count = Math.min(5, (this.failures.get(key) ?? 0) + 1);
++    this.failures.delete(key);
++    if (this.failures.size >= 10000) this.failures.delete(this.failures.keys().next().value!);
++    this.failures.set(key, count);
++    if (count === 5) throw new UnauthorizedException({
++      statusCode: 401, code: 'LOGIN_HELP',
++      message: 'Tên đăng nhập hoặc mật khẩu không chính xác. Hãy liên hệ Chuyên viên cơ giới hoặc CNTT để hỗ trợ.',
++    });
++    throw new UnauthorizedException(message);
++  }
++
+   async login(dto: LoginDto) {
++    const key = this.loginKey(dto.username, dto.application);
+     assertBackendApplication(dto.application);
+@@ -65,4 +85,5 @@
+       const user = await this.prisma.user.findFirst({ where: { username: dto.username.trim(), application: 'UNIT_DISPATCH', isActive: true } });
+-      if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu Điều phối không chính xác.');
++      if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) this.invalidLogin(key, 'Tên đăng nhập hoặc mật khẩu Điều phối không chính xác.');
+       const scopes = await this.prisma.driverManagementAccessScope.findMany({ where: { userId: user.id }, select: { managementUnitId: true } });
++      this.failures.delete(key);
+       const { passwordHash, ...safeUser } = user;
+@@ -103,3 +124,3 @@
+     if (!user || !user.isActive || !user.passwordHash || !isPasswordValid) {
+-      throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không chính xác.');
++      this.invalidLogin(key, 'Tên đăng nhập hoặc mật khẩu không chính xác.');
+     }
+@@ -122,2 +143,3 @@
+     const complexName = await this.complexCatalogName(complexCode);
++    this.failures.delete(key);
+     const klhDisplay = complexName || complexCode || 'Toàn bộ KLH';
+@@ -170,2 +192,3 @@
+   async mobileLogin(dto: MobileLoginDto) {
++    const key = this.loginKey(dto.username);
+     let rawUser = (dto.username || '').trim().toLowerCase();
+@@ -196,5 +219,7 @@
+     if (!user || !user.isActive || (user.application ?? 'FLEET') !== 'FLEET' || user.role !== Role.DRIVER || !isPasswordValid) {
+-      throw new UnauthorizedException('Tai khoan tai xe hoac mat khau khong chinh xac.');
+-    }
+-    return this.issueMobileSession(user, dto.deviceId);
++      this.invalidLogin(key, 'Tai khoan tai xe hoac mat khau khong chinh xac.');
++    }
++    const session = await this.issueMobileSession(user, dto.deviceId);
++    this.failures.delete(key);
++    return session;
+   }
+--- a/backend/src/auth/auth.service.spec.ts
++++ b/backend/src/auth/auth.service.spec.ts
+@@ -1 +1,2 @@
++import { randomBytes } from 'crypto';
+ import { UnauthorizedException } from '@nestjs/common';
+@@ -35,2 +36,20 @@
+   afterEach(() => { if (originalApplication === undefined) delete process.env.BACKEND_APPLICATION; else process.env.BACKEND_APPLICATION = originalApplication; });
++
++  it('offers help from the fifth failed sign-in without blocking the next success', async () => {
++    const failed = async (username: string) => {
++      const error = await auth.login({ username, password: 'invalid-test-input' }).catch(e => e);
++      expect(error).toBeInstanceOf(UnauthorizedException);
++      expect(error.getStatus()).toBe(401);
++      return error.getResponse();
++    };
++    for (let index = 0; index < 4; index++) expect((await failed('admin')).code).toBeUndefined();
++    expect((await failed('other')).code).toBeUndefined();
++    expect(await failed(' ADMIN ')).toMatchObject({ code: 'LOGIN_HELP', message: expect.stringContaining('Hãy liên hệ Chuyên viên cơ giới hoặc CNTT để hỗ trợ') });
++    expect((await failed('admin')).code).toBe('LOGIN_HELP');
++    const validPassword = randomBytes(24).toString('hex');
++    user.passwordHash = await bcrypt.hash(validPassword, 4);
++    await expect(auth.login({ username: 'admin', password: validPassword })).resolves.toMatchObject({ accessToken: 'signed-token' });
++    expect((await failed('admin')).code).toBeUndefined();
++    expect(db.user.update).not.toHaveBeenCalled();
++  });
+
+--- a/frontend/src/pages/auth/LoginPage.tsx
++++ b/frontend/src/pages/auth/LoginPage.tsx
+@@ -1 +1,2 @@
++import { isAxiosError } from 'axios';
+ import React, { useEffect, useRef, useState } from 'react';
+@@ -69,2 +70,3 @@
+   const [errorMessage, setErrorMessage] = useState('');
++  const [loginHelp, setLoginHelp] = useState('');
+   const [showErrorModal, setShowErrorModal] = useState(false);
+@@ -93,3 +95,6 @@
+     } catch (error) {
+-      setErrorMessage(apiErrorMessage(error));
++      const message = apiErrorMessage(error);
++      if (isAxiosError(error) && error.response?.data?.error?.code === 'LOGIN_HELP') {
++        setLoginHelp(message);
++      } else setErrorMessage(message);
+     } finally {
+@@ -493,2 +498,7 @@
+
++      <Modal isOpen={!!loginHelp} title="Hỗ trợ đăng nhập" size="sm" onClose={() => setLoginHelp('')}
++        footer={<button type="button" className="rounded-lg bg-emerald-800 px-4 py-2 font-semibold text-white" onClick={() => setLoginHelp('')}>Đã hiểu</button>}>
++        <p role="alert">{loginHelp}</p>
++      </Modal>
++
+       {/* Error Catalog Modal */}
+--- a/frontend/src/pages/auth/LoginPage.spec.tsx
++++ b/frontend/src/pages/auth/LoginPage.spec.tsx
+@@ -2,3 +2,3 @@
+ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+-import { MemoryRouter } from 'react-router-dom';
++import { MemoryRouter, Route, Routes } from 'react-router-dom';
+ import { LoginPage } from './LoginPage';
+@@ -130 +130,21 @@
+ });
++
++it('displays a single support notice and accepts a retry immediately', async () => {
++  vi.stubEnv('VITE_FLEET_PRESENTATION_DEMO', '0');
++  const message = 'Hãy liên hệ Chuyên viên cơ giới hoặc CNTT để hỗ trợ.';
++  vi.mocked(apiClient.post).mockRejectedValueOnce(new AxiosError('Unauthorized', undefined, undefined, undefined,
++    { status: 401, data: { message, error: { code: 'LOGIN_HELP' } }, headers: {}, statusText: '', config: {} as never }))
++    .mockResolvedValueOnce({ data: { data: { accessToken: 'test-token', user: { role: 'SUPER_ADMIN' } } } });
++  render(<MemoryRouter initialEntries={['/login']}><Routes>
++    <Route path="/login" element={<LoginPage />} />
++    <Route path="/dashboard" element={<h1>Dashboard</h1>} />
++  </Routes></MemoryRouter>);
++  fireEvent.change(screen.getByLabelText('Tài khoản'), { target: { value: 'test' } });
++  fireEvent.change(screen.getByLabelText('Mật khẩu', { exact: true }), { target: { value: 'test-input' } });
++  const button = screen.getByRole('button', { name: /^Đăng nhập$/ });
++  fireEvent.click(button);
++  expect(await screen.findByText(message)).toBeInTheDocument();
++  fireEvent.click(screen.getByRole('button', { name: 'Đã hiểu' }));
++  fireEvent.click(button);
++  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
++});

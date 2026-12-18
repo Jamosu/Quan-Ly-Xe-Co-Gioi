@@ -1,3 +1,4 @@
+import { Modal } from '../../components/common/Modal';
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
@@ -34,6 +35,7 @@ export const LoginPage: React.FC = () => {
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loginHelp, setLoginHelp] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [driverBlockedModal, setDriverBlockedModal] = useState<{
     show: boolean;
@@ -56,10 +58,6 @@ export const LoginPage: React.FC = () => {
   const performLogin = async (loginUser: string, loginPass: string, klhCode?: string) => {
     setLoading(true);
     setErrorMessage('');
-
-    const cleanUser = loginUser.trim().toLowerCase();
-
-
 
     try {
       const res = await apiClient.post('/auth/login', {
@@ -104,6 +102,10 @@ export const LoginPage: React.FC = () => {
 
       navigate(redirectUrl, { replace: true });
     } catch (err: any) {
+      if (err.response?.data?.error?.code === 'LOGIN_HELP') {
+        setLoginHelp(err.response.data.message);
+        return;
+      }
       const msg =
         err.response?.data?.message ||
         err.message ||
@@ -415,11 +417,10 @@ export const LoginPage: React.FC = () => {
               disabled={loading}
               onClick={() => {
                 setUsername('admin');
-                setPassword('123');
-                void performLogin('admin', '123', 'ALL');
+                setPassword('');
               }}
               className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition-colors flex items-center gap-1.5 cursor-pointer"
-              title="Đăng nhập tài khoản Admin mẫu"
+              title="Chọn tài khoản quản trị"
             >
               <Shield className="w-3.5 h-3.5 text-[#007A33]" />
               <span>Admin</span>
@@ -429,11 +430,10 @@ export const LoginPage: React.FC = () => {
               disabled={loading}
               onClick={() => {
                 setUsername('quanly.toanhe');
-                setPassword('123');
-                void performLogin('quanly.toanhe', '123', 'ALL');
+                setPassword('');
               }}
               className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              title="Đăng nhập nhân sự quản lý toàn hệ thống"
+              title="Chọn tài khoản quản lý toàn hệ thống"
             >
               <User className="w-3.5 h-3.5 text-[#007A33]" />
               <span>Nhân sự quản lý</span>
@@ -443,11 +443,10 @@ export const LoginPage: React.FC = () => {
               disabled={loading}
               onClick={() => {
                 setUsername('quanly.kounmom');
-                setPassword('123');
-                void performLogin('quanly.kounmom', '123', 'KOUN_MOM');
+                setPassword('');
               }}
               className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              title="Đăng nhập nhân sự quản lý cơ giới và khu vực"
+              title="Chọn tài khoản quản lý cơ giới và khu vực"
             >
               <User className="w-3.5 h-3.5 text-[#007A33]" />
               <span>Quản lý cơ giới & khu vực</span>
@@ -457,12 +456,10 @@ export const LoginPage: React.FC = () => {
               disabled={loading}
               onClick={() => {
                 setUsername('km.tx001');
-                const pass = 'Thaco@1234' + String.fromCharCode(36);
-                setPassword(pass);
-                void performLogin('km.tx001', pass, 'KOUN_MOM');
+                setPassword('');
               }}
               className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-300 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              title="Đăng nhập tài xế Nguyễn Văn Minh (Làm đất Koun Mom)"
+              title="Chọn tài khoản tài xế"
             >
               <Smartphone className="w-3.5 h-3.5 text-[#007A33]" />
               <span>Tài xế Nguyễn Văn Minh</span>
@@ -484,6 +481,11 @@ export const LoginPage: React.FC = () => {
           © 2025 THACO AGRI. All rights reserved.
         </div>
       </div>
+
+      <Modal isOpen={!!loginHelp} title="Hỗ trợ đăng nhập" size="sm" onClose={() => setLoginHelp('')}
+        footer={<button type="button" className="rounded-lg bg-emerald-800 px-4 py-2 font-semibold text-white" onClick={() => setLoginHelp('')}>Đã hiểu</button>}>
+        <p role="alert">{loginHelp}</p>
+      </Modal>
 
       {/* Driver Blocked Warning Modal */}
       {driverBlockedModal.show && (

@@ -210,6 +210,19 @@ describe('two calendar months of local Fleet GPS history', () => {
   });
   afterEach(() => { process.env = env; });
 
+  it('shares simultaneous reads only for the same vehicle, device and time window', async () => {
+    const db = { gpsTrackPoint: { findMany: jest.fn().mockResolvedValue([]) }, gpsTrackCoverage: { findMany: jest.fn().mockResolvedValue([]) } };
+    const history = new GpsTrackHistoryService(db as never, {} as never);
+    const start = new Date(Date.now() - 10000), end = new Date();
+    const key = { vehicleId: 8, imei: 'test' };
+    await Promise.all([history.read(key, start, end), history.read(key, start, end),
+      history.read({ ...key, vehicleId: 9 }, start, end), history.read({ ...key, imei: 'other' }, start, end),
+      history.read(key, new Date(+start + 1000), end)]);
+    expect(db.gpsTrackPoint.findMany).toHaveBeenCalledTimes(4);
+    await history.read(key, start, end);
+    expect(db.gpsTrackPoint.findMany).toHaveBeenCalledTimes(5);
+  });
+
   it('reads a full month from Fleet and keeps the provider limit for older history', async () => {
     const { service, provider } = fixture();
     const range = { begin: '2026-08-31T17:00:00.000Z', end: '2026-10-01T16:59:59.999Z' };

@@ -1,3 +1,4 @@
+import { PendingReads } from '../common/utils/pending-reads';
 import { Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { backendApplication } from '../common/utils/backend-application';
@@ -89,6 +90,8 @@ export function retainedTrackTimes(points: Pick<TrackPoint, 'time'>[], percent: 
 @Injectable()
 export class GpsTrackHistoryService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GpsTrackHistoryService.name);
+  private readonly localReads = new PendingReads<Awaited<ReturnType<GpsTrackHistoryService['readLocalHistory']>>>();
+  private readonly calendars = new PendingReads<Awaited<ReturnType<GpsTrackHistoryService['loadCalendar']>>>();
   private readonly pending = new Map<string, Promise<unknown>>();
   private timer?: NodeJS.Timeout;
   private compacting = false;
@@ -164,6 +167,10 @@ export class GpsTrackHistoryService implements OnModuleInit, OnModuleDestroy {
   // Called only for the vehicle and IMEI already authorised by GpsService.history.
   async calendar(key: TrackKey, now = Date.now()) {
     if (!automaticExpiry()) return undefined;
+    return this.calendars.run([key.vehicleId, key.imei, Math.floor(now / second)], () => this.loadCalendar(key, now));
+  }
+
+  private async loadCalendar(key: TrackKey, now: number) {
     const start = twoMonthCutoff(now), finish = new Date(now);
     const [days, coverage] = await Promise.all([
       this.db.$queryRaw<{ dayKey: string }[]>`
@@ -180,10 +187,11 @@ export class GpsTrackHistoryService implements OnModuleInit, OnModuleDestroy {
     ]);
     const dateKey = (ms: number) => new Date(ms + vietnamOffset).toISOString().slice(0, 10);
     const available = days.map(row => row.dayKey);
+    const availableDays = new Set(available);
     const pending: string[] = [];
     for (let ms = +start; ms <= now; ms += day) {
       const date = dateKey(ms);
-      if (!available.includes(date) && missingTrackWindows(new Date(ms), new Date(Math.min(now, ms + day - second)), coverage).length) {
+      if (!availableDays.has(date) && missingTrackWindows(new Date(ms), new Date(Math.min(now, ms + day - second)), coverage).length) {
         pending.push(date);
       }
     }
@@ -191,7 +199,8 @@ export class GpsTrackHistoryService implements OnModuleInit, OnModuleDestroy {
   }
 
   async read(key: TrackKey, start: Date, finish: Date) {
-    if (automaticExpiry()) return this.readLocalHistory(key, start, finish);
+    if (automaticExpiry()) return this.localReads.run([key.vehicleId, key.imei, start, finish],
+      () => this.readLocalHistory(key, start, finish));
     const id = `${key.vehicleId}:${key.imei}`;
     const queued = this.pending.get(id);
     const work = (queued ? queued.catch(() => undefined) : Promise.resolve()).then(() => this.load(key, start, finish));

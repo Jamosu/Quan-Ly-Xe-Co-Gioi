@@ -134,6 +134,16 @@ describe('GPS pairing and synchronization', () => {
     const speed = { active: jest.fn().mockResolvedValue([]), rules: jest.fn().mockResolvedValue([]), evaluate: jest.fn().mockResolvedValue(undefined) };
     return { db, provider, speed, service: new GpsService(db as never, provider as never, speed as never, { syncLinked: jest.fn() } as never) };
   }
+  it('shares concurrent live GPS requests only inside one scope and retries after failures', async () => {
+    const { db, service } = fixture();
+    await Promise.all([service.live(actor), service.live(actor), service.live(actor, 'KOUN_MOM'),
+      service.live(actor, undefined, undefined, true)]);
+    expect(db.vehicle.findMany).toHaveBeenCalledTimes(3);
+    db.vehicle.findMany.mockRejectedValueOnce(new Error('temporary'));
+    await expect(service.live(actor)).rejects.toThrow('temporary');
+    await expect(service.live(actor)).resolves.toHaveProperty('vehicles');
+  });
+
   it('validates, authorizes and persists the shared interval without changing it after a failed save', async () => {
     const { db, service } = fixture();
     for (const intervalSeconds of [30, 45, 60, 120]) expect(await validate(Object.assign(new GpsPollingDto(), { intervalSeconds }))).toEqual([]);

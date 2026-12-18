@@ -1,5 +1,6 @@
 """Prepare a separate Fleet checkout with the public GPS updates."""
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -27,6 +28,12 @@ def prepare(target):
         overlay = Path(__file__).resolve().parent / "overlay"
         for name in ("frontend", "backend"):
             shutil.copytree(overlay / name, stage / name, dirs_exist_ok=True)
+        # Apply the login changes only to the pinned base, even inside another worktree.
+        patch = Path(__file__).resolve().with_name("login.patch")
+        subprocess.run(["git", "apply", "--no-index", "--ignore-space-change", "-"],
+                       input=patch.read_text(encoding="utf-8").encode("utf-8"),
+                       cwd=stage, check=True,
+                       env={**os.environ, "GIT_CEILING_DIRECTORIES": str(stage.parent)})
         stage.rename(target)
     print(target)
 

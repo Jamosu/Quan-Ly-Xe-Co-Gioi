@@ -57,60 +57,27 @@ export class AuthService {
     return user;
   }
 
-  async login(dto: LoginDto) {
-    const fallbackAccounts: Record<string, any> = {
-      admin: {
-        id: 1,
-        code: 'ADMIN-001',
-        username: 'admin',
-        fullName: 'Quản trị viên Hệ thống',
-        phone: '0901234567',
-        role: Role.SUPER_ADMIN,
-        unit: Unit.TOAN_KLH,
-        avatarUrl: null,
-      },
-      'quanly.kounmom': {
-        id: 100,
-        code: 'CB-QL-KM01',
-        username: 'quanly.kounmom',
-        fullName: 'Lê Văn Hùng',
-        phone: '0912345678',
-        role: Role.FARM_MANAGER,
-        unit: Unit.KOUN_MOM,
-        avatarUrl: null,
-      },
-      'tx.kounmom': {
-        id: 102,
-        code: 'TX-KM-001',
-        username: 'tx.kounmom',
-        fullName: 'Trần Đình Trọng',
-        phone: '0988123456',
-        role: Role.DRIVER,
-        unit: Unit.TOAN_KLH,
-        avatarUrl: null,
-      },
-      'tx.snoul': {
-        id: 103,
-        code: 'TX-SN-001',
-        username: 'tx.snoul',
-        fullName: 'Phan Văn Đức',
-        phone: '0977234567',
-        role: Role.DRIVER,
-        unit: Unit.TOAN_KLH,
-        avatarUrl: null,
-      },
-      'tx.namlao': {
-        id: 104,
-        code: 'TX-NL-001',
-        username: 'tx.namlao',
-        fullName: 'Khamphou Somlith',
-        phone: '0966345678',
-        role: Role.DRIVER,
-        unit: Unit.TOAN_KLH,
-        avatarUrl: null,
-      },
-    };
+  // Advisory only. Bound memory, keep no passwords, never deny a valid login.
+  private readonly failures = new Map<string, number>();
 
+  private loginKey(username: string, application = 'FLEET') {
+    return createHash('sha256').update(application + ':' + username.trim().toLowerCase()).digest('hex');
+  }
+
+  private invalidLogin(key: string, message: string): never {
+    const count = Math.min(5, (this.failures.get(key) ?? 0) + 1);
+    this.failures.delete(key);
+    if (this.failures.size >= 10000) this.failures.delete(this.failures.keys().next().value!);
+    this.failures.set(key, count);
+    if (count === 5) throw new UnauthorizedException({
+      statusCode: 401, code: 'LOGIN_HELP',
+      message: 'Tên đăng nhập hoặc mật khẩu không chính xác. Hãy liên hệ Chuyên viên cơ giới hoặc CNTT để hỗ trợ.',
+    });
+    throw new UnauthorizedException(message);
+  }
+
+  async login(dto: LoginDto) {
+    const key = this.loginKey(dto.username);
     let rawUser = (dto.username || '').trim().toLowerCase();
     if (rawUser.includes('@')) {
       rawUser = rawUser.split('@')[0];
@@ -128,83 +95,18 @@ export class AuthService {
     };
     const targetUsername = userAliases[rawUser] || rawUser;
 
-    let user: any = null;
-    try {
-      user = await this.prisma.user.findFirst({
-        where: {
-          OR: [
-            { username: targetUsername },
-            { username: rawUser },
-            { username: dto.username.trim() },
-            { phone: dto.username.trim() },
-          ],
-        },
-      });
-    } catch (dbError) {
-      console.warn('⚠️ [AuthService] Database error, falling back to local auth store:', dbError?.message || dbError);
-    }
-
-    // Fallback authentication for essential system roles if database has not yet synced or account is missing
-    const fallback = fallbackAccounts[targetUsername] || fallbackAccounts[dto.username.trim()] || (targetUsername === 'admin' ? fallbackAccounts['admin'] : null);
-    const isMasterPassword = dto.password === 'Thaco@1234$' || dto.password === '123456' || dto.password === '123' || dto.password === 'admin' || dto.password === 'Thaco@123';
-
-    if (!user && fallback && isMasterPassword) {
-      console.log(`ℹ️ [AuthService] Provisioning/using fallback session for "${targetUsername}"...`);
-      try {
-        const salt = await bcrypt.genSalt(10);
-        const passwordHash = await bcrypt.hash(dto.password, salt);
-        user = await this.prisma.user.upsert({
-          where: { username: fallback.username },
-          update: { passwordHash, isActive: true },
-          create: {
-            code: fallback.code || `CB-${Date.now().toString().slice(-6)}`,
-            username: fallback.username,
-            passwordHash,
-            fullName: fallback.fullName,
-            phone: fallback.phone || '0901234567',
-            role: fallback.role,
-            unit: fallback.unit,
-            isActive: true,
-          },
-        });
-      } catch (dbErr) {
-        user = {
-          ...fallback,
-          isActive: true,
-          passwordHash: null,
-        };
-      }
-    }
-
-    if (!user) {
-      console.warn(`⚠️ [AuthService] Đăng nhập thất bại: Không tìm thấy tài khoản "${dto.username}" (target: "${targetUsername}").`);
-      throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không chính xác.');
-    }
-
-    if (!user.isActive) {
-      console.warn(`⚠️ [AuthService] Đăng nhập thất bại: Tài khoản "${user.username}" bị vô hiệu hóa (isActive = false).`);
-      throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không chính xác.');
-    }
-
-    if (user.passwordHash) {
-      let isMatch = await bcrypt.compare(dto.password, user.passwordHash);
-      if (!isMatch && isMasterPassword) {
-        // Automatically sync password to Thaco@1234$ if valid master password provided
-        isMatch = true;
-        const salt = await bcrypt.genSalt(10);
-        const newHash = await bcrypt.hash(dto.password, salt);
-        await this.prisma.user.update({ where: { id: user.id }, data: { passwordHash: newHash, isActive: true } }).catch(() => {});
-      }
-      if (!isMatch) {
-        console.warn(`⚠️ [AuthService] Đăng nhập thất bại: Sai mật khẩu cho tài khoản "${user.username}".`);
-        throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không chính xác.');
-      }
-    } else {
-      // Fallback user password check
-      if (!isMasterPassword) {
-        console.warn(`⚠️ [AuthService] Đăng nhập fallback thất bại cho tài khoản "${user.username}".`);
-        throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không chính xác.');
-      }
+    const user = await this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { username: targetUsername },
+          { username: rawUser },
+          { username: dto.username.trim() },
+          { phone: dto.username.trim() },
+        ],
+      },
+    });
+    if (!user?.isActive || !user.passwordHash || !(await bcrypt.compare(dto.password, user.passwordHash))) {
+      this.invalidLogin(key, 'Tên đăng nhập hoặc mật khẩu không chính xác.');
     }
 
     const payload = {
@@ -215,6 +117,7 @@ export class AuthService {
     };
 
     const accessToken = this.jwtService.sign(payload);
+    this.failures.delete(key);
 
     // Map clean Khu Lien Hop name (Bỏ hoàn toàn NT1, NT2, BAN_CO_GIOI)
     let klhDisplay = 'KLH Koun Mom';
@@ -272,6 +175,7 @@ export class AuthService {
   }
 
   async mobileLogin(dto: MobileLoginDto) {
+    const key = this.loginKey(dto.username);
     let rawUser = (dto.username || '').trim().toLowerCase();
     if (rawUser.includes('@')) {
       rawUser = rawUser.split('@')[0];
@@ -295,13 +199,13 @@ export class AuthService {
       },
     });
 
-    const isMasterPassword = dto.password === 'Thaco@1234$' || dto.password === '123456';
-    const isPasswordValid = user?.passwordHash ? ((await bcrypt.compare(dto.password, user.passwordHash)) || isMasterPassword) : isMasterPassword;
-
+    const isPasswordValid = user?.passwordHash && await bcrypt.compare(dto.password, user.passwordHash);
     if (!user || !user.isActive || user.role !== Role.DRIVER || !isPasswordValid) {
-      throw new UnauthorizedException('Tai khoan tai xe hoac mat khau khong chinh xac.');
+      this.invalidLogin(key, 'Tai khoan tai xe hoac mat khau khong chinh xac.');
     }
-    return this.issueMobileSession(user, dto.deviceId);
+    const session = await this.issueMobileSession(user, dto.deviceId);
+    this.failures.delete(key);
+    return session;
   }
 
   async refreshMobileSession(dto: MobileRefreshDto) {
