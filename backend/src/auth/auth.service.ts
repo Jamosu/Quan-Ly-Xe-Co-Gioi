@@ -2,12 +2,13 @@ import { assertEmployeeSoftwareAccess } from '../common/utils/employee-software-
 import {
   ConflictException,
   Injectable,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes } from 'crypto';
-import { Role, Unit } from '@prisma/client';
+import { Role, Unit, User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -131,6 +132,47 @@ export class AuthService {
     if (!user || !user.isActive || !user.passwordHash || !isPasswordValid) {
       this.invalidLogin(key, 'Tên đăng nhập hoặc mật khẩu không chính xác.');
     }
+    const session = await this.fleetSession(user);
+    this.failures.delete(key);
+    return session;
+  }
+
+  /**
+   * Workspace THACO opens Fleet with a short-lived JWT signed by the key it issued to this application.
+   * The JWT only names the person; their Fleet account and permissions still decide what they may do.
+   */
+  async ssoLogin(token: string) {
+    const secret = process.env.SSO_JWT_KEY;
+    if (!secret) throw new ServiceUnavailableException('Đăng nhập SSO chưa được cấu hình trên máy chủ.');
+    assertBackendApplication('FLEET');
+    const rejected = 'Phiên đăng nhập từ Workspace không hợp lệ hoặc đã hết hạn. Hãy mở lại ứng dụng từ Workspace.';
+    let claims: Record<string, unknown>;
+    try {
+      claims = this.jwtService.verify(token, { secret, algorithms: ['HS256'] });
+    } catch {
+      throw new UnauthorizedException(rejected);
+    }
+    const maxAge = Number(process.env.SSO_MAX_AGE_SECONDS || 600);
+    const issuedAt = typeof claims.iat === 'number' ? claims.iat : undefined;
+    if (typeof claims.exp !== 'number' && (issuedAt === undefined || Date.now() / 1000 - issuedAt > maxAge)) {
+      throw new UnauthorizedException(rejected);
+    }
+    const claimName = process.env.SSO_EMAIL_CLAIM || 'username';
+    const email = String(claims[claimName] ?? claims.email ?? '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new UnauthorizedException(rejected);
+
+    const accounts = await this.prisma.user.findMany({
+      where: { application: 'FLEET', OR: [{ username: email }, { employeeRecord: { email } }] },
+      take: 2,
+      include: { permissionGroup: { select: { code: true, isActive: true } } },
+    });
+    if (accounts.length !== 1 || !accounts[0].isActive) {
+      throw new UnauthorizedException(`Tài khoản ${email} chưa được cấp quyền trên phần mềm Quản lý Xe cơ giới. Hãy liên hệ Chuyên viên cơ giới hoặc CNTT.`);
+    }
+    return this.fleetSession(accounts[0]);
+  }
+
+  private async fleetSession(user: User & { permissionGroup?: { code: string; isActive: boolean } | null }) {
     const employee = user.employeeRecordId ? await this.prisma.employeeRecord.findUnique({ where: { id: user.employeeRecordId }, select: { id: true, position: true, softwareRole: true, isFleetDriver: true, status: true } }) : null;
     assertEmployeeSoftwareAccess(user, employee);
     if (user.role === Role.DRIVER) {
@@ -149,7 +191,6 @@ export class AuthService {
 
     const complexCode = user.unit === Unit.TOAN_KLH ? undefined : user.unit;
     const complexName = await this.complexCatalogName(complexCode);
-    this.failures.delete(key);
     const klhDisplay = complexName || complexCode || 'Toàn bộ KLH';
     return {
       accessToken,

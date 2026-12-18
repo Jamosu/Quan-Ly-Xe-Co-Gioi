@@ -21,6 +21,16 @@ import { LoginDto } from './dto/login.dto';
 import { CatalogWrite } from '../common/guards/catalog-write.guard';
 import { RegisterDto } from './dto/register.dto';
 import { MobileLoginDto, MobileRefreshDto } from './dto/mobile-session.dto';
+import { SsoLoginDto } from './dto/sso-login.dto';
+
+const setSessionCookie = (response: Response, name: string, token: string) => {
+  response.cookie(name, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 ngày
+  });
+};
 
 @ApiTags('Auth - Xác Thực & Phân Quyền')
 @Controller('auth')
@@ -55,13 +65,23 @@ export class AuthController {
     }
 
     // Set cookie cho browser/proxy Vite
-    response.cookie(dto.application === 'UNIT_DISPATCH' ? 'unit_dispatch_token' : 'access_token', result.accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production' ? true : false,
-      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 ngày
-    });
+    setSessionCookie(response, dto.application === 'UNIT_DISPATCH' ? 'unit_dispatch_token' : 'access_token', result.accessToken);
 
+    return result;
+  }
+
+  @AllowAnonymous()
+  @Post('sso')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Đăng nhập bằng token Workspace THACO (SSO)' })
+  @ApiResponse({ status: 200, description: 'Đăng nhập thành công, cùng dạng với /auth/login' })
+  async ssoLogin(
+    @Body() dto: SsoLoginDto,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.authService.ssoLogin(dto.token);
+    this.userPresenceService.recordActivity(result.user.id, 'WEB');
+    setSessionCookie(response, 'access_token', result.accessToken);
     return result;
   }
 

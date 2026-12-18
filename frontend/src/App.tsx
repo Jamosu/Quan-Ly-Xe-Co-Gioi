@@ -47,6 +47,7 @@ function LegacyPlanAssignmentsRedirect() {
 }
 
 const LoginPage = lazy(() => import('./pages/auth/LoginPage').then(m => ({ default: m.LoginPage })));
+const SsoLoginPage = lazy(() => import('./pages/auth/SsoLoginPage').then(m => ({ default: m.SsoLoginPage })));
 const DiaryCompliancePage = lazy(() => import('./pages/reports/DiaryCompliancePage').then(m => ({ default: m.DiaryCompliancePage })));
 const VehicleDayPage = lazy(() => import('./pages/reports/VehicleDayPage').then(m => ({ default: m.VehicleDayPage })));
 const WorkplacePage = lazy(() => import('./pages/dashboard/WorkplacePage').then(m => ({ default: m.WorkplacePage })));
@@ -145,6 +146,8 @@ export const App: React.FC = () => {
       <Routes>
         {/* Public Login Route */}
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/sso" element={<SsoLoginPage />} />
+        <Route path="/sso/:token" element={<SsoLoginPage />} />
 
         <Route path="/mobile/driver/*" element={<DriverWorkRedirect />} />
         <Route path="/doi-xe/quyet-dinh-tgd" element={<ProtectedRoute><LegacyAllocationDecisionsRedirect /></ProtectedRoute>} />

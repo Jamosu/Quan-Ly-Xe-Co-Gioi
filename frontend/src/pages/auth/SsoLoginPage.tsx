@@ -1,0 +1,57 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Loader2, AlertCircle } from 'lucide-react';
+import { apiClient, setSessionAuth } from '../../api/client';
+import { apiErrorMessage } from '../../api/apiError';
+import { useAppStore } from '../../store/useAppStore';
+
+/** Workspace THACO opens /sso/{token}; the token is exchanged once and removed from the address bar. */
+export const SsoLoginPage: React.FC = () => {
+  const navigate = useNavigate();
+  const { token: pathToken } = useParams();
+  const setSelectedKLH = useAppStore((s) => s.setSelectedKLH);
+  const [error, setError] = useState('');
+  const started = useRef(false);
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    const token = pathToken || new URLSearchParams(window.location.search).get('token') || '';
+    window.history.replaceState(window.history.state, '', '/sso');
+    if (!token) {
+      setError('Thiếu token đăng nhập từ Workspace. Hãy mở lại ứng dụng từ Workspace.');
+      return;
+    }
+    apiClient.post('/auth/sso', { token })
+      .then((res) => {
+        const data = res.data?.data || res.data;
+        if (!data?.accessToken) throw new Error('Máy chủ không trả về token xác thực.');
+        setSessionAuth(data.accessToken, data.user);
+        setSelectedKLH(data.user?.role === 'SUPER_ADMIN' ? 'ALL' : data.user?.complexCode || 'ALL');
+        navigate('/dashboard', { replace: true });
+      })
+      .catch((err) => setError(apiErrorMessage(err)));
+  }, [navigate, pathToken, setSelectedKLH]);
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
+      <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-sm p-8 text-center">
+        <img src="/favicon.png" alt="THACO AGRI Logo" className="w-12 h-12 mx-auto rounded-2xl object-contain" />
+        {error ? (
+          <>
+            <AlertCircle className="w-8 h-8 text-red-600 mx-auto mt-6" aria-hidden />
+            <h1 className="mt-3 text-lg font-bold text-slate-900">Không đăng nhập được bằng Workspace</h1>
+            <p role="alert" className="mt-2 text-sm text-slate-600">{error}</p>
+            <Link to="/login" replace className="mt-6 inline-block rounded-lg bg-[#007A33] px-4 py-2 text-sm font-semibold text-white">
+              Đăng nhập bằng tài khoản Fleet
+            </Link>
+          </>
+        ) : (
+          <div role="status" className="mt-6 flex items-center justify-center gap-2 text-sm text-slate-600">
+            <Loader2 className="w-5 h-5 animate-spin" aria-hidden /> Đang đăng nhập từ Workspace THACO...
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

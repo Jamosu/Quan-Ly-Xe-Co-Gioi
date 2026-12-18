@@ -1,0 +1,43 @@
+import { AxiosError } from 'axios';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { SsoLoginPage } from './SsoLoginPage';
+import { apiClient, setSessionAuth } from '../../api/client';
+
+vi.mock('../../api/client', () => ({ apiClient: { post: vi.fn() }, setSessionAuth: vi.fn() }));
+
+const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}>
+  <Routes>
+    <Route path="/sso" element={<SsoLoginPage />} />
+    <Route path="/sso/:token" element={<SsoLoginPage />} />
+    <Route path="/dashboard" element={<h1>Dashboard</h1>} />
+  </Routes>
+</MemoryRouter>);
+
+beforeEach(() => { vi.clearAllMocks(); });
+
+it('exchanges the Workspace token once and opens the dashboard', async () => {
+  const user = { id: 7, username: 'nv.a', role: 'FARM_MANAGER', complexCode: 'KOUN_MOM' };
+  vi.mocked(apiClient.post).mockResolvedValue({ data: { data: { accessToken: 'fleet-token', user } } });
+  renderAt('/sso/workspace-token');
+  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+  expect(apiClient.post).toHaveBeenCalledTimes(1);
+  expect(apiClient.post).toHaveBeenCalledWith('/auth/sso', { token: 'workspace-token' });
+  expect(setSessionAuth).toHaveBeenCalledWith('fleet-token', user);
+  expect(window.location.pathname).toBe('/sso');
+});
+
+it('explains a refused Workspace account and offers the password form', async () => {
+  const response = { status: 401, data: { message: 'Tài khoản nv.b@thagrico.vn chưa được cấp quyền' } };
+  vi.mocked(apiClient.post).mockRejectedValue(new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', undefined, undefined, response as any));
+  renderAt('/sso/workspace-token');
+  expect(await screen.findByRole('alert')).toHaveTextContent('chưa được cấp quyền');
+  expect(screen.getByRole('link', { name: 'Đăng nhập bằng tài khoản Fleet' })).toHaveAttribute('href', '/login');
+  expect(setSessionAuth).not.toHaveBeenCalled();
+});
+
+it('asks to reopen from Workspace when no token arrives', async () => {
+  renderAt('/sso');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Thiếu token');
+  expect(apiClient.post).not.toHaveBeenCalled();
+});

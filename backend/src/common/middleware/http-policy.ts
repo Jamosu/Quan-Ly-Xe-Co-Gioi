@@ -26,7 +26,7 @@ export function browserPolicy(origins: string[]): RequestHandler {
     const origin = req.headers.origin;
     // CORS alone does not prevent a browser from submitting a cross-site form.
     if (origin && !allowed.has(origin) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)
-        && (req.headers.cookie || /^\/api\/auth\/login\/?$/i.test(req.path))) {
+        && (req.headers.cookie || /^\/api\/auth\/(?:login|sso)\/?$/i.test(req.path))) {
       res.status(403).json({ success: false, statusCode: 403, message: 'Nguồn gửi yêu cầu không được phép.' });
       return;
     }
