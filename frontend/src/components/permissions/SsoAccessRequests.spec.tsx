@@ -26,36 +26,22 @@ beforeEach(() => {
   vi.mocked(apiClient.post).mockResolvedValue({ data: { data: {} } });
 });
 
-it('approves a request: finds the employee by the Workspace email, grants the group and the whole complex', async () => {
-  const onDone = renderRequests();
-  expect(screen.getByRole('heading', { name: /Yêu cầu cấp tài khoản từ Workspace \(1\)/ })).toBeInTheDocument();
-  expect(screen.getByText(/Chưa khớp hồ sơ nhân viên/)).toBeInTheDocument();
+it('approves without an employee record: the Admin picks the KLH and may correct the name', async () => {
+  vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [] } });
+  renderRequests([{ ...unlinked, username: 'nguoidung@thaco.com.vn', fullName: 'nguoidung' }]);
   fireEvent.click(screen.getByRole('button', { name: 'Duyệt' }));
   const dialog = within(screen.getByRole('dialog'));
-  await waitFor(() => expect(dialog.getByRole('combobox', { name: 'Nhân viên tạo tài khoản' })).toHaveValue('NV030 · Nhân viên B'));
+  expect(dialog.queryByRole('combobox', { name: 'Nhân viên tạo tài khoản' })).not.toBeInTheDocument();
+  expect(dialog.getByLabelText('Họ và tên tài khoản')).toHaveValue('nguoidung');
   const groupSelect = dialog.getByRole('combobox', { name: 'Nhóm quyền duyệt' });
-  expect(dialog.getByRole('button', { name: 'Duyệt và kích hoạt' })).toBeDisabled();
   chooseSelect(groupSelect, '15');
   expect(() => chooseSelect(groupSelect, '18')).toThrow();
   expect(() => chooseSelect(groupSelect, '20')).toThrow();
-  fireEvent.click(dialog.getByRole('button', { name: 'Duyệt và kích hoạt' }));
-  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', { employeeRecordId: 30, groupId: 15, scopeLevel: 'COMPLEX', managementUnitIds: [] }));
-  await waitFor(() => expect(onDone).toHaveBeenCalled());
-});
-
-it('approves without an employee record: the Admin picks the KLH and may correct the name', async () => {
-  vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [] } });
-  renderRequests([{ ...unlinked, username: 'vohoanganh3@thaco.com.vn', fullName: 'vohoanganh3' }]);
-  fireEvent.click(screen.getByRole('button', { name: 'Duyệt' }));
-  const dialog = within(screen.getByRole('dialog'));
-  expect(await dialog.findByText(/Có thể duyệt không cần hồ sơ/)).toBeInTheDocument();
-  expect(dialog.getByRole('combobox', { name: 'Nhân viên tạo tài khoản' })).not.toBeRequired();
-  chooseSelect(dialog.getByRole('combobox', { name: 'Nhóm quyền duyệt' }), '15');
   expect(dialog.getByRole('button', { name: 'Duyệt và kích hoạt' })).toBeDisabled();
   chooseSelect(dialog.getByRole('combobox', { name: 'Khu liên hợp tài khoản' }), 'KOUN_MOM');
-  fireEvent.change(dialog.getByLabelText('Họ và tên tài khoản'), { target: { value: 'Võ Hoàng Anh' } });
+  fireEvent.change(dialog.getByLabelText('Họ và tên tài khoản'), { target: { value: 'Nguyễn Văn A' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Duyệt và kích hoạt' }));
-  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', { complexCode: 'KOUN_MOM', fullName: 'Võ Hoàng Anh', groupId: 15, scopeLevel: 'COMPLEX', managementUnitIds: [] }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', { complexCode: 'KOUN_MOM', fullName: 'Nguyễn Văn A', groupId: 15, scopeLevel: 'COMPLEX', managementUnitIds: [] }));
 });
 
 it('opens the request named by the notification link and keeps an existing employee link', async () => {

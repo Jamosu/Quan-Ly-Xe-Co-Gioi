@@ -137,9 +137,9 @@ describe('Workspace THACO single sign-on', () => {
     expect(db.user.create).not.toHaveBeenCalled();
   });
 
-  it('keeps the employee software-role rule', async () => {
-    db.employeeRecord.findUnique.mockResolvedValue({ id: 20, softwareRole: 'EMPLOYEE', status: 'Đang làm việc' });
-    await expect(auth.ssoLogin(workspaceToken({ username: 'nv.a@thagrico.vn' }))).rejects.toThrow('chưa được phân vai trò');
+  it('signs in a web account without an employee record on its permission group', async () => {
+    user.employeeRecordId = null;
+    await expect(auth.ssoLogin(workspaceToken({ username: 'nv.a@thagrico.vn' }))).resolves.toMatchObject({ user: { id: 7 } });
   });
 
   it('keeps the driver employee rule', async () => {

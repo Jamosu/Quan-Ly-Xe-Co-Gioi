@@ -61,7 +61,8 @@ export class RejectSsoRequestDto {
 }
 export class CreateEntryAccountDto {
   @IsOptional() @IsString() @MaxLength(191) enterpriseId?: string;
-  @IsInt() @Min(1) employeeRecordId: number;
+  /** Required only for driver accounts (their driver profile); web accounts are independent of the employee catalog. */
+  @IsOptional() @IsInt() @Min(1) employeeRecordId?: number;
   @IsOptional() @IsIn(['FARM_MANAGER','WORKSHOP_MANAGER','DRIVER']) role?: 'FARM_MANAGER'|'WORKSHOP_MANAGER'|'DRIVER';
   @IsString() @MaxLength(191) @Matches(/^(?:[a-zA-Z0-9._-]{3,100}|[^\s@]+@[^\s@]+\.[^\s@]+)$/) username: string;
   @IsString() @IsNotEmpty() @MaxLength(191) fullName: string;

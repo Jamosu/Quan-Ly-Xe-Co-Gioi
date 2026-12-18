@@ -1,7 +1,7 @@
 import { SelectText } from '../../components/common/SelectText';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Briefcase, Building2, Network, UsersRound } from 'lucide-react';
+import { UsersRound } from 'lucide-react';
 import { DataTable, Column } from '../../components/data-display/DataTable';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
@@ -11,24 +11,15 @@ import { AuditUserPopover } from '../../components/common/AuditUserPopover';
 import { apiService } from '../../api/client';
 import { driverManagementApi, DriverManagementUnit } from '../../api/driverManagementApi';
 import { catalogsApi } from '../../api/catalogsApi';
-import { EmployeeDirectory, employeeHrmApi } from '../../api/employeeHrmApi';
 import { apiErrorMessage } from '../../api/apiError';
 import { CatalogItem } from '../../data/catalogData';
 import { useAppStore } from '../../store/useAppStore';
 import { isCatalogAdmin } from '../../config/fleetCatalogs';
 import { POSITION_OPTIONS, SOFTWARE_ROLE_OPTIONS, employeeSoftwareRole, softwareRoleLabel, isEmployeeDriver, isEmployeeTeamLeader, eligibleUnitPersonnel } from '../../config/employeeActors';
 import { canUsePath, canUseScreen, usePermissions } from '../../store/usePermissions';
-import { DirectoryStatusSwitch, EmployeeHrmSync, EmployeeTitlePanel, OrganizationDirectoryPanel } from './EmployeeDirectoryPanels';
 export { POSITION_OPTIONS, isEmployeeDriver } from '../../config/employeeActors';
 
 const TEAM_LEADER_FILTER = 'team-leader';
-const tabs = [
-  { id: 'companies', label: 'Pháp nhân', Icon: Building2 },
-  { id: 'departments', label: 'Phòng ban', Icon: Network },
-  { id: 'titles', label: 'Chức danh', Icon: Briefcase },
-  { id: 'employees', label: 'Nhân sự', Icon: UsersRound },
-] as const;
-const emptyDirectory: EmployeeDirectory = { companies: [], departments: [], links: [] };
 
 export interface EmployeeRecord {
   id: number; empCode: string; fullName: string; position?: string | null; softwareRole?: string; isFleetDriver?: boolean;
@@ -79,12 +70,6 @@ export const EmployeesManagementPage: React.FC = () => {
   const canCreate = allowed('create');
   const canEdit = allowed('edit');
   const canDelete = allowed('delete');
-  const [tab, setTab] = useState<typeof tabs[number]['id']>('employees');
-  const [directory, setDirectory] = useState(emptyDirectory);
-  const [directoryLoading, setDirectoryLoading] = useState(true);
-  const [directoryError, setDirectoryError] = useState('');
-  const [companyFilter, setCompanyFilter] = useState('');
-  const [departmentFilter, setDepartmentFilter] = useState('');
   const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
   const [units, setUnits] = useState<DriverManagementUnit[]>([]);
   const [complexes, setComplexes] = useState<CatalogItem[]>([]);
@@ -106,7 +91,6 @@ export const EmployeesManagementPage: React.FC = () => {
   const [editing, setEditing] = useState<EmployeeRecord | null>(null);
   const [detail, setDetail] = useState<EmployeeRecord | null>(null);
   const [saving, setSaving] = useState(false);
-  const [changingEmployeeStatus, setChangingEmployeeStatus] = useState(false);
   const [editConflict, setEditConflict] = useState(false);
   const editingRole = editing ? employeeSoftwareRole(editing) : 'EMPLOYEE';
   const formDriverRole = form?.softwareRole === 'DRIVER';
@@ -128,13 +112,7 @@ export const EmployeesManagementPage: React.FC = () => {
     }
     catch { setUnitError('Không tải được cơ cấu đơn vị. Làm mới trang để thử lại.'); }
   }, []);
-  const loadDirectory = useCallback(async () => {
-    setDirectoryLoading(true); setDirectoryError('');
-    try { setDirectory(await employeeHrmApi.directory()); }
-    catch (cause) { setDirectoryError(apiErrorMessage(cause)); }
-    finally { setDirectoryLoading(false); }
-  }, []);
-  const loadPersonnel = useCallback(() => { void load(); void loadDirectory(); }, [load, loadDirectory]);
+  const loadPersonnel = useCallback(() => { void load(); }, [load]);
   useEffect(() => {
     loadPersonnel(); void loadUnits();
     const refresh = () => { loadPersonnel(); void loadUnits(); };
@@ -143,35 +121,19 @@ export const EmployeesManagementPage: React.FC = () => {
   }, [loadPersonnel, loadUnits]);
 
   const employeeUnit = (row: EmployeeRecord) => row.team || row.enterprise || row.businessUnit || '';
-  const organization = useMemo(() => ({
-    links: new Map(directory.links.map(row => [row.employeeId, row])),
-    companies: new Map(directory.companies.map(row => [row.id, row.name])),
-    departments: new Map(directory.departments.map(row => [row.id, row.name])),
-    employeeSettings: new Map((directory.employeeSettings || []).map(row => [row.employeeId, row])),
-  }), [directory]);
-  const organizationNames = (id: number) => {
-    const link = organization.links.get(id);
-    return { companyName: organization.companies.get(link?.companyId ?? '') || '—',
-      departmentName: organization.departments.get(link?.departmentId ?? '') || '—' };
-  };
   const unitNames = [...new Set(units.filter(unit => unit.status === 'ACTIVE' && (!complexFilter || unit.complexCode === complexFilter)).map(unit => unit.name))].sort((a, b) => a.localeCompare(b, 'vi'));
-  const visibleEmployees = useMemo(() => employees.filter(row => {
-    const link = organization.links.get(row.id);
-    return link?.positionEnabled !== false && link?.departmentEnabled !== false && link?.companyEnabled !== false;
-  }), [employees, organization]);
+  const visibleEmployees = employees;
   const positions = useMemo(() => [...new Set(['Tài xế', ...visibleEmployees.flatMap(row => row.position ? [row.position] : [])])].sort((a, b) => a.localeCompare(b, 'vi')), [visibleEmployees]);
   const filtered = useMemo(() => visibleEmployees.filter(row =>
     (!search.trim() || [row.empCode, row.fullName, row.phone, row.email, row.idCardNumber, row.licenseNumber].some(value => normalize(value || '').includes(normalize(search))))
     && (!unitFilter || employeeScopes(row, units).some(unit => unit.name === unitFilter))
-    && (!companyFilter || String(organization.links.get(row.id)?.companyId) === companyFilter)
-    && (!departmentFilter || organization.links.get(row.id)?.departmentId === departmentFilter)
     && (!roleFilter || employeeSoftwareRole(row) === roleFilter) && matchesPosition(row, positionFilter)
     && (!statusFilter || (statusFilter === STATUSES[0] ? activeStatus(row.status) : row.status === statusFilter))
     && (!complexFilter || row.complex === complexFilter)
     && (!emailFilter.trim() || normalize(row.email || '').includes(normalize(emailFilter)))
     && (!accountFilter || hasEmployeeAccount(row) === (accountFilter === 'HAS_ACCOUNT'))
-  ), [visibleEmployees, units, search, unitFilter, positionFilter, roleFilter, statusFilter, complexFilter, emailFilter, accountFilter, organization, companyFilter, departmentFilter]);
-  const reset = () => { setSearch(''); setUnitFilter(''); setPositionFilter(''); setRoleFilter(''); setStatusFilter(''); setComplexFilter(''); setEmailFilter(''); setAccountFilter(''); setCompanyFilter(''); setDepartmentFilter(''); };
+  ), [visibleEmployees, units, search, unitFilter, positionFilter, roleFilter, statusFilter, complexFilter, emailFilter, accountFilter]);
+  const reset = () => { setSearch(''); setUnitFilter(''); setPositionFilter(''); setRoleFilter(''); setStatusFilter(''); setComplexFilter(''); setEmailFilter(''); setAccountFilter(''); };
 
   const open = (row?: EmployeeRecord) => {
     if (row ? !canEdit : !canCreate) return;
@@ -231,7 +193,7 @@ export const EmployeesManagementPage: React.FC = () => {
     try {
       if (editing && Object.keys(payload).some(key => key !== 'expectedUpdatedAt')) await apiService.updateEmployee(editing.id, payload);
       if (!editing) await apiService.createEmployee(payload);
-      setForm(null); setEditing(null); await Promise.all([load(), loadUnits(), loadDirectory()]);
+      setForm(null); setEditing(null); await Promise.all([load(), loadUnits()]);
     } catch (err: any) {
       if (err.response?.status === 409 && editing) setEditConflict(true);
       setError(editConflictMessage(err));
@@ -244,19 +206,10 @@ export const EmployeesManagementPage: React.FC = () => {
     try { await apiService.deleteEmployee(row.id); loadPersonnel(); }
     catch (cause) { setError(apiErrorMessage(cause)); }
   };
-  const changeEmployeeStatus = async (id: number, enabled: boolean) => {
-    setChangingEmployeeStatus(true);
-    setError('');
-    try { await employeeHrmApi.setEmployee(id, enabled); await loadDirectory(); }
-    catch (cause) { setError(apiErrorMessage(cause)); }
-    finally { setChangingEmployeeStatus(false); }
-  };
   const columns: Column<EmployeeRecord>[] = [
     { key: 'empCode', title: 'Mã NV & Họ tên', sortable: true, render: row => <div><b>{row.fullName}</b><div className="mt-1 font-mono text-xs text-slate-500">{row.empCode}</div></div> },
     { key: 'softwareRole', title: 'Vai trò phần mềm', sortable: true, render: row => softwareRoleLabel(employeeSoftwareRole(row)) },
-    { key: 'position', title: 'Chức danh HRM', sortable: true, render: row => <div>{row.position || 'Chưa bổ sung'}{isEmployeeTeamLeader(row) && <small className="block font-semibold text-emerald-800">Đội trưởng</small>}</div> },
-    { key: 'companyName', title: 'Pháp nhân', sortable: true },
-    { key: 'departmentName', title: 'Phòng ban', sortable: true },
+    { key: 'position', title: 'Chức danh', sortable: true, render: row => <div>{row.position || 'Chưa bổ sung'}{isEmployeeTeamLeader(row) && <small className="block font-semibold text-emerald-800">Đội trưởng</small>}</div> },
     { key: 'team', title: 'Đơn vị', sortable: true, render: row => row.team || 'Chưa gắn phạm vi phụ trách' },
     { key: 'phone', title: 'SĐT', render: row => row.phone || '—' },
     { key: 'email', title: 'Email', render: row => row.email || '—' },
@@ -264,63 +217,37 @@ export const EmployeesManagementPage: React.FC = () => {
     { key: 'licenseNumber', title: 'GPLX', render: row => isEmployeeDriver(row) ? row.licenseNumber || 'Chưa bổ sung' : '—' },
     { key: 'licenseExpiryDate', title: 'Hạn GPLX', render: row => isEmployeeDriver(row) ? row.licenseExpiryDate?.slice(0, 10) || 'Chưa bổ sung' : '—' },
     { key: 'status', title: 'Trạng thái', sortable: true, render: row => {
-      const enabled = organization.employeeSettings.get(row.id)?.enabled !== false;
       return <div className="flex flex-col items-center">
-        {allowed('status') ? <DirectoryStatusSwitch enabled={enabled} label={`Hoạt động nhân sự ${row.fullName}`} disabled={changingEmployeeStatus || directoryLoading}
-          onChange={next => void changeEmployeeStatus(row.id, next)} /> : !enabled && <strong className="text-xs text-slate-600">Tắt</strong>}
         <span className={'inline-flex gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ' + (activeStatus(row.status) ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-600')}>{row.hrmSourceId && <span>HRM</span>}<span>{row.status || 'Chưa xác định'}</span></span>
       </div>;
     } },
     { key: 'user', title: 'User', align: 'center', width: '70px', render: row => {
-      const setting = organization.employeeSettings.get(row.id);
-      return <AuditUserPopover createdDate={row.createdAt || '—'} updatedDate={setting?.updatedDate || row.updatedAt || '—'} createdUser="—" updatedUser={setting?.updatedUser || '—'} />;
+      return <AuditUserPopover createdDate={row.createdAt || '—'} updatedDate={row.updatedAt || '—'} createdUser="—" updatedUser="—" />;
     } },
     { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: row => <TableRowActions
       onView={() => setDetail(employees.find(employee => employee.id === row.id) || row)} onEdit={canEdit ? () => open(row) : undefined} onDelete={canDelete && !row.hrmSourceId ? () => void remove(row) : undefined}
       requireAdminToDelete={false} disabledEdit={!canEdit} disabledDelete={!canDelete} viewTitle="Xem hồ sơ" editTitle="Sửa thông tin" deleteTitle="Xóa nhân viên" /> },
   ];
   const displayDetails: Array<[string, string]> = detail ? [['Họ tên', detail.fullName], ['Mã nhân viên', detail.empCode],
-    ['Pháp nhân', organizationNames(detail.id).companyName], ['Phòng ban', organizationNames(detail.id).departmentName],
     ['Ngày vào làm', detail.joinedDate || '—'],
-    ['Vai trò phần mềm', softwareRoleLabel(employeeSoftwareRole(detail))], ['Chức danh HRM', detail.position || '—'], ['Đồng bộ HRM gần nhất', detail.hrmLastSyncedAt ? new Date(detail.hrmLastSyncedAt).toLocaleString('vi-VN') : 'Chưa đồng bộ'], ['Là đội trưởng quản lý', isEmployeeTeamLeader(detail) ? 'Có' : 'Không'], ['Khu liên hợp', complexes.find(item => item.code === detail.complex)?.name || detail.complex || '—'], ['Đơn vị phụ trách', employeeUnit(detail) || 'Chưa gắn phạm vi phụ trách'], ['Trạng thái', detail.status],
+    ['Vai trò phần mềm', softwareRoleLabel(employeeSoftwareRole(detail))], ['Chức danh', detail.position || '—'], ['Là đội trưởng quản lý', isEmployeeTeamLeader(detail) ? 'Có' : 'Không'], ['Khu liên hợp', complexes.find(item => item.code === detail.complex)?.name || detail.complex || '—'], ['Đơn vị phụ trách', employeeUnit(detail) || 'Chưa gắn phạm vi phụ trách'], ['Trạng thái', detail.status],
     ['SĐT', detail.phone || '—'], ['Email', detail.email || '—'], ['CCCD', detail.idCardNumber || '—'],
     ...(isEmployeeDriver(detail) ? [['GPLX', detail.licenseNumber || 'Chưa bổ sung'],
       ['Hạn GPLX', detail.licenseExpiryDate?.slice(0, 10) || 'Chưa bổ sung']] as Array<[string, string]> : [])] : [];
   return <div className="space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-3 py-2 sm:px-4">
       <h1 className="sr-only">Quản lý nhân viên</h1>
-      <nav aria-label="Danh mục nhân sự" className="flex min-w-0 flex-wrap gap-1">
-        {tabs.filter(item => item.id !== 'titles' || allowed('titles')).map(({ id, label, Icon }) => <button key={id} type="button" aria-pressed={tab === id}
-          className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2.5 text-sm font-semibold sm:gap-2 sm:px-4 ${tab === id ? 'bg-emerald-800 text-white' : 'text-slate-700 hover:bg-emerald-50'}`}
-          onClick={() => setTab(id)}><Icon size={16} aria-hidden="true" />{label}</button>)}
-      </nav>
-      {allowed('sync') && <EmployeeHrmSync lastSyncedAt={directory.lastSyncedAt} onSynced={loadPersonnel} />}
+      <h2 className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-800"><UsersRound size={16} aria-hidden="true" />Nhân sự vận hành</h2>
     </header>
-    {directoryError && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{directoryError}</p>}
-    {(tab === 'companies' || tab === 'departments') && <OrganizationDirectoryPanel key={tab} kind={tab} rows={directory[tab]} loading={directoryLoading} showExport={allowed('export')}
-      onStatusChange={allowed('status') ? async (row, enabled) => {
-        if (tab === 'companies') await employeeHrmApi.setCompany(row.code, enabled);
-        else await employeeHrmApi.setDepartment(row.id, enabled);
-        await loadDirectory();
-      } : undefined} />}
-    {tab === 'titles' && allowed('titles') && <EmployeeTitlePanel titles={directory.titles || []} loading={directoryLoading}
-      snapshotAt={directory.titleSnapshotAt} onChanged={loadDirectory} />}
-    {tab === 'employees' && <>
     {error && !form && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
     {unitError && !form && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{unitError}</p>}
     <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
       <div className="mobile-search-row flex flex-wrap items-end justify-end gap-2">
         <input aria-label="Tìm nhân viên" placeholder="Tìm tên, mã nhân viên, SĐT, email, CCCD, GPLX..." value={search} onChange={e => setSearch(e.target.value)} className={`${inputClass} !mt-0 min-w-0 flex-[1_1_9rem] sm:basis-52`} />
         <Button variant="outline" size="sm" className="advanced-filter-toggle h-11 shrink-0 whitespace-nowrap" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>Bộ lọc nâng cao</Button>
-        {(search || unitFilter || positionFilter || roleFilter || statusFilter || complexFilter || emailFilter || accountFilter || companyFilter || departmentFilter) && <Button variant="outline" onClick={reset}>Đặt lại</Button>}
+        {(search || unitFilter || positionFilter || roleFilter || statusFilter || complexFilter || emailFilter || accountFilter) && <Button variant="outline" onClick={reset}>Đặt lại</Button>}
       </div>
       {advanced && <div className="advanced-filter-grid gap-3">
-        <label className="text-sm font-medium">Pháp nhân<SelectText aria-label="Lọc pháp nhân nhân viên" className={inputClass} value={companyFilter} onChange={setCompanyFilter}>
-          <option value="">Tất cả pháp nhân</option>{directory.companies.map(row => <option key={row.id} value={String(row.id)}>{row.name}</option>)}
-        </SelectText></label>
-        <label className="text-sm font-medium">Phòng ban<SelectText aria-label="Lọc phòng ban nhân viên" className={inputClass} value={departmentFilter} onChange={setDepartmentFilter}>
-          <option value="">Tất cả phòng ban</option>{directory.departments.map(row => <option key={row.id} value={String(row.id)}>{row.name}</option>)}
-        </SelectText></label>
         <label className="text-sm font-medium">Khu liên hợp<SelectText aria-label="Lọc KLH nhân viên" className={inputClass} value={complexFilter} onChange={value => { setComplexFilter(value); setUnitFilter(''); }}>
           <option value="">Tất cả KLH</option>
           {complexes.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}
@@ -328,7 +255,7 @@ export const EmployeesManagementPage: React.FC = () => {
         <label className="text-sm font-medium">Đơn vị công tác<SelectText aria-label="Đơn vị công tác" className={inputClass} value={unitFilter} onChange={value => setUnitFilter(value)}><option value="">Tất cả đơn vị</option>{unitNames.map(name => <option key={name} value={name}>{name}</option>)}</SelectText></label>
         <label className="text-sm font-medium">Vai trò phần mềm
           <SelectText aria-label="Vai trò phần mềm lọc" className={inputClass} value={roleFilter} onChange={setRoleFilter}><option value="">Tất cả vai trò</option>{SOFTWARE_ROLE_OPTIONS.map(role => <option key={role.code} value={role.code}>{role.title}</option>)}</SelectText></label>
-        <label className="text-sm font-medium">Chức danh HRM<SelectText aria-label="Chức danh HRM lọc" className={inputClass} value={positionFilter} onChange={setPositionFilter}>
+        <label className="text-sm font-medium">Chức danh<SelectText aria-label="Chức danh lọc" className={inputClass} value={positionFilter} onChange={setPositionFilter}>
             <option value="">Tất cả chức danh</option>
             {positions.map(title => <option key={title} value={title}>{title === 'Tài xế' ? 'Tài xế (tất cả)' : title}</option>)}
             <option value={TEAM_LEADER_FILTER}>Tài xế được gán Đội trưởng</option>
@@ -346,10 +273,9 @@ export const EmployeesManagementPage: React.FC = () => {
       <p className="border-b p-4 text-sm font-semibold">Danh sách nhân viên · {filtered.length} nhân viên</p>
       <DataTable columns={columns} primaryColumns={['empCode', 'softwareRole', 'position', 'companyName', 'departmentName', 'team']}
         defaultAllColumns tableClassName="employee-directory-grid"
-        data={filtered.map(row => ({ ...row, ...organizationNames(row.id), team: employeeUnit(row) }))} isLoading={loading} showSearch={false}
+        data={filtered.map(row => ({ ...row, team: employeeUnit(row) }))} isLoading={loading} showSearch={false}
         showExport={allowed('export')} useGlobalFilters={false} />
     </section>
-    </>}
     <Modal isOpen={!!detail} onClose={() => setDetail(null)} title="Hồ sơ nhân viên" size="lg" closeLabel="Đóng"
       footer={<Button variant="outline" onClick={() => setDetail(null)}>Đóng</Button>}>
       <DetailSection title="Thông tin nhân viên" columns={2}>{displayDetails.map(([name, value]) => <DetailField key={name} label={name} value={value} />)}</DetailSection>
@@ -367,7 +293,7 @@ export const EmployeesManagementPage: React.FC = () => {
           <label className="text-sm font-medium">Vai trò phần mềm<SelectText aria-label="Vai trò phần mềm" disabled={!allowed('roles')} required value={form.softwareRole} onChange={value => setForm({ ...form, softwareRole: value })} className={inputClass}>
             {SOFTWARE_ROLE_OPTIONS.map(role => <option key={role.code} value={role.code}>{role.code.startsWith('A') ? `${role.code} · ${role.title}` : role.title}</option>)}
           </SelectText></label>
-          <label className="text-sm font-medium">Chức danh HRM<input aria-label="Chức danh HRM" readOnly={!!editing?.hrmSourceId} value={form.position} onChange={e => setForm({ ...form, position: e.target.value })} className={inputClass} placeholder="Đồng bộ từ HRM" /></label>
+          <label className="text-sm font-medium">Chức danh<input aria-label="Chức danh" readOnly={!!editing?.hrmSourceId} value={form.position} onChange={e => setForm({ ...form, position: e.target.value })} className={inputClass} placeholder="Đồng bộ từ HRM" /></label>
           <label className="text-sm font-medium">Khu liên hợp<SelectText aria-label="Khu liên hợp nhân viên" required value={form.complexCode} onChange={value => setForm({ ...form, complexCode: value, unitId: '' })} className={inputClass}>
             <option value="">Chọn Khu liên hợp</option>{editing?.complex && !complexes.some(item => item.code === editing.complex) && <option value={editing.complex}>{editing.complex} (đang lưu)</option>}
             {complexes.filter(item => item.status === 'HOAT_DONG' || item.code === editing?.complex).map(item => <option key={item.code} value={item.code}>{item.name}</option>)}

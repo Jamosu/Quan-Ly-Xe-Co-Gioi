@@ -9,12 +9,10 @@ import { apiService } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { driverManagementApi } from '../../api/driverManagementApi';
 import { catalogsApi } from '../../api/catalogsApi';
-import { employeeHrmApi } from '../../api/employeeHrmApi';
 
 vi.mock('../../api/client', () => ({ apiService: { getEmployees: vi.fn(), createEmployee: vi.fn(), updateEmployee: vi.fn(), deleteEmployee: vi.fn() } }));
 vi.mock('../../api/driverManagementApi', () => ({ driverManagementApi: { getUnits: vi.fn() } }));
 vi.mock('../../api/catalogsApi', () => ({ catalogsApi: { getCatalogs: vi.fn() } }));
-vi.mock('../../api/employeeHrmApi', () => ({ employeeHrmApi: { directory: vi.fn(), preview: vi.fn(), apply: vi.fn(), titleEmployees: vi.fn(), setTitle: vi.fn(), setCompany: vi.fn(), setDepartment: vi.fn(), setEmployee: vi.fn() } }));
 const employees = [
   { id: 1, empCode: 'NV-01', fullName: 'Nhân viên quản lý', position: 'Trưởng cơ giới XN', team: 'Đơn vị A', complex: 'KOUN_MOM', status: 'Đang làm việc' },
   { id: 2, empCode: 'TX-02', fullName: 'Nhân viên tài xế', position: 'Tài xế', team: 'Đơn vị B', complex: 'KOUN_MOM', status: 'Đang làm việc' },
@@ -22,26 +20,23 @@ const employees = [
 const show = () => render(<MemoryRouter initialEntries={['/danh-muc/nhan-vien']}><EmployeesManagementPage /></MemoryRouter>);
 beforeEach(() => { vi.spyOn(window, 'confirm').mockReturnValue(true); vi.mocked(catalogsApi.getCatalogs).mockResolvedValue([{ code: 'KOUN_MOM', name: 'KLH Koun Mom', status: 'HOAT_DONG' }, { code: 'SNOUL', name: 'KLH Snoul', status: 'HOAT_DONG' }] as any); vi.mocked(driverManagementApi.getUnits).mockResolvedValue([{ id: 10, name: 'Đơn vị A', code: 'A', status: 'ACTIVE', complexCode: 'KOUN_MOM', responsibleEmployeeId: 1, depots: [{ depotId: 3, depot: { active: true } }] }, { id: 11, name: 'Đơn vị B', code: 'B', status: 'ACTIVE', complexCode: 'KOUN_MOM', responsibleEmployeeId: 2, depots: [{ depotId: 3, depot: { active: true } }] }, { id: 12, name: 'Đơn vị Snoul', code: 'S', status: 'ACTIVE', complexCode: 'SNOUL', depots: [{ depotId: 4, depot: { active: true } }] }] as any); vi.mocked(apiService.getEmployees).mockResolvedValue(employees as any); useAppStore.setState({ currentUser: { id: 1, username: 'admin', role: 'SUPER_ADMIN', code: 'USR-001' } as any }); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
-beforeEach(() => {
-  vi.mocked(employeeHrmApi.directory).mockResolvedValue({ companies: [], departments: [], links: [] });
-});
 
 it('shows existing managers and drivers with human positions including driver and no column filters', async () => {
   const view = show();
   expect(await screen.findByText('Nhân viên tài xế')).toBeVisible();
   expect(screen.getByText('Nhân viên quản lý')).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Quản lý nhân viên' })).toBeVisible();
-  const navigation = within(screen.getByRole('navigation', { name: 'Danh mục nhân sự' }));
-  expect(navigation.getAllByRole('button').map(button => button.textContent)).toEqual(['Pháp nhân', 'Phòng ban', 'Chức danh', 'Nhân sự']);
+  expect(screen.queryByRole('navigation', { name: 'Danh mục nhân sự' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Đồng bộ HRM/ })).toBeNull();
   expect(screen.getByRole('tab', { name: 'Hiện tất cả', selected: true })).toBeVisible();
   expect(screen.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual([
-    'STT', 'Mã NV & Họ tên', 'Vai trò phần mềm', 'Chức danh HRM', 'Pháp nhân', 'Phòng ban', 'Đơn vị', 'SĐT', 'Email', 'CCCD', 'GPLX', 'Hạn GPLX',
+    'STT', 'Mã NV & Họ tên', 'Vai trò phần mềm', 'Chức danh', 'Đơn vị', 'SĐT', 'Email', 'CCCD', 'GPLX', 'Hạn GPLX',
     'Trạng thái', 'User', 'Tác vụ',
   ]);
   expect(view.container.querySelector('thead input, thead select')).toBeNull();
   expect(screen.queryByPlaceholderText('Lọc tên/mã...')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /Bộ lọc nâng cao/ }));
-  const position = screen.getByRole('combobox', { name: 'Chức danh HRM lọc' });
+  const position = screen.getByRole('combobox', { name: 'Chức danh lọc' });
   expect(openSelect(position).getAllByRole('option').map(option => option.dataset.value).filter(Boolean)).toEqual(['Tài xế', 'Trưởng cơ giới XN', 'team-leader']);
   expect(POSITION_OPTIONS).toEqual(['Ban lãnh đạo KLH', 'Giám đốc Ban Cơ giới', 'Chuyên viên Ban Cơ giới', 'Trưởng cơ giới XN', 'Kế hoạch XN', 'Quản trị hệ thống', 'Tài xế', 'Đội trưởng']);
   chooseSelect(screen.getByRole('combobox', { name: 'Đơn vị công tác' }), 'Đơn vị A');
@@ -102,13 +97,13 @@ it('only counts explicitly assigned drivers as team leaders', async () => {
   show();
   await screen.findByText('Nhân viên quản lý');
   fireEvent.click(screen.getByRole('button', { name: 'Bộ lọc nâng cao' }));
-  chooseSelect(screen.getByRole('combobox', { name: 'Chức danh HRM lọc' }), 'Tài xế');
+  chooseSelect(screen.getByRole('combobox', { name: 'Chức danh lọc' }), 'Tài xế');
   expect(screen.getByText('Danh sách nhân viên · 3 nhân viên')).toBeVisible();
   expect(screen.getByText('Nhân viên tài xế')).toBeVisible();
   expect(screen.getByText('Tài xế có chức danh chi tiết')).toBeVisible();
   expect(screen.getByText('Nhân viên lái xe')).toBeVisible();
   expect(screen.queryByText('Nhân viên quản lý')).toBeNull();
-  chooseSelect(screen.getByRole('combobox', { name: 'Chức danh HRM lọc' }), 'team-leader');
+  chooseSelect(screen.getByRole('combobox', { name: 'Chức danh lọc' }), 'team-leader');
   expect(screen.getByText('Danh sách nhân viên · 1 nhân viên')).toBeVisible();
   expect(screen.queryByText('Nhân viên cơ giới')).toBeNull();
   const leaderRow = within(screen.getByText('Nhân viên lái xe').closest('tr')!);
@@ -120,7 +115,7 @@ it('retains the existing detailed position when opening an old record', async ()
   vi.mocked(apiService.getEmployees).mockResolvedValue([{ ...employees[0], position: 'Đội trưởng cơ giới thi công cũ' }] as any);
   show(); await screen.findByText('Nhân viên quản lý');
   fireEvent.click(screen.getAllByTitle('Sửa thông tin')[0]);
-  expect(screen.getByLabelText('Chức danh HRM')).toHaveValue('Đội trưởng cơ giới thi công cũ');
+  expect(screen.getByLabelText('Chức danh')).toHaveValue('Đội trưởng cơ giới thi công cũ');
   expect(screen.getByLabelText('Vai trò phần mềm')).toBeVisible();
   expect(apiService.updateEmployee).not.toHaveBeenCalled();
 });
@@ -144,7 +139,7 @@ it('offers employee, driver and team leader positions for new records, keeps the
   show(); await screen.findByText('Nhân viên tài xế');
   fireEvent.click(screen.getByRole('button', { name: 'Thêm mới nhân viên' }));
   const dialog = screen.getByRole('dialog');
-  expect(Array.from(dialog.querySelectorAll('form label')).map(label => label.firstChild instanceof HTMLInputElement ? label.firstChild.getAttribute('aria-label') : label.firstChild?.textContent)).toEqual(['Họ tên', 'Mã nhân viên', 'Vai trò phần mềm', 'Chức danh HRM', 'Khu liên hợp', 'Đơn vị công tác', 'Trạng thái', 'SĐT', 'Email', 'CCCD']);
+  expect(Array.from(dialog.querySelectorAll('form label')).map(label => label.firstChild instanceof HTMLInputElement ? label.firstChild.getAttribute('aria-label') : label.firstChild?.textContent)).toEqual(['Họ tên', 'Mã nhân viên', 'Vai trò phần mềm', 'Chức danh', 'Khu liên hợp', 'Đơn vị công tác', 'Trạng thái', 'SĐT', 'Email', 'CCCD']);
   expect(within(dialog).queryByText('Khai báo nhân sự mới')).toBeNull();
   expect(within(dialog).queryByLabelText('Hạn GPLX')).toBeNull();
   expect(within(dialog).getByLabelText('Mã nhân viên')).toHaveValue('');
@@ -153,7 +148,7 @@ it('offers employee, driver and team leader positions for new records, keeps the
   fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy bỏ' }));
   fireEvent.click(screen.getAllByTitle('Sửa thông tin')[1]);
   const driverDialog = within(screen.getByRole('dialog'));
-  expect(driverDialog.getByLabelText('Chức danh HRM')).toHaveValue('Tài xế');
+  expect(driverDialog.getByLabelText('Chức danh')).toHaveValue('Tài xế');
   expect(driverDialog.getByLabelText('GPLX')).toBeVisible();
   expect(driverDialog.getByLabelText('Hạn GPLX')).toBeVisible();
 });
@@ -277,7 +272,7 @@ it('saves a Fleet driver designation and license while preserving the HRM title'
   fireEvent.change(dialog.getByLabelText('Họ tên'), { target: { value: 'Tài xế vận hành' } });
   fireEvent.change(dialog.getByLabelText('Mã nhân viên'), { target: { value: 'TX-NEW' } });
   expect(dialog.queryByLabelText('Là đội trưởng quản lý')).toBeNull();
-  fireEvent.change(dialog.getByLabelText('Chức danh HRM'), { target: { value: 'Công nhân vận hành' } });
+  fireEvent.change(dialog.getByLabelText('Chức danh'), { target: { value: 'Công nhân vận hành' } });
   chooseSelect(dialog.getByLabelText('Vai trò phần mềm'), 'DRIVER');
   chooseSelect(dialog.getByLabelText('Khu liên hợp nhân viên'), 'KOUN_MOM');
   chooseSelect(dialog.getByLabelText('Đơn vị nhân viên'), '20');
@@ -324,115 +319,6 @@ it.each(['A03', 'A04'])('keeps the personnel catalog read-only for %s even with 
  usePermissions.setState({ access: null });
 });
 
-it('shows the three saved directories and only applies HRM changes after Admin confirmation', async () => {
-  const entry = { id: 3, code: 'P01', name: 'Pháp nhân mẫu', createdAt: '', updatedAt: '' };
-  vi.mocked(employeeHrmApi.directory).mockResolvedValue({
-    companies: [entry], departments: [{ ...entry, id: 'dept01', name: 'Phòng ban mẫu', shared: true }],
-    links: [{ employeeId: 2, companyId: 3, departmentId: 'dept01' }],
-  });
-  const counts = { create: 1, fill: 0, unchanged: 0, review: 0 };
-  const preview = { previewId: 'test-id', expiresAt: new Date().toISOString(), scanned: 3, matched: 1,
-    excludedPersonnel: 2, reviews: [], counts: { employees: counts, companies: counts, departments: counts } };
-  vi.mocked(employeeHrmApi.preview).mockResolvedValue(preview);
-  vi.mocked(employeeHrmApi.apply).mockResolvedValue({ counts: preview.counts });
-  show();
-  expect(await screen.findByText('Phòng ban mẫu')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Pháp nhân' }));
-  expect(screen.getByText('Pháp nhân mẫu')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Phòng ban' }));
-  expect(screen.getByText('Dùng chung')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Đồng bộ HRM' }));
-  const confirm = await screen.findByRole('button', { name: 'Xác nhận đồng bộ' });
-  expect(screen.getByText(/Tìm thấy 1 hồ sơ trong phạm vi đang bật.*2 hồ sơ ngoài/)).toBeVisible();
-  expect(employeeHrmApi.apply).not.toHaveBeenCalled();
-  fireEvent.click(confirm);
-  await waitFor(() => expect(employeeHrmApi.apply).toHaveBeenCalledWith('test-id'));
-  await waitFor(() => expect(employeeHrmApi.directory).toHaveBeenCalledTimes(2));
-});
-
-it('shows all HRM employees for a re-enabled title and restores linked employees in the directory', async () => {
-  let enabled = false;
-  const title = { id: 'tài xế', name: 'Tài xế', total: 2 };
-  vi.mocked(employeeHrmApi.directory).mockImplementation(async () => ({
-    companies: [], departments: [], titles: [{ ...title, enabled, visible: enabled ? 2 : 0 }], links: [
-    { employeeId: 2, companyId: null, departmentId: null, positionEnabled: enabled },
-  ] }));
-  vi.mocked(employeeHrmApi.setTitle).mockImplementation(async (_, next) => ({ enabled: enabled = next }));
-  vi.mocked(employeeHrmApi.titleEmployees).mockResolvedValue([
-    { id: '1', code: 'TX-02', fullName: 'Nhân viên tài xế', position: title.name, status: 'Đang làm việc' },
-    { id: '2', code: 'TX-03', fullName: 'Tài xế chưa đồng bộ', position: title.name, status: 'Đang làm việc' },
-  ]);
-  show();
-  await screen.findByText('Nhân viên quản lý');
-  expect(screen.queryByText('Nhân viên tài xế')).toBeNull();
-  for (const name of ['Chức danh', 'Pháp nhân', 'Phòng ban', 'Nhân sự', 'Chức danh']) {
-    fireEvent.click(screen.getByRole('button', { name }));
-  }
-  expect(employeeHrmApi.directory).toHaveBeenCalledTimes(1);
-  expect(employeeHrmApi.preview).not.toHaveBeenCalled();
-  const titleSwitch = await screen.findByRole('switch', { name: 'Hoạt động chức danh Tài xế' });
-  const titleRow = within(titleSwitch.closest('tr')!);
-  expect(titleRow.getAllByRole('button')).toHaveLength(1);
-  expect(titleRow.getByRole('button', { name: 'Xem nhân sự Tài xế' })).toBeDisabled();
-  fireEvent.click(titleSwitch);
-  const dialog = await screen.findByRole('dialog', { name: title.name });
-  expect(await within(dialog).findByText('Tài xế chưa đồng bộ')).toBeVisible();
-  expect(within(dialog).getByText('Nhân viên tài xế')).toBeVisible();
-  fireEvent.click(within(dialog).getAllByRole('button', { name: 'Đóng' })[0]);
-  fireEvent.click(screen.getByRole('button', { name: 'Nhân sự' }));
-  expect(await screen.findByText('Nhân viên tài xế')).toBeVisible();
-  expect(apiService.getEmployees).toHaveBeenCalledTimes(1);
-  expect(employeeHrmApi.preview).not.toHaveBeenCalled();
-});
-
-it('persists department and employee switches and keeps the HRM employment status visible', async () => {
-  let departmentEnabled = true;
-  let employeeEnabled = true;
-  vi.mocked(employeeHrmApi.directory).mockImplementation(async () => ({
-    companies: [], departments: [{ id: 'dept1', name: 'Phòng Cơ giới', code: 'CG', enabled: departmentEnabled, createdAt: '', updatedAt: '' }],
-    links: [{ employeeId: 1, companyId: null, departmentId: 'dept1', departmentEnabled }],
-    employeeSettings: [{ employeeId: 1, enabled: employeeEnabled }],
-  }));
-  vi.mocked(employeeHrmApi.setDepartment).mockImplementation(async (_, next) => ({ enabled: departmentEnabled = next }));
-  vi.mocked(employeeHrmApi.setEmployee).mockImplementation(async (_, next) => ({ enabled: employeeEnabled = next }));
-  show();
-  const employeeSwitch = await screen.findByRole('switch', { name: 'Hoạt động nhân sự Nhân viên quản lý' });
-  await waitFor(() => expect(employeeSwitch).toBeEnabled());
-  fireEvent.click(employeeSwitch);
-  await waitFor(() => expect(employeeSwitch).not.toBeChecked());
-  expect(within(employeeSwitch.closest('tr')!).getByText('Đang làm việc')).toBeVisible();
-  expect(employeeHrmApi.setEmployee).toHaveBeenCalledWith(1, false);
-  fireEvent.click(screen.getByRole('button', { name: 'Phòng ban' }));
-  const departmentSwitch = await screen.findByRole('switch', { name: 'Hoạt động phòng ban Phòng Cơ giới' });
-  fireEvent.click(departmentSwitch);
-  await waitFor(() => expect(screen.getByRole('switch', { name: 'Hoạt động phòng ban Phòng Cơ giới' })).not.toBeChecked());
-  expect(employeeHrmApi.setDepartment).toHaveBeenCalledWith('dept1', false);
-  fireEvent.click(screen.getByRole('button', { name: 'Nhân sự' }));
-  await screen.findByText('Nhân viên tài xế');
-  expect(screen.queryByText('Nhân viên quản lý')).toBeNull();
-});
-
-it('shows saved and HRM-only companies and filters linked employees when an Admin turns a company off', async () => {
-  let enabled = true;
-  vi.mocked(employeeHrmApi.directory).mockImplementation(async () => ({
-    companies: [{ id: 3, code: 'FLEET-COMPANY', name: 'Pháp nhân Fleet', enabled, hrmConnected: true },
-      { id: 'hrm:HRM-COMPANY', code: 'HRM-COMPANY', name: 'Pháp nhân nguồn HRM', hrmConnected: false }],
-    departments: [], links: [{ employeeId: 1, companyId: 3, departmentId: null, companyEnabled: enabled }],
-  }));
-  vi.mocked(employeeHrmApi.setCompany).mockImplementation(async (_, next) => ({ enabled: enabled = next }));
-  show();
-  expect(await screen.findByText('Nhân viên quản lý')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Pháp nhân' }));
-  expect(await screen.findByText('Pháp nhân nguồn HRM')).toBeVisible();
-  const switchName = 'Hoạt động pháp nhân Pháp nhân Fleet';
-  fireEvent.click(screen.getByRole('switch', { name: switchName }));
-  await waitFor(() => expect(screen.getByRole('switch', { name: switchName })).not.toBeChecked());
-  expect(employeeHrmApi.setCompany).toHaveBeenCalledWith('FLEET-COMPANY', false);
-  fireEvent.click(screen.getByRole('button', { name: 'Nhân sự' }));
-  expect(screen.queryByText('Nhân viên quản lý')).toBeNull();
-  expect(screen.getByText('Nhân viên tài xế')).toBeVisible();
-});
-
 it('keeps the edited phone in view and blocks a second save after a stale profile conflict', async () => {
   const updatedAt = '2026-12-02T01:00:00.000Z';
   vi.mocked(apiService.getEmployees).mockResolvedValue([{ ...employees[1], updatedAt }] as any);
@@ -453,12 +339,11 @@ it('keeps the edited phone in view and blocks a second save after a stale profil
 it('edits a single software role independently of the locked HRM title and code', async () => {
   vi.mocked(apiService.getEmployees).mockResolvedValue([{ ...employees[0], softwareRole: 'A04', hrmSourceId: 'hrm-source', position: 'Trưởng phòng Cơ khí', updatedAt: '2026-12-01T00:00:00.000Z' }] as any);
   show(); await screen.findByText(employees[0].fullName);
-  expect(employeeHrmApi.preview).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Đối chiếu tên HRM' })).toBeNull();
   fireEvent.click(screen.getAllByTitle('Sửa thông tin')[0]);
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByLabelText('Mã nhân viên')).toHaveAttribute('readonly');
-  expect(dialog.getByLabelText('Chức danh HRM')).toHaveAttribute('readonly');
+  expect(dialog.getByLabelText('Chức danh')).toHaveAttribute('readonly');
   chooseSelect(dialog.getByLabelText('Vai trò phần mềm'), 'A03');
   fireEvent.submit(document.getElementById('employee-form')!);
   await waitFor(() => expect(apiService.updateEmployee).toHaveBeenCalledWith(1, { softwareRole: 'A03', expectedUpdatedAt: '2026-12-01T00:00:00.000Z' }));

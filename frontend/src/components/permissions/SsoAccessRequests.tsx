@@ -6,7 +6,7 @@ import { canAssignFleetGroup, DRIVER_GROUP, IT_GROUP, REPAIR_STAFF_GROUP, usesFi
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
 import { SelectText } from '../common/SelectText';
-import { AccountEmployee, AccountEmployeeSelect } from './AccountEmployeeSelect';
+import { AccountEmployee } from './AccountEmployeeSelect';
 import { ManagementUnitTree } from './ManagementUnitTree';
 
 export interface SsoRequest {
@@ -17,7 +17,7 @@ type Group = { id: number; code: string; name: string; isActive: boolean };
 
 const input = 'mt-1 block w-full rounded-lg border border-slate-200 bg-white p-2 text-sm';
 
-/** Workspace SSO access requests: the Admin approves with employee, group and area, or rejects. */
+/** Workspace SSO access requests: the Admin approves with name, KLH, group and area, or rejects. */
 export function SsoAccessRequests({ requests, groups, units, complexes, focusId, onDone }: {
   requests: SsoRequest[];
   groups: Group[];
@@ -28,7 +28,6 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
 }) {
   const [approving, setApproving] = useState<SsoRequest | null>(null);
   const [rejecting, setRejecting] = useState<SsoRequest | null>(null);
-  const [employee, setEmployee] = useState<AccountEmployee | null>(null);
   const [groupId, setGroupId] = useState(0);
   const [level, setLevel] = useState<'COMPLEX' | 'UNIT'>('COMPLEX');
   const [unitIds, setUnitIds] = useState<number[]>([]);
@@ -39,7 +38,7 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
   const [error, setError] = useState('');
 
   const openApprove = (request: SsoRequest) => {
-    setApproving(request); setEmployee(request.employeeRecord ?? null); setGroupId(0); setLevel('COMPLEX'); setUnitIds([]); setError('');
+    setApproving(request); setGroupId(0); setLevel('COMPLEX'); setUnitIds([]); setError('');
     setComplexCode(''); setFullName(request.fullName);
   };
   useEffect(() => {
@@ -54,9 +53,10 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
   const groupCode = groups.find(group => group.id === groupId)?.code;
   const fixedUnits = usesFixedUnitScope(groupCode);
   const scopeLevel = fixedUnits ? 'UNIT' : level;
+  const employee = approving?.employeeRecord ?? null;
   const complex = employee ? employee.complex || '' : complexCode;
   const complexUnits = units.filter(unit => unit.complexCode === complex);
-  const missing = !complex ? (employee ? 'Hồ sơ nhân viên chưa có Khu liên hợp; cập nhật tại Danh mục nhân viên.' : 'Chọn Khu liên hợp của tài khoản.')
+  const missing = !complex ? (employee ? 'Hồ sơ liên kết chưa có Khu liên hợp.' : 'Chọn Khu liên hợp của tài khoản.')
     : !employee && !fullName.trim() ? 'Nhập họ và tên.'
       : !groupId ? 'Chọn nhóm quyền.'
         : scopeLevel === 'UNIT' && !unitIds.length ? 'Chọn khu vực / đơn vị được cấp.' : '';
@@ -66,7 +66,7 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
     setSaving(true); setError('');
     try {
       await apiClient.post(`/permission-groups/accounts/${approving.id}/sso-approve`, {
-        ...(approving.employeeRecord ? {} : employee ? { employeeRecordId: employee.id } : { complexCode, fullName: fullName.trim() }),
+        ...(employee ? {} : { complexCode, fullName: fullName.trim() }),
         groupId, scopeLevel, managementUnitIds: scopeLevel === 'UNIT' ? unitIds : [],
       });
       setApproving(null); await onDone();
@@ -102,14 +102,11 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
       {approving.employeeRecord
         ? <p className="rounded-lg bg-slate-50 p-3 text-sm">Nhân viên: <b>{approving.employeeRecord.empCode} · {approving.employeeRecord.fullName}</b><br />Khu liên hợp: {complexes.find(row => row.code === complex)?.name || complex || 'Chưa có'}</p>
         : <>
-          <AccountEmployeeSelect optional value={employee?.id ?? null} initialEmail={approving.username} onChange={row => { setEmployee(row); setUnitIds([]); }} />
-          {!employee && <>
             <label className="block text-sm">Họ và tên<input aria-label="Họ và tên tài khoản" maxLength={191} className={input} value={fullName} onChange={event => setFullName(event.target.value)} /></label>
             <label className="block text-sm">Khu liên hợp<SelectText aria-label="Khu liên hợp tài khoản" className={input} value={complexCode} onChange={value => { setComplexCode(value); setUnitIds([]); }}>
               <option value="">Chọn Khu liên hợp</option>
               {complexes.map(row => <option key={row.code} value={row.code}>{row.name}</option>)}
             </SelectText></label>
-          </>}
         </>}
       <label className="block text-sm">Nhóm quyền<SelectText aria-label="Nhóm quyền duyệt" className={input} value={groupId} onChange={value => { setGroupId(Number(value)); setUnitIds([]); }}>
         {!groupId && <option value={0}>Chọn nhóm quyền</option>}

@@ -49,3 +49,12 @@ Admins can also prepare an account before the first sign-in: in Users → Create
 ### Gap
 
 DOCUMENTED BEHAVIOR: Fleet accounts other than the independent Admin belong to an HRM employee with a software role. IMPLEMENTED BEHAVIOR: Workspace accounts approved without an employee record (`SSO-WS-…`) sign in on their permission group and area only. Features that read the account's employee (A05 planner unit, mechanical reviewer, unit personnel, employee name/email in lists) see nothing for them. RECOMMENDED CHANGE: link those accounts to an employee once the HRM record exists. Outside an SSO access request, a Fleet account still cannot be linked to an employee after creation. Drivers and repair staff are not created through SSO. Delegated administrators whose own scope is limited to units see access requests in Users & Accounts but not in the alert bell.
+
+## Accounts independent of the employee catalog (2026-12-18)
+
+- DOCUMENTED BEHAVIOR: the product owner asked to drop the employee catalog as the source of web accounts and to stop HRM synchronisation.
+- IMPLEMENTED BEHAVIOR: the Admin creates a web account by typing a username or Workspace email, a full name, a password (hidden and not sent when "Chỉ đăng nhập qua SSO Workspace" is ticked; the username must then be an email), the permission group and the KLH/area. Sign-in (password or SSO) no longer requires a linked employee record or a software role; a linked record that is resigned, merged or archived still blocks it. Repair staff keep their group/role/single-KLH rule. Workspace requests are approved with name + KLH only.
+- Driver accounts are unchanged: they are still chosen from the driver record and use a password.
+- HRM: the sync endpoints (`EmployeeHrmController`) are removed and the Personnel page no longer shows the Company/Department/Title tabs, the sync button or the HRM switches. Employee/driver records and tables are kept for vehicle assignment, drivers and logs; no migration.
+- GAP: `employee-hrm.service.ts` and related plan/source files remain as unused code; HRM-disabled company/department/title flags no longer hide employees in the Personnel list.
+- RECOMMENDED CHANGE: delete the unused HRM service and settings once the team confirms HRM will not return.

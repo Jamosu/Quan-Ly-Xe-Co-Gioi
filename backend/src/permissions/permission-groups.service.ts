@@ -441,7 +441,6 @@ export class PermissionGroupsService {
   }
 
   async createAccount(dto: CreateEntryAccountDto, grantedById: number) {
-    if (!dto.employeeRecordId) throw new BadRequestException('Chọn nhân viên từ danh mục trước khi tạo tài khoản.');
     await Promise.all(dto.complexes.map(code => requireActiveComplex(this.db, code)));
     const primaryComplex = dto.complexes[0];
     const group = await this.db.fleetPermissionGroup.findUnique({
@@ -483,37 +482,40 @@ export class PermissionGroupsService {
       if (!enterprise || dto.role === Role.WORKSHOP_MANAGER || !dto.complexes.includes(enterprise.complexCode)) throw new BadRequestException('Chọn xí nghiệp đang hoạt động trong KLH được cấp.');
       if (group.code === 'A05' && units.some(unit => unit.complexCode !== enterprise.complexCode)) throw new BadRequestException('Phạm vi xe phải cùng KLH với Xí nghiệp của tài khoản.');
     }
+    // Web accounts do not need the employee catalog; a driver account is still tied to its driver profile.
+    if (role === Role.DRIVER && !dto.employeeRecordId) throw new BadRequestException('Chọn hồ sơ tài xế cho tài khoản tài xế.');
     if (dto.ssoOnly && role === Role.DRIVER) throw new BadRequestException('Tài khoản tài xế cần mật khẩu để đăng nhập app di động; bỏ chọn Chỉ đăng nhập SSO.');
     // SSO-only accounts get an unusable random password; an Admin can set a real one later.
     const passwordHash = await bcrypt.hash(dto.ssoOnly ? randomBytes(32).toString('base64url') : dto.password!, 10);
     return this.db.$transaction(async (tx) => {
-      if (group.code === 'A05') await assertPlannerUnit(tx, [dto.employeeRecordId], ids[0]);
-      const employee = await accountEmployee(tx, dto.employeeRecordId, role === Role.DRIVER);
-      if ((employee.softwareRole === REPAIR_STAFF_GROUP) !== repairAccount)
+      const employee = dto.employeeRecordId ? await accountEmployee(tx, dto.employeeRecordId, role === Role.DRIVER) : null;
+      if (group.code === 'A05' && employee) await assertPlannerUnit(tx, [employee.id], ids[0]);
+      if (employee && role !== Role.DRIVER && (employee.softwareRole === REPAIR_STAFF_GROUP) !== repairAccount)
         throw new BadRequestException('Vai trò phần mềm của nhân viên và nhóm quyền Nhân sự sửa chữa phải khớp.');
-      const plannerEmail = group.code === 'A05' ? employee.email!.trim().toLowerCase() : undefined;
-      let username = dto.username;
-      if (plannerEmail) {
+      const plannerEmail = group.code === 'A05' && employee ? employee.email!.trim().toLowerCase() : undefined;
+      const typed = dto.username.trim();
+      let username = typed.includes('@') ? typed.toLowerCase() : typed;
+      if (plannerEmail && employee) {
         const employeeCode = employee.empCode.trim();
         username = employeeCode && dto.username.toLowerCase() === employeeCode.toLowerCase() ? employeeCode : plannerEmail;
       }
       if (await tx.user.findUnique({ where: { username } })) throw new ConflictException('Tên đăng nhập đã tồn tại.');
-      if (role === Role.DRIVER && (!(employee.isFleetDriver ?? employeeIsDriver(employee.position)) || dto.complexes.length !== 1 || dto.complexes[0] !== employee.complex)) throw new BadRequestException('Tài khoản tài xế phải liên kết nhân viên tài xế và đúng KLH của hồ sơ.');
-      if (!itAccount && (!employee.complex || !dto.complexes.includes(employee.complex)))
+      if (role === Role.DRIVER && (!employee || !(employee.isFleetDriver ?? employeeIsDriver(employee.position)) || dto.complexes.length !== 1 || dto.complexes[0] !== employee.complex)) throw new BadRequestException('Tài khoản tài xế phải liên kết nhân viên tài xế và đúng KLH của hồ sơ.');
+      if (employee && !itAccount && (!employee.complex || !dto.complexes.includes(employee.complex)))
         throw new BadRequestException('KLH tài khoản phải phù hợp hồ sơ nhân viên.');
-      if (await tx.user.findFirst({ where: { employeeRecordId: employee.id, application: 'FLEET' }, select: { id: true } }))
+      if (employee && await tx.user.findFirst({ where: { employeeRecordId: employee.id, application: 'FLEET' }, select: { id: true } }))
         throw new ConflictException('Nhân viên đã có tài khoản Fleet.');
       if (plannerEmail && await tx.user.findFirst({ where: { application: 'FLEET', employeeRecord: { email: plannerEmail } }, select: { id: true } }))
         throw new ConflictException('Email nhân viên đã được sử dụng cho một tài khoản Fleet.');
-      if (role === Role.DRIVER) await tx.employeeRecord.update({ where: { id: employee.id }, data: { isFleetDriver: true } });
+      if (role === Role.DRIVER && employee) await tx.employeeRecord.update({ where: { id: employee.id }, data: { isFleetDriver: true } });
       const user = await tx.user.create({
         data: {
           username,
-          fullName: employee.fullName,
-          phone: employee.phone,
-          employeeRecordId: employee.id,
+          fullName: employee?.fullName || dto.fullName.trim(),
+          phone: employee?.phone ?? null,
+          employeeRecordId: employee?.id ?? null,
           passwordHash,
-          code: `INPUT-${Date.now()}-${group.code === 'A05' ? employee.empCode : username}`,
+          code: `INPUT-${Date.now()}-${group.code === 'A05' && employee ? employee.empCode : username}`,
           role,
           application: "FLEET",
           unit: primaryComplex,

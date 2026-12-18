@@ -58,6 +58,19 @@ describe('Workspace SSO access requests', () => {
     expect(db.user.update).not.toHaveBeenCalled();
   });
 
+  it('creates a web account without the employee catalog, and keeps the driver profile for drivers', async () => {
+    db.user.create = jest.fn().mockResolvedValue({ id: 101 });
+    db.user.findUnique.mockResolvedValue(null);
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 15, code: 'A03', isActive: true });
+    await service.createAccount({ username: ' NV.C@Thaco.com.vn ', fullName: 'Nhân viên C', ssoOnly: true, groupId: 15, complexes: ['KOUN_MOM'] }, 1);
+    expect(db.employeeRecord.findUnique).not.toHaveBeenCalled();
+    expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      username: 'nv.c@thaco.com.vn', fullName: 'Nhân viên C', employeeRecordId: null, permissionGroupId: 15, unit: 'KOUN_MOM', role: 'FARM_MANAGER',
+    }) }));
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 20, code: 'DRIVER', isActive: true });
+    await expect(service.createAccount({ username: 'tx.moi', fullName: 'Tài xế', password: 'secret1', groupId: 20, complexes: ['KOUN_MOM'] }, 1)).rejects.toThrow('hồ sơ tài xế');
+  });
+
   it('refuses an employee who already has another Fleet account', async () => {
     db.user.findFirst.mockResolvedValue({ id: 5 });
     await expect(service.approveSsoRequest(73, { employeeRecordId: 30, groupId: 15, scopeLevel: 'COMPLEX' }, 1)).rejects.toThrow('đã có tài khoản Fleet');

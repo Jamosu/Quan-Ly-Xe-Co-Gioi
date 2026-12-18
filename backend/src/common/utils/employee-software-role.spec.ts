@@ -4,23 +4,22 @@ import { eligibleUnitPersonnel } from './unit-personnel';
 
 describe('employee software roles', () => {
   const account = { role: 'FARM_MANAGER', application: 'FLEET' };
-  it('blocks ordinary employees even if an old account still has a permission group', () => {
-    expect(() => assertEmployeeSoftwareAccess(account, { softwareRole: 'EMPLOYEE', status: 'Đang làm việc' })).toThrow('chưa được phân vai trò');
-    expect(() => assertEmployeeSoftwareAccess(account, { softwareRole: 'A04', status: 'Đang làm việc' })).not.toThrow();
+  it('admits web accounts on their permission group, independently of the employee catalog', () => {
+    expect(() => assertEmployeeSoftwareAccess(account, null)).not.toThrow();
+    expect(() => assertEmployeeSoftwareAccess(account, { softwareRole: 'EMPLOYEE', status: 'Đang làm việc' })).not.toThrow();
+    expect(() => assertEmployeeSoftwareAccess({ role: 'SUPER_ADMIN', code: 'QLTH-1', application: 'FLEET' }, null)).not.toThrow();
     expect(() => validateSoftwareRole(['A04', 'A05'])).toThrow();
     expect(() => validateSoftwareRole('A07')).toThrow();
   });
-  it('blocks resigned personnel independently of the account active flag, and preserves the independent Admin', () => {
+  it('still closes an account whose linked personnel record has left', () => {
     expect(() => assertEmployeeSoftwareAccess(account, { softwareRole: 'A04', status: 'Đã nghỉ việc' })).toThrow('ngưng làm việc');
     expect(() => assertEmployeeSoftwareAccess({ role: 'SUPER_ADMIN', code: 'ADMIN', application: 'FLEET' }, null)).not.toThrow();
-    expect(() => assertEmployeeSoftwareAccess({ role: 'SUPER_ADMIN', code: 'QLTH-1', application: 'FLEET' }, null)).toThrow();
   });
-  it('admits only Admin-approved Workspace accounts without an employee record', () => {
-    expect(() => assertEmployeeSoftwareAccess({ ...account, code: 'SSO-WS-73-1' }, null)).not.toThrow();
-    expect(() => assertEmployeeSoftwareAccess({ ...account, code: 'INPUT-1-NV' }, null)).toThrow('chưa được phân vai trò');
-    expect(() => assertEmployeeSoftwareAccess({ ...account, code: 'SSO-1-abc' }, null)).toThrow('chưa được phân vai trò');
-    expect(() => assertEmployeeSoftwareAccess({ ...account, role: 'WORKSHOP_MANAGER', code: 'SSO-WS-73-1' }, null)).toThrow();
-    expect(() => assertEmployeeSoftwareAccess({ ...account, code: 'SSO-WS-73-1' }, { softwareRole: 'EMPLOYEE', status: 'Đang làm việc' })).toThrow('chưa được phân vai trò');
+  it('keeps repair staff on an active group, the workshop role and one KLH', () => {
+    const repair = { role: 'WORKSHOP_MANAGER', application: 'FLEET', unit: 'KOUN_MOM', permissionGroup: { code: 'REPAIR_STAFF', isActive: true } };
+    expect(() => assertEmployeeSoftwareAccess(repair, null)).not.toThrow();
+    expect(() => assertEmployeeSoftwareAccess({ ...repair, unit: 'TOAN_KLH' }, null)).toThrow('Nhân sự sửa chữa');
+    expect(() => assertEmployeeSoftwareAccess({ ...repair, permissionGroup: { code: 'REPAIR_STAFF', isActive: false } }, null)).toThrow('Nhân sự sửa chữa');
   });
   it('uses A04 rather than an HRM job title to select a mechanical head', () => {
     expect(eligibleUnitPersonnel({ position: 'Trưởng cơ giới XN', softwareRole: 'EMPLOYEE' })).toBe(false);
