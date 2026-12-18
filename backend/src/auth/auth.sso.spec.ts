@@ -1,4 +1,4 @@
-import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Role, Unit } from '@prisma/client';
 import { sign } from 'jsonwebtoken';
@@ -19,10 +19,15 @@ describe('Workspace THACO single sign-on', () => {
     delete process.env.SSO_MAX_AGE_SECONDS;
     user = { id: 7, code: 'CB-7', username: 'nv.a', fullName: 'Nhân viên A', role: Role.FARM_MANAGER, unit: Unit.TOAN_KLH, application: 'FLEET', isActive: true, employeeRecordId: 20, permissionGroupId: 3, permissionGroup: { code: 'A02', isActive: true } };
     db = {
-      user: { findMany: jest.fn(async () => [user]) },
-      employeeRecord: { findUnique: jest.fn().mockResolvedValue({ id: 20, position: 'Chuyên viên', softwareRole: 'A02', isFleetDriver: false, status: 'Đang làm việc' }) },
+      user: { findMany: jest.fn(async () => [user]), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 99 }) },
+      employeeRecord: {
+        findUnique: jest.fn().mockResolvedValue({ id: 20, position: 'Chuyên viên', softwareRole: 'A02', isFleetDriver: false, status: 'Đang làm việc' }),
+        findMany: jest.fn().mockResolvedValue([{ id: 30, empCode: 'NV030', fullName: 'Nhân viên B', phone: '0900', complex: 'KOUN_MOM', status: 'Đang làm việc' }]),
+      },
       catalogItem: { findFirst: jest.fn().mockResolvedValue(null) },
+      operationalAuditLog: { create: jest.fn().mockResolvedValue({}) },
     };
+    db.$transaction = jest.fn(async (work: (tx: any) => unknown) => work(db));
     auth = new AuthService(db, new JwtService({ secret: 'fleet-internal-secret', signOptions: { expiresIn: '7d' } }));
   });
   afterEach(() => { process.env = { ...env }; });
@@ -61,13 +66,57 @@ describe('Workspace THACO single sign-on', () => {
     await expect(auth.ssoLogin(workspaceToken({ mail: 'nv.a@thagrico.vn' }, key, {}))).resolves.toMatchObject({ user: { id: 7 } });
   });
 
+  it('refuses an email shared by two Fleet accounts', async () => {
+    db.user.findMany.mockResolvedValue([user, { ...user, id: 8 }]);
+    await expect(auth.ssoLogin(workspaceToken({ username: 'nv.a@thagrico.vn' }))).rejects.toThrow('nhiều tài khoản');
+    expect(db.user.create).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ['no Fleet account', () => []],
-    ['two Fleet accounts', () => [user, { ...user, id: 8 }]],
-    ['a disabled account', () => [{ ...user, isActive: false }]],
-  ])('refuses an email with %s', async (_name, accounts) => {
-    db.user.findMany.mockResolvedValue(accounts());
-    await expect(auth.ssoLogin(workspaceToken({ username: 'nv.a@thagrico.vn' }))).rejects.toThrow('chưa được cấp quyền');
+    ['awaiting permissions', { permissionGroupId: null }, 'chờ Admin phân quyền'],
+    ['deactivated', { permissionGroupId: 3 }, 'ngưng hoạt động'],
+  ])('keeps a locked account (%s) out with an explanation', async (_name, patch, text) => {
+    db.user.findMany.mockResolvedValue([{ ...user, ...patch, isActive: false }]);
+    const error = await auth.ssoLogin(workspaceToken({ username: 'nv.a@thagrico.vn' })).catch(e => e);
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect(error.getResponse()).toMatchObject({ code: 'SSO_PENDING', message: expect.stringContaining(text) });
+    expect(db.user.create).not.toHaveBeenCalled();
+  });
+
+  it('creates a locked account without permissions for an employee signing in for the first time', async () => {
+    db.user.findMany.mockResolvedValue([]);
+    const error = await auth.ssoLogin(workspaceToken({ username: 'nv.b@thagrico.vn' })).catch(e => e);
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect(error.getResponse()).toMatchObject({ code: 'SSO_PENDING', message: expect.stringContaining('đã được tạo') });
+    expect(db.employeeRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { email: 'nv.b@thagrico.vn' } }));
+    const { data } = db.user.create.mock.calls[0][0];
+    expect(data).toMatchObject({
+      username: 'nv.b@thagrico.vn', fullName: 'Nhân viên B', employeeRecordId: 30, role: Role.FARM_MANAGER,
+      application: 'FLEET', unit: 'KOUN_MOM', isActive: false, permissionGroupId: null,
+    });
+    expect(data.passwordHash).toMatch(/^\$2[aby]\$/);
+    expect(db.operationalAuditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'ACCOUNT_SSO_PENDING_CREATE', entityId: 99, actorId: 99 }) });
+  });
+
+  it.each([
+    ['no employee record', () => []],
+    ['two employee records', () => [{ id: 30, complex: 'KOUN_MOM', status: 'Đang làm việc' }, { id: 31, complex: 'KOUN_MOM', status: 'Đang làm việc' }]],
+    ['a resigned employee', () => [{ id: 30, complex: 'KOUN_MOM', status: 'Đã nghỉ việc' }]],
+    ['an employee without a complex', () => [{ id: 30, complex: null, status: 'Đang làm việc' }]],
+    ['a driver', () => [{ id: 30, complex: 'KOUN_MOM', status: 'Đang làm việc', isFleetDriver: true }]],
+    ['repair staff', () => [{ id: 30, complex: 'KOUN_MOM', status: 'Đang làm việc', softwareRole: 'REPAIR_STAFF' }]],
+  ])('does not create an account for %s', async (_name, employees) => {
+    db.user.findMany.mockResolvedValue([]);
+    db.employeeRecord.findMany.mockResolvedValue(employees());
+    await expect(auth.ssoLogin(workspaceToken({ username: 'nv.b@thagrico.vn' }))).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(db.user.create).not.toHaveBeenCalled();
+  });
+
+  it('does not create a second account for an employee who already has one', async () => {
+    db.user.findMany.mockResolvedValue([]);
+    db.user.findFirst.mockResolvedValue({ id: 5 });
+    await expect(auth.ssoLogin(workspaceToken({ username: 'nv.b@thagrico.vn' }))).rejects.toThrow('đã có tài khoản Fleet');
+    expect(db.user.create).not.toHaveBeenCalled();
   });
 
   it('keeps the employee software-role rule', async () => {

@@ -1,6 +1,7 @@
+import { isAxiosError } from 'axios';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Loader2, AlertCircle } from 'lucide-react';
+import { Loader2, AlertCircle, Clock } from 'lucide-react';
 import { apiClient, setSessionAuth } from '../../api/client';
 import { apiErrorMessage } from '../../api/apiError';
 import { useAppStore } from '../../store/useAppStore';
@@ -11,6 +12,7 @@ export const SsoLoginPage: React.FC = () => {
   const { token: pathToken } = useParams();
   const setSelectedKLH = useAppStore((s) => s.setSelectedKLH);
   const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
   const started = useRef(false);
 
   useEffect(() => {
@@ -30,7 +32,10 @@ export const SsoLoginPage: React.FC = () => {
         setSelectedKLH(data.user?.role === 'SUPER_ADMIN' ? 'ALL' : data.user?.complexCode || 'ALL');
         navigate('/dashboard', { replace: true });
       })
-      .catch((err) => setError(apiErrorMessage(err)));
+      .catch((err) => {
+        setPending(isAxiosError(err) && err.response?.data?.error?.code === 'SSO_PENDING');
+        setError(apiErrorMessage(err));
+      });
   }, [navigate, pathToken, setSelectedKLH]);
 
   return (
@@ -39,8 +44,10 @@ export const SsoLoginPage: React.FC = () => {
         <img src="/favicon.png" alt="THACO AGRI Logo" className="w-12 h-12 mx-auto rounded-2xl object-contain" />
         {error ? (
           <>
-            <AlertCircle className="w-8 h-8 text-red-600 mx-auto mt-6" aria-hidden />
-            <h1 className="mt-3 text-lg font-bold text-slate-900">Không đăng nhập được bằng Workspace</h1>
+            {pending
+              ? <Clock className="w-8 h-8 text-amber-600 mx-auto mt-6" aria-hidden />
+              : <AlertCircle className="w-8 h-8 text-red-600 mx-auto mt-6" aria-hidden />}
+            <h1 className="mt-3 text-lg font-bold text-slate-900">{pending ? 'Tài khoản đang chờ phân quyền' : 'Không đăng nhập được bằng Workspace'}</h1>
             <p role="alert" className="mt-2 text-sm text-slate-600">{error}</p>
             <Link to="/login" replace className="mt-6 inline-block rounded-lg bg-[#007A33] px-4 py-2 text-sm font-semibold text-white">
               Đăng nhập bằng tài khoản Fleet

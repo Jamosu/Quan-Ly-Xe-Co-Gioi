@@ -41,3 +41,12 @@ it('asks to reopen from Workspace when no token arrives', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Thiếu token');
   expect(apiClient.post).not.toHaveBeenCalled();
 });
+
+it('tells a first-time Workspace user that the account awaits permissions', async () => {
+  const response = { status: 403, data: { message: 'Tài khoản nv.b@thagrico.vn đã được tạo và đang chờ Admin phân quyền.', error: { code: 'SSO_PENDING' } } };
+  vi.mocked(apiClient.post).mockRejectedValue(new AxiosError('Forbidden', 'ERR_BAD_REQUEST', undefined, undefined, response as any));
+  renderAt('/sso/workspace-token');
+  expect(await screen.findByRole('heading', { name: 'Tài khoản đang chờ phân quyền' })).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('chờ Admin phân quyền');
+  expect(setSessionAuth).not.toHaveBeenCalled();
+});

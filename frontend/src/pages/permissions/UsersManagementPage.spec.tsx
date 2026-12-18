@@ -65,6 +65,20 @@ describe('Account creation permissions and real data', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Lưu phạm vi đơn vị' }));
     await waitFor(() => expect(apiClient.patch).toHaveBeenCalledWith('/permission-groups/accounts/72/group', { groupId: 16, enterpriseId: '', scopeLevel: 'UNIT', managementUnitIds: [2] }));
   });
+  it('grants a group and the whole complex to a locked account created by Workspace SSO', async () => {
+    setupAccounts(); vi.mocked(apiClient.patch).mockResolvedValue({ data: { data: {} } });
+    const pending = { id: 73, username: 'nv.b@thagrico.vn', fullName: 'Nhân viên SSO', role: 'FARM_MANAGER', unit: 'KOUN_MOM', isActive: false, permissionGroupId: null, permissionGroup: null, employeeRecord: { email: 'nv.b@thagrico.vn', empCode: 'NV030' }, driverManagementScopes: [] };
+    const get = vi.mocked(apiClient.get).getMockImplementation()!;
+    vi.mocked(apiClient.get).mockImplementation(async (url, ...rest) => url === '/permission-groups/accounts' ? { data: { data: [pending] } } : get(url, ...rest));
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    const row = (await screen.findAllByText('nv.b@thagrico.vn'))[0].closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Cập nhật nhóm quyền và phạm vi đơn vị' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByRole('button', { name: 'Lưu phạm vi đơn vị' })).toBeDisabled();
+    await chooseSelect(dialog.getByRole('combobox', { name: 'Nhóm quyền cập nhật' }), '15');
+    fireEvent.click(dialog.getByRole('button', { name: 'Lưu phạm vi đơn vị' }));
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalledWith('/permission-groups/accounts/73/group', { groupId: 15, enterpriseId: '', scopeLevel: 'COMPLEX', managementUnitIds: [] }));
+  });
   it('creates a grouped account with separate enterprise and vehicle-unit IDs through the existing atomic endpoint', async () => {
     vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups' ? [{ id: 17, code: 'A05', name: 'Kế hoạch XN', isActive: true }]
       : url === '/permission-groups/enterprises' ? [

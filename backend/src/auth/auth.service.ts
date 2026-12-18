@@ -1,6 +1,7 @@
 import { assertEmployeeSoftwareAccess } from '../common/utils/employee-software-role';
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   ServiceUnavailableException,
   UnauthorizedException,
@@ -8,13 +9,14 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes } from 'crypto';
-import { Role, Unit, User } from '@prisma/client';
+import { Prisma, Role, Unit, User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { MobileLoginDto, MobileRefreshDto } from './dto/mobile-session.dto';
 import { assertBackendApplication } from '../common/utils/backend-application';
 import { assertFleetDriverEmployee } from '../common/utils/fleet-driver-access';
+import { REPAIR_STAFF_GROUP } from '../permissions/permission-catalog';
 
 @Injectable()
 export class AuthService {
@@ -166,10 +168,78 @@ export class AuthService {
       take: 2,
       include: { permissionGroup: { select: { code: true, isActive: true } } },
     });
-    if (accounts.length !== 1 || !accounts[0].isActive) {
-      throw new UnauthorizedException(`Tài khoản ${email} chưa được cấp quyền trên phần mềm Quản lý Xe cơ giới. Hãy liên hệ Chuyên viên cơ giới hoặc CNTT.`);
+    if (accounts.length > 1) {
+      throw new UnauthorizedException(`Email ${email} đang gắn với nhiều tài khoản Fleet. Hãy liên hệ Chuyên viên cơ giới hoặc CNTT.`);
     }
+    if (!accounts.length) await this.createPendingSsoAccount(email, claims);
+    if (!accounts[0].isActive) this.ssoPending(email, !accounts[0].permissionGroupId);
     return this.fleetSession(accounts[0]);
+  }
+
+  private ssoPending(email: string, awaitingPermissions = true): never {
+    throw new ForbiddenException({
+      statusCode: 403,
+      code: 'SSO_PENDING',
+      message: awaitingPermissions
+        ? `Tài khoản ${email} đã được tạo và đang chờ Admin phân quyền. Hãy liên hệ Chuyên viên cơ giới hoặc CNTT để được kích hoạt.`
+        : `Tài khoản ${email} đang ngưng hoạt động. Hãy liên hệ Chuyên viên cơ giới hoặc CNTT.`,
+    });
+  }
+
+  /**
+   * First Workspace sign-in of someone without a Fleet account: create it locked, with no permission group.
+   * It is linked to the HRM employee with that email, because a Fleet account cannot be linked later and an
+   * unlinked account can never sign in. An Admin then assigns the group and scope and activates it.
+   */
+  private async createPendingSsoAccount(email: string, claims: Record<string, unknown>): Promise<never> {
+    const employees = await this.prisma.employeeRecord.findMany({
+      where: { email },
+      take: 2,
+      select: { id: true, empCode: true, fullName: true, phone: true, complex: true, status: true, isFleetDriver: true, softwareRole: true },
+    });
+    const employee = employees.length === 1 ? employees[0] : undefined;
+    if (!employee || ['Đã nghỉ việc', 'HOP_NHAT_HRM', 'LUU_TRU_MAU'].includes(employee.status) || !employee.complex) {
+      throw new UnauthorizedException(employees.length > 1
+        ? `Email ${email} trùng trên nhiều hồ sơ nhân viên. Hãy liên hệ Chuyên viên cơ giới hoặc CNTT để chỉnh danh mục nhân viên.`
+        : `Email ${email} chưa có trong danh mục nhân viên Fleet (hoặc hồ sơ đã ngưng / thiếu KLH). Hãy liên hệ Chuyên viên cơ giới hoặc CNTT.`);
+    }
+    if (employee.isFleetDriver || employee.softwareRole === REPAIR_STAFF_GROUP) {
+      throw new UnauthorizedException(`Tài khoản tài xế và nhân sự sửa chữa do Admin tạo riêng. Hãy liên hệ Chuyên viên cơ giới hoặc CNTT.`);
+    }
+    if (await this.prisma.user.findFirst({ where: { employeeRecordId: employee.id, application: 'FLEET' }, select: { id: true } })) {
+      throw new UnauthorizedException(`Nhân viên ${employee.empCode} đã có tài khoản Fleet khác. Hãy đăng nhập bằng tài khoản đó hoặc liên hệ CNTT.`);
+    }
+    try {
+      await this.prisma.$transaction(async tx => {
+        const user = await tx.user.create({
+          data: {
+            username: email,
+            fullName: employee.fullName || String(claims.name || email),
+            phone: employee.phone,
+            employeeRecordId: employee.id,
+            // Unusable password: this account signs in through Workspace until an Admin sets one.
+            passwordHash: await bcrypt.hash(randomBytes(32).toString('base64url'), 10),
+            code: `SSO-${Date.now()}-${employee.id}`,
+            role: Role.FARM_MANAGER,
+            application: 'FLEET',
+            unit: employee.complex!,
+            isActive: false,
+            permissionGroupId: null,
+            notes: 'Tạo tự động khi đăng nhập SSO Workspace; chờ Admin phân quyền và kích hoạt.',
+          },
+          select: { id: true },
+        });
+        await tx.operationalAuditLog.create({ data: {
+          entityType: 'HTTP_REQUEST', entityId: user.id, actorId: user.id,
+          action: 'ACCOUNT_SSO_PENDING_CREATE', reason: 'Tạo tài khoản chờ duyệt từ đăng nhập SSO Workspace',
+          newValue: { username: email, employeeRecordId: employee.id, unit: employee.complex, isActive: false },
+        } });
+      });
+    } catch (error) {
+      // A parallel first sign-in already created it.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
+    }
+    this.ssoPending(email);
   }
 
   private async fleetSession(user: User & { permissionGroup?: { code: string; isActive: boolean } | null }) {

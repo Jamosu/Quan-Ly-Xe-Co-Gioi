@@ -33,3 +33,15 @@ Role authorization does not itself prove row-level unit isolation. Check `manage
 Some production driver personnel codes still imply Snoul or Nam Lao while their active assigned vehicles belong to Koun Mom. Driver list filters use the active vehicle's complex for these scoped records; the historical personnel code remains unchanged.
 
 **RECOMMENDED CHANGE:** Backfill driver management assignments only after validating each driver's owning team against the actual active vehicle assignments; keep the scoped vehicle-assignment fallback until then.
+
+## Workspace THACO single sign-on (2026-12-18)
+
+### Implemented behavior
+
+Workspace opens `/sso/{token}`. `POST /api/auth/sso` verifies the token with `SSO_JWT_KEY` (HS256; it must carry `exp`, or an `iat` no older than `SSO_MAX_AGE_SECONDS`) and reads the email from `SSO_EMAIL_CLAIM` (default `username`, fallback `email`). SSO only identifies the person: the account is the one Fleet account whose username or linked employee email equals that email, and the session is issued exactly as for a password login, so the employee software-role, driver and repair-staff rules and the Fleet permission group decide access. SSO never asks for the Fleet password. It is off while `SSO_JWT_KEY` is empty.
+
+When no account matches, Fleet creates one only if the email matches exactly one employee record that is not resigned, merged or archived, has a KLH, and has no Fleet account yet. The account is `FARM_MANAGER`, username = email, linked to that employee, unit = the employee's KLH, **locked (`isActive = false`) with no permission group and no scope**, and an unusable random password. The creation is written to the operational audit log (`ACCOUNT_SSO_PENDING_CREATE`). The person sees "Tài khoản đang chờ phân quyền". An Admin opens Users, assigns a group and scope with the existing group-and-scope dialog (a group-less account defaults to the whole KLH scope; A04/A05 still need units), then activates the account. Other cases are refused with an explanation and create nothing.
+
+### Gap
+
+A Fleet account cannot be linked to an employee record after creation, so a Workspace user without a matching employee email cannot get an account through SSO; the employee record (email, KLH) must be fixed first. Drivers and repair staff are not created through SSO: their accounts still need the dedicated creation flow.
