@@ -13,6 +13,6 @@ RUN apt-get update && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
 COPY backend/package*.json ./
 RUN npm ci --legacy-peer-deps --no-audit
 COPY backend/ .
-RUN npm run build
+RUN npx prisma generate && npm run build
 ENV NODE_ENV=production
 CMD ["node","dist/main.js"]

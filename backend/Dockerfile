@@ -16,8 +16,8 @@ COPY prisma/migrations ./prisma/migrations
 COPY tsconfig.json tsconfig.build.json nest-cli.json ./
 COPY src ./src
 
-# "build" = prisma generate && nest build -> dist/main.js
-RUN npm run build \
+# Generate the client before compiling Nest.
+RUN npx prisma generate && npm run build \
  && npm prune --omit=dev \
  && npx prisma generate
 
