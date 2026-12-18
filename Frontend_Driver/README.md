@@ -10,30 +10,29 @@
 - Tự đồng bộ khi có mạng, khi ứng dụng trở lại foreground và qua background task.
 - Lưu JWT/refresh token trong SecureStore; xử lý xung đột mà không xóa dữ liệu tài xế.
 
-## Cấu hình
+## Bản thử nghiệm Android
 
-Đặt EXPO_PUBLIC_API_BASE_URL trong .env theo [hướng dẫn HTTPS](../DEPLOY_DOCKER.md) và build lại khi đổi máy chủ.
-
-## Chạy và kiểm tra
+Profile `test` gọi `https://cogioi.thacoagri.com.vn/api` qua HTTPS và dùng chứng chỉ hệ thống. Tên ứng dụng là **THACO AGRI Driver Test**, mã gói `com.thacoagri.driver.test` để cài song song với bản chính. Máy chủ nhận các thao tác đồng bộ thực tế. Chỉ dùng tài khoản và lệnh thử được phép trên máy này.
 
 ```bash
-npm install
+npm ci
 npm run typecheck
-npm start
+npm test
+eas build --platform android --profile test
 ```
 
-Mã native Android được sinh bằng `npx expo prebuild --platform android`. APK kiểm thử nằm trong thư mục `releases`.
-
-## Cài trên điện thoại thật
-
-1. Cho điện thoại và máy chạy backend vào cùng mạng Wi-Fi/LAN.
-2. Chạy `npm run dev` trong `Backend_Driver`; dịch vụ phải lắng nghe cổng `3002`.
-3. Chép `releases/THACO-AGRI-Driver.apk` sang điện thoại và cho phép cài ứng dụng từ nguồn đã chọn, hoặc bật USB debugging rồi chạy:
+Để build cục bộ trong bản clone sạch đã có Android SDK và JDK, dùng Bash trong `Frontend_Driver`
 
 ```bash
-adb install -r releases/THACO-AGRI-Driver.apk
+export APP_ENV=test
+export EXPO_PUBLIC_API_BASE_URL=https://cogioi.thacoagri.com.vn/api
+npx expo prebuild --platform android --no-install
+cd android
+./gradlew assembleRelease
 ```
 
-4. Đăng nhập bằng tài khoản đang hoạt động có vai trò `DRIVER` tại màn hình Quản lý người dùng.
+Kiểm tra chữ ký và cài bản thử từ `android/app/build/outputs/apk/release/`. Không dùng khóa debug cho phát hành chính thức. Đăng nhập bằng tài khoản tài xế đang hoạt động do máy chủ này cấp.
 
-Đặt EXPO_PUBLIC_API_BASE_URL trong .env theo [hướng dẫn HTTPS](../DEPLOY_DOCKER.md) và build lại khi đổi máy chủ.
+## Máy chủ riêng
+
+Các profile còn lại dùng `EXPO_PUBLIC_API_BASE_URL` theo [hướng dẫn HTTPS](../DEPLOY_DOCKER.md). Khi đổi máy chủ, tạo lại dự án native trong bản clone sạch để không dùng nhầm cấu hình, CA hoặc dữ liệu lưu tại máy.
