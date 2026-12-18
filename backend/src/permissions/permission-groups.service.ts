@@ -29,7 +29,7 @@ import { assertPlannerUnit, employeeIsDriver } from '../common/utils/unit-person
 import { headerViewScope } from '../common/utils/header-view-scope';
 import { visibleAccount } from '../common/utils/organization-sample-archive';
 import { loadUnitRegionScope } from './unit-region-scope';
-import { isPendingSsoRequest, SSO_REJECTED_PREFIX, ssoRequestAlertKey } from './sso-access-request';
+import { isPendingSsoRequest, SSO_REJECTED_PREFIX, SSO_WORKSPACE_PREFIX, ssoRequestAlertKey } from './sso-access-request';
 import { isMechanicalRoleDelegator, MECHANICAL_PERSONNEL_ROLES, withMechanicalRolePermission, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, withGpsKmzPermission, withWorkLocationPermissions } from './permission-catalog';
 
 @Injectable()
@@ -382,10 +382,16 @@ export class PermissionGroupsService {
     if ([IT_GROUP, DRIVER_GROUP, REPAIR_STAFF_GROUP].includes(group.code))
       throw new BadRequestException('Tài khoản CNTT, tài xế và nhân sự sửa chữa được tạo tại Tạo tài khoản; từ chối yêu cầu này nếu không phù hợp.');
     const employeeId = account.employeeRecordId ?? dto.employeeRecordId;
-    if (!employeeId) throw new BadRequestException('Chọn hồ sơ nhân viên của người gửi yêu cầu.');
     if (account.employeeRecordId && dto.employeeRecordId && dto.employeeRecordId !== account.employeeRecordId)
       throw new BadRequestException('Yêu cầu đã liên kết với một nhân viên khác.');
+    // The employee record is optional: without one the account is identified by its Workspace email.
     const employee = await this.db.$transaction(async tx => {
+      if (!employeeId) {
+        if (!dto.complexCode) throw new BadRequestException('Chọn Khu liên hợp cho tài khoản.');
+        const unit = await requireActiveComplex(tx, dto.complexCode);
+        await tx.user.update({ where: { id }, data: { unit, ...(dto.fullName?.trim() ? { fullName: dto.fullName.trim() } : {}) } });
+        return null;
+      }
       const row = await accountEmployee(tx, employeeId);
       if (row.isFleetDriver || row.softwareRole === REPAIR_STAFF_GROUP)
         throw new BadRequestException('Tài xế và nhân sự sửa chữa được tạo tại Tạo tài khoản.');
@@ -400,13 +406,17 @@ export class PermissionGroupsService {
     const now = new Date();
     return this.db.$transaction(async tx => {
       const result = await tx.user.update({
-        where: { id }, data: { isActive: true, code: `INPUT-${Date.now()}-${employee.empCode}`, notes: 'Tài khoản SSO Workspace đã được Admin duyệt.' },
+        where: { id }, data: {
+          isActive: true,
+          code: employee ? `INPUT-${Date.now()}-${employee.empCode}` : `${SSO_WORKSPACE_PREFIX}${id}-${Date.now()}`,
+          notes: employee ? 'Tài khoản SSO Workspace đã được Admin duyệt.' : 'Tài khoản SSO Workspace đã được Admin duyệt, không liên kết hồ sơ nhân viên.',
+        },
         select: { id: true, username: true, permissionGroupId: true, isActive: true },
       });
       await tx.alertEvent.updateMany({ where: { dedupeKey: ssoRequestAlertKey(id) }, data: { status: 'RESOLVED', resolvedAt: now, handledAt: now, handledById: actorId, handlingReason: 'Đã duyệt, cấp nhóm quyền và khu vực.' } });
       await tx.operationalAuditLog.create({ data: {
         entityType: 'HTTP_REQUEST', entityId: id, actorId, action: 'ACCOUNT_SSO_REQUEST_APPROVE', reason: 'Admin duyệt yêu cầu tài khoản SSO Workspace',
-        newValue: { username: account.username, employeeRecordId: employee.id, groupId: dto.groupId, scopeLevel: dto.scopeLevel, managementUnitIds: dto.managementUnitIds ?? [] },
+        newValue: { username: account.username, employeeRecordId: employee?.id ?? null, complexCode: employee?.complex ?? dto.complexCode, groupId: dto.groupId, scopeLevel: dto.scopeLevel, managementUnitIds: dto.managementUnitIds ?? [] },
       } });
       return result;
     });

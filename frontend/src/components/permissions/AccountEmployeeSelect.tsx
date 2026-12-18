@@ -34,8 +34,10 @@ export function accountEmployeeEnterpriseId(employee: AccountEmployee | null, en
 
 const profileInput = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-200 bg-white p-2 text-sm';
 
-export function AccountEmployeeSelect({ value, onChange, groupCode, initialEmail = '' }: {
+export function AccountEmployeeSelect({ value, onChange, groupCode, initialEmail = '', optional = false }: {
   value: number | null;
+  /** The employee record is not required (Workspace account approval). */
+  optional?: boolean;
   groupCode?: string;
   /** Prefills the Workspace email and selects its employee once the list is loaded. */
   initialEmail?: string;
@@ -74,13 +76,14 @@ export function AccountEmployeeSelect({ value, onChange, groupCode, initialEmail
       <input type="email" aria-label="Email Workspace" autoComplete="off" value={emailQuery} onChange={event => findByEmail(event.target.value)}
         placeholder="vd: nguyen.van.a@thagrico.vn" className="mt-1 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base sm:text-sm" />
     </label>
-    {typedEmail.includes('@') && emailMatches.length !== 1 && <p role="status" className="text-xs text-amber-700">{emailMatches.length
+    {typedEmail.includes('@') && emailMatches.length !== 1 && <p role="status" className={`text-xs ${optional ? 'text-slate-500' : 'text-amber-700'}`}>{emailMatches.length
       ? 'Email này trùng trên nhiều hồ sơ nhân viên; chọn đúng nhân viên bên dưới hoặc chỉnh Danh mục nhân viên.'
-      : 'Không có nhân viên đang làm việc (đã phân vai trò phần mềm) với email này. Bổ sung email tại Danh mục nhân viên trước.'}</p>}
-    <label htmlFor={inputId} className="block text-xs font-semibold">Nhân viên *</label>
+      : optional ? 'Không có hồ sơ nhân viên với email này. Có thể duyệt không cần hồ sơ: chọn Khu liên hợp bên dưới.'
+        : 'Không có nhân viên đang làm việc (đã phân vai trò phần mềm) với email này. Bổ sung email tại Danh mục nhân viên trước.'}</p>}
+    <label htmlFor={inputId} className="block text-xs font-semibold">{optional ? 'Hồ sơ nhân viên (không bắt buộc)' : 'Nhân viên *'}</label>
     <SearchableSelect appearance="form" inputId={inputId} ariaLabel="Nhân viên tạo tài khoản"
       className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-800 sm:text-sm"
-      ignoreDiacritics required emptyValue="" value={value ? String(value) : ''}
+      ignoreDiacritics required={!optional} emptyValue="" value={value ? String(value) : ''}
       onChange={id => onChange(employees.find(row => row.id === Number(id)) ?? null)}
       options={eligible
         .map(row => ({ value: String(row.id), label: `${row.empCode} · ${row.fullName}`, subLabel: row.email || 'Chưa khai báo email' }))}

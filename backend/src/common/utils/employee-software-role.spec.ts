@@ -15,6 +15,13 @@ describe('employee software roles', () => {
     expect(() => assertEmployeeSoftwareAccess({ role: 'SUPER_ADMIN', code: 'ADMIN', application: 'FLEET' }, null)).not.toThrow();
     expect(() => assertEmployeeSoftwareAccess({ role: 'SUPER_ADMIN', code: 'QLTH-1', application: 'FLEET' }, null)).toThrow();
   });
+  it('admits only Admin-approved Workspace accounts without an employee record', () => {
+    expect(() => assertEmployeeSoftwareAccess({ ...account, code: 'SSO-WS-73-1' }, null)).not.toThrow();
+    expect(() => assertEmployeeSoftwareAccess({ ...account, code: 'INPUT-1-NV' }, null)).toThrow('chưa được phân vai trò');
+    expect(() => assertEmployeeSoftwareAccess({ ...account, code: 'SSO-1-abc' }, null)).toThrow('chưa được phân vai trò');
+    expect(() => assertEmployeeSoftwareAccess({ ...account, role: 'WORKSHOP_MANAGER', code: 'SSO-WS-73-1' }, null)).toThrow();
+    expect(() => assertEmployeeSoftwareAccess({ ...account, code: 'SSO-WS-73-1' }, { softwareRole: 'EMPLOYEE', status: 'Đang làm việc' })).toThrow('chưa được phân vai trò');
+  });
   it('uses A04 rather than an HRM job title to select a mechanical head', () => {
     expect(eligibleUnitPersonnel({ position: 'Trưởng cơ giới XN', softwareRole: 'EMPLOYEE' })).toBe(false);
     expect(eligibleUnitPersonnel({ position: 'Trưởng phòng cơ khí', softwareRole: 'A04' })).toBe(true);

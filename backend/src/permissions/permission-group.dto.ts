@@ -48,6 +48,9 @@ export class AssignPermissionGroupDto {
 /** Approve a Workspace SSO access request: employee (when not linked yet), group and area in one step. */
 export class ApproveSsoRequestDto {
   @IsOptional() @IsInt() @Min(1) employeeRecordId?: number;
+  /** Without an employee record: the KLH of the account and, optionally, a corrected display name. */
+  @IsOptional() @IsString() @Matches(/^[\w-]{1,100}$/) complexCode?: string;
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(191) fullName?: string;
   @IsInt() @Min(1) groupId: number;
   @IsIn(['UNIT', 'COMPLEX']) scopeLevel: 'UNIT' | 'COMPLEX';
   @IsOptional() @IsArray() @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) managementUnitIds?: number[];

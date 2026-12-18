@@ -33,11 +33,14 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
   const [level, setLevel] = useState<'COMPLEX' | 'UNIT'>('COMPLEX');
   const [unitIds, setUnitIds] = useState<number[]>([]);
   const [reason, setReason] = useState('');
+  const [complexCode, setComplexCode] = useState('');
+  const [fullName, setFullName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   const openApprove = (request: SsoRequest) => {
     setApproving(request); setEmployee(request.employeeRecord ?? null); setGroupId(0); setLevel('COMPLEX'); setUnitIds([]); setError('');
+    setComplexCode(''); setFullName(request.fullName);
   };
   useEffect(() => {
     const focused = focusId ? requests.find(request => request.id === focusId) : undefined;
@@ -51,10 +54,10 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
   const groupCode = groups.find(group => group.id === groupId)?.code;
   const fixedUnits = usesFixedUnitScope(groupCode);
   const scopeLevel = fixedUnits ? 'UNIT' : level;
-  const complex = employee?.complex || '';
+  const complex = employee ? employee.complex || '' : complexCode;
   const complexUnits = units.filter(unit => unit.complexCode === complex);
-  const missing = !employee ? 'Chọn hồ sơ nhân viên của người gửi yêu cầu.'
-    : !complex ? 'Hồ sơ nhân viên chưa có Khu liên hợp; cập nhật tại Danh mục nhân viên.'
+  const missing = !complex ? (employee ? 'Hồ sơ nhân viên chưa có Khu liên hợp; cập nhật tại Danh mục nhân viên.' : 'Chọn Khu liên hợp của tài khoản.')
+    : !employee && !fullName.trim() ? 'Nhập họ và tên.'
       : !groupId ? 'Chọn nhóm quyền.'
         : scopeLevel === 'UNIT' && !unitIds.length ? 'Chọn khu vực / đơn vị được cấp.' : '';
 
@@ -63,7 +66,7 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
     setSaving(true); setError('');
     try {
       await apiClient.post(`/permission-groups/accounts/${approving.id}/sso-approve`, {
-        ...(approving.employeeRecord ? {} : { employeeRecordId: employee!.id }),
+        ...(approving.employeeRecord ? {} : employee ? { employeeRecordId: employee.id } : { complexCode, fullName: fullName.trim() }),
         groupId, scopeLevel, managementUnitIds: scopeLevel === 'UNIT' ? unitIds : [],
       });
       setApproving(null); await onDone();
@@ -98,13 +101,22 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
     {approving && <Modal isOpen onClose={() => !saving && setApproving(null)} title={`Duyệt yêu cầu — ${approving.username}`} size="md"><form onSubmit={approve} className="space-y-4">
       {approving.employeeRecord
         ? <p className="rounded-lg bg-slate-50 p-3 text-sm">Nhân viên: <b>{approving.employeeRecord.empCode} · {approving.employeeRecord.fullName}</b><br />Khu liên hợp: {complexes.find(row => row.code === complex)?.name || complex || 'Chưa có'}</p>
-        : <AccountEmployeeSelect value={employee?.id ?? null} initialEmail={approving.username} onChange={row => { setEmployee(row); setUnitIds([]); }} />}
+        : <>
+          <AccountEmployeeSelect optional value={employee?.id ?? null} initialEmail={approving.username} onChange={row => { setEmployee(row); setUnitIds([]); }} />
+          {!employee && <>
+            <label className="block text-sm">Họ và tên<input aria-label="Họ và tên tài khoản" maxLength={191} className={input} value={fullName} onChange={event => setFullName(event.target.value)} /></label>
+            <label className="block text-sm">Khu liên hợp<SelectText aria-label="Khu liên hợp tài khoản" className={input} value={complexCode} onChange={value => { setComplexCode(value); setUnitIds([]); }}>
+              <option value="">Chọn Khu liên hợp</option>
+              {complexes.map(row => <option key={row.code} value={row.code}>{row.name}</option>)}
+            </SelectText></label>
+          </>}
+        </>}
       <label className="block text-sm">Nhóm quyền<SelectText aria-label="Nhóm quyền duyệt" className={input} value={groupId} onChange={value => { setGroupId(Number(value)); setUnitIds([]); }}>
         {!groupId && <option value={0}>Chọn nhóm quyền</option>}
         {options.map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}
       </SelectText></label>
       {!fixedUnits && <label className="block text-sm">Khu vực được cấp<SelectText aria-label="Khu vực được cấp" className={input} value={level} onChange={value => { setLevel(value as 'COMPLEX' | 'UNIT'); setUnitIds([]); }}>
-        <option value="COMPLEX">Toàn bộ đơn vị trong Khu liên hợp của nhân viên</option>
+        <option value="COMPLEX">Toàn bộ đơn vị trong Khu liên hợp</option>
         <option value="UNIT">Chọn khu vực / đơn vị cụ thể</option>
       </SelectText></label>}
       {scopeLevel === 'UNIT' && complex && <ManagementUnitTree ariaLabel="Khu vực duyệt" units={complexUnits} value={unitIds} onChange={setUnitIds}

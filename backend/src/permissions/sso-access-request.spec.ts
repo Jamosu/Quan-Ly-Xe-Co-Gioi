@@ -38,8 +38,17 @@ describe('Workspace SSO access requests', () => {
     expect(db.driverManagementAccessScope.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ userId: 73, managementUnitId: 5 })] });
   });
 
-  it('needs an employee for a request that matched none', async () => {
-    await expect(service.approveSsoRequest(73, { groupId: 15, scopeLevel: 'COMPLEX' }, 1)).rejects.toThrow('Chọn hồ sơ nhân viên');
+  it('approves without an employee record: the Admin picks the KLH and the account is Workspace-only', async () => {
+    await service.approveSsoRequest(73, { groupId: 15, scopeLevel: 'COMPLEX', complexCode: 'KOUN_MOM', fullName: 'Võ Hoàng Anh' }, 1);
+    expect(db.employeeRecord.findUnique).not.toHaveBeenCalled();
+    expect(db.user.update).toHaveBeenNthCalledWith(1, { where: { id: 73 }, data: { unit: 'KOUN_MOM', fullName: 'Võ Hoàng Anh' } });
+    expect(db.driverManagementAccessScope.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ userId: 73, complexCode: 'KOUN_MOM', managementUnitId: null })] });
+    expect(db.user.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ isActive: true, code: expect.stringMatching(/^SSO-WS-73-/) }) }));
+    expect(isPendingSsoRequest({ code: 'SSO-WS-73-1', isActive: false })).toBe(false);
+  });
+
+  it('needs a KLH when no employee record is linked', async () => {
+    await expect(service.approveSsoRequest(73, { groupId: 15, scopeLevel: 'COMPLEX' }, 1)).rejects.toThrow('Chọn Khu liên hợp');
     expect(db.user.update).not.toHaveBeenCalled();
   });
 

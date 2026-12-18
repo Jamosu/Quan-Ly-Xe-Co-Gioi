@@ -1,6 +1,7 @@
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 
 import { REPAIR_STAFF_GROUP } from '../../permissions/permission-catalog';
+import { isWorkspaceOnlyAccount } from '../../permissions/sso-access-request';
 
 export const SOFTWARE_ROLES = ['EMPLOYEE', 'A01', 'A02', 'A03', 'A04', 'A05', 'A06', REPAIR_STAFF_GROUP] as const;
 export function validateSoftwareRole(value: unknown) {
@@ -30,6 +31,8 @@ export function assertEmployeeSoftwareAccess(user: {
   if (user.role === 'DRIVER') return;
   // The independent system administrator is not an HRM personnel role.
   if (user.role === 'SUPER_ADMIN' && !String(user.code || '').startsWith('QLTH-') && !employee) return;
+  // A Workspace account an Admin approved without an employee record: its permission group and scope decide.
+  if (user.role === 'FARM_MANAGER' && isWorkspaceOnlyAccount(user) && !employee) return;
   if (!employee || !SOFTWARE_ROLES.some(role => role !== 'EMPLOYEE' && role === employee.softwareRole)) {
     throw new UnauthorizedException('Nhân viên chưa được phân vai trò sử dụng Fleet. Liên hệ Admin.');
   }

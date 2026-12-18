@@ -131,7 +131,8 @@ export function UsersManagementPage() {
       setItems([...new Map(accounts.map(row => [row.id, row])).values()].map(row => ({
         ...row,
         fullName: row.employeeRecord?.fullName || row.fullName,
-        email: row.employeeRecord?.email || '',
+        // Workspace-only accounts carry their email as the username.
+        email: row.employeeRecord?.email || (row.username?.includes('@') ? row.username : ''),
         employeeCode: row.employeeRecord?.empCode || '',
       })));
     } catch { setError('Không tải được danh sách tài khoản. Vui lòng thử lại.'); }
