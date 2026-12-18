@@ -1,13 +1,40 @@
-# THACO AGRI Fleet - backend API + frontend web.
-# MySQL is NOT included: backend/.env -> DATABASE_URL points to an existing server.
-# If MySQL runs on the Docker host itself, use host.docker.internal instead of localhost.
+# THACO AGRI Fleet - production deployment: MySQL 8 + backend API + frontend web.
 #
+# Setup on the server (see .env.example for the root .env):
+#   cp .env.example .env          # fill MYSQL_* and ports
+#   cp backend/.env.example backend/.env   # fill JWT_SECRET, APP_URL, GPS...
 #   docker compose up -d --build
-#   web: http://localhost:${WEB_PORT:-3002}   api: http://localhost:${API_PORT:-3001}/api/docs
+#
+# Ports (host side, override in root .env):
+#   WEB_PORT  -> frontend (public, target of the reverse proxy)
+#   API_PORT  -> backend, bound to 127.0.0.1 only (on-server checks)
+#   MySQL is not published; use `docker compose exec mysql ...`.
 
 name: qlxcg
 
 services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-thaco_agri_qlxcg}
+      MYSQL_USER: ${MYSQL_USER:-qlxcg}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in the root .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the root .env}
+      TZ: Asia/Ho_Chi_Minh
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --max-allowed-packet=256M
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
   backend:
     build: ./backend
     image: qlxcg-backend:latest
@@ -15,12 +42,18 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3001"
+      # Overrides any DATABASE_URL in backend/.env: always the compose MySQL.
+      # Keep MYSQL_PASSWORD alphanumeric (it is placed in a URL).
+      DATABASE_URL: mysql://${MYSQL_USER:-qlxcg}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE:-thaco_agri_qlxcg}
+    # Bound to localhost only: public traffic reaches the API through the
+    # frontend container's /api proxy.
     ports:
-      - "${API_PORT:-3001}:3001"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - "127.0.0.1:${API_PORT:-3001}:3001"
     volumes:
       - uploads:/app/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
     restart: unless-stopped
 
   frontend:
@@ -36,4 +69,5 @@ services:
     restart: unless-stopped
 
 volumes:
+  mysql_data:
   uploads:
