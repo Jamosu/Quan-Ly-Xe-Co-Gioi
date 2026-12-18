@@ -51,6 +51,11 @@ services:
       # Overrides any DATABASE_URL in backend/.env: always the compose MySQL.
       # Keep MYSQL_PASSWORD alphanumeric (it is placed in a URL).
       DATABASE_URL: mysql://${MYSQL_USER:-qlxcg}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE:-thaco_agri_qlxcg}
+      # Workspace THACO SSO, from the root .env (these override backend/.env).
+      # Empty SSO_JWT_KEY = SSO off; password login keeps working either way.
+      SSO_JWT_KEY: ${SSO_JWT_KEY:-}
+      SSO_EMAIL_CLAIM: ${SSO_EMAIL_CLAIM:-username}
+      SSO_MAX_AGE_SECONDS: ${SSO_MAX_AGE_SECONDS:-600}
     # Bound to localhost only: public traffic reaches the API through the
     # frontend container's /api proxy.
     ports:
