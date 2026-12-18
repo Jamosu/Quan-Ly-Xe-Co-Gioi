@@ -216,6 +216,22 @@ describe("Permission group lifecycle", () => {
     expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ role: 'DRIVER', permissionGroupId: 20, employeeRecordId: 90, unit: 'KLH_MOI' }) }));
     expect(db.driverManagementAccessScope.createMany).not.toHaveBeenCalled();
   });
+  it('creates a Workspace SSO-only account with an unusable password', async () => {
+    db.catalogItem.findFirst.mockResolvedValue({ code: 'KLH_MOI' });
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 15, code: 'A03', isActive: true });
+    db.employeeRecord.findUnique.mockResolvedValue({ id: 91, empCode: 'NV091', fullName: 'Chuyên viên SSO', softwareRole: 'A03', complex: 'KLH_MOI', status: 'Đang làm việc', email: 'cv.sso@thagrico.vn' });
+    db.user.findUnique.mockResolvedValue(null); db.user.findFirst.mockResolvedValue(null); db.user.create.mockResolvedValue({ id: 100 });
+    await service.createAccount({ employeeRecordId: 91, username: 'NV091', fullName: 'Chuyên viên SSO', ssoOnly: true, groupId: 15, complexes: ['KLH_MOI'] }, 1);
+    const { data } = db.user.create.mock.calls[0][0];
+    expect(data).toMatchObject({ employeeRecordId: 91, permissionGroupId: 15, role: 'FARM_MANAGER', unit: 'KLH_MOI' });
+    expect(data.passwordHash).toMatch(/^\$2[aby]\$/);
+  });
+  it('keeps a password for driver accounts, which also sign in to the mobile app', async () => {
+    db.catalogItem.findFirst.mockResolvedValue({ code: 'KLH_MOI' });
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 20, code: 'DRIVER', isActive: true });
+    await expect(service.createAccount({ employeeRecordId: 90, username: 'driver.ui', fullName: 'Tài xế thử', ssoOnly: true, groupId: 20, complexes: ['KLH_MOI'] }, 1)).rejects.toThrow('cần mật khẩu');
+    expect(db.user.create).not.toHaveBeenCalled();
+  });
   it('rejects an ordinary HRM employee before creating an account through the group endpoint', async () => {
     db.catalogItem.findFirst.mockResolvedValue({ code: 'KLH_MOI' });
     db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 20, code: 'ENTRY', isActive: true });

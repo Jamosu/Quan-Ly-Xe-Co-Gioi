@@ -32,7 +32,7 @@ interface Account {
   employeeCode?: string;
   driverManagementScopes?: { complexCode?: string; managementUnitId?: number | null; managementUnit?: { name: string } | null }[];
 }
-const empty = { username: '', fullName: '', password: 'Thaco@123', unit: '', employeeRecordId: null as number | null, role: 'FARM_MANAGER' as 'DRIVER' | 'FARM_MANAGER', groupId: 0, enterpriseId: undefined as string | undefined, managementUnitIds: [] as number[] };
+const empty = { username: '', fullName: '', password: 'Thaco@123', unit: '', employeeRecordId: null as number | null, role: 'FARM_MANAGER' as 'DRIVER' | 'FARM_MANAGER', groupId: 0, enterpriseId: undefined as string | undefined, managementUnitIds: [] as number[], ssoOnly: false };
 export function UsersManagementPage() {
   const current = useAppStore(state => state.currentUser);
   const admin = isCatalogAdmin(current);
@@ -150,7 +150,7 @@ export function UsersManagementPage() {
     try {
       if (!form.groupId) { setModalError('Chọn Nhóm quyền cho tài khoản.'); return; }
       if (itCreate && !createComplexes.length) { setModalError('Chọn ít nhất một KLH được cấp.'); return; }
-      await apiClient.post('/permission-groups/accounts', { username: selectedEmployee.empCode.trim(), fullName: form.fullName.trim(), password: form.password, employeeRecordId: form.employeeRecordId, role: repairCreate ? 'WORKSHOP_MANAGER' : form.role, groupId: form.groupId, enterpriseId: createEnterpriseId || undefined, complexes: itCreate ? createComplexes : [form.unit], managementUnitIds: itCreate || repairCreate || form.role === 'DRIVER' ? [] : form.managementUnitIds });
+      await apiClient.post('/permission-groups/accounts', { username: selectedEmployee.empCode.trim(), fullName: form.fullName.trim(), ...(form.ssoOnly && form.role !== 'DRIVER' ? { ssoOnly: true } : { password: form.password }), employeeRecordId: form.employeeRecordId, role: repairCreate ? 'WORKSHOP_MANAGER' : form.role, groupId: form.groupId, enterpriseId: createEnterpriseId || undefined, complexes: itCreate ? createComplexes : [form.unit], managementUnitIds: itCreate || repairCreate || form.role === 'DRIVER' ? [] : form.managementUnitIds });
       setCreate(false); setForm(empty); setCreateComplexes([]); setScopeLevel('UNIT'); await load();
     } catch (err: any) { setModalError(String(err?.response?.data?.message || 'Không tạo được tài khoản.')); }
     finally { setSaving(false); }
@@ -232,7 +232,8 @@ export function UsersManagementPage() {
           enterpriseId: undefined, managementUnitIds: [] });
       }} />
       <label className="block text-xs font-semibold">Tên đăng nhập<input readOnly aria-label="Tên đăng nhập" className={input} value={selectedEmployee?.empCode || ''} /></label>
-      <label className="block text-xs font-semibold">Mật khẩu khởi tạo<input required minLength={6} type="password" autoComplete="new-password" aria-label="Mật khẩu khởi tạo" className={input} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label>
+      <label className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs"><input type="checkbox" className="mt-0.5" aria-label="Chỉ đăng nhập qua SSO Workspace" checked={form.ssoOnly && form.role !== 'DRIVER'} disabled={form.role === 'DRIVER'} onChange={e => setForm({ ...form, ssoOnly: e.target.checked })} /><span><b>Chỉ đăng nhập qua SSO Workspace</b> (không cần mật khẩu). Người dùng mở phần mềm từ Workspace THACO bằng email của hồ sơ nhân viên.{form.role === 'DRIVER' && ' Tài xế cần mật khẩu cho app di động.'}</span></label>
+      {!(form.ssoOnly && form.role !== 'DRIVER') && <label className="block text-xs font-semibold">Mật khẩu khởi tạo<input required minLength={6} type="password" autoComplete="new-password" aria-label="Mật khẩu khởi tạo" className={input} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label>}
       {itCreate ? <ComplexScopePicker options={complexes} value={createComplexes} onChange={setCreateComplexes} /> : <>
       <label className="block text-xs font-semibold">Khu liên hợp<SelectText aria-label="Khu liên hợp" className={input} value={form.unit} onChange={value => setForm({ ...form, unit: value, enterpriseId: '', managementUnitIds: [] })}><option value="">Chọn Khu liên hợp</option>{complexes.map(row => <option key={row.id} value={row.code}>{row.name}</option>)}</SelectText></label>
       {groups.find(group => group.id === form.groupId)?.code === 'A04' && <label className="block text-xs font-semibold">Cấp quản lý *<SelectText aria-label="Cấp quản lý tài khoản" className={input} value={scopeLevel} onChange={value => { setScopeLevel(value as 'UNIT' | 'REGION'); setForm({ ...form, enterpriseId: '', managementUnitIds: [] }); }}><option value="UNIT">Đơn vị / Xí nghiệp</option><option value="REGION">Toàn khu vực và các đơn vị trực thuộc</option></SelectText></label>}

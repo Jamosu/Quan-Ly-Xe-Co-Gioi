@@ -13,6 +13,7 @@ import {
 } from "@nestjs/common";
 import { Prisma, Role, Unit, VehicleStatus } from "@prisma/client";
 import * as bcrypt from "bcrypt";
+import { randomBytes } from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   CreateEntryAccountDto,
@@ -402,7 +403,9 @@ export class PermissionGroupsService {
       if (!enterprise || dto.role === Role.WORKSHOP_MANAGER || !dto.complexes.includes(enterprise.complexCode)) throw new BadRequestException('Chọn xí nghiệp đang hoạt động trong KLH được cấp.');
       if (group.code === 'A05' && units.some(unit => unit.complexCode !== enterprise.complexCode)) throw new BadRequestException('Phạm vi xe phải cùng KLH với Xí nghiệp của tài khoản.');
     }
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    if (dto.ssoOnly && role === Role.DRIVER) throw new BadRequestException('Tài khoản tài xế cần mật khẩu để đăng nhập app di động; bỏ chọn Chỉ đăng nhập SSO.');
+    // SSO-only accounts get an unusable random password; an Admin can set a real one later.
+    const passwordHash = await bcrypt.hash(dto.ssoOnly ? randomBytes(32).toString('base64url') : dto.password!, 10);
     return this.db.$transaction(async (tx) => {
       if (group.code === 'A05') await assertPlannerUnit(tx, [dto.employeeRecordId], ids[0]);
       const employee = await accountEmployee(tx, dto.employeeRecordId, role === Role.DRIVER);

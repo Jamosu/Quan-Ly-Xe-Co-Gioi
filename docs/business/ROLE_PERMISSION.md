@@ -42,6 +42,8 @@ Workspace opens `/sso/{token}`. `POST /api/auth/sso` verifies the token with `SS
 
 When no account matches, Fleet creates one only if the email matches exactly one employee record that is not resigned, merged or archived, has a KLH, and has no Fleet account yet. The account is `FARM_MANAGER`, username = email, linked to that employee, unit = the employee's KLH, **locked (`isActive = false`) with no permission group and no scope**, and an unusable random password. The creation is written to the operational audit log (`ACCOUNT_SSO_PENDING_CREATE`). The person sees "Tài khoản đang chờ phân quyền". An Admin opens Users, assigns a group and scope with the existing group-and-scope dialog (a group-less account defaults to the whole KLH scope; A04/A05 still need units), then activates the account. Other cases are refused with an explanation and create nothing.
 
+Admins can also prepare an account before the first sign-in: in Users → Create account they type the person's Workspace email, which selects the one active employee (with a software role) carrying that email, choose the permission group and scope as usual, and tick **Chỉ đăng nhập qua SSO Workspace**. No password is entered; the backend stores an unusable random one (`ssoOnly`). Driver accounts cannot be SSO-only because the driver mobile app signs in with a password. The person then opens Fleet from Workspace and is signed in directly.
+
 ### Gap
 
 A Fleet account cannot be linked to an employee record after creation, so a Workspace user without a matching employee email cannot get an account through SSO; the employee record (email, KLH) must be fixed first. Drivers and repair staff are not created through SSO: their accounts still need the dedicated creation flow.

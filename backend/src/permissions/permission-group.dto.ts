@@ -1,4 +1,5 @@
 import {
+  ValidateIf,
   ArrayNotEmpty,
   ArrayMaxSize,
   ArrayUnique,
@@ -50,7 +51,9 @@ export class CreateEntryAccountDto {
   @IsOptional() @IsIn(['FARM_MANAGER','WORKSHOP_MANAGER','DRIVER']) role?: 'FARM_MANAGER'|'WORKSHOP_MANAGER'|'DRIVER';
   @IsString() @MaxLength(191) @Matches(/^(?:[a-zA-Z0-9._-]{3,100}|[^\s@]+@[^\s@]+\.[^\s@]+)$/) username: string;
   @IsString() @IsNotEmpty() @MaxLength(191) fullName: string;
-  @IsString() @MinLength(6) @MaxLength(128) password: string;
+  /** Workspace SSO only: no password is set, the person signs in from Workspace THACO. */
+  @IsOptional() @IsBoolean() ssoOnly?: boolean;
+  @ValidateIf(dto => !dto.ssoOnly) @IsString() @MinLength(6) @MaxLength(128) password?: string;
   @IsInt() @Min(1) groupId: number;
   @IsArray()
   @ArrayNotEmpty()

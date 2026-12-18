@@ -42,6 +42,7 @@ export function AccountEmployeeSelect({ value, onChange, groupCode }: {
   const inputId = useId();
   const [employees, setEmployees] = useState<AccountEmployee[]>([]);
   const [error, setError] = useState('');
+  const [emailQuery, setEmailQuery] = useState('');
   useEffect(() => {
     let active = true;
     apiClient.get('/catalogs/employees/list').then(response => {
@@ -51,15 +52,31 @@ export function AccountEmployeeSelect({ value, onChange, groupCode }: {
     return () => { active = false; };
   }, []);
   const employee = employees.find(row => row.id === value);
+  const eligible = employees.filter(row => ['Hoạt động', 'Đang làm việc'].includes(row.status) && (row.softwareRole === REPAIR_STAFF_GROUP
+    ? !groupCode || groupCode === REPAIR_STAFF_GROUP
+    : groupCode !== REPAIR_STAFF_GROUP && (EMPLOYEE_ACTORS.some(role => role.code === row.softwareRole) || isEmployeeDriver(row))));
+  const typedEmail = emailQuery.trim().toLowerCase();
+  const emailMatches = typedEmail.includes('@') ? eligible.filter(row => row.email?.trim().toLowerCase() === typedEmail) : [];
+  const findByEmail = (text: string) => {
+    setEmailQuery(text);
+    const email = text.trim().toLowerCase();
+    const matches = email.includes('@') ? eligible.filter(row => row.email?.trim().toLowerCase() === email) : [];
+    if (matches.length === 1 && matches[0].id !== value) onChange(matches[0]);
+  };
   return <div className="space-y-2">
+    <label className="block text-xs font-semibold">Email Workspace của người dùng
+      <input type="email" aria-label="Email Workspace" autoComplete="off" value={emailQuery} onChange={event => findByEmail(event.target.value)}
+        placeholder="vd: nguyen.van.a@thagrico.vn" className="mt-1 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base sm:text-sm" />
+    </label>
+    {typedEmail.includes('@') && emailMatches.length !== 1 && <p role="status" className="text-xs text-amber-700">{emailMatches.length
+      ? 'Email này trùng trên nhiều hồ sơ nhân viên; chọn đúng nhân viên bên dưới hoặc chỉnh Danh mục nhân viên.'
+      : 'Không có nhân viên đang làm việc (đã phân vai trò phần mềm) với email này. Bổ sung email tại Danh mục nhân viên trước.'}</p>}
     <label htmlFor={inputId} className="block text-xs font-semibold">Nhân viên *</label>
     <SearchableSelect appearance="form" inputId={inputId} ariaLabel="Nhân viên tạo tài khoản"
       className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-800 sm:text-sm"
       ignoreDiacritics required emptyValue="" value={value ? String(value) : ''}
       onChange={id => onChange(employees.find(row => row.id === Number(id)) ?? null)}
-      options={employees.filter(row => ['Hoạt động', 'Đang làm việc'].includes(row.status) && (row.softwareRole === REPAIR_STAFF_GROUP
-        ? !groupCode || groupCode === REPAIR_STAFF_GROUP
-        : groupCode !== REPAIR_STAFF_GROUP && (EMPLOYEE_ACTORS.some(role => role.code === row.softwareRole) || isEmployeeDriver(row))))
+      options={eligible
         .map(row => ({ value: String(row.id), label: `${row.empCode} · ${row.fullName}`, subLabel: row.email || 'Chưa khai báo email' }))}
       placeholder="Tìm theo mã hoặc họ tên từ danh mục" />
     {employee && <div className="space-y-2 rounded-xl bg-slate-50 p-3 text-xs">
