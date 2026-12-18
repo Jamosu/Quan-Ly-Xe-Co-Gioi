@@ -1,0 +1,39 @@
+# THACO AGRI Fleet - backend API + frontend web.
+# MySQL is NOT included: backend/.env -> DATABASE_URL points to an existing server.
+# If MySQL runs on the Docker host itself, use host.docker.internal instead of localhost.
+#
+#   docker compose up -d --build
+#   web: http://localhost:${WEB_PORT:-3002}   api: http://localhost:${API_PORT:-3001}/api/docs
+
+name: qlxcg
+
+services:
+  backend:
+    build: ./backend
+    image: qlxcg-backend:latest
+    env_file: ./backend/.env
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+    ports:
+      - "${API_PORT:-3001}:3001"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - uploads:/app/uploads
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: /api
+    image: qlxcg-frontend:latest
+    ports:
+      - "${WEB_PORT:-3002}:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  uploads:

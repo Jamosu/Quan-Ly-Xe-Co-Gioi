@@ -1,0 +1,14 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+uploads
+reports
+import-reports
+scripts
+coverage
+*.log
+prisma/*.sql
+prisma/*.py
+**/*.spec.ts
