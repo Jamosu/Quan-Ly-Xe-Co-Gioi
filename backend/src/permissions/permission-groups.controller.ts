@@ -17,6 +17,8 @@ import { CurrentUser } from "../common/decorators/current-user.decorator";
 import { CatalogWrite } from "../common/guards/catalog-write.guard";
 import { PermissionGroupsService } from "./permission-groups.service";
 import {
+  ApproveSsoRequestDto,
+  RejectSsoRequestDto,
   AssignPermissionGroupDto,
   AccountPermissionsDto,
   CreateEntryAccountDto,
@@ -82,6 +84,20 @@ export class PermissionGroupsController {
     @CurrentUser("id") actorId: number,
   ) {
     return this.service.assign(id, dto.groupId, dto.enterpriseId, dto.managementUnitIds, actorId, dto.scopeLevel, dto.complexes);
+  }
+  @Post("accounts/:id/sso-approve") @CatalogWrite("delete") approveSsoRequest(
+    @Param("id", ParseIntPipe) id: number,
+    @Body() dto: ApproveSsoRequestDto,
+    @CurrentUser("id") actorId: number,
+  ) {
+    return this.service.approveSsoRequest(id, dto, actorId);
+  }
+  @Post("accounts/:id/sso-reject") @CatalogWrite("delete") rejectSsoRequest(
+    @Param("id", ParseIntPipe) id: number,
+    @Body() dto: RejectSsoRequestDto,
+    @CurrentUser("id") actorId: number,
+  ) {
+    return this.service.rejectSsoRequest(id, dto.reason, actorId);
   }
   @Post("accounts") @CatalogWrite("delete") createAccount(
     @Body() dto: CreateEntryAccountDto,

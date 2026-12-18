@@ -1,0 +1,84 @@
+import { PermissionGroupsService } from './permission-groups.service';
+import { canHandleSsoRequests, isPendingSsoRequest } from './sso-access-request';
+import { administrationRequest, permits } from './permission-catalog';
+
+describe('Workspace SSO access requests', () => {
+  let db: any;
+  let service: PermissionGroupsService;
+  let request: any;
+  const employee = { id: 30, empCode: 'NV030', fullName: 'Nhân viên B', phone: '0900', email: 'nv.b@thagrico.vn', complex: 'KOUN_MOM', softwareRole: 'A03', isFleetDriver: false, status: 'Đang làm việc' };
+
+  beforeEach(() => {
+    request = { id: 73, code: 'SSO-1-abc', isActive: false, application: 'FLEET', role: 'FARM_MANAGER', username: 'nv.b@thagrico.vn', employeeRecordId: null, unit: 'KOUN_MOM', enterpriseId: null, permissionGroupId: null, permissionGroup: null, personalAccess: null, driverManagementScopes: [] };
+    db = {
+      user: { findUnique: jest.fn(async () => request), findFirst: jest.fn().mockResolvedValue(null), update: jest.fn().mockResolvedValue({ id: 73 }) },
+      fleetPermissionGroup: { findUnique: jest.fn().mockResolvedValue({ id: 15, code: 'A03', isActive: true }) },
+      employeeRecord: { findUnique: jest.fn().mockResolvedValue(employee) },
+      catalogItem: { findFirst: jest.fn().mockResolvedValue({ code: 'KOUN_MOM', metadataJson: null }) },
+      driverManagementUnit: { findMany: jest.fn().mockResolvedValue([{ id: 5, complexCode: 'KOUN_MOM' }]) },
+      driverManagementAccessScope: { deleteMany: jest.fn(), createMany: jest.fn() },
+      alertEvent: { updateMany: jest.fn() },
+      operationalAuditLog: { create: jest.fn() },
+    };
+    db.$transaction = jest.fn(async (work: (tx: any) => unknown) => work(db));
+    service = new PermissionGroupsService(db);
+  });
+
+  it('links the chosen employee, grants the group and the whole complex, then activates the account', async () => {
+    await service.approveSsoRequest(73, { employeeRecordId: 30, groupId: 15, scopeLevel: 'COMPLEX' }, 1);
+    expect(db.user.update).toHaveBeenNthCalledWith(1, { where: { id: 73 }, data: { employeeRecordId: 30, fullName: 'Nhân viên B', phone: '0900', unit: 'KOUN_MOM' } });
+    expect(db.driverManagementAccessScope.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ userId: 73, complexCode: 'KOUN_MOM', managementUnitId: null, grantedById: 1 })] });
+    expect(db.user.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ isActive: true, code: expect.stringMatching(/^INPUT-\d+-NV030$/) }) }));
+    expect(db.alertEvent.updateMany).toHaveBeenCalledWith({ where: { dedupeKey: 'SSO_ACCESS_REQUEST:73' }, data: expect.objectContaining({ status: 'RESOLVED', handledById: 1 }) });
+    expect(db.operationalAuditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'ACCOUNT_SSO_REQUEST_APPROVE', actorId: 1, entityId: 73 }) });
+  });
+
+  it('grants specific units when the Admin picks them', async () => {
+    await service.approveSsoRequest(73, { employeeRecordId: 30, groupId: 15, scopeLevel: 'UNIT', managementUnitIds: [5] }, 1);
+    expect(db.driverManagementAccessScope.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ userId: 73, managementUnitId: 5 })] });
+  });
+
+  it('needs an employee for a request that matched none', async () => {
+    await expect(service.approveSsoRequest(73, { groupId: 15, scopeLevel: 'COMPLEX' }, 1)).rejects.toThrow('Chọn hồ sơ nhân viên');
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['A06', 'DRIVER', 'REPAIR_STAFF'])('leaves %s accounts to the dedicated creation flow', async code => {
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 9, code, isActive: true });
+    await expect(service.approveSsoRequest(73, { employeeRecordId: 30, groupId: 9, scopeLevel: 'COMPLEX' }, 1)).rejects.toThrow('Tạo tài khoản');
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses an employee who already has another Fleet account', async () => {
+    db.user.findFirst.mockResolvedValue({ id: 5 });
+    await expect(service.approveSsoRequest(73, { employeeRecordId: 30, groupId: 15, scopeLevel: 'COMPLEX' }, 1)).rejects.toThrow('đã có tài khoản Fleet');
+  });
+
+  it.each([
+    ['an active account', { isActive: true }],
+    ['a regular account', { code: 'INPUT-1-NV' }],
+    ['a rejected request', { code: 'SSO-TUCHOI-73-1' }],
+  ])('does not treat %s as a pending request', async (_name, patch) => {
+    Object.assign(request, patch);
+    await expect(service.approveSsoRequest(73, { employeeRecordId: 30, groupId: 15, scopeLevel: 'COMPLEX' }, 1)).rejects.toThrow('không còn chờ duyệt');
+    await expect(service.rejectSsoRequest(73, undefined, 1)).rejects.toThrow('không còn chờ duyệt');
+  });
+
+  it('rejects a request, keeping the account locked and closing the notification', async () => {
+    await service.rejectSsoRequest(73, 'Không thuộc KLH', 1);
+    expect(db.user.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 73 }, data: { code: expect.stringMatching(/^SSO-TUCHOI-73-/), notes: 'Không thuộc KLH' } }));
+    expect(db.user.update.mock.calls[0][0].data).not.toHaveProperty('isActive');
+    expect(db.alertEvent.updateMany).toHaveBeenCalledWith({ where: { dedupeKey: 'SSO_ACCESS_REQUEST:73' }, data: expect.objectContaining({ status: 'DISMISSED', handlingReason: 'Không thuộc KLH' }) });
+  });
+
+  it('maps approve and reject to the Users assign permission and limits who is notified', () => {
+    expect(administrationRequest('/permission-groups/accounts/73/sso-approve', 'POST')).toEqual({ screens: ['menuAdminGroups', 'menuAdminUsers'], action: 'assign' });
+    expect(administrationRequest('/permission-groups/accounts/73/sso-reject', 'POST')).toEqual({ screens: ['menuAdminGroups', 'menuAdminUsers'], action: 'assign' });
+    const delegate = { application: 'FLEET', role: 'FARM_MANAGER', permissionGroupId: 6, permissionGroup: { isActive: true, permissions: { menuAdminUsers: ['view', 'assign'] } } };
+    expect(canHandleSsoRequests({ role: 'SUPER_ADMIN', code: 'ADMIN-001' }, permits)).toBe(true);
+    expect(canHandleSsoRequests({ role: 'SUPER_ADMIN', code: 'QLTH-01' }, permits)).toBe(false);
+    expect(canHandleSsoRequests(delegate, permits)).toBe(true);
+    expect(canHandleSsoRequests({ ...delegate, permissionGroup: { isActive: true, permissions: { menuAdminUsers: ['view'] } } }, permits)).toBe(false);
+    expect(isPendingSsoRequest({ code: 'SSO-1', isActive: false })).toBe(true);
+  });
+});

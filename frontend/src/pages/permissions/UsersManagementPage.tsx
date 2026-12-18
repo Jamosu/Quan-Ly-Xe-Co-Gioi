@@ -18,6 +18,8 @@ import { TableRowActions } from '../../components/common/TableRowActions';
 import { Column, DataTable } from '../../components/data-display/DataTable';
 import { AccountEmployee, AccountEmployeeSelect, accountEmployeeEnterpriseId } from '../../components/permissions/AccountEmployeeSelect';
 import { driverManagementApi, DriverManagementUnit, isRegionalManagementUnit } from '../../api/driverManagementApi';
+import { SsoAccessRequests } from '../../components/permissions/SsoAccessRequests';
+import { isPendingSsoRequest } from '../../../../backend/src/permissions/sso-access-request';
 
 interface Account {
   enterpriseId?: string | null;
@@ -193,6 +195,7 @@ export function UsersManagementPage() {
     <h1 className="sr-only">Tài khoản Xe cơ giới</h1>
     <div className="rounded-xl border border-b-[3px] border-emerald-400 bg-white px-4 py-3 text-sm text-slate-700 shadow-2xs flex items-center gap-3"><span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><Users size={18} /></span><div><b className="text-emerald-900">{items.length} tài khoản</b><p className="mt-0.5 text-xs text-slate-500">Quản lý theo nhóm quyền và đơn vị. Tài xế chỉ xem việc và nhật ký của mình.</p></div></div>
     {error && <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error} <button onClick={() => void load()} className="underline">Tải lại</button></div>}
+    {canAssign && <SsoAccessRequests requests={items.filter(isPendingSsoRequest)} groups={groups} units={units} complexes={complexes} focusId={Number(params.get('yeuCau')) || undefined} onDone={load} />}
     <div role="tablist" aria-label="Nhóm quyền tài khoản" className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-2xs">
       {[{ code: 'ALL', name: 'Tất cả' }, ...tabGroups.map(group => ({ code: group.code, name: group.code + ' · ' + group.name })), ...(items.some(row => groupCode(row) === 'LEGACY') ? [{ code: 'LEGACY', name: 'Quản lý cơ giới' }] : [])].map(tab => <Button key={tab.code} role="tab" aria-selected={groupTab === tab.code} variant={groupTab === tab.code ? 'primary' : 'outline'} onClick={() => setGroupTab(tab.code)}>{tab.name} ({scopedItems.filter(row => tab.code === 'ALL' || groupCode(row) === tab.code).length})</Button>)}
     </div>

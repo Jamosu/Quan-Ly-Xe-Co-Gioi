@@ -1,0 +1,124 @@
+import { useEffect, useState } from 'react';
+import { CheckCircle2, UserPlus, XCircle } from 'lucide-react';
+import { apiClient } from '../../api/client';
+import { DriverManagementUnit, isRegionalManagementUnit } from '../../api/driverManagementApi';
+import { canAssignFleetGroup, DRIVER_GROUP, IT_GROUP, REPAIR_STAFF_GROUP, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
+import { Button } from '../common/Button';
+import { Modal } from '../common/Modal';
+import { SelectText } from '../common/SelectText';
+import { AccountEmployee, AccountEmployeeSelect } from './AccountEmployeeSelect';
+import { ManagementUnitTree } from './ManagementUnitTree';
+
+export interface SsoRequest {
+  id: number; username: string; fullName: string; createdAt: string;
+  employeeRecord?: AccountEmployee | null;
+}
+type Group = { id: number; code: string; name: string; isActive: boolean };
+
+const input = 'mt-1 block w-full rounded-lg border border-slate-200 bg-white p-2 text-sm';
+
+/** Workspace SSO access requests: the Admin approves with employee, group and area, or rejects. */
+export function SsoAccessRequests({ requests, groups, units, complexes, focusId, onDone }: {
+  requests: SsoRequest[];
+  groups: Group[];
+  units: DriverManagementUnit[];
+  complexes: Array<{ code: string; name: string }>;
+  focusId?: number;
+  onDone: () => Promise<void> | void;
+}) {
+  const [approving, setApproving] = useState<SsoRequest | null>(null);
+  const [rejecting, setRejecting] = useState<SsoRequest | null>(null);
+  const [employee, setEmployee] = useState<AccountEmployee | null>(null);
+  const [groupId, setGroupId] = useState(0);
+  const [level, setLevel] = useState<'COMPLEX' | 'UNIT'>('COMPLEX');
+  const [unitIds, setUnitIds] = useState<number[]>([]);
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const openApprove = (request: SsoRequest) => {
+    setApproving(request); setEmployee(request.employeeRecord ?? null); setGroupId(0); setLevel('COMPLEX'); setUnitIds([]); setError('');
+  };
+  useEffect(() => {
+    const focused = focusId ? requests.find(request => request.id === focusId) : undefined;
+    if (focused && !approving && !rejecting) openApprove(focused);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId, requests.length]);
+  if (!requests.length) return null;
+
+  const options = groups.filter(group => group.isActive && ![IT_GROUP, DRIVER_GROUP, REPAIR_STAFF_GROUP].includes(group.code)
+    && canAssignFleetGroup('FARM_MANAGER', undefined, group.code));
+  const groupCode = groups.find(group => group.id === groupId)?.code;
+  const fixedUnits = usesFixedUnitScope(groupCode);
+  const scopeLevel = fixedUnits ? 'UNIT' : level;
+  const complex = employee?.complex || '';
+  const complexUnits = units.filter(unit => unit.complexCode === complex);
+  const missing = !employee ? 'Chọn hồ sơ nhân viên của người gửi yêu cầu.'
+    : !complex ? 'Hồ sơ nhân viên chưa có Khu liên hợp; cập nhật tại Danh mục nhân viên.'
+      : !groupId ? 'Chọn nhóm quyền.'
+        : scopeLevel === 'UNIT' && !unitIds.length ? 'Chọn khu vực / đơn vị được cấp.' : '';
+
+  const approve = async (event: React.FormEvent) => {
+    event.preventDefault(); if (!approving || missing) return;
+    setSaving(true); setError('');
+    try {
+      await apiClient.post(`/permission-groups/accounts/${approving.id}/sso-approve`, {
+        ...(approving.employeeRecord ? {} : { employeeRecordId: employee!.id }),
+        groupId, scopeLevel, managementUnitIds: scopeLevel === 'UNIT' ? unitIds : [],
+      });
+      setApproving(null); await onDone();
+    } catch (err: any) { setError(String(err?.response?.data?.message || 'Không duyệt được yêu cầu.')); }
+    finally { setSaving(false); }
+  };
+  const reject = async (event: React.FormEvent) => {
+    event.preventDefault(); if (!rejecting) return;
+    setSaving(true); setError('');
+    try {
+      await apiClient.post(`/permission-groups/accounts/${rejecting.id}/sso-reject`, reason.trim() ? { reason: reason.trim() } : {});
+      setRejecting(null); setReason(''); await onDone();
+    } catch (err: any) { setError(String(err?.response?.data?.message || 'Không từ chối được yêu cầu.')); }
+    finally { setSaving(false); }
+  };
+
+  return <section aria-label="Yêu cầu cấp tài khoản từ Workspace" className="rounded-xl border border-b-[3px] border-amber-300 bg-amber-50/60 p-3 shadow-2xs">
+    <h2 className="flex items-center gap-2 text-sm font-bold text-amber-900"><UserPlus size={16} /> Yêu cầu cấp tài khoản từ Workspace ({requests.length})</h2>
+    <ul className="mt-2 divide-y divide-amber-100 rounded-lg bg-white">
+      {requests.map(request => <li key={request.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+        <div className="min-w-0">
+          <p className="font-semibold text-slate-800">{request.employeeRecord?.fullName || request.fullName} <span className="font-mono text-xs text-slate-500">{request.username}</span></p>
+          <p className="text-xs text-slate-500">{request.employeeRecord ? `Nhân viên ${request.employeeRecord.empCode} · ${complexes.find(row => row.code === request.employeeRecord?.complex)?.name || request.employeeRecord.complex || 'Chưa có KLH'}` : 'Chưa khớp hồ sơ nhân viên'} · Gửi lúc {new Date(request.createdAt).toLocaleString('vi-VN')}</p>
+        </div>
+        <div className="flex gap-2">
+          <Button type="button" icon={<CheckCircle2 size={16} />} onClick={() => openApprove(request)}>Duyệt</Button>
+          <Button type="button" variant="outline" icon={<XCircle size={16} />} onClick={() => { setRejecting(request); setReason(''); setError(''); }}>Từ chối</Button>
+        </div>
+      </li>)}
+    </ul>
+
+    {approving && <Modal isOpen onClose={() => !saving && setApproving(null)} title={`Duyệt yêu cầu — ${approving.username}`} size="md"><form onSubmit={approve} className="space-y-4">
+      {approving.employeeRecord
+        ? <p className="rounded-lg bg-slate-50 p-3 text-sm">Nhân viên: <b>{approving.employeeRecord.empCode} · {approving.employeeRecord.fullName}</b><br />Khu liên hợp: {complexes.find(row => row.code === complex)?.name || complex || 'Chưa có'}</p>
+        : <AccountEmployeeSelect value={employee?.id ?? null} initialEmail={approving.username} onChange={row => { setEmployee(row); setUnitIds([]); }} />}
+      <label className="block text-sm">Nhóm quyền<SelectText aria-label="Nhóm quyền duyệt" className={input} value={groupId} onChange={value => { setGroupId(Number(value)); setUnitIds([]); }}>
+        {!groupId && <option value={0}>Chọn nhóm quyền</option>}
+        {options.map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}
+      </SelectText></label>
+      {!fixedUnits && <label className="block text-sm">Khu vực được cấp<SelectText aria-label="Khu vực được cấp" className={input} value={level} onChange={value => { setLevel(value as 'COMPLEX' | 'UNIT'); setUnitIds([]); }}>
+        <option value="COMPLEX">Toàn bộ đơn vị trong Khu liên hợp của nhân viên</option>
+        <option value="UNIT">Chọn khu vực / đơn vị cụ thể</option>
+      </SelectText></label>}
+      {scopeLevel === 'UNIT' && complex && <ManagementUnitTree ariaLabel="Khu vực duyệt" units={complexUnits} value={unitIds} onChange={setUnitIds}
+        multiple={groupCode !== 'A05'} selectableIds={groupCode === 'A05' ? complexUnits.filter(unit => !isRegionalManagementUnit(unit)).map(unit => unit.id) : undefined} />}
+      <p className="text-xs text-slate-500">{groupCode === 'A05' ? 'Nhân sự kế hoạch được cấp một đơn vị cơ giới.' : groupCode === 'A04' ? 'Trưởng cơ giới cần khu vực hoặc đơn vị cụ thể.' : 'Quyền thao tác theo Nhóm quyền, dữ liệu theo khu vực được cấp.'} Tài khoản CNTT, tài xế và nhân sự sửa chữa tạo tại Tạo tài khoản.</p>
+      {(error || missing) && <p role="alert" className={`text-sm ${error ? 'text-red-700' : 'text-slate-500'}`}>{error || missing}</p>}
+      <Button type="submit" disabled={saving || !!missing}>{saving ? 'Đang duyệt...' : 'Duyệt và kích hoạt'}</Button>
+    </form></Modal>}
+
+    {rejecting && <Modal isOpen onClose={() => !saving && setRejecting(null)} title={`Từ chối yêu cầu — ${rejecting.username}`} size="sm"><form onSubmit={reject} className="space-y-4">
+      <label className="block text-sm">Lý do (không bắt buộc)<textarea aria-label="Lý do từ chối" maxLength={500} rows={3} className={input} value={reason} onChange={event => setReason(event.target.value)} /></label>
+      <p className="text-xs text-slate-500">Tài khoản giữ trạng thái khóa; người dùng được báo yêu cầu đã bị từ chối khi mở lại từ Workspace.</p>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      <Button type="submit" variant="outline" disabled={saving}>{saving ? 'Đang lưu...' : 'Từ chối yêu cầu'}</Button>
+    </form></Modal>}
+  </section>;
+}

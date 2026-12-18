@@ -12,7 +12,7 @@ export const SsoLoginPage: React.FC = () => {
   const { token: pathToken } = useParams();
   const setSelectedKLH = useAppStore((s) => s.setSelectedKLH);
   const [error, setError] = useState('');
-  const [pending, setPending] = useState(false);
+  const [status, setStatus] = useState('');
   const started = useRef(false);
 
   useEffect(() => {
@@ -33,7 +33,7 @@ export const SsoLoginPage: React.FC = () => {
         navigate('/dashboard', { replace: true });
       })
       .catch((err) => {
-        setPending(isAxiosError(err) && err.response?.data?.error?.code === 'SSO_PENDING');
+        setStatus(isAxiosError(err) ? String(err.response?.data?.error?.code || '') : '');
         setError(apiErrorMessage(err));
       });
   }, [navigate, pathToken, setSelectedKLH]);
@@ -44,10 +44,10 @@ export const SsoLoginPage: React.FC = () => {
         <img src="/favicon.png" alt="THACO AGRI Logo" className="w-12 h-12 mx-auto rounded-2xl object-contain" />
         {error ? (
           <>
-            {pending
+            {status === 'SSO_PENDING'
               ? <Clock className="w-8 h-8 text-amber-600 mx-auto mt-6" aria-hidden />
               : <AlertCircle className="w-8 h-8 text-red-600 mx-auto mt-6" aria-hidden />}
-            <h1 className="mt-3 text-lg font-bold text-slate-900">{pending ? 'Tài khoản đang chờ phân quyền' : 'Không đăng nhập được bằng Workspace'}</h1>
+            <h1 className="mt-3 text-lg font-bold text-slate-900">{status === 'SSO_PENDING' ? 'Đã gửi yêu cầu cấp tài khoản' : status === 'SSO_REJECTED' ? 'Yêu cầu cấp tài khoản bị từ chối' : status === 'SSO_INACTIVE' ? 'Tài khoản đang ngưng hoạt động' : 'Không đăng nhập được bằng Workspace'}</h1>
             <p role="alert" className="mt-2 text-sm text-slate-600">{error}</p>
             <Link to="/login" replace className="mt-6 inline-block rounded-lg bg-[#007A33] px-4 py-2 text-sm font-semibold text-white">
               Đăng nhập bằng tài khoản Fleet

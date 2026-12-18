@@ -45,6 +45,17 @@ export class AssignPermissionGroupDto {
   @IsOptional() @IsString() @MaxLength(191) enterpriseId?: string;
   @IsInt() @Min(1) groupId: number;
 }
+/** Approve a Workspace SSO access request: employee (when not linked yet), group and area in one step. */
+export class ApproveSsoRequestDto {
+  @IsOptional() @IsInt() @Min(1) employeeRecordId?: number;
+  @IsInt() @Min(1) groupId: number;
+  @IsIn(['UNIT', 'COMPLEX']) scopeLevel: 'UNIT' | 'COMPLEX';
+  @IsOptional() @IsArray() @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) managementUnitIds?: number[];
+  @IsOptional() @IsString() @MaxLength(191) enterpriseId?: string;
+}
+export class RejectSsoRequestDto {
+  @IsOptional() @IsString() @MaxLength(500) reason?: string;
+}
 export class CreateEntryAccountDto {
   @IsOptional() @IsString() @MaxLength(191) enterpriseId?: string;
   @IsInt() @Min(1) employeeRecordId: number;

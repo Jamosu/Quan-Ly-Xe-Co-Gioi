@@ -26,6 +26,7 @@ describe('Workspace THACO single sign-on', () => {
       },
       catalogItem: { findFirst: jest.fn().mockResolvedValue(null) },
       operationalAuditLog: { create: jest.fn().mockResolvedValue({}) },
+      alertEvent: { create: jest.fn().mockResolvedValue({}) },
     };
     db.$transaction = jest.fn(async (work: (tx: any) => unknown) => work(db));
     auth = new AuthService(db, new JwtService({ secret: 'fleet-internal-secret', signOptions: { expiresIn: '7d' } }));
@@ -73,29 +74,34 @@ describe('Workspace THACO single sign-on', () => {
   });
 
   it.each([
-    ['awaiting permissions', { permissionGroupId: null }, 'chờ Admin phân quyền'],
-    ['deactivated', { permissionGroupId: 3 }, 'ngưng hoạt động'],
-  ])('keeps a locked account (%s) out with an explanation', async (_name, patch, text) => {
+    ['a pending request', { code: 'SSO-1-abc', permissionGroupId: null }, 'SSO_PENDING', 'Đã gửi yêu cầu'],
+    ['a rejected request', { code: 'SSO-TUCHOI-7-1', permissionGroupId: null }, 'SSO_REJECTED', 'đã bị từ chối'],
+    ['a deactivated account', { code: 'INPUT-1-NV', permissionGroupId: 3 }, 'SSO_INACTIVE', 'ngưng hoạt động'],
+  ])('keeps %s out with an explanation', async (_name, patch, code, text) => {
     db.user.findMany.mockResolvedValue([{ ...user, ...patch, isActive: false }]);
     const error = await auth.ssoLogin(workspaceToken({ username: 'nv.a@thagrico.vn' })).catch(e => e);
     expect(error).toBeInstanceOf(ForbiddenException);
-    expect(error.getResponse()).toMatchObject({ code: 'SSO_PENDING', message: expect.stringContaining(text) });
+    expect(error.getResponse()).toMatchObject({ code, message: expect.stringContaining(text) });
     expect(db.user.create).not.toHaveBeenCalled();
   });
 
-  it('creates a locked account without permissions for an employee signing in for the first time', async () => {
+  it('records a request linked to the matching employee and notifies the approvers', async () => {
     db.user.findMany.mockResolvedValue([]);
     const error = await auth.ssoLogin(workspaceToken({ username: 'nv.b@thagrico.vn' })).catch(e => e);
     expect(error).toBeInstanceOf(ForbiddenException);
-    expect(error.getResponse()).toMatchObject({ code: 'SSO_PENDING', message: expect.stringContaining('đã được tạo') });
+    expect(error.getResponse()).toMatchObject({ code: 'SSO_PENDING', message: expect.stringContaining('Đã gửi yêu cầu') });
     expect(db.employeeRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { email: 'nv.b@thagrico.vn' } }));
     const { data } = db.user.create.mock.calls[0][0];
     expect(data).toMatchObject({
       username: 'nv.b@thagrico.vn', fullName: 'Nhân viên B', employeeRecordId: 30, role: Role.FARM_MANAGER,
       application: 'FLEET', unit: 'KOUN_MOM', isActive: false, permissionGroupId: null,
     });
+    expect(data.code).toMatch(/^SSO-/);
     expect(data.passwordHash).toMatch(/^\$2[aby]\$/);
-    expect(db.operationalAuditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'ACCOUNT_SSO_PENDING_CREATE', entityId: 99, actorId: 99 }) });
+    expect(db.alertEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      dedupeKey: 'SSO_ACCESS_REQUEST:99', alertType: 'SSO_ACCESS_REQUEST', category: 'SYSTEM', complexCode: 'KOUN_MOM', targetUrl: '/phan-quyen/nguoi-dung?yeuCau=99',
+    }) });
+    expect(db.operationalAuditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'ACCOUNT_SSO_REQUEST_CREATE', entityId: 99, actorId: 99 }) });
   });
 
   it.each([
@@ -103,13 +109,25 @@ describe('Workspace THACO single sign-on', () => {
     ['two employee records', () => [{ id: 30, complex: 'KOUN_MOM', status: 'Đang làm việc' }, { id: 31, complex: 'KOUN_MOM', status: 'Đang làm việc' }]],
     ['a resigned employee', () => [{ id: 30, complex: 'KOUN_MOM', status: 'Đã nghỉ việc' }]],
     ['an employee without a complex', () => [{ id: 30, complex: null, status: 'Đang làm việc' }]],
+  ])('records an unlinked request for %s, leaving the employee to the Admin', async (_name, employees) => {
+    db.user.findMany.mockResolvedValue([]);
+    db.employeeRecord.findMany.mockResolvedValue(employees());
+    await expect(auth.ssoLogin(workspaceToken({ username: 'nv.b@thagrico.vn', name: 'Người Mới' }))).rejects.toBeInstanceOf(ForbiddenException);
+    const { data } = db.user.create.mock.calls[0][0];
+    expect(data).toMatchObject({ username: 'nv.b@thagrico.vn', fullName: 'Người Mới', employeeRecordId: null, isActive: false, permissionGroupId: null });
+    expect(data).not.toHaveProperty('unit');
+    expect(db.alertEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ complexCode: null, message: expect.stringContaining('Chưa khớp hồ sơ nhân viên') }) });
+  });
+
+  it.each([
     ['a driver', () => [{ id: 30, complex: 'KOUN_MOM', status: 'Đang làm việc', isFleetDriver: true }]],
     ['repair staff', () => [{ id: 30, complex: 'KOUN_MOM', status: 'Đang làm việc', softwareRole: 'REPAIR_STAFF' }]],
-  ])('does not create an account for %s', async (_name, employees) => {
+  ])('sends %s to the dedicated account flow', async (_name, employees) => {
     db.user.findMany.mockResolvedValue([]);
     db.employeeRecord.findMany.mockResolvedValue(employees());
     await expect(auth.ssoLogin(workspaceToken({ username: 'nv.b@thagrico.vn' }))).rejects.toBeInstanceOf(UnauthorizedException);
     expect(db.user.create).not.toHaveBeenCalled();
+    expect(db.alertEvent.create).not.toHaveBeenCalled();
   });
 
   it('does not create a second account for an employee who already has one', async () => {

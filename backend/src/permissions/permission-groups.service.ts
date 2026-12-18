@@ -16,6 +16,7 @@ import * as bcrypt from "bcrypt";
 import { randomBytes } from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import {
+  ApproveSsoRequestDto,
   CreateEntryAccountDto,
   CreatePermissionGroupDto,
   UpdatePermissionGroupDto,
@@ -28,6 +29,7 @@ import { assertPlannerUnit, employeeIsDriver } from '../common/utils/unit-person
 import { headerViewScope } from '../common/utils/header-view-scope';
 import { visibleAccount } from '../common/utils/organization-sample-archive';
 import { loadUnitRegionScope } from './unit-region-scope';
+import { isPendingSsoRequest, SSO_REJECTED_PREFIX, ssoRequestAlertKey } from './sso-access-request';
 import { isMechanicalRoleDelegator, MECHANICAL_PERSONNEL_ROLES, withMechanicalRolePermission, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, withGpsKmzPermission, withWorkLocationPermissions } from './permission-catalog';
 
 @Injectable()
@@ -360,6 +362,74 @@ export class PermissionGroupsService {
       return result;
     });
   }
+  private async pendingSsoRequest(id: number) {
+    const account = await this.db.user.findUnique({
+      where: { id }, select: { id: true, code: true, isActive: true, application: true, role: true, username: true, employeeRecordId: true },
+    });
+    if (!account || account.application !== 'FLEET' || account.role !== Role.FARM_MANAGER || !isPendingSsoRequest(account))
+      throw new BadRequestException('Yêu cầu cấp tài khoản không còn chờ duyệt. Làm mới danh sách.');
+    return account;
+  }
+
+  /**
+   * Approve a Workspace SSO access request: link the employee when the request has none, grant the group and
+   * area through the regular assignment rules, then give the account a regular code and activate it.
+   */
+  async approveSsoRequest(id: number, dto: ApproveSsoRequestDto, actorId: number) {
+    const account = await this.pendingSsoRequest(id);
+    const group = await this.db.fleetPermissionGroup.findUnique({ where: { id: dto.groupId } });
+    if (!group?.isActive) throw new BadRequestException('Chọn nhóm quyền đang hoạt động.');
+    if ([IT_GROUP, DRIVER_GROUP, REPAIR_STAFF_GROUP].includes(group.code))
+      throw new BadRequestException('Tài khoản CNTT, tài xế và nhân sự sửa chữa được tạo tại Tạo tài khoản; từ chối yêu cầu này nếu không phù hợp.');
+    const employeeId = account.employeeRecordId ?? dto.employeeRecordId;
+    if (!employeeId) throw new BadRequestException('Chọn hồ sơ nhân viên của người gửi yêu cầu.');
+    if (account.employeeRecordId && dto.employeeRecordId && dto.employeeRecordId !== account.employeeRecordId)
+      throw new BadRequestException('Yêu cầu đã liên kết với một nhân viên khác.');
+    const employee = await this.db.$transaction(async tx => {
+      const row = await accountEmployee(tx, employeeId);
+      if (row.isFleetDriver || row.softwareRole === REPAIR_STAFF_GROUP)
+        throw new BadRequestException('Tài xế và nhân sự sửa chữa được tạo tại Tạo tài khoản.');
+      if (!row.complex) throw new BadRequestException('Bổ sung Khu liên hợp cho hồ sơ nhân viên trước khi duyệt.');
+      if (await tx.user.findFirst({ where: { employeeRecordId: row.id, application: 'FLEET', id: { not: id } }, select: { id: true } }))
+        throw new ConflictException('Nhân viên đã có tài khoản Fleet khác.');
+      await requireActiveComplex(tx, row.complex);
+      await tx.user.update({ where: { id }, data: { employeeRecordId: row.id, fullName: row.fullName, phone: row.phone, unit: row.complex } });
+      return row;
+    });
+    await this.assign(id, dto.groupId, dto.enterpriseId, dto.scopeLevel === 'UNIT' ? dto.managementUnitIds ?? [] : [], actorId, dto.scopeLevel);
+    const now = new Date();
+    return this.db.$transaction(async tx => {
+      const result = await tx.user.update({
+        where: { id }, data: { isActive: true, code: `INPUT-${Date.now()}-${employee.empCode}`, notes: 'Tài khoản SSO Workspace đã được Admin duyệt.' },
+        select: { id: true, username: true, permissionGroupId: true, isActive: true },
+      });
+      await tx.alertEvent.updateMany({ where: { dedupeKey: ssoRequestAlertKey(id) }, data: { status: 'RESOLVED', resolvedAt: now, handledAt: now, handledById: actorId, handlingReason: 'Đã duyệt, cấp nhóm quyền và khu vực.' } });
+      await tx.operationalAuditLog.create({ data: {
+        entityType: 'HTTP_REQUEST', entityId: id, actorId, action: 'ACCOUNT_SSO_REQUEST_APPROVE', reason: 'Admin duyệt yêu cầu tài khoản SSO Workspace',
+        newValue: { username: account.username, employeeRecordId: employee.id, groupId: dto.groupId, scopeLevel: dto.scopeLevel, managementUnitIds: dto.managementUnitIds ?? [] },
+      } });
+      return result;
+    });
+  }
+
+  async rejectSsoRequest(id: number, reason: string | undefined, actorId: number) {
+    const account = await this.pendingSsoRequest(id);
+    const now = new Date();
+    const note = reason?.trim() || 'Admin từ chối yêu cầu cấp tài khoản.';
+    return this.db.$transaction(async tx => {
+      const result = await tx.user.update({
+        where: { id }, data: { code: `${SSO_REJECTED_PREFIX}${id}-${Date.now()}`, notes: note },
+        select: { id: true, username: true, isActive: true },
+      });
+      await tx.alertEvent.updateMany({ where: { dedupeKey: ssoRequestAlertKey(id) }, data: { status: 'DISMISSED', handledAt: now, handledById: actorId, handlingReason: note } });
+      await tx.operationalAuditLog.create({ data: {
+        entityType: 'HTTP_REQUEST', entityId: id, actorId, action: 'ACCOUNT_SSO_REQUEST_REJECT', reason: note,
+        oldValue: { username: account.username, code: account.code },
+      } });
+      return result;
+    });
+  }
+
   async createAccount(dto: CreateEntryAccountDto, grantedById: number) {
     if (!dto.employeeRecordId) throw new BadRequestException('Chọn nhân viên từ danh mục trước khi tạo tài khoản.');
     await Promise.all(dto.complexes.map(code => requireActiveComplex(this.db, code)));

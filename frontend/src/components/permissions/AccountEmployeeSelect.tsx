@@ -34,15 +34,17 @@ export function accountEmployeeEnterpriseId(employee: AccountEmployee | null, en
 
 const profileInput = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-200 bg-white p-2 text-sm';
 
-export function AccountEmployeeSelect({ value, onChange, groupCode }: {
+export function AccountEmployeeSelect({ value, onChange, groupCode, initialEmail = '' }: {
   value: number | null;
   groupCode?: string;
+  /** Prefills the Workspace email and selects its employee once the list is loaded. */
+  initialEmail?: string;
   onChange: (employee: AccountEmployee | null) => void;
 }) {
   const inputId = useId();
   const [employees, setEmployees] = useState<AccountEmployee[]>([]);
   const [error, setError] = useState('');
-  const [emailQuery, setEmailQuery] = useState('');
+  const [emailQuery, setEmailQuery] = useState(initialEmail);
   useEffect(() => {
     let active = true;
     apiClient.get('/catalogs/employees/list').then(response => {
@@ -63,6 +65,10 @@ export function AccountEmployeeSelect({ value, onChange, groupCode }: {
     const matches = email.includes('@') ? eligible.filter(row => row.email?.trim().toLowerCase() === email) : [];
     if (matches.length === 1 && matches[0].id !== value) onChange(matches[0]);
   };
+  useEffect(() => {
+    if (initialEmail && employees.length && !value) findByEmail(initialEmail);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [employees]);
   return <div className="space-y-2">
     <label className="block text-xs font-semibold">Email Workspace của người dùng
       <input type="email" aria-label="Email Workspace" autoComplete="off" value={emailQuery} onChange={event => findByEmail(event.target.value)}

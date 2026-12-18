@@ -482,6 +482,8 @@ export function administrationRequest(path: string, method: string, body: Record
   if (path === '/permission-groups/accounts' && method === 'POST') return required(users, 'create');
   if (/^\/permission-groups\/accounts\/\d+\/group$/.test(path) && method === 'PATCH')
     return required([...groups, ...users], 'assign');
+  if (/^\/permission-groups\/accounts\/\d+\/sso-(?:approve|reject)$/.test(path) && method === 'POST')
+    return required([...groups, ...users], 'assign');
   if (/^\/permission-groups\/accounts\/\d+\/permissions$/.test(path) && (read || method === 'PATCH'))
     return required(groups, 'individual');
   if (/^\/permission-groups\/units\/\d+\/region-scope$/.test(path) && (read || method === 'PATCH'))
