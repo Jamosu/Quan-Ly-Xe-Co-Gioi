@@ -1,6 +1,7 @@
 import { Prisma, VehicleStatus, WorkshopRequestStatus } from '@prisma/client';
 import { isLiquidatedAssignedUnit } from './vehicle-lifecycle';
 import { workSupplementalKey } from '../../fleet-work/fleet-work-assets';
+import { WORKSHOP_TICKET_TRACKING_ENABLED } from '../../permissions/permission-catalog';
 
 const STOP = 'VEHICLE_DAILY_WORK_ENDED';
 const localDay = (now: Date) => new Date(now.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
@@ -26,7 +27,7 @@ export const workshopProcessingStatuses: WorkshopRequestStatus[] = [
 ];
 const openRepair = { cancelledAt: null, status: { not: 'COMPLETED' } } satisfies Prisma.RepairTicketWhereInput;
 const openMaintenance = { status: 'IN_SERVICE' } satisfies Prisma.MaintenanceRecordWhereInput;
-const activeHold = (now: Date): Prisma.VehicleUnavailabilityWhereInput => ({
+export const activeVehicleHold = (now: Date): Prisma.VehicleUnavailabilityWhereInput => ({
   cancelledAt: null, status: 'APPROVED', startAt: { lte: now }, OR: [{ endAt: null }, { endAt: { gt: now } }],
 });
 
@@ -35,7 +36,7 @@ export async function vehicleWorkBlockers(db: Prisma.TransactionClient, vehicleI
     db.workshopRequest.findMany({ where: { vehicleId, ...openWorkshop }, select: { type: true, status: true } }),
     db.repairTicket.findFirst({ where: { vehicleId, ...openRepair }, select: { id: true } }),
     db.maintenanceRecord.findFirst({ where: { vehicleId, ...openMaintenance }, select: { id: true } }),
-    db.vehicleUnavailability.findFirst({ where: { vehicleId, ...activeHold(now) }, select: { id: true } }),
+    db.vehicleUnavailability.findFirst({ where: { vehicleId, ...activeVehicleHold(now) }, select: { id: true } }),
   ]);
   return {
     repair: !!repair || requests.some(request => request.type === 'REPAIR'),
@@ -47,7 +48,7 @@ export async function vehicleWorkBlockers(db: Prisma.TransactionClient, vehicleI
 
 export const needsTechnicalRelease = (vehicle: Pick<WorkVehicle, 'status' | 'conditionStatus'>) =>
   vehicle.status === 'SUA_CHUA' || vehicle.status === 'BAO_DUONG' || vehicle.status === 'DANG_XU_LY_XUONG'
-  || /hư hỏng|đang bảo dưỡng|đang sửa chữa|cần sửa/iu.test(vehicle.conditionStatus?.normalize('NFC') || '');
+  || /hư hỏng|đang bảo dưỡng|cần bảo dưỡng|đang sửa chữa|cần sửa/iu.test(vehicle.conditionStatus?.normalize('NFC') || '');
 
 export async function stopDailyVehicleWork(db: Prisma.TransactionClient, vehicleId: number, actorId: number, now: Date, reason: string) {
   await db.operationalAuditLog.create({ data: {
@@ -81,8 +82,9 @@ export async function withDailyVehicleWork<T extends WorkVehicle>(db: Prisma.Tra
   }
   const available = working.size ? await db.vehicle.findMany({ where: {
     id: { in: [...working] }, status: { in: ['CHO_PHAN_CONG', 'HOAT_DONG'] },
-    workshopRequests: { none: openWorkshop }, repairTickets: { none: openRepair },
-    maintenanceRecords: { none: openMaintenance }, unavailability: { none: activeHold(now) },
+    ...(WORKSHOP_TICKET_TRACKING_ENABLED ? { workshopRequests: { none: openWorkshop }, repairTickets: { none: openRepair },
+      maintenanceRecords: { none: openMaintenance } } : {}),
+    unavailability: { none: activeVehicleHold(now) },
   }, select: { id: true } }) : [];
   const active = new Set(available.map(vehicle => vehicle.id));
   return vehicles.map(vehicle => ({ ...vehicle, dailyWorkUntil: active.has(vehicle.id) ? window.end : null }));

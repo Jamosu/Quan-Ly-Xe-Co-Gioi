@@ -29,11 +29,19 @@ export function ManagementUnitTree({ units, value, onChange, selectableIds, mult
     return ids;
   };
   const term = key(search.trim());
+  // Legacy parent IDs still carry permissions; display only regions and units/enterprises.
+  const displayParent = (unit: DriverManagementUnit) => {
+    if (isRegionalManagementUnit(unit)) return undefined;
+    const declared = units.find(parent => isRegionalManagementUnit(parent) && parent.complexCode === unit.complexCode
+      && (unit.regionCatalogId ? parent.regionCatalogId === unit.regionCatalogId : !!unit.managementRegion && parent.managementRegion?.code === unit.managementRegion.code));
+    if (declared) return declared.id;
+    return [...ancestors(unit)].find(id => isRegionalManagementUnit(byId.get(id)!));
+  };
   const matches = units.filter(unit => key(`${unit.code} ${unit.name}`).includes(term));
   const visible = new Set(matches.flatMap(unit => [unit.id, ...ancestors(unit)]));
   const renderUnit = (unit: DriverManagementUnit, path = new Set<number>()) => {
     if (path.has(unit.id) || term && !visible.has(unit.id)) return null;
-    const children = units.filter(child => child.parentId === unit.id && child.complexCode === unit.complexCode);
+    const children = isRegionalManagementUnit(unit) ? units.filter(child => displayParent(child) === unit.id && child.complexCode === unit.complexCode) : [];
     const inherited = [...ancestors(unit)].some(id => value.includes(id));
     const checked = value.includes(unit.id) || inherited;
     const open = !!term || expanded.has(unit.id);
@@ -58,11 +66,11 @@ export function ManagementUnitTree({ units, value, onChange, selectableIds, mult
     <div className="max-h-64 space-y-3 overflow-auto rounded-xl border border-slate-200 bg-white p-2">
       {[...new Set(units.map(unit => unit.complexCode))].map(complex => <div key={complex}>
         <button type="button" aria-expanded={!!term || !closedComplexes.has(complex)} className="mb-1 flex w-full items-center gap-2 rounded-lg bg-emerald-50 px-2 py-2 text-left text-sm font-bold text-emerald-900" onClick={() => setClosedComplexes(previous => { const next = new Set(previous); if (next.has(complex)) next.delete(complex); else next.add(complex); return next; })}>{!term && closedComplexes.has(complex) ? <ChevronRight size={16} /> : <ChevronDown size={16} />}<Building2 size={17} />{names.get(complex) || complex}</button>
-        {(!!term || !closedComplexes.has(complex)) && <ul>{units.filter(unit => unit.complexCode === complex && (!unit.parentId || !byId.has(unit.parentId) || byId.get(unit.parentId)?.complexCode !== complex)).map(unit => renderUnit(unit))}</ul>}
+        {(!!term || !closedComplexes.has(complex)) && <ul>{units.filter(unit => unit.complexCode === complex && displayParent(unit) == null).map(unit => renderUnit(unit))}</ul>}
       </div>)}
       {!matches.length && <p className="p-2 text-sm text-slate-500">Không có phạm vi phù hợp.</p>}
     </div>
-    <p className="text-xs text-slate-500">Chọn khu vực sẽ gồm các đơn vị, đội và tổ trực thuộc.</p>
+    <p className="text-xs text-slate-500">Chọn khu vực sẽ gồm các Đơn vị/Xí nghiệp thuộc khu vực đó.</p>
     {!!value.length && <p className="break-words text-xs font-medium text-emerald-800">Đã chọn: {value.map(id => byId.get(id)?.name.normalize('NFC') || id).join(' · ')}</p>}
   </div>;
 }

@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ExplanationSourceLink } from '../../components/fleet/ExplanationSourceLink';
 import { FuelExplanationLinks } from '../../components/fleet/FuelExplanationLinks';
-import { Eye, History, Settings } from 'lucide-react';
+import { DiaryRequestPanel } from './DiaryRequestPanel';
+import { Eye, History, Settings, FilePlus2 } from 'lucide-react';
 import { workExceptionsApi, ExceptionContext, ExceptionResult, ExceptionSetting, FuelMonthlyHistory, MonthlyFuelResult, MonthlyFuelRow, WorkException } from '../../api/workExceptionsApi';
 import { apiErrorMessage } from '../../api/apiError';
 import { Button } from '../../components/common/Button';
@@ -19,7 +20,7 @@ const input = 'mt-1 min-h-11 min-w-0 w-full rounded-xl border bg-white p-2 text-
 const number = (value: number | null) => value == null ? '—' : value.toLocaleString('vi-VN', { maximumFractionDigits: 3 });
 const signed = (value: number | null) => value == null ? '—' : `${value > 0 ? '+' : ''}${number(value)}`;
 const balanceClass = (value: number | null) => value == null ? 'text-slate-500' : value < 0 ? 'text-red-700' : value > 0 ? 'text-emerald-700' : 'text-slate-800';
-const tabs = { fuel: 'Nhiên liệu theo tháng', xe: 'Theo dõi giao việc và báo cáo xe', 'tai-xe': 'Tài xế chưa giao việc', purpose: 'Sai mục đích bàn giao' } as const;
+const tabs = { fuel: 'Nhiên liệu theo tháng', xe: 'Nhật ký xe/MMTB', 'tai-xe': 'Nhật ký tài xế', purpose: 'Sai mục đích bàn giao' } as const;
 const fuelFilters = [
   { state: 'VIOLATION', label: 'Vượt ngưỡng', aria: 'Xem xe vượt ngưỡng', color: 'text-red-700' },
   { state: 'REVIEW', label: 'Dưới ngưỡng', aria: 'Xem xe dưới ngưỡng cần xem xét định mức', color: 'text-amber-800' },
@@ -30,13 +31,13 @@ const stateNames: Record<string, string> = { VIOLATION: 'Có ngoại lệ', RESO
 const flag = (row: MonthlyFuelRow) => row.explanationId ? 'Đã xử lý qua giải trình' : row.actual == null || row.standard == null ? 'Chưa đủ số liệu' : row.standard === 0 ? 'Định mức bằng 0: chưa tính tỷ lệ' : row.state === 'REVIEW' ? 'Cảnh báo hiệu quả – cần xem xét định mức' : row.tolerancePercent == null ? 'Chưa cấu hình ngưỡng' : row.state === 'VIOLATION' ? `Cảnh báo vượt ngưỡng ${number(row.tolerancePercent)}%` : 'Trong ngưỡng';
 function followUpLabels(row: WorkException, showLastSchedule = false) {
   if (row.explanationClosedAt) return <span className="text-slate-600">Đã xử lý qua giải trình</span>;
-  const { scheduleGap, reportOverdue } = row.evidence.details;
+  const { scheduleGap, reportOverdue, reportedLate } = row.evidence.details;
   const overdue = reportOverdue ?? row.state === 'VIOLATION';
   return <div className="flex flex-wrap gap-1">
     {scheduleGap?.active && (scheduleGap.level === 'ALERT'
       ? <span className="rounded-lg bg-red-50 px-2 py-1 text-red-800">Chưa giao việc từ ngày thứ 4</span>
       : <span className="rounded-lg bg-amber-50 px-2 py-1 text-amber-800">Chưa giao việc từ ngày thứ 2</span>)}
-    {overdue && <span className="rounded-lg bg-red-50 px-2 py-1 text-red-800">Chưa báo cáo quá D+3</span>}
+    {overdue && <span className="rounded-lg bg-red-50 px-2 py-1 text-red-800">{reportedLate ? 'Đã bổ sung sau hạn' : 'Chưa báo cáo quá hạn'}</span>}
     {showLastSchedule && scheduleGap?.active && scheduleGap.lastScheduledDay && <span className="basis-full text-xs text-slate-600">
       Giao gần nhất {scheduleGap.lastScheduledDay} · {Math.floor((+new Date(reportToday()) - +new Date(scheduleGap.firstDay)) / 86400000) + 1} ngày chưa giao
     </span>}
@@ -66,16 +67,17 @@ export function WorkExceptionsPage() {
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const [month, setMonth] = useState(linkedMonth || today.slice(0, 7)), [mode, setMode] = useState('MONTH'), [weekDay, setWeekDay] = useState(today);
   const [followUpState, setFollowUpState] = useState('ACTIVE');
-  const [followUp, setFollowUp] = useState<'' | 'SCHEDULE' | 'REMINDER' | 'ALERT' | 'BOTH'>('');
   const [unit, setUnit] = useState(''), [state, setState] = useState('VIOLATION'), [q, setQ] = useState(''), [page, setPage] = useState(1), [limit, setLimit] = useState(30), [revision, setRevision] = useState(0);
   const [context, setContext] = useState<ExceptionContext>({ units: [], settings: [] }), [fuel, setFuel] = useState<MonthlyFuelResult | null>(null), [exceptions, setExceptions] = useState<ExceptionResult | null>(null);
   const [fuelDetail, setFuelDetail] = useState<MonthlyFuelRow | null>(null), [missingDetail, setMissingDetail] = useState<WorkException | null>(null), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [fuelFilter, setFuelFilter] = useState<string>(linkedFuelFilter), [historyAsset, setHistoryAsset] = useState<MonthlyFuelRow | null>(null), [historyYear, setHistoryYear] = useState(Number(reportToday().slice(0, 4))), [history, setHistory] = useState<FuelMonthlyHistory | null>(null), [historyLoading, setHistoryLoading] = useState(false);
   const [configuring, setConfiguring] = useState(false), [complex, setComplex] = useState(''), [effective, setEffective] = useState(reportToday()), [tolerance, setTolerance] = useState(''), [reason, setReason] = useState('');
   const scheduleTab = tab === 'tai-xe';
+  const [requestUnit, setRequestUnit] = useState<string | null>(null);
+  const canRequest = canUseScreen('exceptionExplanations') && canUseScreen('exceptionExplanations', 'create');
   const assetTab = tab === 'xe';
   const trackingTab = scheduleTab || assetTab;
-  const selectedState = scheduleTab ? 'ACTIVE' : trackingTab ? followUpState : state;
+  const selectedState = trackingTab ? followUpState : state;
   const searchLabel = scheduleTab ? 'Tìm tài xế hoặc Xí nghiệp' : 'Tìm xe hoặc Xí nghiệp';
   const missing = exceptions?.items ?? [];
   const missingTotal = exceptions?.total ?? 0;
@@ -89,7 +91,6 @@ export function WorkExceptionsPage() {
   if (previousTab !== tab) {
     setPreviousTab(tab);
     setPage(1);
-    setFollowUp('');
     setFuelDetail(null);
     setMissingDetail(null);
     setHistoryAsset(null);
@@ -112,7 +113,7 @@ export function WorkExceptionsPage() {
       : workExceptionsApi.list({
         ...shared, ...range, kind: trackingTab ? 'MISSING' : 'PURPOSE',
         ...(selectedState ? { state: selectedState } : {}),
-        ...(trackingTab ? { subject: scheduleTab ? 'DRIVER' : 'ASSET', followUp: followUp || (scheduleTab ? 'SCHEDULE' : undefined) } : {}),
+        ...(trackingTab ? { subject: scheduleTab ? 'DRIVER' : 'ASSET' } : {}),
       });
     Promise.all([workExceptionsApi.context(), request]).then(([context, result]) => {
       if (!active) return;
@@ -121,7 +122,7 @@ export function WorkExceptionsPage() {
       else { const data = result as ExceptionResult; setExceptions(data); setMissingDetail(old => old ? data.items.find(row => row.id === old.id) || null : null); }
     }).catch(e => { if (active) { setError(apiErrorMessage(e)); setFuel(null); setExceptions(null); } }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [tab, month, mode, weekDay, unit, selectedState, q, page, limit, revision, permission, fuelFilter, sortDirection, followUp, scheduleTab, trackingTab, linkedId]);
+  }, [tab, month, mode, weekDay, unit, selectedState, q, page, limit, revision, permission, fuelFilter, sortDirection, scheduleTab, trackingTab, linkedId]);
   useEffect(() => {
     if (!historyAsset || !historyYear) return;
     let active = true; setHistoryLoading(true); setHistory(null); setError('');
@@ -178,7 +179,7 @@ export function WorkExceptionsPage() {
   const missingColumns: Column<WorkException>[] = [
     { key: 'asset', title: scheduleTab ? 'Tài xế' : 'Xe / MMTB', render: row => <><strong>{row.evidence.assetCode}</strong><div className="text-sm text-slate-600">{row.evidence.assetName}</div></> }, { key: 'unitName', title: 'Đơn vị' },
     { key: 'date', title: 'Ngày đối chiếu', render: row => row.evidence.from },
-    ...(trackingTab ? [{ key: 'warning', title: 'Cảnh báo', render: row => followUpLabels(row, true) }] : []),
+    ...(trackingTab ? [{ key: 'warning', title: 'Cảnh báo', render: row => followUpLabels(row, false) }] : []),
     { key: 'reason', title: 'Căn cứ', render: row => row.evidence.reason },
     { key: 'status', title: 'Trạng thái', render: row => <span className={`inline-block rounded-full px-2 py-1 text-xs ${row.state === 'VIOLATION' ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800'}`}>{row.explanationClosedAt ? 'Đã xử lý qua giải trình' : trackingTab && row.state !== 'RESOLVED' ? 'Đang theo dõi' : stateNames[row.state]}</span> },
     { key: 'user', title: 'User', render: () => 'Hệ thống' }, { key: 'actions', title: 'Thao tác', render: row => <Button size="sm" variant="outline" onClick={() => setMissingDetail(row)}><Eye className="mr-1 h-4 w-4" />Xem căn cứ</Button> },
@@ -186,7 +187,7 @@ export function WorkExceptionsPage() {
   const thresholds = [...new Set((fuel?.thresholds || []).map(row => row.percent))], sharedThreshold = thresholds.length === 1 ? thresholds[0] : null;
   const detailGap = missingDetail?.evidence.details.scheduleGap;
   const detailIsDriver = !!missingDetail?.evidence.assetKey.startsWith('DRIVER:');
-  const evidenceDetail = missingDetail && <section aria-label={missingDetail.kind === 'MISSING' ? 'Căn cứ theo dõi giao việc và báo cáo' : 'Căn cứ ngoại lệ'} className="space-y-4 rounded-xl border bg-white p-4 sm:p-6">
+  const evidenceDetail = missingDetail && <section aria-label={missingDetail.kind === 'MISSING' ? 'Căn cứ nhật ký quá hạn' : 'Căn cứ ngoại lệ'} className="space-y-4 rounded-xl border bg-white p-4 sm:p-6">
     <Button variant="outline" onClick={closeDetail}>Quay lại danh sách</Button>
     <h2 className="text-lg font-semibold">{missingDetail.evidence.assetCode} · {missingDetail.evidence.assetName}</h2>
     <p>{missingDetail.unitName} · {missingDetail.evidence.from} · {detailIsDriver ? 'Tài xế' : 'Xe/MMTB'}</p>
@@ -206,8 +207,11 @@ export function WorkExceptionsPage() {
     {!detailIsDriver && <>
       {!!missingDetail.evidence.reportIds.length && <p>Nhật ký đã xác nhận · {links(missingDetail.evidence.reportIds)}</p>}
       <div className="flex flex-wrap items-center gap-x-4">
-        <ExplanationSourceLink source="UC19" sourceId={missingDetail.id} />
-        {canUsePath('/kiem-tra-hien-truong', 'create') && <Link className="inline-flex min-h-11 items-center font-semibold text-emerald-800 underline" to={`/kiem-tra-hien-truong?alertEventId=${missingDetail.id}`}>Lập biên bản kiểm tra</Link>}
+        {missingDetail.kind === 'MISSING' && !missingDetail.explanationId
+          ? canRequest && missingDetail.evidence.details.reportOverdue && !missingDetail.explanationClosedAt &&
+            <Button onClick={() => { setRequestUnit(String(missingDetail.evidence.managementUnitId || unit)); setMissingDetail(null); if (linkedId) setParams({ tab: 'xe' }); }}>Lập yêu cầu theo xí nghiệp</Button>
+          : <ExplanationSourceLink source="UC19" sourceId={missingDetail.id} />}
+        {canRequest && canUsePath('/kiem-tra-hien-truong', 'create') && <Link className="inline-flex min-h-11 items-center font-semibold text-emerald-800 underline" to={`/kiem-tra-hien-truong?alertEventId=${missingDetail.id}`}>Lập biên bản kiểm tra</Link>}
       </div>
     </>}
     {!!missingDetail.history.length && <details>
@@ -219,6 +223,7 @@ export function WorkExceptionsPage() {
     <Button variant="outline" onClick={closeDetail}>Quay lại danh sách</Button>
     {detailError ? <p role="alert" className="text-red-800">{detailError}</p> : <p role="status">Đang tải căn cứ ngoại lệ…</p>}
   </section>;
+  if (requestUnit !== null && canRequest) return <DiaryRequestPanel units={context.units} initialUnit={requestUnit} onClose={() => setRequestUnit(null)} />;
   return <div className="space-y-4">
     <h1 className="sr-only">Phát hiện ngoại lệ vận hành</h1>
     <div role="tablist" aria-label="Báo cáo ngoại lệ" className="flex flex-wrap gap-2">
@@ -235,8 +240,8 @@ export function WorkExceptionsPage() {
           });
         }}>
         {label}
-        {key === 'tai-xe' && scheduleTab && !loading && exceptions?.counts.schedule != null && <span aria-hidden="true" className="rounded-full bg-white/20 px-1.5 text-xs tabular-nums">
-          {number(exceptions.counts.schedule)}
+        {key === 'tai-xe' && scheduleTab && !loading && exceptions?.counts.missing != null && <span aria-hidden="true" className="rounded-full bg-white/20 px-1.5 text-xs tabular-nums">
+          {number(exceptions.counts.missing)}
         </span>}
       </button>)}
     </div>
@@ -257,7 +262,14 @@ export function WorkExceptionsPage() {
           </button>;
         })}
       </div>
-    </> : trackingTab && <p className="text-sm text-slate-600">Thiếu lịch · Nhắc vàng từ ngày 2, cảnh báo đỏ từ ngày 4.</p>}
+    </> : trackingTab && <p className="text-sm text-slate-600">{scheduleTab
+      ? 'Theo dõi nhật ký tài xế do Trưởng Cơ giới XN (A04) cập nhật. Nhật ký lưu hoàn thành sau hạn được ghi nhận là bổ sung trễ.'
+      : 'Theo dõi nhật ký xe/MMTB chưa lưu hoàn thành khi quá hạn hoặc đã bổ sung trễ.'}</p>}
+    {scheduleTab && !!context.driversNeedingReview?.length && <details className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm">
+      <summary className="cursor-pointer font-semibold">Cần đối chiếu đơn vị của tài xế ({context.driversNeedingReview.length})</summary>
+      <ul className="mt-2 max-h-44 space-y-1 overflow-y-auto">{context.driversNeedingReview.map(driver =>
+        <li key={driver.id}>{driver.code} · {driver.name}{driver.complexCode && ` · ${driver.complexCode}`}</li>)}</ul>
+    </details>}
     <ListToolbar
       search={<div className="flex min-w-0 flex-wrap items-end gap-2">
         <label className="block min-w-0 flex-[1_1_12rem]">{searchLabel}
@@ -272,17 +284,13 @@ export function WorkExceptionsPage() {
       filters={<>
         {tab !== 'fuel' && <label>Kỳ báo cáo<SelectText aria-label="Kỳ báo cáo chưa báo cáo" className={input} value={mode} onChange={value => { setMode(value); reset(); }}><option value="MONTH">Tháng</option><option value="WEEK">Tuần</option></SelectText></label>}
         <label className="col-span-2 xl:col-span-1">Đơn vị cơ giới<SelectText aria-label="Đơn vị ngoại lệ" className={input} value={unit} onChange={value => { setUnit(value); reset(); }}><option value="">Tất cả đơn vị được cấp</option>{context.units.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</SelectText></label>
-        {trackingTab &&
-          <label>Mức nhắc giao việc<SelectText aria-label="Mức nhắc giao việc" className={input} value={followUp} onChange={value => { setFollowUp(value as typeof followUp); setFollowUpState('ACTIVE'); reset(); }}>
-            <option value="">Tất cả</option>{assetTab && <option value="SCHEDULE">Tất cả ca chưa giao việc</option>}<option value="REMINDER">Nhắc vàng</option><option value="ALERT">Cảnh báo đỏ</option>{assetTab && <option value="BOTH">Thiếu lịch và quá D+3</option>}
-          </SelectText></label>
-        }
-        {tab !== 'fuel' && !scheduleTab && <label className="col-span-2 xl:col-span-1">Trạng thái<SelectText aria-label="Trạng thái ngoại lệ" className={input} value={selectedState} onChange={value => { (assetTab ? setFollowUpState : setState)(value); setFollowUp(''); reset(); }}>
-          {assetTab ? <><option value="ACTIVE">Đang theo dõi</option><option value="VIOLATION">Quá D+3</option><option value="REVIEW">Chỉ thiếu lịch</option></> : <><option value="VIOLATION">Có ngoại lệ</option><option value="REVIEW">Cần xem xét</option><option value="INSUFFICIENT">Chưa đủ căn cứ</option></>}
+        {tab !== 'fuel' && <label className="col-span-2 xl:col-span-1">Trạng thái<SelectText aria-label="Trạng thái ngoại lệ" className={input} value={selectedState} onChange={value => { (trackingTab ? setFollowUpState : setState)(value); reset(); }}>
+          {trackingTab ? <><option value="ACTIVE">Đang theo dõi</option><option value="VIOLATION">Quá hạn</option></> : <><option value="VIOLATION">Có ngoại lệ</option><option value="REVIEW">Cần xem xét</option><option value="INSUFFICIENT">Chưa đủ căn cứ</option></>}
           <option value="RESOLVED">Đã xử lý</option><option value="">Tất cả, gồm lịch sử</option>
         </SelectText></label>}
       </>}
       actions={<>
+        {assetTab && canRequest && <Button icon={<FilePlus2 size={17} />} onClick={() => setRequestUnit(unit)}>Lập yêu cầu giải trình D+3</Button>}
         {tab === 'fuel' && canUseScreen('workExceptions', 'edit') && editable.length > 0 && <Button variant="outline" icon={<Settings size={16} />} onClick={() => { selectSetting(editable.find(row => row.complexCode === complex) || editable[0]); setConfiguring(true); }}>Cấu hình ngưỡng</Button>}
       </>}
     />

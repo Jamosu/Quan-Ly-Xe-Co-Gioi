@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { organizationParent, organizationPath, parseOrganizationSheet, organizationIdMatches } from './organizationExcel';
 describe('Organization Excel', () => {
+  it('parses region headers and keeps regions and enterprises as KLH children', () => {
+    const [region] = parseOrganizationSheet([['Mã khu vực', 'Tên khu vực', 'Mã khu liên hợp', 'Mã khu vực trên xe'], ['KM_AD', 'AD', 'KM', 'AD']], 'REGION', 'source');
+    expect(region).toMatchObject({ code: 'KM_AD', name: 'AD', parentCode: 'KM', vehicleRegionCode: 'AD' });
+    const root = { id: 'km', type: 'COMPLEX', code: 'KM', name: 'Koun Mom' };
+    const child = { id: 'ad', ...region };
+    expect(organizationPath(child, [root, child])).toBe('Koun Mom → AD');
+    const enterprise = { id: 'xn', type: 'ENTERPRISE', code: 'XN', name: 'XN', parentCode: 'KM' };
+    expect(organizationParent(enterprise, [root, child, enterprise])?.id).toBe('km');
+  });
   it('keeps old parent IDs usable after merging an enterprise', () => {
     const parent = { id: 'BE01', type: 'ENTERPRISE', code: 'XN_CHUOI_DP1', name: 'XN', metadataJson: { organizationMergedIds: ['OLD'] } };
     const child = { id: 'nt', type: 'FARM', code: 'NT', name: 'NT', parentCode: 'XN_CHUOI_DP1', metadataJson: { organizationParentId: 'OLD' } };
@@ -18,7 +27,11 @@ describe('Organization Excel', () => {
   });
   it('rejects wrong headers, negative and ambiguous numeric strings', () => {
     expect(() => parseOrganizationSheet([['Other']], 'FARM', 'source')).toThrow('tiêu đề');
-    for (const value of [-1, '1,234.5', 'unknown']) expect(() => parseOrganizationSheet([['Mã', 'Tên', 'DT quy hoạch (ha)'], ['A', 'Name', value]], 'FARM', 'source')).toThrow('diện tích');
+    for (const value of [-1, '1,234.5', 'unknown']) {
+      const row = parseOrganizationSheet([['Mã', 'Tên', 'DT quy hoạch (ha)'], ['A', 'Name', value]], 'FARM', 'source')[0];
+      expect(row.fieldErrors?.plannedAreaHa[0]).toContain('diện tích');
+      expect(row.originalValues?.plannedAreaHa).toBe(value);
+    }
   });
   it('reads exported record and parent IDs for a safe roundtrip', () => {
     expect(parseOrganizationSheet([['Mã', 'Tên', 'Mã cấp trên', 'ID hồ sơ', 'ID cấp trên'], ['A', 'Name', 'P', 'id-a', 'id-p']], 'FARM', 'export')[0]).toMatchObject({ targetId: 'id-a', parentId: 'id-p' });

@@ -1,3 +1,4 @@
+import { delegatedAdministration } from '../permissions/permission-catalog';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { CatalogType, Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -22,7 +23,7 @@ export class GpsMapSettingsService {
   }
 
   async save(dto: GpsMapSettingsDto, actor: OperationalActor) {
-    if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chỉ Admin được sửa danh mục bản đồ GPS.');
+    if (actor.role !== Role.SUPER_ADMIN && !delegatedAdministration(actor, 'gpsMapAdministration', 'edit')) throw new ForbiddenException('Chỉ Admin được sửa danh mục bản đồ GPS.');
     try { await this.prisma.$transaction(async tx => {
       const keyRow = await tx.catalogItem.findUnique({ where: { id: 'gps-map-GOOGLE_STREET' } });
       const oldKey = String((keyRow?.metadataJson as Prisma.JsonObject)?.googleApiKey || '');

@@ -1,3 +1,4 @@
+import { dailyReportCellValue } from '../../utils/dailyReportFields';
 import type { ReactNode } from 'react';
 import type { DailyEntry } from '../../api/dailyReportsApi';
 import { PRODUCTION_REPORT_FIELDS } from '../../utils/dispatchOrderReport';
@@ -11,7 +12,7 @@ export function diaryProductionValues(row: DailyEntry) {
     implementName: [values.supplementalAssetCode, values.supplementalAssetName].filter(Boolean).join(' · ') || null,
     plannedOutput: null,
     driverOutput: values.reportedOutput ?? values.actualOutput,
-    actualHours: values.actualHours ?? (row.meterType === 'HOURS' ? values.operatingTotal : null),
+    actualHours: values.actualHours ?? null,
   };
 }
 
@@ -24,7 +25,9 @@ export function DiaryProductionSheet({ values, diaryCode, unit, title, editor, e
     ? new Date(editedAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : editedAt;
   return <RecordSheet editable={!!editFields} label={editFields ? 'Chỉnh sửa số liệu' : 'Nhật ký công việc dạng bảng'} fields={[
     ['STT', sequence ?? 1],
-    ...PRODUCTION_REPORT_FIELDS.map(({ key, label }) => [label, editFields?.[key] ?? values[key]] as const),
+    ...PRODUCTION_REPORT_FIELDS.map(({ key, label }) => [key === 'actualHours' ? 'Số giờ thực tế' : label, editFields?.[key] ?? dailyReportCellValue(key, values[key])] as const),
+    ...(['workStartTime', 'workEndTime', 'lateEntryReason'] as const).map((key, index) =>
+      [['Từ giờ', 'Đến giờ', 'Nguyên nhân nhập bù'][index], editFields?.[key] ?? values[key]] as const),
     ['Đơn vị', unit], ['Công việc được giao', title], ['Người chỉnh sửa', editor], ['Thời điểm sửa', timestamp],
     ['Mã nhật ký', diaryCode],
   ]} />;

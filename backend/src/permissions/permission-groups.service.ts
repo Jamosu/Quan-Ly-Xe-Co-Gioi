@@ -1,3 +1,7 @@
+import { limitGroup } from './group-policy';
+import { effectivePermissions } from './account-permissions';
+import { ADMIN_GPS_MENUS, isFleetAdmin } from './permission-catalog';
+import { AccountPermissionsDto } from './permission-group.dto';
 import { requireActiveComplex } from '../common/utils/active-complex';
 import { enterpriseCatalogs } from '../common/utils/enterprise-catalog';
 import {
@@ -14,25 +18,46 @@ import {
   CreateEntryAccountDto,
   CreatePermissionGroupDto,
   UpdatePermissionGroupDto,
+  UpdateUnitRegionScopeDto,
 } from "./permission-group.dto";
-import { IT_GROUP, IT_GROUP_ACTIONS, PERMISSION_ACTIONS, PERMISSION_SCREENS, TCG_UNIT_ACTIONS, TCG_UNIT_GROUP, PermissionAction, usesFixedUnitScope } from "./permission-catalog";
+import { IT_GROUP, IT_GROUP_ACTIONS, PERMISSION_ACTIONS, PERMISSION_SCREENS, TCG_UNIT_ACTIONS, TCG_UNIT_GROUP, PermissionAction, PermissionMap, usesFixedUnitScope } from "./permission-catalog";
 import { accountEmployee, accountEmployeeFields } from '../common/utils/account-employee';
-import { DRIVER_GROUP, DRIVER_GROUP_ACTIONS } from './permission-catalog';
-import { employeeIsDriver } from '../common/utils/unit-personnel';
+import { DRIVER_GROUP, DRIVER_GROUP_ACTIONS, REPAIR_STAFF_GROUP, REPAIR_STAFF_ACTIONS } from './permission-catalog';
+import { assertPlannerUnit, employeeIsDriver } from '../common/utils/unit-personnel';
+import { headerViewScope } from '../common/utils/header-view-scope';
+import { visibleAccount } from '../common/utils/organization-sample-archive';
+import { loadUnitRegionScope } from './unit-region-scope';
+import { isMechanicalRoleDelegator, MECHANICAL_PERSONNEL_ROLES, withMechanicalRolePermission, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, withGpsKmzPermission, withWorkLocationPermissions } from './permission-catalog';
 
 @Injectable()
 export class PermissionGroupsService {
   constructor(private readonly db: PrismaService) {}
-  private validate(permissions: Record<string, string[]>, code: string) {
+  private validate(permissions: Record<string, string[]>, code: string, previous?: Prisma.JsonValue, adminEditor = false) {
+    const stored = previous && typeof previous === 'object' && !Array.isArray(previous) ? previous : {};
     for (const [key, actions] of Object.entries(permissions)) {
+      if (code === DRIVER_GROUP && ['alerts', 'menuAlertsOpen'].includes(key)
+        && Array.isArray(stored[key]) && JSON.stringify(stored[key]) === JSON.stringify(actions)) continue;
+      if (!adminEditor && code === REPAIR_STAFF_GROUP && (!REPAIR_STAFF_ACTIONS[key] || !Array.isArray(actions) ||
+        actions.some(action => !REPAIR_STAFF_ACTIONS[key].includes(action as PermissionAction)))) {
+        throw new BadRequestException('Nhóm Nhân sự sửa chữa chỉ có quyền xem và cập nhật phiếu sửa chữa.');
+      }
       if (key === 'technicalStandards' && Array.isArray(actions) && actions.every(a => ['view', 'create', 'edit', 'approve'].includes(a))) continue; // Quyền cũ chỉ được giữ để đọc cấu hình, không còn màn hình hay thao tác duyệt.
+      if (key === 'workPlanAcceptance' && Array.isArray(actions) && actions.every(a => ['view', 'edit', 'confirm'].includes(a))) continue;
+      if (key === 'workReminders' && Array.isArray(actions) && actions.every(a => ['view', 'create'].includes(a))) continue;
       if (key === 'menuReportTrips' && Array.isArray(actions) && actions.every(a => a === 'view')) continue; // Menu cũ đã gộp vào Hiệu quả vận hành (?report=gps); giữ tương thích cấu hình đã lưu.
+      if (key === 'menuAllocationDecisions' && Array.isArray(actions) && actions.every(a => a === 'view')) continue; // Mã cũ cho các nhóm đã có cấu hình.
+      if (!adminEditor && key === GPS_KMZ_UPLOAD && Array.isArray(actions) && actions.length && !isGpsKmzUploadGroup(code))
+        throw new BadRequestException('Quyền thêm KMZ dành cho nhóm A02 và A03.');
+      // Preserve retired codes on existing groups without assigning their old meaning to new grants.
+      const legacy = key === 'menuCatalogGps' ? ['create', 'edit', 'delete'] : key === 'catalogs' ? ['delete'] : [];
+      const validActions = Array.isArray(actions) ? actions.filter(action => !legacy.includes(action) ||
+        !Array.isArray(stored[key]) || !stored[key].includes(action)) : actions;
       const screen = PERMISSION_SCREENS.find((s) => s.key === key);
       if (
         !screen ||
         !Array.isArray(actions) ||
         new Set(actions).size !== actions.length ||
-        actions.some(
+        validActions.some(
           (a) => !(screen.actions as readonly string[]).includes(a),
         ) ||
         (actions.length && !actions.includes("view"))
@@ -40,10 +65,23 @@ export class PermissionGroupsService {
         throw new BadRequestException(
           "Quyền màn hình/thao tác không hợp lệ; quyền thao tác phải kèm Hiển thị.",
         );
+      // An administrator can configure any catalogued action. Runtime role and data scope checks still apply.
+      if (adminEditor) {
+        if (screen.parent && actions.length && !permissions[screen.parent]?.includes('view'))
+          throw new BadRequestException('Quyền menu con cần kèm quyền Hiển thị của phân hệ.');
+        continue;
+      }
+      if (code === 'A05' && ['dailyReports', 'vehicleDayReports'].includes(key) && actions.some(action => !['view', 'create', 'edit'].includes(action)))
+        throw new BadRequestException('Kế hoạch XN chỉ được xem, nhập và sửa nháp nhật ký.');
+      if (!usesFixedUnitScope(code) && key === 'workAssignments' && actions.includes('confirm'))
+        throw new BadRequestException('Nhận việc hộ chỉ áp dụng cho A04 và A05.');
+      if (key === MECHANICAL_PERSONNEL_ROLES && actions.length && !isMechanicalRoleDelegator(code))
+        throw new BadRequestException('Quyền gán vai trò cơ giới theo phạm vi chỉ áp dụng cho nhóm A02 đến A05.');
+      if (screen.administrative && code !== DRIVER_GROUP && (!screen.parent || permissions[screen.parent]?.includes('view'))) continue;
       if (code === TCG_UNIT_GROUP && actions.some(action => !TCG_UNIT_ACTIONS[key]?.includes(action as PermissionAction)))
         throw new BadRequestException('Quyền này chưa hỗ trợ giới hạn dữ liệu theo XN cho nhóm TCG.');
       if (code === DRIVER_GROUP && actions.some(action => !DRIVER_GROUP_ACTIONS[key]?.includes(action as PermissionAction)))
-        throw new BadRequestException('Nhóm Tài xế chỉ được cấp công việc, nhật ký cá nhân và thông báo.');
+        throw new BadRequestException('Nhóm Tài xế chỉ xem và xác nhận đã nhận công việc được giao.');
       if (code === IT_GROUP && actions.some(action => !IT_GROUP_ACTIONS[key]?.includes(action as PermissionAction)))
         throw new BadRequestException('Chọn quyền đã hỗ trợ giới hạn theo KLH cho CNTT.');
       if (screen?.parent && actions.length && !permissions[screen.parent]?.includes('view'))
@@ -53,31 +91,64 @@ export class PermissionGroupsService {
   async access(userId: number) {
     const user = await this.db.user.findUnique({
       where: { id: userId },
-      select: { permissionGroupId: true, permissionGroup: true },
+      select: { application: true, role: true, code: true, permissionGroupId: true, permissionGroup: true, personalAccess: true },
     });
     if (!user) throw new NotFoundException("Không tìm thấy tài khoản.");
+    const group = isFleetAdmin(user) ? null : user.permissionGroup;
     return {
-      assetStatuses: await this.db.catalogItem.findMany({ where: { type: 'ASSET_STATUS', code: { in: Object.values(VehicleStatus) } }, select: { code: true, name: true } }),
-      groupId: user.permissionGroupId,
-      groupName: user.permissionGroup?.name,
-      groupCode: user.permissionGroup?.code,
-      isActive: user.permissionGroup?.isActive ?? true,
-      permissions: user.permissionGroup?.permissions ?? null,
-      screens: PERMISSION_SCREENS,
+      assetStatuses: await this.db.catalogItem.findMany({ where: { type: 'ASSET_STATUS', code: { in: [...Object.values(VehicleStatus), 'HU_HONG'] } }, select: { code: true, name: true } }),
+      groupId: group ? user.permissionGroupId : null,
+      groupName: group?.name,
+      groupCode: group?.code,
+      isActive: group?.isActive ?? true,
+      permissions: group ? effectivePermissions(group, user.personalAccess) : null,
+      screens: PERMISSION_SCREENS.filter(screen => !ADMIN_GPS_MENUS.has(screen.key)),
       actions: PERMISSION_ACTIONS,
-      scopedGroupActions: { [TCG_UNIT_GROUP]: TCG_UNIT_ACTIONS, [DRIVER_GROUP]: DRIVER_GROUP_ACTIONS, [IT_GROUP]: IT_GROUP_ACTIONS },
+      scopedGroupActions: { [TCG_UNIT_GROUP]: TCG_UNIT_ACTIONS, [DRIVER_GROUP]: DRIVER_GROUP_ACTIONS, [IT_GROUP]: IT_GROUP_ACTIONS, [REPAIR_STAFF_GROUP]: REPAIR_STAFF_ACTIONS },
     };
   }
-  list() {
-    return this.db.fleetPermissionGroup.findMany({
+  async list() {
+    const groups = await this.db.fleetPermissionGroup.findMany({
       orderBy: { id: "desc" },
       include: { _count: { select: { users: true } } },
     });
+    return groups.map(group => ({ ...group, permissions: withWorkLocationPermissions(group.code, withGpsKmzPermission(group.code, withMechanicalRolePermission(group.code, group.permissions))) }));
   }
   enterprises() { return enterpriseCatalogs(this.db); }
+  unitRegionScope(unitId: number) {
+    return headerViewScope.exit(() => loadUnitRegionScope(this.db, unitId));
+  }
+
+  async updateUnitRegionScope(unitId: number, dto: UpdateUnitRegionScopeDto, actorId: number) {
+    return this.db.$transaction(async tx => {
+      const scope = await loadUnitRegionScope(tx, unitId);
+      if (!scope.account || scope.account.id !== dto.accountId) throw new ConflictException('Tài khoản người phụ trách đã thay đổi. Mở lại thông tin trước khi lưu.');
+      const allowed = new Set(scope.units.filter(unit => !unit.locked).map(unit => unit.id));
+      if (dto.managementUnitIds.some(id => !allowed.has(id))) throw new ForbiddenException('Chỉ chọn xí nghiệp đang hoạt động trong cùng KLH.');
+      const before = scope.selectedIds;
+      if (before.length !== dto.expectedUnitIds.length || before.some(id => !dto.expectedUnitIds.includes(id))) {
+        throw new ConflictException('Phạm vi tài khoản đã thay đổi. Mở lại thông tin trước khi lưu.');
+      }
+      const added = dto.managementUnitIds.filter(id => !before.includes(id));
+      const removed = before.filter(id => !dto.managementUnitIds.includes(id));
+      if (removed.length) await tx.driverManagementAccessScope.deleteMany({
+        where: { userId: scope.account.id, complexCode: scope.complexCode, managementUnitId: { in: removed },
+          isManagerProjection: false, canManageCatalog: false, canAssignDrivers: false },
+      });
+      if (added.length) await tx.driverManagementAccessScope.createMany({ data: added.map(managementUnitId => ({
+        userId: scope.account!.id, complexCode: scope.complexCode, managementUnitId, grantedById: actorId,
+      })) });
+      if (added.length || removed.length) await tx.operationalAuditLog.create({ data: {
+        entityType: 'HTTP_REQUEST', entityId: scope.account.id, actorId, action: 'ACCOUNT_INDEPENDENT_UNIT_SCOPE',
+        reason: 'Cập nhật phạm vi xí nghiệp của người phụ trách',
+        oldValue: { managementUnitIds: before }, newValue: { sourceUnitId: unitId, managementUnitIds: dto.managementUnitIds },
+      } });
+      return { added: added.length, removed: removed.length };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
   accounts() {
     return this.db.user.findMany({
-      where: { application: "FLEET", role: {in:[Role.FARM_MANAGER,Role.WORKSHOP_MANAGER,Role.DRIVER]} },
+      where: { application: "FLEET", role: {in:[Role.FARM_MANAGER,Role.WORKSHOP_MANAGER,Role.DRIVER]}, AND: [visibleAccount] },
       select: {
         id: true,
         code: true,
@@ -97,8 +168,43 @@ export class PermissionGroupsService {
       orderBy: { fullName: "asc" },
     });
   }
-  async create(dto: CreatePermissionGroupDto, actor: string) {
-    this.validate(dto.permissions, dto.code);
+  async personal(userId: number, db: Prisma.TransactionClient = this.db) {
+    const user = await db.user.findFirst({
+      where: { id: userId, application: 'FLEET', role: { not: Role.SUPER_ADMIN }, AND: [visibleAccount] },
+      select: { permissionGroup: true, personalAccess: true },
+    });
+    const group = user?.permissionGroup;
+    if (!group) throw new BadRequestException('Gán nhóm quyền cho tài khoản trước khi cấp quyền cá nhân.');
+    const personal = user.personalAccess;
+    return {
+      groupId: group.id, code: group.code, revision: personal?.revision ?? 0,
+      permissions: personal?.groupId === group.id ? personal.permissions : {},
+      inherited: effectivePermissions(group),
+    };
+  }
+
+  async savePersonal(userId: number, dto: AccountPermissionsDto, actorId: number, adminEditor = false) {
+    if (userId === actorId) throw new ForbiddenException('Không thể tự cấp quyền cá nhân.');
+    return this.db.$transaction(async tx => {
+      const before = await this.personal(userId, tx);
+      if (before.groupId !== dto.groupId || before.revision !== dto.revision)
+        throw new ConflictException('Quyền đã thay đổi. Mở lại tài khoản để cập nhật.');
+      this.validate(dto.permissions, before.code, undefined, adminEditor);
+      const limited = limitGroup(before.code, dto.permissions as PermissionMap, before.inherited);
+      if (Object.keys(limited).some(key => limited[key].length !== dto.permissions[key].length))
+        throw new BadRequestException("Quyền cá nhân vượt phạm vi của nhóm " + before.code);
+      const data = { groupId: dto.groupId, permissions: dto.permissions, revision: dto.revision + 1 };
+      await tx.fleetAccountPermission.upsert({ where: { userId }, create: { userId, ...data }, update: data });
+      await tx.operationalAuditLog.create({ data: {
+        entityType: 'HTTP_REQUEST', entityId: userId, actorId, action: 'ACCOUNT_PERMISSIONS',
+        reason: 'Cập nhật quyền cá nhân', oldValue: { permissions: before.permissions }, newValue: data,
+      } });
+      return { revision: data.revision };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async create(dto: CreatePermissionGroupDto, actor: string, adminEditor = false) {
+    this.validate(dto.permissions, dto.code, undefined, adminEditor);
     if (
       await this.db.fleetPermissionGroup.findUnique({
         where: { code: dto.code },
@@ -115,13 +221,13 @@ export class PermissionGroupsService {
       },
     });
   }
-  async update(id: number, dto: UpdatePermissionGroupDto, actor: string) {
+  async update(id: number, dto: UpdatePermissionGroupDto, actor: string, adminEditor = false) {
     const current = await this.db.fleetPermissionGroup.findUnique({ where: { id } });
     if (!current)
       throw new NotFoundException("Không tìm thấy nhóm quyền.");
-    if (dto.code && dto.code !== current.code && [TCG_UNIT_GROUP, DRIVER_GROUP, IT_GROUP].some(code => dto.code === code || current.code === code))
+    if (dto.code && dto.code !== current.code && [TCG_UNIT_GROUP, DRIVER_GROUP, IT_GROUP, REPAIR_STAFF_GROUP].some(code => dto.code === code || current.code === code))
       throw new BadRequestException('Giữ nguyên mã nhóm có quy tắc phạm vi riêng.');
-    if (dto.permissions) this.validate(dto.permissions, current.code);
+    if (dto.permissions) this.validate(dto.permissions, current.code, current.permissions, adminEditor);
     if (
       dto.code &&
       (await this.db.fleetPermissionGroup.findFirst({
@@ -154,7 +260,7 @@ export class PermissionGroupsService {
   }
   async assign(userId: number, groupId: number, enterpriseId?: string, managementUnitIds?: number[], grantedById?: number, scopeLevel?: 'UNIT' | 'COMPLEX', grantedComplexes?: string[]) {
     const [user, group] = await Promise.all([
-      this.db.user.findUnique({ where: { id: userId }, include: { permissionGroup: true, driverManagementScopes: true } }),
+      this.db.user.findUnique({ where: { id: userId }, include: { permissionGroup: true, personalAccess: true, driverManagementScopes: true } }),
       this.db.fleetPermissionGroup.findUnique({ where: { id: groupId } }),
     ]);
     if (
@@ -168,6 +274,39 @@ export class PermissionGroupsService {
     if (!group?.isActive)
       throw new BadRequestException("Chọn nhóm quyền đang hoạt động.");
     if ((user.role === Role.DRIVER) !== (group.code === DRIVER_GROUP)) throw new BadRequestException('Tài khoản tài xế phải dùng Nhóm quyền Tài xế.');
+    if (group.code === REPAIR_STAFF_GROUP || user.permissionGroup?.code === REPAIR_STAFF_GROUP) {
+      const employee = user.employeeRecordId ? await this.db.employeeRecord.findUnique({
+        where: { id: user.employeeRecordId }, select: { softwareRole: true, complex: true, status: true },
+      }) : null;
+      if (group.code === REPAIR_STAFF_GROUP) {
+        if (user.permissionGroup?.code === TCG_UNIT_GROUP || !grantedById || enterpriseId || managementUnitIds?.length || grantedComplexes?.length || scopeLevel === 'UNIT')
+          throw new BadRequestException('Nhân sự sửa chữa sử dụng phạm vi một KLH; kiểm tra nhóm quyền và phạm vi hiện có.');
+        if (employee?.softwareRole !== REPAIR_STAFF_GROUP || !['Hoạt động', 'Đang làm việc'].includes(employee.status) ||
+          employee.complex !== user.unit || user.unit === Unit.TOAN_KLH)
+          throw new BadRequestException('Chọn nhân viên đang làm việc có vai trò Nhân sự sửa chữa và cùng KLH với tài khoản.');
+        const complexCode = await requireActiveComplex(this.db, user.unit);
+        return this.db.$transaction(async tx => {
+          const result = await tx.user.update({
+            where: { id: userId },
+            data: { role: Role.WORKSHOP_MANAGER, permissionGroupId: groupId, enterpriseId: null, ...(user.personalAccess && user.permissionGroupId !== groupId && { personalAccess: { delete: true } }) },
+            select: { id: true, username: true, permissionGroupId: true },
+          });
+          await tx.driverManagementAccessScope.deleteMany({ where: { userId, isManagerProjection: false } });
+          await tx.driverManagementAccessScope.create({
+            data: { userId, complexCode, canManageCatalog: false, canAssignDrivers: false, grantedById },
+          });
+          await tx.operationalAuditLog.create({ data: {
+            entityType: 'HTTP_REQUEST', entityId: userId, actorId: grantedById,
+            action: 'ACCOUNT_GROUP_SCOPE_ASSIGN', reason: 'Admin cấp quyền Nhân sự sửa chữa',
+            oldValue: { groupId: user.permissionGroupId, role: user.role },
+            newValue: { groupId, role: Role.WORKSHOP_MANAGER, complexCode },
+          } });
+          return result;
+        });
+      }
+      if (employee?.softwareRole === REPAIR_STAFF_GROUP)
+        throw new BadRequestException('Cập nhật vai trò phần mềm trong danh mục nhân viên trước khi đổi nhóm quyền.');
+    }
     const itAccount = group.code === IT_GROUP;
     if (itAccount && (user.role !== Role.FARM_MANAGER || scopeLevel !== 'COMPLEX' || !grantedComplexes?.length || enterpriseId || managementUnitIds?.length))
       throw new BadRequestException('CNTT cần được cấp ít nhất một KLH, theo cấp KLH.');
@@ -195,10 +334,16 @@ export class PermissionGroupsService {
     }
     const update = (db: PrismaService | Prisma.TransactionClient) => db.user.update({
       where: { id: userId },
-      data: { permissionGroupId: groupId, ...(itAccount ? { unit: grantedComplexes![0], enterpriseId: null } : enterpriseId !== undefined ? { enterpriseId: enterpriseId || null } : {}) },
+      data: { permissionGroupId: groupId, ...(user.personalAccess && user.permissionGroupId !== groupId && { personalAccess: { delete: true } }), ...(itAccount ? { unit: grantedComplexes![0], enterpriseId: null } : enterpriseId !== undefined ? { enterpriseId: enterpriseId || null } : {}) },
       select: { id: true, username: true, permissionGroupId: true },
     });
-    if (!changeScope) return update(this.db);
+    if (!changeScope) {
+      if (group.code === 'A05' && user.employeeRecordId) return this.db.$transaction(async tx => {
+        await assertPlannerUnit(tx, [user.employeeRecordId!], ids[0]);
+        return update(tx);
+      });
+      return update(this.db);
+    }
     const complexes = itAccount
       ? await Promise.all([...new Set(grantedComplexes)].map(code => requireActiveComplex(this.db, code)))
       : [...new Set([user.unit, ...user.driverManagementScopes.map(scope => scope.complexCode)])].filter(code => code !== Unit.TOAN_KLH);
@@ -206,6 +351,7 @@ export class PermissionGroupsService {
     const units = scopeLevel === 'COMPLEX' ? [] : await this.db.driverManagementUnit.findMany({ where: { id: { in: ids }, status: 'ACTIVE', ...(group.code === 'A05' ? { level: 'TEAM' as const } : {}), complexCode: enterpriseComplex || { in: complexes } } });
       if (units.length !== ids.length) throw new BadRequestException('Chọn phạm vi khu vực / đơn vị đang hoạt động trong KLH của tài khoản.');
     return this.db.$transaction(async tx => {
+      if (group.code === 'A05' && user.employeeRecordId) await assertPlannerUnit(tx, [user.employeeRecordId], ids[0]);
       await tx.driverManagementAccessScope.deleteMany({ where: { userId, ...(itAccount && { isManagerProjection: false }) } });
       await tx.driverManagementAccessScope.createMany({ data: scopeLevel === 'COMPLEX' ? complexes.map(complexCode => ({ userId, complexCode, managementUnitId: null, canManageCatalog: false, canAssignDrivers: false, grantedById })) : units.map(unit => ({ userId, complexCode: unit.complexCode, managementUnitId: unit.id, canManageCatalog: false, canAssignDrivers: false, grantedById })) });
       const result = await update(tx);
@@ -217,19 +363,19 @@ export class PermissionGroupsService {
     if (!dto.employeeRecordId) throw new BadRequestException('Chọn nhân viên từ danh mục trước khi tạo tài khoản.');
     await Promise.all(dto.complexes.map(code => requireActiveComplex(this.db, code)));
     const primaryComplex = dto.complexes[0];
-    if(dto.role===Role.WORKSHOP_MANAGER && (dto.complexes.length!==1 || dto.managementUnitIds?.length))throw new BadRequestException('Nhân sự xưởng sử dụng phạm vi một KLH; chọn đúng một KLH và không giới hạn đơn vị.');
     const group = await this.db.fleetPermissionGroup.findUnique({
       where: { id: dto.groupId },
     });
     if (!group?.isActive)
       throw new BadRequestException("Chọn nhóm quyền đang hoạt động.");
-    const role = group.code === DRIVER_GROUP ? Role.DRIVER : dto.role || Role.FARM_MANAGER;
+    const repairAccount = group.code === REPAIR_STAFF_GROUP;
+    const role = group.code === DRIVER_GROUP ? Role.DRIVER : repairAccount ? Role.WORKSHOP_MANAGER : dto.role || Role.FARM_MANAGER;
+    if (role === Role.WORKSHOP_MANAGER && (dto.complexes.length !== 1 || dto.managementUnitIds?.length || dto.enterpriseId))
+      throw new BadRequestException('Nhân sự xưởng sử dụng phạm vi một KLH; chọn đúng một KLH.');
     const itAccount = group.code === IT_GROUP;
     if (itAccount && (role !== Role.FARM_MANAGER || dto.enterpriseId || dto.managementUnitIds?.length))
       throw new BadRequestException('CNTT sử dụng phạm vi KLH; chọn ít nhất một KLH.');
     if (dto.role === 'DRIVER' && group.code !== DRIVER_GROUP) throw new BadRequestException('Chọn Nhóm quyền Tài xế cho tài khoản tài xế.');
-    if (await this.db.user.findUnique({ where: { username: dto.username } }))
-      throw new ConflictException("Tên đăng nhập đã tồn tại.");
     const ids = dto.managementUnitIds || [];
     const units = ids.length
       ? await this.db.driverManagementUnit.findMany({
@@ -247,6 +393,8 @@ export class PermissionGroupsService {
       );
     if (group.code === 'A05' && ids.length !== 1)
       throw new BadRequestException('Chọn một đơn vị cho nhân sự kế hoạch; không cấp toàn KLH.');
+    if (group.code === 'A05' && (role !== Role.FARM_MANAGER || dto.complexes.length !== 1))
+      throw new BadRequestException('Tài khoản Kế hoạch XN chỉ sử dụng một Khu liên hợp và một đơn vị.');
     if (group.code === TCG_UNIT_GROUP && (dto.role === Role.WORKSHOP_MANAGER || dto.complexes.some(complex => !units.some(unit => unit.complexCode === complex))))
       throw new BadRequestException('Chọn XN cụ thể cho mỗi KLH của tài khoản TCG.');
     if (dto.enterpriseId) {
@@ -256,20 +404,33 @@ export class PermissionGroupsService {
     }
     const passwordHash = await bcrypt.hash(dto.password, 10);
     return this.db.$transaction(async (tx) => {
-      const employee = await accountEmployee(tx, dto.employeeRecordId);
-      if (role === Role.DRIVER && (!employeeIsDriver(employee.position) || dto.complexes.length !== 1 || dto.complexes[0] !== employee.complex)) throw new BadRequestException('Tài khoản tài xế phải liên kết nhân viên tài xế và đúng KLH của hồ sơ.');
+      if (group.code === 'A05') await assertPlannerUnit(tx, [dto.employeeRecordId], ids[0]);
+      const employee = await accountEmployee(tx, dto.employeeRecordId, role === Role.DRIVER);
+      if ((employee.softwareRole === REPAIR_STAFF_GROUP) !== repairAccount)
+        throw new BadRequestException('Vai trò phần mềm của nhân viên và nhóm quyền Nhân sự sửa chữa phải khớp.');
+      const plannerEmail = group.code === 'A05' ? employee.email!.trim().toLowerCase() : undefined;
+      let username = dto.username;
+      if (plannerEmail) {
+        const employeeCode = employee.empCode.trim();
+        username = employeeCode && dto.username.toLowerCase() === employeeCode.toLowerCase() ? employeeCode : plannerEmail;
+      }
+      if (await tx.user.findUnique({ where: { username } })) throw new ConflictException('Tên đăng nhập đã tồn tại.');
+      if (role === Role.DRIVER && (!(employee.isFleetDriver ?? employeeIsDriver(employee.position)) || dto.complexes.length !== 1 || dto.complexes[0] !== employee.complex)) throw new BadRequestException('Tài khoản tài xế phải liên kết nhân viên tài xế và đúng KLH của hồ sơ.');
       if (!itAccount && (!employee.complex || !dto.complexes.includes(employee.complex)))
         throw new BadRequestException('KLH tài khoản phải phù hợp hồ sơ nhân viên.');
       if (await tx.user.findFirst({ where: { employeeRecordId: employee.id, application: 'FLEET' }, select: { id: true } }))
         throw new ConflictException('Nhân viên đã có tài khoản Fleet.');
+      if (plannerEmail && await tx.user.findFirst({ where: { application: 'FLEET', employeeRecord: { email: plannerEmail } }, select: { id: true } }))
+        throw new ConflictException('Email nhân viên đã được sử dụng cho một tài khoản Fleet.');
+      if (role === Role.DRIVER) await tx.employeeRecord.update({ where: { id: employee.id }, data: { isFleetDriver: true } });
       const user = await tx.user.create({
         data: {
-          username: dto.username,
+          username,
           fullName: employee.fullName,
           phone: employee.phone,
           employeeRecordId: employee.id,
           passwordHash,
-          code: `INPUT-${Date.now()}-${dto.username}`,
+          code: `INPUT-${Date.now()}-${group.code === 'A05' ? employee.empCode : username}`,
           role,
           application: "FLEET",
           unit: primaryComplex,

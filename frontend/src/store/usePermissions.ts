@@ -3,7 +3,10 @@ import { create } from "zustand";
 import { apiClient } from "../api/client";
 import { useAppStore } from "./useAppStore";
 import { operationalReportCodes } from "../../../backend/src/fleet-operations/operational-report-codes";
-import { usesFixedUnitScope } from "../../../backend/src/permissions/permission-catalog";
+import { canPauseFleetAsset, isFleetAdmin, isFleetKmzAdmin, receivesDailyWorkNotices } from "../../../backend/src/permissions/permission-catalog";
+import { GPS_KMZ_UPLOAD, ADMIN_GPS_MENUS, isGpsKmzUploadGroup, isMechanicalRoleDelegator, MECHANICAL_PERSONNEL_ROLES, REPAIR_STAFF_GROUP, REPAIR_STAFF_ACTIONS, REPAIR_TRACKING_PATH, PermissionAction, allowsVehicleRequestAction, usesFixedUnitScope } from "../../../backend/src/permissions/permission-catalog";
+
+export const MECHANICAL_PERSONNEL_PATH = '/danh-muc/co-cau-don-vi?tab=managers';
 
 export interface PermissionScreen {
   key: string;
@@ -13,7 +16,9 @@ export interface PermissionScreen {
   actions: string[];
   parent?: string | null;
   adminOnly?: boolean;
+  administrative?: boolean;
   actionLabels?: Partial<Record<string, string>>;
+  operationNote?: string;
 }
 export interface PermissionAccess {
   assetStatuses?: Array<{ code: string; name: string }>;
@@ -43,7 +48,7 @@ export const usePermissions = create<PermissionState>((set) => ({
       const r = await apiClient.get("/permission-groups/access");
       if (requestId !== accessRequest || String(useAppStore.getState().currentUser?.id) !== userId) return;
       const { selectedKLH, selectedRegion, selectedManagementUnit, resetHeaderScope } = useAppStore.getState();
-      if (usesFixedUnitScope(r.data.data.groupCode) && [selectedKLH, selectedRegion, selectedManagementUnit].some(value => value !== 'ALL'))
+      if ((usesFixedUnitScope(r.data.data.groupCode) || r.data.data.groupCode === REPAIR_STAFF_GROUP) && [selectedKLH, selectedRegion, selectedManagementUnit].some(value => value !== 'ALL'))
         resetHeaderScope();
       useFleetStatusCatalog.getState().setItems(r.data.data.assetStatuses || []);
       const previous = usePermissions.getState().access;
@@ -62,8 +67,19 @@ export const usePermissions = create<PermissionState>((set) => ({
 }));
 export function canUseScreen(screen: string, action = "view") {
   const current = useAppStore.getState().currentUser;
+  if (isFleetAdmin(current)) return screen !== 'workplace' || action === 'view';
+  if (ADMIN_GPS_MENUS.has(screen)) return false;
+  if (current?.code?.startsWith('QLTH-') && (screen.startsWith('menuAdmin') || screen === 'employeeHrmSync')) return false;
+  if (current?.application === 'FLEET' && !current.permissionGroupId && !usePermissions.getState().access?.groupId) return false;
   if (["exceptionExplanations", "diaryCompliance"].includes(screen) && current?.role !== "SUPER_ADMIN" && !current?.permissionGroupId) return false;
   const { userId, access } = usePermissions.getState();
+  if (screen === 'ownLandCatalogs' && current?.role !== 'SUPER_ADMIN'
+    && (!current?.permissionGroupId || userId !== String(current.id) || access?.groupId !== current.permissionGroupId)) return false;
+  if (['dailyReports', 'vehicleDayReports'].includes(screen) && action !== 'view') {
+    const group = userId === String(current?.id) ? access?.groupCode : undefined;
+    if (group === 'A05' && !['create', 'edit'].includes(action)) return false;
+    if (['create', 'edit'].includes(action) && current?.role !== 'SUPER_ADMIN' && !['A01','A02','A03','A04','A05'].includes(group || '')) return false;
+  }
   if (screen === 'workplace') {
     if (action !== 'view' || !current || current.role === 'DRIVER') return false;
     if (current.role === 'SUPER_ADMIN' && !current.permissionGroupId) return !String(current.code || '').startsWith('QLTH-');
@@ -71,8 +87,10 @@ export function canUseScreen(screen: string, action = "view") {
   }
   if (userId !== String(useAppStore.getState().currentUser?.id) || !access)
     return !useAppStore.getState().currentUser?.permissionGroupId;
-  if (!access.groupId) return true;
-  if (access.groupCode === 'A04' && ['fleet', 'rental'].includes(screen) && action !== 'view') return false;
+  if (!access.groupId) return current?.application !== 'FLEET';
+  if (screen === 'vehicleRequests' && !allowsVehicleRequestAction(access.groupCode, action)) return false;
+  if (access.groupCode === REPAIR_STAFF_GROUP && !REPAIR_STAFF_ACTIONS[screen]?.includes(action as PermissionAction)) return false;
+  if (['A04','A05'].includes(access.groupCode || '') && ['fleet', 'rental'].includes(screen) && !['view','status'].includes(action)) return false;
   return (
     access.isActive &&
     !!access.permissions?.[screen]?.includes("view") &&
@@ -87,15 +105,70 @@ export function screenForPath(path: string) {
     ?.key || usePermissions.getState().access?.screens.find((s) => s.paths.some((p) => new RegExp(p).test(cleanPath)))
     ?.key;
 }
+export function canUseMechanicalRoleAssignment(action: 'view' | 'edit') {
+  const user = useAppStore.getState().currentUser;
+  const { access, userId } = usePermissions.getState();
+  return user?.role === 'FARM_MANAGER' && user.application === 'FLEET' && userId === String(user.id)
+    && !!access?.groupId && isMechanicalRoleDelegator(access.groupCode) && canUseScreen(MECHANICAL_PERSONNEL_ROLES, action);
+}
+export function canUseGpsKmzUpload(action = 'create') {
+  const user = useAppStore.getState().currentUser;
+  const { access, userId } = usePermissions.getState();
+  if (isFleetKmzAdmin(user)) return true;
+  return user?.application === 'FLEET' && userId === String(user.id) && !!access?.groupId
+    && isGpsKmzUploadGroup(access.groupCode) && canUseScreen(GPS_KMZ_UPLOAD, action);
+}
+
+// Notifications aggregate existing grants and never grant access to their sources.
+export function notificationAccess() {
+  const user = useAppStore.getState().currentUser;
+  const { access, userId } = usePermissions.getState();
+  const ready = !!user && !!access?.isActive && userId === String(user.id);
+  const code = access?.groupCode;
+  const borrowing = ready && canUseScreen('borrowing');
+  const allocation = ready && canUseScreen('allocation') && canUseScreen('menuAllocationHistory');
+  const dailyWork = ready && (isFleetAdmin(user) || receivesDailyWorkNotices(code));
+  const compliance = dailyWork && canUseScreen('diaryCompliance');
+  const explanations = dailyWork && (code === 'A04' && canUseScreen('exceptionExplanations', 'edit') ||
+    code === 'A05' && canUseScreen('dailyReports'));
+  const pendingDiary = dailyWork && code === 'A04' && canUseScreen('dailyReports', 'create');
+  const review = dailyWork && ['SUPER_ADMIN','DISPATCHER','FARM_MANAGER'].includes(user?.role || '') &&
+    (canUseScreen('dailyReports','confirm') || canUseScreen('dailyReports','cancel'));
+  const locations = ready && canUseScreen('workLocationProposals','approve') && (user?.role === 'SUPER_ADMIN' || code === 'A03');
+  const workflow = borrowing || allocation || compliance || explanations || pendingDiary || review || locations;
+  return { borrowing, allocation, compliance, explanations, pendingDiary, review, locations, workflow };
+}
+
 export function canUsePath(path: string, action = "view") {
   const cleanPath = path.split('?')[0];
   const user = useAppStore.getState().currentUser;
+  if (/^\/dashboard\/?$/i.test(cleanPath)) return user?.application === 'FLEET' && action === 'view';
   const admin = user?.role === 'SUPER_ADMIN' && !String(user.code || '').startsWith('QLTH-');
+  if (/^\/gps\/(speed-alert|offline-logs)(\/|$)/i.test(cleanPath)) return isFleetAdmin(user);
   if (/^\/giai-trinh-ngoai-le(?:\/|$)/.test(cleanPath)) return canUseScreen("exceptionExplanations", action);
-  if (/^\/phan-quyen(?:\/|$)/.test(cleanPath) && !admin) return false;
+
   const { access, userId } = usePermissions.getState();
   if (!access || userId !== String(useAppStore.getState().currentUser?.id))
     return false;
+  if (['/thong-bao','/canh-bao','/canh-bao/chua-xu-ly'].includes(cleanPath.replace(/\/$/, ''))) {
+    return action === 'view' && notificationAccess().workflow;
+  }
+  if (isFleetAdmin(user)) return cleanPath !== '/workplace' || action === 'view';
+  if (user?.application === 'FLEET' && (!access.groupId || !access.isActive)) return false;
+  if (/^\/phan-quyen(?:\/|$)/.test(cleanPath) && !admin) {
+    const key = screenForPath(cleanPath);
+    if (!key || !key.startsWith('menuAdmin')) return false;
+    if (key === 'menuAdminUsers' && action === 'edit') return canUseScreen(key, 'assign');
+    return canUseScreen(key, action);
+  }
+  if (cleanPath === '/danh-muc/nhan-vien' && action !== 'view') return canUseScreen('employeeHrmSync', action);
+  if (access.groupCode === REPAIR_STAFF_GROUP)
+    return cleanPath.replace(/\/$/, '') === REPAIR_TRACKING_PATH && canUseScreen('repairs', action);
+  if (cleanPath === '/danh-muc/co-cau-don-vi' && new URLSearchParams(path.split('?')[1]).get('tab') === 'worksites')
+    return canUseScreen('worksites', action);
+  if (cleanPath === '/danh-muc/co-cau-don-vi' && new URLSearchParams(path.split('?')[1]).get('tab') === 'managers'
+    && (action === 'view' || action === 'edit') && canUseMechanicalRoleAssignment(action)) return true;
+  if (cleanPath === '/gps/geofence' && action === 'view' && canUseGpsKmzUpload('view')) return true;
   if (/^\/workplace\/?$/.test(cleanPath)) return canUseScreen('workplace', action);
   if (/^\/doi-xe\/lich-su(?:-phan-xe)?$/.test(cleanPath)) {
     if (!user || !['SUPER_ADMIN', 'FARM_MANAGER', 'DISPATCHER'].includes(user.role) ||
@@ -104,6 +177,7 @@ export function canUsePath(path: string, action = "view") {
     return allocationHistory || (action === 'view' && canUseScreen('borrowing'));
   }
   if (!access.groupId) return true;
+  if (cleanPath === '/danh-muc/co-cau-cong-ty' && ['create', 'edit', 'delete'].includes(action) && canUseScreen('ownLandCatalogs', action)) return canUseScreen('menuCatalogCompany');
   if (cleanPath === '/bao-cao/hieu-qua-van-hanh' || cleanPath === '/bao-cao/tuan-thu-nhap-lieu') {
     const report = new URLSearchParams(path.split('?')[1] || '').get('report');
     if (report === 'gps') return canUseScreen('operationalReports', action) && operationalReportCodes(access.groupCode).includes('BC10');
@@ -118,9 +192,20 @@ export function canUsePath(path: string, action = "view") {
   const screen = screenForPath(cleanPath);
   const definition = access.screens.find(s => s.key === screen);
   if (definition?.adminOnly) return admin;
+  if (screen === 'menuCatalogGps' && action !== 'view' && access.groupId)
+    return canUseScreen('gpsIconAdministration', action) || ['edit', 'delete'].includes(action) && canUseScreen('gpsMapAdministration', 'edit');
+  if (screen === 'menuCatalogUnits' && action === 'edit' && canUseScreen('employeeHrmSync', 'edit') && canUseScreen('employeeHrmSync', 'roles')) return true;
+  if (definition?.parent === 'catalogs' && action !== 'view' && definition.actions.includes(action) && canUseScreen(definition.key, action)) return true;
   return !!screen && (definition?.parent
     ? canUseScreen(screen, 'view') && canUseScreen(definition.parent, action)
     : canUseScreen(screen, action));
+}
+
+export function useCanPauseFleetAsset() {
+  const user = useAppStore(state => state.currentUser);
+  const group = usePermissions(state => state.userId === String(user?.id) && state.access?.isActive
+    ? state.access.groupCode : undefined);
+  return canPauseFleetAsset(user, group);
 }
 
 export function useHeaderUnitFilterOnly() {

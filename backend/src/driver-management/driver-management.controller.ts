@@ -8,6 +8,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { OperationalActor } from '../common/utils/operational-access';
 import { DriverManagementService } from './driver-management.service';
+import { ConfigureMechanicalUnitDto, AssignRegionEnterprisesDto } from './dto/driver-management.dto';
 import { AssignDriverManagementDto, CreateDriverManagementScopeDto, CreateDriverManagementUnitDto, CreateManagerAssignmentDto, DriverManagementUnitFilterDto, EndManagerAssignmentDto, ManagerAssignmentFilterDto, UpdateDriverManagementUnitDto } from './dto/driver-management.dto';
 
 @ApiTags('Driver Management - Danh mục hồ sơ tài xế')
@@ -19,11 +20,28 @@ export class DriverManagementController {
   constructor(private readonly service: DriverManagementService) {}
 
   @Get('units')
-  @ApiOperation({ summary: 'Danh sách đơn vị chủ quản và Đội/Tổ tài xế' })
+  @ApiOperation({ summary: 'Danh sách Khu vực và Đơn vị/Xí nghiệp cơ giới' })
   units(@Query() query: DriverManagementUnitFilterDto, @CurrentUser() actor: OperationalActor) { return this.service.findUnits(query, actor); }
 
   @Get('units/:id/personnel-history')
   personnelHistory(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.service.personnelHistory(id, actor); }
+
+  @Get('unit-directory')
+  unitDirectory(@CurrentUser() actor: OperationalActor) { return this.service.unitDirectory(actor); }
+
+  @Post('unit-directory/regions/:regionId/enterprises')
+  @CatalogWrite('edit', { allowPermissionGroup: true })
+  @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
+  assignRegionEnterprises(@Param('regionId') regionId: string, @Body() dto: AssignRegionEnterprisesDto, @CurrentUser() actor: OperationalActor) {
+    return this.service.assignRegionEnterprises(regionId, dto, actor);
+  }
+
+  @Post('unit-directory/:enterpriseId/configure')
+  @CatalogWrite('edit', { allowPermissionGroup: true })
+  @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
+  configureEnterprise(@Param('enterpriseId') id: string, @Body() dto: ConfigureMechanicalUnitDto, @CurrentUser() actor: OperationalActor) {
+    return this.service.configureEnterprise(id, dto, actor);
+  }
 
   @Post('units')
   @CatalogWrite('edit', { allowPermissionGroup: true })

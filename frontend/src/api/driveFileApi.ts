@@ -1,7 +1,7 @@
 import { apiClient } from './client';
 import { driveLinkError } from '../utils/documentLinks';
 
-export async function loadDriveFile(link: string, kind: 'excel' | 'icon' = 'excel') {
+export async function loadDriveFile(link: string, kind: 'icon') {
   const invalid = driveLinkError(link);
   if (invalid) throw new Error(invalid);
   const response = await apiClient.post<Blob>('/fleet-drive/file', { link: link.trim(), kind }, { responseType: 'blob', timeout: 55000 })
@@ -15,6 +15,6 @@ export async function loadDriveFile(link: string, kind: 'excel' | 'icon' = 'exce
       throw error;
     });
   const name = /^attachment; filename\*=UTF-8''(.+)$/i.exec(String(response.headers['content-disposition'] || ''))?.[1];
-  return new File([response.data], name ? decodeURIComponent(name) : 'tai-lieu-drive.xlsx',
+  return new File([response.data], name ? decodeURIComponent(name) : 'bieu-tuong.png',
     { type: String(response.headers['x-drive-file-type'] || '') });
 }

@@ -1,16 +1,18 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+// Exercise the retained review workflow independently of the current staff-only rollout.
+vi.mock('../../../../backend/src/common/utils/daily-diary-workflow', async original => ({ ...await original<Record<string, unknown>>(), DAILY_DIARY_WORKFLOW: { driverEntry: true, staffDirectCompletion: false } }));
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { DailyAssignmentPicker } from './DailyAssignmentPicker';
 import { DailyReportDayReview } from './DailyReportDayReview';
 import { DiaryRecordPage } from './OperationalRecordPages';
 import { DailyReportEntryPage } from './DailyReportEntryPage';
-import { dailyReportsApi } from '../../api/dailyReportsApi';
+import { DailyReportBatchPage } from './DailyReportBatchPage';
+import { dailyReportsApi, type ScheduledDiaryInput } from '../../api/dailyReportsApi';
 import { fleetOperationsApi } from '../../api/fleetOperationsApi';
 import { canUseScreen } from '../../store/usePermissions';
 import { useAppStore } from '../../store/useAppStore';
 import { chooseSelect, openSelect } from '../../test/selectText';
 
-vi.mock('../../api/dailyReportsApi', () => ({ dailyReportsApi: { get: vi.fn(() => new Promise(() => {})), context: vi.fn(), assignments: vi.fn(), list: vi.fn(), reviewBatch: vi.fn(), assignmentInputs: vi.fn() } }));
+vi.mock('../../api/dailyReportsApi', () => ({ dailyReportsApi: { get: vi.fn(() => new Promise(() => {})), context: vi.fn(), assignments: vi.fn(), list: vi.fn(), diaryList: vi.fn(), reviewBatch: vi.fn(), assignmentInputs: vi.fn(), scheduledBatch: vi.fn() } }));
 vi.mock('../../api/fleetOperationsApi', () => ({ fleetOperationsApi: { dayContext: vi.fn(), meters: vi.fn().mockResolvedValue([]) } }));
 vi.mock('../../store/usePermissions', async original => ({ ...await original<Record<string, unknown>>(), canUseScreen: vi.fn(() => true) }));
 const date = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
@@ -24,6 +26,7 @@ beforeEach(() => {
   vi.mocked(dailyReportsApi.assignments).mockResolvedValue([task] as any);
   vi.mocked(dailyReportsApi.context).mockResolvedValue({ units, jobs: [], assets } as any);
   vi.mocked(dailyReportsApi.list).mockResolvedValue({ items: [row], total: 1 } as any);
+  vi.mocked(dailyReportsApi.diaryList).mockResolvedValue({ items: [row], total: 1 } as any);
   vi.mocked(fleetOperationsApi.dayContext).mockResolvedValue({ reports: [day] } as any);
   vi.mocked(dailyReportsApi.reviewBatch).mockResolvedValue([]);
   vi.mocked(dailyReportsApi.assignmentInputs).mockResolvedValue({ assets: assets.map(asset => ({ ...asset, fuelRates: task.fuelRates })), teamLeaders: [], supplementalAssets: [] } as any);
@@ -33,49 +36,64 @@ afterEach(cleanup);
 const Location = () => <output aria-label="Đường dẫn">{useLocation().search}</output>;
 
 it('filters the same report table from the status strip and opens authorized tools inline', async () => {
-  vi.mocked(dailyReportsApi.list).mockResolvedValue({ items: [], total: 0, statusCounts: { SUBMITTED_ON_TIME: 4 } });
+  vi.mocked(dailyReportsApi.diaryList).mockResolvedValue({ items: [], total: 0, statusCounts: { SUBMITTED_ON_TIME: 4 } });
   render(<MemoryRouter initialEntries={[`/nhap-bao-cao-ngay?view=assignments&month=${date.slice(0, 7)}`]}><DailyReportEntryPage /></MemoryRouter>);
   expect(screen.queryByRole('tablist', { name: 'Nhật ký ngày' })).toBeNull();
-  expect(await within(screen.getByRole('region', { name: 'Nhập theo việc' })).findByText(task.title)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Nhập theo việc' })).toBeNull();
   const reportTable = screen.getByRole('table', { name: 'Danh sách báo cáo ngày' });
   const statuses = within(screen.getByRole('group', { name: 'Thống kê theo trạng thái' }));
   fireEvent.click(await statuses.findByRole('button', { name: 'Chờ xác nhận · 4' }));
-  await waitFor(() => expect(dailyReportsApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'SUBMITTED_ON_TIME' }), expect.anything()));
+  await waitFor(() => expect(dailyReportsApi.diaryList).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'SUBMITTED_ON_TIME' }), expect.anything()));
   expect(await statuses.findByRole('button', { name: 'Chờ xác nhận · 4' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.queryByRole('region', { name: 'Nhập theo việc' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Duyệt theo ngày' }));
   expect(within(screen.getByRole('region', { name: 'Duyệt theo ngày' })).getByRole('table')).toBeVisible();
-  fireEvent.click(statuses.getByRole('button', { name: 'Tổng báo cáo · 4' }));
-  await waitFor(() => expect(dailyReportsApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: undefined }), expect.anything()));
+  fireEvent.click(await statuses.findByRole('button', { name: 'Tổng báo cáo · 4' }));
+  await waitFor(() => expect(dailyReportsApi.diaryList).toHaveBeenLastCalledWith(expect.objectContaining({ status: undefined }), expect.anything()));
   expect(screen.queryByRole('region', { name: 'Duyệt theo ngày' })).toBeNull();
   expect(screen.getByRole('table', { name: 'Danh sách báo cáo ngày' })).toBe(reportTable);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
-it('opens the assigned-work editor inline and returns to its work table', async () => {
-  render(<MemoryRouter initialEntries={[`/nhap-bao-cao-ngay?view=assignments&date=${date}&unit=10`]}><DailyReportEntryPage /></MemoryRouter>);
-  const picker = within(screen.getByRole('region', { name: 'Nhập theo việc' }));
-  fireEvent.click(await picker.findByRole('button', { name: 'Nhập theo việc' }));
-  const panel = screen.getByRole('region', { name: 'Nhập theo việc' });
-  expect(await within(panel).findByRole('heading', { name: 'Nhập hộ theo công việc' })).toBeVisible();
-  expect(await within(panel).findByLabelText('Đồng hồ đầu')).toBeVisible();
+it('opens the batch sheet for all pending jobs in the selected unit and returns to the filtered list', async () => {
+  const scheduled: ScheduledDiaryInput = {
+    id: task.id, assignmentId: task.id, managementUnitId: 10, reportKind: 'SCHEDULED', status: 'AWAITING_ENTRY',
+    reportDate: date, workCode: '261101001',
+    valuesJson: { ...row.valuesJson, operatorName: task.snapshotJson.driverName, unitName: units[0].name,
+      workLocation: task.workLocation, scheduledStartTime: '07:00', scheduledEndTime: '11:00' },
+    input: { assignmentVersion: 1, vehicleId: 31, implementId: null, jobId: 'job-1',
+      teamLeaderEmployeeId: 5, teamLeaders: [], meterType: 'HOURS', fuelRates: task.fuelRates },
+  };
+  const pending = [scheduled, { ...scheduled, id: 8, assignmentId: 8, workCode: '261101002',
+    valuesJson: { ...scheduled.valuesJson, assignmentTitle: 'San mặt bằng lô 8' } }];
+  vi.mocked(dailyReportsApi.diaryList).mockResolvedValue({ items: pending, total: 2 });
+  vi.mocked(dailyReportsApi.scheduledBatch).mockResolvedValue({ items: pending, total: 2 });
+  const month = date.slice(0, 7);
+  const search = `?month=${month}&day=${date}&unit=10&status=AWAITING_ENTRY`;
+  render(<MemoryRouter initialEntries={['/nhap-bao-cao-ngay' + search]}><Routes>
+    <Route path="/nhap-bao-cao-ngay" element={<DailyReportEntryPage />} />
+    <Route path="/nhap-bao-cao-ngay/nhap-hang-loat" element={<DailyReportBatchPage />} />
+  </Routes><Location /></MemoryRouter>);
+  await screen.findByRole('table', { name: 'Danh sách báo cáo ngày' });
+  fireEvent.click(screen.getByRole('button', { name: 'Nhập nhật ký' }));
+  expect(await screen.findByRole('heading', { name: 'Nhập nhật ký hàng loạt' })).toBeVisible();
+  const sheet = within(await screen.findByRole('table', { name: 'Bảng nhập nhật ký hàng loạt' }));
+  expect(sheet.getAllByRole('row', { name: /^Nhật ký dòng/ })).toHaveLength(2);
+  expect(sheet.getByText(task.title)).toBeVisible();
+  expect(sheet.getByText('San mặt bằng lô 8')).toBeVisible();
+  expect(sheet.getByLabelText('Đồng hồ đầu dòng 1')).toBeVisible();
+  expect(dailyReportsApi.scheduledBatch).toHaveBeenCalledWith(expect.objectContaining({
+    managementUnitId: 10, fromDate: date, toDate: date,
+  }), expect.anything());
   expect(screen.queryByRole('dialog')).toBeNull();
-  fireEvent.click(within(panel).getByRole('button', { name: 'Quay lại danh sách công việc' }));
-  expect(await within(screen.getByRole('region', { name: 'Nhập theo việc' })).findByText(task.title)).toBeVisible();
-});
-
-it('finds an assignment by vehicle code and preserves month, unit and status when opening its editor', async () => {
-  render(<MemoryRouter><DailyAssignmentPicker date={date} unit="10" units={units} search="status=DRAFT" /><Location /></MemoryRouter>);
-  await screen.findByText(task.title);
-  fireEvent.change(screen.getByPlaceholderText('Tìm kiếm dữ liệu...'), { target: { value: 'XE-07' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Nhập theo việc' }));
-  const query = new URLSearchParams(screen.getByLabelText('Đường dẫn').textContent!);
-  expect(Object.fromEntries(query)).toMatchObject({ assignmentId: '7', date, month: date.slice(0, 7), unit: '10', status: 'DRAFT', view: 'assignments' });
+  fireEvent.click(screen.getByRole('button', { name: 'Quay lại danh sách' }));
+  expect(await screen.findByRole('table', { name: 'Danh sách báo cáo ngày' })).toBeVisible();
+  expect(screen.getByLabelText('Đường dẫn')).toHaveTextContent(search);
 });
 
 it('keeps readers on the monthly diary without entry or bulk-review actions', async () => {
   vi.mocked(canUseScreen).mockImplementation((_key, action = 'view') => action === 'view');
-  vi.mocked(dailyReportsApi.list).mockResolvedValue({ items: [], total: 0 });
+  vi.mocked(dailyReportsApi.diaryList).mockResolvedValue({ items: [], total: 0 });
   render(<MemoryRouter initialEntries={['/nhap-bao-cao-ngay?view=assignments&status=SUBMITTED_ON_TIME']}><DailyReportEntryPage /></MemoryRouter>);
   await screen.findByRole('heading', { name: 'Nhập báo cáo ngày' });
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -144,20 +162,19 @@ it('preserves the month, unit and status when opening a linked report from the c
   const linked = { ...row, status: 'DRAFT', assignmentId: 7, reportDate: date, workCode: '261101001', displayCode: '261101001',
     planningRecord: { id: 1, displayCode: '261101001' },
     valuesJson: { workDate: date, unitName: units[0].name, ...row.valuesJson, entryMode: 'ON_BEHALF' }, createdBy: { fullName: 'Tài xế' } };
-  vi.mocked(dailyReportsApi.list).mockResolvedValue({ items: [linked], total: 1 } as any);
+  vi.mocked(dailyReportsApi.diaryList).mockResolvedValue({ items: [linked], total: 1 } as any);
   vi.mocked(dailyReportsApi.get).mockResolvedValueOnce(linked as any);
   const search = '?month=' + date.slice(0, 7) + '&unit=10&status=DRAFT';
   render(<MemoryRouter initialEntries={['/nhap-bao-cao-ngay' + search]}><Routes>
     <Route path="/nhap-bao-cao-ngay" element={<DailyReportEntryPage />} />
     <Route path="/nhap-bao-cao-ngay/nhat-ky/:id" element={<DiaryRecordPage />} />
   </Routes><Location /></MemoryRouter>);
-  const openDiary = await screen.findByRole('button', { name: 'Xem nhật ký ' + linked.displayCode });
-  expect(screen.getByRole('link', { name: 'Chỉnh sửa nhật ký' })).toHaveAttribute('href', '/nhap-bao-cao-ngay' + search + '&view=assignments&reportId=12&edit=1');
-  fireEvent.click(openDiary);
-  const back = await screen.findByRole('link', { name: 'Về báo cáo ngày' });
-  expect(back).toHaveAttribute('href', '/nhap-bao-cao-ngay' + search);
-  expect(screen.queryByRole('link', { name: 'Chỉnh sửa nhật ký' })).toBeNull();
-  fireEvent.click(back);
+  const edit = await screen.findByRole('link', { name: 'Chỉnh sửa nhật ký' });
+  expect(screen.queryByRole('button', { name: 'Xem nhật ký ' + linked.displayCode })).toBeNull();
+  expect(edit).toHaveAttribute('href', '/nhap-bao-cao-ngay' + search + '&view=assignments&reportId=12&edit=1');
+  fireEvent.click(edit);
+  const dialog = await screen.findByRole('dialog', { name: 'Sửa nhật ký công việc' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Quay lại danh sách' }));
   expect(screen.getByLabelText('Đường dẫn')).toHaveTextContent(search);
 });
 
@@ -170,14 +187,12 @@ it('allows permitted individual approval when mixed-day approval is blocked', as
   expect(dailyReportsApi.reviewBatch).not.toHaveBeenCalled();
 });
 
-it('opens an old activity URL as a diary detail with a return link to its report month', async () => {
-  const historical = { ...row, reportDate: '2026-10-13', planningRecord: { id: 8, displayCode: '2610130008' } };
-  vi.mocked(dailyReportsApi.get).mockResolvedValueOnce(historical as any);
+it('redirects old activity URLs to the report list', async () => {
   render(<MemoryRouter initialEntries={['/nhap-bao-cao-ngay/nhat-ky/12?mode=history']}><Routes>
+    <Route path="/nhap-bao-cao-ngay" element={<DailyReportEntryPage />} />
     <Route path="/nhap-bao-cao-ngay/nhat-ky/:id" element={<DiaryRecordPage />} />
   </Routes><Location /></MemoryRouter>);
-  expect(await screen.findByRole('heading', { name: 'Nhật ký công việc' })).toBeVisible();
+  expect(await screen.findByRole('table', { name: 'Danh sách báo cáo ngày' })).toBeVisible();
   expect(screen.getByLabelText('Đường dẫn')).toBeEmptyDOMElement();
-  expect(screen.queryByRole('link', { name: 'Nhật ký hoạt động' })).not.toBeInTheDocument();
-  expect(await screen.findByRole('link', { name: 'Về báo cáo ngày' })).toHaveAttribute('href', '/nhap-bao-cao-ngay?month=2026-10');
+  expect(screen.queryByRole('dialog')).toBeNull();
 });

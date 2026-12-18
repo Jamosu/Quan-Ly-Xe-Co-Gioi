@@ -5,8 +5,9 @@ import { FilterBar } from '../../components/filters/FilterBar';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
-import { StatCard } from '../../components/data-display/StatCard';
-import { KPIGrid } from '../../components/data-display/KPIGrid';
+import { GpsStatusSummary } from '../../components/fleet/GpsStatusSummary';
+import { gpsMotion, gpsMotionStyles, gpsStatusText } from '../../utils/gpsPresentation';
+import { useGpsVehicles } from './useGpsVehicles';
 import { apiClient } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { TracksolidGPSPage } from './TracksolidGPSPage';
@@ -14,27 +15,10 @@ import {
   Navigation,
   Maximize2,
   Zap,
-  Truck,
-  AlertTriangle,
-  Clock,
-  Fuel,
-  CheckCircle2,
   MapPin,
   Search,
   ShieldAlert,
 } from 'lucide-react';
-
-interface RealtimeVehicle {
-  id: string;
-  code: string;
-  model: string;
-  activity: string;
-  driver: string;
-  speed: string;
-  fuelPercent: string;
-  status: 'ordered' | 'free' | 'stopped' | 'speed_warning';
-  coords: { x: number; y: number };
-}
 
 interface RescueVehicleContext {
   id: number;
@@ -95,14 +79,12 @@ export const GPSRealtimePage: React.FC = () => {
 };
 
 const GPSRescuePage: React.FC = () => {
-  const selectedKLH = useAppStore((state) => state.selectedKLH);
+  const { vehicles, loading, error } = useGpsVehicles();
   const setHeaderAlert = useAppStore((state) => state.setHeaderAlert);
   const [searchParams] = useSearchParams();
   const sosId = Number(searchParams.get('sosId')) || null;
-  const [vehiclesList, setVehiclesList] = useState<RealtimeVehicle[]>([]);
-  const [selectedVehicle, setSelectedVehicle] = useState<RealtimeVehicle | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [loading, setLoading] = useState(true);
   const [rescueContext, setRescueContext] = useState<SosRescueContext | null>(null);
   const [rescueLoading, setRescueLoading] = useState(false);
   const [rescueSaving, setRescueSaving] = useState(false);
@@ -162,51 +144,18 @@ const GPSRescuePage: React.FC = () => {
     }
   };
 
-  useEffect(() => {
-    const fetchVehicles = async () => {
-      setLoading(true);
-      try {
-        const res = await apiClient.get('/vehicles', {
-          params: {
-            limit: 100,
-            complexCode: selectedKLH !== 'ALL' ? selectedKLH : undefined,
-          },
-        });
-        const items = res.data?.data?.items || res.data?.items || res.data || [];
-        if (Array.isArray(items) && items.length > 0) {
-          setVehiclesList(
-            items.map((v: any, index: number) => {
-              const capacity = v.fuelCapacity || 150;
-              const current = v.fuelLevel || 0;
-              const percent = capacity > 0 ? Math.round((current / capacity) * 100) : 50;
-              return {
-                id: `V-${v.id}`,
-                code: v.plate || v.code,
-                model: v.name || v.type?.name || 'Phương tiện',
-                activity: v.currentStatus || 'Sẵn sàng điều phối',
-                driver: v.driver?.fullName || 'Chưa gán tài xế',
-                speed: v.currentSpeed ? `${v.currentSpeed} km/h` : '0 km/h',
-                fuelPercent: `${percent}%`,
-                status: (v.status === 'IN_USE' ? 'ordered' : v.status === 'AVAILABLE' ? 'free' : 'stopped') as any,
-                coords: {
-                  x: 20 + ((index * 17) % 60),
-                  y: 20 + ((index * 23) % 60),
-                },
-              };
-            })
-          );
-        } else {
-          setVehiclesList([]);
-        }
-      } catch (err) {
-        setVehiclesList([]);
-      } finally {
-        setLoading(false);
-      }
-    };
-    void fetchVehicles();
-  }, [selectedKLH]);
-
+  const vehiclesList = vehicles.map(v => ({
+    id: v.id,
+    code: v.plate || v.code,
+    model: v.name,
+    activity: v.currentLocationName || 'Chưa có vị trí',
+    driver: v.defaultDriver?.fullName || 'Chưa gán tài xế',
+    speed: v.lastGpsUpdate && v.currentSpeedKmH != null ? `${v.currentSpeedKmH} km/h` : '—',
+    fuel: v.tracksolidLocation?.trackerOil == null ? '—' : String(v.tracksolidLocation.trackerOil),
+    status: gpsStatusText(v),
+    color: gpsMotionStyles[gpsMotion(v)].color,
+  }));
+  const selectedVehicle = vehiclesList.find(v => v.id === selectedId);
   const filteredVehicles = vehiclesList.filter(
     (v) =>
       v.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -353,46 +302,13 @@ const GPSRescuePage: React.FC = () => {
         extraFilters={
           <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>GPS cập nhật mỗi 30s</span>
+            <span>Cứu hộ cập nhật mỗi 30 giây</span>
           </div>
         }
       />
 
-      {/* 4 Stats Cards matching Mockup */}
-      <KPIGrid cols={4}>
-        <StatCard
-          label="Xe đang chạy theo lệnh"
-          value={`${vehiclesList.filter((v) => v.status === 'ordered').length} xe`}
-          subValue="Hoạt động theo lệnh"
-          icon={<Truck className="w-5 h-5" />}
-          iconBgColor="bg-emerald-50"
-          iconColor="text-primary"
-        />
-        <StatCard
-          label="Xe chạy tự do / Sẵn sàng"
-          value={`${vehiclesList.filter((v) => v.status === 'free').length} xe`}
-          subValue="Sẵn sàng điều phối"
-          icon={<Navigation className="w-5 h-5" />}
-          iconBgColor="bg-sky-50"
-          iconColor="text-sky-600"
-        />
-        <StatCard
-          label="Xe đang dừng đỗ"
-          value={`${vehiclesList.filter((v) => v.status === 'stopped').length} xe`}
-          subValue="Đỗ tại bãi xe"
-          icon={<Clock className="w-5 h-5" />}
-          iconBgColor="bg-amber-50"
-          iconColor="text-amber-600"
-        />
-        <StatCard
-          label="Cảnh báo vi phạm tốc độ/vùng"
-          value={`${vehiclesList.filter((v) => v.status === 'speed_warning').length} xe`}
-          subValue="Cần kiểm tra GPS"
-          icon={<AlertTriangle className="w-5 h-5" />}
-          iconBgColor="bg-rose-50"
-          iconColor="text-rose-600"
-        />
-      </KPIGrid>
+      {error && <p role="alert">{error}</p>}
+      <GpsStatusSummary vehicles={vehicles} loading={loading || (!!error && !vehicles.length)} />
 
       {/* Module Map Split Stage */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 bg-white rounded-2xl p-4 border border-slate-200 shadow-card">
@@ -413,7 +329,7 @@ const GPSRescuePage: React.FC = () => {
             {filteredVehicles.map((v) => (
               <div
                 key={v.id}
-                onClick={() => setSelectedVehicle(v)}
+                onClick={() => setSelectedId(v.id)}
                 className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 ${
                   selectedVehicle?.id === v.id
                     ? 'border-primary bg-emerald-50/50 shadow-sm'
@@ -421,20 +337,12 @@ const GPSRescuePage: React.FC = () => {
                 }`}
               >
                 <div className="flex items-start gap-2.5 flex-1 min-w-0">
-                  <div
-                    className={`w-2.5 h-2.5 rounded-full mt-1 shrink-0 ${
-                      v.status === 'speed_warning'
-                        ? 'bg-rose-500 animate-ping'
-                        : v.status === 'stopped'
-                        ? 'bg-amber-500'
-                        : 'bg-emerald-500'
-                    }`}
-                  />
+                  <div className="w-2.5 h-2.5 rounded-full mt-1 shrink-0" style={{ background: v.color }} />
                   <div className="truncate">
                     <div className="flex items-center gap-2">
                       <strong className="text-xs font-bold text-slate-900">{v.code}</strong>
                       <span className="text-[10px] text-slate-500 font-semibold">{v.speed}</span>
-                      <span className="text-[10px] text-emerald-700 font-bold">Dầu {v.fuelPercent}</span>
+                      <span className="text-[10px] font-bold" style={{ color: v.color }}>{v.status}</span>
                     </div>
                     <p className="text-[11px] text-slate-600 truncate mt-0.5">{v.activity}</p>
                     <span className="text-[10px] text-slate-400">TX: {v.driver}</span>
@@ -490,31 +398,13 @@ const GPSRescuePage: React.FC = () => {
               <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{marker.label}</span>
               <span className="mt-0.5 block font-mono text-[9px] opacity-80">{marker.lat.toFixed(5)}, {marker.lng.toFixed(5)}</span>
             </button>
-          )) : vehiclesList.map((v) => (
-            <button
-              key={v.id}
-              onClick={() => setSelectedVehicle(v)}
-              style={{ left: `${v.coords.x}%`, top: `${v.coords.y}%` }}
-              className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-full font-bold text-[10px] shadow-lg transition-all flex items-center gap-1 ${
-                selectedVehicle?.id === v.id
-                  ? 'bg-primary text-white ring-4 ring-primary/40 scale-125 z-20'
-                  : v.status === 'speed_warning'
-                  ? 'bg-rose-600 text-white animate-bounce'
-                  : v.status === 'stopped'
-                  ? 'bg-amber-500 text-slate-900'
-                  : 'bg-emerald-600 text-white hover:scale-110'
-              }`}
-            >
-              <MapPin className="w-3 h-3" />
-              <span>{v.code.split('-').pop()}</span>
-            </button>
-          ))}
+          )) : null}
 
           {/* Map Bottom Footer */}
           <div className="relative z-10 w-full text-center bg-slate-800/80 backdrop-blur-md px-3 py-1.5 rounded-xl text-slate-300 text-[11px] border border-slate-700/80">
             <em>{rescueContext
               ? `${sosMarkers.length} vị trí GPS hợp lệ · Tự động làm mới mỗi 30 giây`
-              : '86 xe đang lăn bánh trên tổng số 128 xe · Tích hợp cảm biến dầu siêu âm & App Lái xe'}</em>
+              : 'Chưa có tọa độ cứu hộ'}</em>
           </div>
         </div>
       </div>
@@ -523,20 +413,20 @@ const GPSRescuePage: React.FC = () => {
       {selectedVehicle && (
         <Modal
           isOpen={!!selectedVehicle}
-          onClose={() => setSelectedVehicle(null)}
+          onClose={() => setSelectedId(null)}
           title={`Chi Tiết Vị Trí: ${selectedVehicle.code}`}
           subtitle={`${selectedVehicle.model} | Lái xe: ${selectedVehicle.driver}`}
           size="md"
         >
           <div className="space-y-3.5 text-xs text-slate-700">
             <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex justify-between"><span>Hoạt động:</span> <strong className="text-slate-900">{selectedVehicle.activity}</strong></div>
-              <div className="flex justify-between"><span>Vận tốc GPS:</span> <b className={selectedVehicle.status === 'speed_warning' ? 'text-rose-600' : 'text-primary'}>{selectedVehicle.speed}</b></div>
-              <div className="flex justify-between"><span>Mức dầu trong bình:</span> <b className="text-emerald-700">{selectedVehicle.fuelPercent} (Que đo DUT-E)</b></div>
-              <div className="flex justify-between"><span>Trạng thái máy:</span> <b>{selectedVehicle.status === 'stopped' ? 'Đang dừng máy' : 'Đang nổ máy di chuyển'}</b></div>
+              <div className="flex justify-between"><span>Vị trí gần nhất:</span> <strong className="text-slate-900">{selectedVehicle.activity}</strong></div>
+              <div className="flex justify-between"><span>Vận tốc GPS:</span> <b className="text-primary">{selectedVehicle.speed}</b></div>
+              <div className="flex justify-between"><span>Nhiên liệu Tracksolid:</span> <b className="text-emerald-700">{selectedVehicle.fuel}</b></div>
+              <div className="flex justify-between"><span>Trạng thái GPS:</span> <b style={{ color: selectedVehicle.color }}>{selectedVehicle.status}</b></div>
             </div>
             <div className="flex justify-end pt-2">
-              <Button variant="primary" size="sm" onClick={() => setSelectedVehicle(null)}>
+              <Button variant="primary" size="sm" onClick={() => setSelectedId(null)}>
                 Đóng
               </Button>
             </div>

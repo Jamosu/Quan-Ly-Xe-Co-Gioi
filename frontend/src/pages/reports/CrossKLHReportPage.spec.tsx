@@ -1,5 +1,3 @@
-import { loadDriveFile } from '../../api/driveFileApi';
-vi.mock('../../api/driveFileApi', () => ({ loadDriveFile: vi.fn() }));
 import * as XLSX from 'xlsx';
 import { fleetReportWorkbook } from '../../utils/fleetReportExcel';
 import { useAppStore } from '../../store/useAppStore';
@@ -41,7 +39,8 @@ describe('Report tabs', () => {
     vi.mocked(getFleetReport).mockResolvedValue(report);
     render(<MemoryRouter><CrossKLHReportPage /></MemoryRouter>);
     const status = await screen.findByRole('region', { name: 'Tình trạng đội xe theo đơn vị' });
-    expect(screen.queryByRole('tablist', { name: 'Loại báo cáo' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('tablist', { name: 'Loại báo cáo' })).getAllByRole('tab')).toHaveLength(6);
+    expect(screen.getByRole('tab', { name: 'Tổng quan' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     expect(within(status).getByText(/DP1 \(1 xe\)/)).toBeInTheDocument();
     expect(within(status).getByText(/1 đơn vị chưa có xe/)).toBeInTheDocument();
@@ -152,15 +151,25 @@ it('uploads an app report against all filtered rows and keeps the file separate 
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
   expect(XLSX.utils.sheet_to_json(write.mock.calls[0][0].Sheets['Chi tiết'])).toHaveLength(1);
   const book = fleetReportWorkbook(data, 'vehicles', data.vehicles, 'current', { complexCode: 'KOUN_MOM' });
-  const file = new File([], 'Bao_cao.xlsx'); Object.defineProperty(file, 'arrayBuffer', { value: async () => XLSX.write(book, { type: 'array', bookType: 'xlsx' }) });
-  vi.mocked(loadDriveFile).mockResolvedValueOnce(file);
-  fireEvent.click(screen.getByRole('button', { name: 'Đối chiếu Excel từ Drive' }));
-  fireEvent.change(screen.getByLabelText('Liên kết Google Drive'), { target: { value: 'https://drive.google.com/file/d/test/view' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Đọc từ Drive' }));
+  const file = new File(['test'], 'Bao_cao.xlsx'); Object.defineProperty(file, 'arrayBuffer', { value: async () => XLSX.write(book, { type: 'array', bookType: 'xlsx' }) });
+  fireEvent.change(screen.getByLabelText('Đối chiếu Excel'), { target: { files: [file] } });
   await screen.findByText('Trùng khớp: 1');
   expect(screen.getByText('Chỉ trong file: 1')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Tải kết quả đối chiếu XLSX' })).toBeEnabled();
   expect(screen.getByText(/Tệp chỉ dùng để xem/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Lưu.*hồ sơ/ })).toBeNull();
   write.mockRestore();
+});
+
+it('keeps GPS totals and links without an empty donut when GPS is the only permitted summary', async () => {
+  vi.mocked(getFleetReport).mockResolvedValue(report);
+  vi.mocked(canUsePath).mockImplementation(path => path === '/bao-cao/hieu-qua-van-hanh?report=gps');
+  vi.mocked(gpsApi.reportAlertSummary).mockResolvedValue({ highSpeed: 0, lowSpeed: 0, entered: 0, exited: 0, byUnit: [] });
+  render(<MemoryRouter><CrossKLHReportPage /></MemoryRouter>);
+  expect(await screen.findByText('0 vi phạm trong kỳ')).toBeVisible();
+  const gps = screen.getByRole('region', { name: 'Cảnh báo GPS theo đơn vị' });
+  expect(within(gps).getByText(/Cả 2 đơn vị/)).toBeVisible();
+  expect(within(gps).queryByRole('group', { name: /Biểu đồ tròn/ })).toBeNull();
+  expect(within(gps).getByRole('link')).toHaveAttribute('href', '/bao-cao/hieu-qua-van-hanh?report=gps');
+  expect(screen.queryByRole('region', { name: 'Ngoại lệ vận hành theo đơn vị' })).toBeNull();
 });

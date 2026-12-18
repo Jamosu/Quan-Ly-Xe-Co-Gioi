@@ -1,11 +1,11 @@
-import { ADMIN_ALLOCATION_BASELINE, allocationBasisDuring, requiresDiaryAllocation } from '../common/utils/allocation-effective';
-import { loanBlocksOwnerDiary, loanCoversDiary } from '../common/utils/fleet-borrowing';
+import { diaryOwner } from './diary-owner';
 import { mechanicalUnitOptions } from '../common/utils/mechanical-unit-options';
 import { Optional } from '@nestjs/common';
 import { GpsService } from '../gps/gps.service';
 import { declaredWorkHours, compareGpsDiary, compareGpsLocation, compareJob, snapshotIds } from './extended-exceptions.rules';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
+import { employeeIsDriver } from '../common/utils/unit-personnel';
 import { workDriverMatches } from '../fleet-work/fleet-work.service';
 import { workSupplementalKey } from '../fleet-work/fleet-work-assets';
 import { Prisma } from '@prisma/client';
@@ -18,12 +18,14 @@ import { reportDay, ReportValues } from '../daily-reports/daily-report-values';
 import { isLiquidatedAssignedUnit } from '../common/utils/vehicle-lifecycle';
 import { operationJson, requireOperation } from './technical-standards.service';
 import { ExceptionFilterDto, SaveExceptionConfigDto } from './work-exceptions.dto';
-import { automaticExplanationsEnabled, createAutomaticExplanation, lockExceptionSource, qualifiesForExplanation } from '../exception-explanations/explanation-automation';
-import { compareFuel, ConfigRevision, dateText, emptyExceptionConfig, ExceptionConfig, ExceptionEvidence, ExceptionKind, EXCEPTION_NAMES, excludedCurrentExceptionKinds, fuelTotals, inactiveExceptionKinds, localToday, missingReport, openScheduleGap, periodFor, reportFollowUp, revisionOn, ScheduleGap, scheduleGapReason } from './work-exceptions.rules';
+import { automaticExplanationsEnabled, createAutomaticExplanation, isVehicleFollowUpViolation, lockExceptionSource, qualifiesForExplanation, reconcileVehicleFollowUpExplanations } from '../exception-explanations/explanation-automation';
+import { dayCompliance } from './report-compliance';
+import { compareFuel, ConfigRevision, dateText, emptyExceptionConfig, ExceptionConfig, ExceptionEvidence, ExceptionKind, EXCEPTION_NAMES, excludedCurrentExceptionKinds, fuelTotals, inactiveExceptionKinds, localToday, missingReport, periodFor, reportFollowUp, revisionOn } from './work-exceptions.rules';
 
 type ReconcileLease = { unitId: number; token: string };
 
 const sourceType = 'FLEET_UC19', settingsPrefix = 'UC19_SETTINGS_';
+const diaryMonitoringRuleCode = 'UC19_DIARY_MONITORING';
 const activeScheduleGap: Prisma.AlertEventWhereInput = {
   alertType: 'MISSING', status: { not: 'RESOLVED' }, exceptionScheduleActive: true,
 };
@@ -63,11 +65,32 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
     const allowed = hasGlobalOperationalAccess(actor) ? null : [...new Set([...units.map(row => row.complexCode), ...await entryComplexes(this.db, actor)])];
     return this.db.catalogItem.findMany({ where: { type: 'COMPLEX', status: 'HOAT_DONG', deletedUser: null, ...(allowed ? { code: { in: allowed } } : {}) }, select: { code: true, name: true }, orderBy: { name: 'asc' } });
   }
+  private async diaryRoster(complexCodes: string[]) {
+    const [employees, units] = await Promise.all([
+      this.db.employeeRecord.findMany({
+        where: { complex: { in: complexCodes }, status: { in: ['Hoạt động', 'Đang làm việc'] } },
+        select: { id: true, empCode: true, fullName: true, position: true, isFleetDriver: true, status: true,
+          complex: true, enterprise: true, team: true, farm: true, createdAt: true, joinedDate: true },
+      }),
+      this.db.driverManagementUnit.findMany({
+        where: { complexCode: { in: complexCodes }, status: 'ACTIVE' },
+        select: { id: true, parentId: true, complexCode: true, name: true, code: true },
+      }),
+    ]);
+    return employees.filter(employee => employee.isFleetDriver || employeeIsDriver(employee.position)).map(employee => {
+      const matches = units.filter(unit => workDriverMatches(employee, [unit]));
+      const specific = matches.filter(unit => !matches.some(other => other.parentId === unit.id));
+      return { employee, unit: specific.length === 1 ? specific[0] : null };
+    });
+  }
+
   async context(actor: OperationalActor) {
     const units = await this.units(actor), complexes = await this.complexes(actor, units);
     const rows = await this.db.alertRule.findMany({ where: { code: { in: complexes.map(row => settingsCode(row.code)) } }, include: { updatedBy: { select: { fullName: true } } } });
     const editable = hasGlobalOperationalAccess(actor) ? complexes.map(row => row.code) : await entryComplexes(this.db, actor);
-    return { units: mechanicalUnitOptions(units), settings: complexes.map(complex => {
+    const driversNeedingReview = editable.length ? (await this.diaryRoster(editable)).filter(item => !item.unit)
+      .map(({ employee }) => ({ id: employee.id, code: employee.empCode, name: employee.fullName, complexCode: employee.complex })) : [];
+    return { units: mechanicalUnitOptions(units), driversNeedingReview, settings: complexes.map(complex => {
       const complexCode = complex.code;
       const row = rows.find(row => row.code === settingsCode(complexCode)), history = revisions(row?.configJson), latest = history[history.length - 1];
       return { complexCode, complexName: complex.name, version: latest?.version || 0, effectiveFrom: latest?.effectiveFrom || null, config: {
@@ -80,7 +103,7 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
   }
   async saveConfig(dto: SaveExceptionConfigDto, actor: OperationalActor) {
     requireOperation(actor, 'workExceptions', 'edit');
-    if (actor.permissionGroup?.code === 'A04' || !hasGlobalOperationalAccess(actor) && !(await entryComplexes(this.db, actor)).includes(dto.complexCode)) throw new ForbiddenException('Cấu hình UC19 cần phạm vi toàn Khu liên hợp được cấp cho Ban Cơ giới.');
+    if (actor.permissionGroup?.code === 'A04' || !hasGlobalOperationalAccess(actor) && !(await entryComplexes(this.db, actor)).includes(dto.complexCode)) throw new ForbiddenException('Cấu hình ngoại lệ vận hành cần phạm vi toàn Khu liên hợp được cấp cho Ban Cơ giới.');
     if (!dto.reason.trim()) throw new BadRequestException('Nhập lý do thay đổi cấu hình.');
     reportDay(dto.effectiveFrom);
     const context = await this.context(actor);
@@ -117,6 +140,7 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
   async list(query: ExceptionFilterDto, actor: OperationalActor) {
     const { from, to } = this.range(query), units = await this.units(actor, query.managementUnitId);
     const scope: Prisma.AlertEventWhereInput = {
+      AND: [{ OR: [{ alertType: { not: 'MISSING' } }, { explanationClosedAt: null }, { sourceId: { startsWith: 'DRIVER:' } }] }],
       sourceType, ...(query.assetKey ? { sourceId: query.assetKey } : {}), managementUnitId: { in: units.map(row => row.id) },
       ...(query.q?.trim() ? { OR: [
         { metadataJson: { path: '$.evidence.assetCode', string_contains: query.q.trim() } },
@@ -139,6 +163,9 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
     if (query.kind === 'MISSING') {
       const driver = { sourceId: { startsWith: 'DRIVER:' } };
       if (query.subject) listScope.push(query.subject === 'DRIVER' ? driver : { NOT: driver });
+      if (!query.followUp && query.state !== 'RESOLVED') listScope.push({
+        OR: [{ metadataJson: { path: '$.evidence.details.reportOverdue', equals: true } }, { status: 'RESOLVED' }],
+      });
       if (query.followUp) followUpFilters.push(activeScheduleGap);
       if (query.followUp === 'BOTH') followUpFilters.push({ metadataJson: { path: '$.evidence.details.reportOverdue', equals: true } });
       if (query.followUp === 'REMINDER' || query.followUp === 'ALERT') {
@@ -150,10 +177,10 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
       ...(legacy ? [legacyDate] : []), ...(query.state ? [state(query.state)] : []), ...followUpFilters,
     ] };
     const [rows, total, fuel, missing, idle, insufficient, schedule, unitCounts] = await Promise.all([
-      this.db.alertEvent.findMany({ where, skip: ((query.page || 1) - 1) * (query.limit || 30), take: query.limit || 30, select: { id: true, alertType: true, title: true, status: true, occurredAt: true, updatedAt: true, resolvedAt: true, metadataJson: true, explanationClosedAt: true, explanation: { select: { id: true } }, managementUnit: { select: { name: true } } }, orderBy: [{ occurredAt: query.sortDirection ?? 'asc' }, { id: query.sortDirection ?? 'asc' }] }),
+      this.db.alertEvent.findMany({ where, skip: ((query.page || 1) - 1) * (query.limit || 30), take: query.limit || 30, select: { id: true, alertType: true, title: true, status: true, occurredAt: true, updatedAt: true, resolvedAt: true, metadataJson: true, explanationClosedAt: true, sharedExplanationId: true, explanation: { select: { id: true } }, managementUnit: { select: { name: true } } }, orderBy: [{ occurredAt: query.sortDirection ?? 'asc' }, { id: query.sortDirection ?? 'asc' }] }),
       this.db.alertEvent.count({ where }),
       this.db.alertEvent.count({ where: { AND: [scope, inPeriod, { alertType: 'FUEL' }, state('VIOLATION')] } }),
-      this.db.alertEvent.count({ where: { AND: [scope, inPeriod, { alertType: 'MISSING' }, state('VIOLATION')] } }),
+      this.db.alertEvent.count({ where: { AND: [...(query.kind === 'MISSING' ? listScope : [scope, inPeriod]), { alertType: 'MISSING' }, state('VIOLATION')] } }),
       legacy ? this.db.alertEvent.count({ where: { AND: [scope, inPeriod, { alertType: 'IDLE' }, legacyDate, state('VIOLATION')] } }) : Promise.resolve(0),
       this.db.alertEvent.count({ where: { AND: [scope, inPeriod, { alertType: { notIn: excludedCurrentExceptionKinds } }, state('INSUFFICIENT')] } }),
       query.kind === 'MISSING'
@@ -164,7 +191,7 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
     return { total, counts: { fuel, missing, idle, insufficient, schedule },
       ...(unitCounts ? { byUnit: unitCounts.map(row => ({ unitId: row.managementUnitId, total: row._count._all })) } : {}), items: rows.map(row => {
       const meta = row.metadataJson as unknown as { evidence: ExceptionEvidence; history: unknown[] };
-      return { id: row.id, kind: row.alertType, title: row.title, state: row.status === 'RESOLVED' ? 'RESOLVED' : meta.evidence.state, occurredAt: row.occurredAt, updatedAt: row.updatedAt, resolvedAt: row.resolvedAt, unitName: row.managementUnit?.name || '', evidence: meta.evidence, history: meta.history, explanationClosedAt: row.explanationClosedAt, explanationId: row.explanation?.id };
+      return { id: row.id, kind: row.alertType, title: row.title, state: row.status === 'RESOLVED' ? 'RESOLVED' : meta.evidence.state, occurredAt: row.occurredAt, updatedAt: row.updatedAt, resolvedAt: row.resolvedAt, unitName: row.managementUnit?.name || '', evidence: meta.evidence, history: meta.history, explanationClosedAt: row.explanationClosedAt, explanationId: row.sharedExplanationId ?? row.explanation?.id };
     }) };
   }
   async fuelMonth(query: ExceptionFilterDto, actor: OperationalActor) {
@@ -287,7 +314,7 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
     if (!row?.managementUnitId) throw new NotFoundException('Không tìm thấy ngoại lệ vận hành.');
     await this.units(actor, row.managementUnitId);
     const meta = row.metadataJson as unknown as { evidence: ExceptionEvidence; history: unknown[] };
-    return { id: row.id, kind: row.alertType, title: row.title, state: row.status === 'RESOLVED' ? 'RESOLVED' : meta.evidence.state, occurredAt: row.occurredAt, updatedAt: row.updatedAt, resolvedAt: row.resolvedAt, unitName: row.managementUnit?.name || '', evidence: meta.evidence, history: meta.history, explanationClosedAt: row.explanationClosedAt, explanationId: row.explanation?.id };
+    return { id: row.id, kind: row.alertType, title: row.title, state: row.status === 'RESOLVED' ? 'RESOLVED' : meta.evidence.state, occurredAt: row.occurredAt, updatedAt: row.updatedAt, resolvedAt: row.resolvedAt, unitName: row.managementUnit?.name || '', evidence: meta.evidence, history: meta.history, explanationClosedAt: row.explanationClosedAt, explanationId: row.sharedExplanationId ?? row.explanation?.id };
   }
   async reconcile(query: ExceptionFilterDto, actor: OperationalActor) {
     if (query.kind && inactiveExceptionKinds.includes(query.kind)) return this.list(query, actor);
@@ -398,11 +425,18 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
     if (!units.length) return;
     const ids = units.map(row => row.id), complexes = [...new Set(units.map(row => row.complexCode))];
     const [rules, transfers, loans] = await Promise.all([
-      this.db.alertRule.findMany({ where: { code: { in: complexes.map(settingsCode) } } }),
+      this.db.alertRule.findMany({ where: { code: { in: [...complexes.map(settingsCode), diaryMonitoringRuleCode] } } }),
       this.db.fleetTransfer.findMany({ where: { workflowVersion: 1, stage: 'COMPLETED', OR: [{ complexCode: { in: complexes } }, { toUnitId: { in: ids } }, { fromUnitId: { in: ids } }] }, orderBy: [{ requestedDate: 'asc' }, { id: 'asc' }] }),
       this.db.fleetBorrowing.findMany({ where: { OR: [{ toUnitId: { in: ids } }, { fromUnitId: { in: ids } }], stage: { in: ['HANDED_OVER', 'BORROWED', 'RETURN_REQUESTED', 'COMPLETED'] } } }),
     ]);
     const histories = new Map(complexes.map(complex => [complex, revisions(rules.find(row => row.code === settingsCode(complex))?.configJson)]));
+    const monitoringConfig = rules.find(row => row.code === diaryMonitoringRuleCode)?.configJson as { startOn?: string; firstOverdueOn?: string } | undefined;
+    const firstMonitoredDay = monitoringConfig?.startOn, firstOverdueOn = monitoringConfig?.firstOverdueOn;
+    if (firstMonitoredDay) reportDay(firstMonitoredDay);
+    if (firstOverdueOn) reportDay(firstOverdueOn);
+    const firstOverdueAt = firstMonitoredDay && firstOverdueOn && firstOverdueOn > firstMonitoredDay
+      ? new Date(`${firstOverdueOn}T00:00:00+07:00`) : undefined;
+    const missingFrom = firstMonitoredDay && firstMonitoredDay > range.from ? firstMonitoredDay : range.from;
     const vehicleIds = [...transfers, ...loans].flatMap(row => row.vehicleId ? [row.vehicleId] : []), implementIds = [...transfers, ...loans].flatMap(row => row.implementId ? [row.implementId] : []);
     const [vehicles, equipment] = await Promise.all([
       this.db.vehicle.findMany({ where: { OR: [{ complexCode: { in: complexes } }, { managementUnitId: { in: ids } }, { id: { in: vehicleIds } }] }, select: { id: true, code: true, name: true, complexCode: true, managementUnitId: true, createdAt: true, allocationDate: true, assignedUnitCode: true, gpsImei: true, lastGpsUpdate: true } }),
@@ -413,76 +447,64 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
     const same = (row: { vehicleId: number | null; implementId: number | null }, asset: typeof assets[number]) => asset.vehicleId ? row.vehicleId === asset.vehicleId : row.implementId === asset.implementId;
     const transfersByAsset = new Map(assets.map(asset => [asset.key, transfers.filter(row => same(row, asset))]));
     const loansByAsset = new Map(assets.map(asset => [asset.key, loans.filter(row => same(row, asset))]));
-    const ownerOn = (asset: typeof assets[number], date: string): { unitId: number; basis: string; allocationId?: number } | null => {
-      const start = new Date(`${date}T00:00:00+07:00`), end = new Date(+start + 86400000), loans = loansByAsset.get(asset.key)!;
-      const received = loans.find(row => loanCoversDiary(row, start, end));
-      if (received) return { unitId: received.toUnitId, basis: `Phiếu mượn ${received.code}` };
-      if (loans.some(row => loanBlocksOwnerDiary(row, start, end))) return null;
-      const history = transfersByAsset.get(asset.key)!;
-      const effective = allocationBasisDuring(history, asset, start, end, requiresDiaryAllocation(asset.complexCode));
-      if (effective?.unitId && effective.kind !== 'CURRENT_UNIT') {
-        return effective.kind === ADMIN_ALLOCATION_BASELINE
-          ? { unitId: effective.unitId, basis: 'Nháp ban đầu · Biên bản mặc định' }
-          : { unitId: effective.unitId, basis: `BBBG #${effective.recordId}`, allocationId: effective.recordId };
-      }
-      if (effective?.unitId && !history.length && asset.allocationDate) return { unitId: effective.unitId, basis: `Ngày phân bổ ${dateText(asset.allocationDate)}` };
-      return null;
-    };
+    const ownerOn = (asset: typeof assets[number], date: string) =>
+      diaryOwner(asset, date, transfersByAsset.get(asset.key)!, loansByAsset.get(asset.key)!);
     const now = new Date(), today = localToday(now);
     const from = periodFor(range.from, 'MONTH').from, monthEnd = periodFor(range.to, 'MONTH').to, to = monthEnd > today ? today : monthEnd;
-    const missingKey = (assetKey: string, unitId: number, day: string) => `${sourceType}:MISSING:${assetKey}:${unitId}:${day}:${day}`;
-    const scheduleChecks = new Map<string, { assetKey: string; unitId: number; day: string; gap?: ScheduleGap }>();
-    const driverGaps: { resource: { key: string; code: string; name: string }; unitId: number; day: string; gap: ScheduleGap }[] = [];
-    if (!gpsCheck) {
-      const [lastScheduled, openRows, closedScheduleRows] = await Promise.all([
-        this.lastScheduledDays(new Set(byKey.keys()), today),
-        this.db.alertEvent.findMany({ where: { sourceType, managementUnitId: { in: ids }, ...activeScheduleGap }, select: { dedupeKey: true, metadataJson: true } }),
-        this.db.alertEvent.findMany({ where: { sourceType, managementUnitId: { in: ids }, alertType: 'MISSING',
-          explanationClosedAt: { not: null }, explanationRearmedAt: null, exceptionScheduleActive: true },
-          select: { dedupeKey: true, metadataJson: true } }),
-      ]);
-      for (const row of [...openRows, ...closedScheduleRows]) {
-        const item = (row.metadataJson as unknown as { evidence?: ExceptionEvidence })?.evidence;
-        if (row.dedupeKey && item) scheduleChecks.set(row.dedupeKey, { assetKey: item.assetKey, unitId: item.managementUnitId, day: item.from });
-      }
-      const gapOn = (lastDay: string) => {
-        const warning = openScheduleGap(lastDay, today);
-        if (!warning) return null;
-        const gap: ScheduleGap = {
-          firstDay: warning.firstDay, active: true, lastScheduledDay: lastDay,
-          level: today >= warning.alertDay ? 'ALERT' : 'REMINDER',
-        };
-        return { day: warning.warningDay, gap };
-      };
-      for (const [assetKey, lastDay] of lastScheduled.assets) {
-        const warning = gapOn(lastDay);
-        if (!warning) continue;
-        const asset = byKey.get(assetKey)!;
-        const owner = ownerOn(asset, today);
-        if (!owner || !ids.includes(owner.unitId) || ownerOn(asset, lastDay)?.unitId !== owner.unitId || ownerOn(asset, warning.day)?.unitId !== owner.unitId) continue;
-        const key = missingKey(assetKey, owner.unitId, warning.day);
-        scheduleChecks.set(key, { assetKey, unitId: owner.unitId, ...warning });
-      }
-      const drivers = [...lastScheduled.drivers.values()].filter(({ unitId }) => ids.includes(unitId));
-      const driverUnits = drivers.length ? await this.db.driverManagementUnit.findMany({
-        where: { id: { in: ids }, status: 'ACTIVE' }, select: { id: true, complexCode: true, code: true, name: true },
-      }) : [];
-      for (const { driver, day, unitId } of drivers) {
-        const unit = driverUnits.find(row => row.id === unitId);
-        const warning = gapOn(day);
-        if (!warning || !unit || !workDriverMatches(driver, [unit])) continue;
-        driverGaps.push({ resource: { key: `DRIVER:${driver.id}`, code: driver.empCode, name: driver.fullName }, unitId, ...warning });
-      }
-    }
-    const extraDates = [...new Set([...scheduleChecks.values()].map(row => row.day).filter(day => day < from || day > to))].map(day => reportDay(day));
     const reportDate = { gte: reportDay(from), lte: reportDay(to) };
-    const reportDates = extraDates.length ? { OR: [{ reportDate }, { reportDate: { in: extraDates } }] } : { reportDate };
-    const [reports, days] = await Promise.all([
+    const reportDates = { reportDate };
+    const driverRoster = gpsCheck ? [] : (await this.diaryRoster(complexes)).flatMap(({ employee, unit }) => {
+      if (!unit || !ids.includes(unit.id)) return [];
+      const joined = employee.joinedDate?.slice(0, 10);
+      return [{ employee, unitId: unit.id, start: joined && /^\d{4}-\d{2}-\d{2}$/.test(joined) ? joined : localToday(employee.createdAt) }];
+    });
+    const startsAt = new Date(range.from + 'T00:00:00+07:00');
+    const endsAt = new Date(+new Date(range.to + 'T00:00:00+07:00') + 86400000);
+    const validSchedule = { reportable: true, startAt: { lt: endsAt }, endAt: { gt: startsAt } };
+    const [reports, days, assignments] = await Promise.all([
       this.db.fleetDailyReport.findMany({ where: { managementUnitId: { in: ids }, ...reportDates }, include: { assignment: { select: { batchId: true } } }, orderBy: { id: 'asc' } }),
       this.db.fleetVehicleDayReport.findMany({ where: { managementUnitId: { in: ids }, ...reportDates }, orderBy: { id: 'asc' } }),
+      gpsCheck ? [] : this.db.fleetWorkAssignment.findMany({
+        where: { managementUnitId: { in: ids }, schedules: { some: validSchedule } },
+        select: { managementUnitId: true, vehicleId: true, implementId: true, driverEmployeeId: true, snapshotJson: true,
+          schedules: { where: validSchedule, select: { startAt: true, endAt: true } } },
+      }),
     ]);
+    const assignedDays = new Set<string>();
+    for (const assignment of assignments) {
+      const keys = [
+        assignment.vehicleId ? `VEHICLE:${assignment.vehicleId}` : assignment.implementId ? `IMPLEMENT:${assignment.implementId}` : null,
+        workSupplementalKey(assignment.snapshotJson),
+        assignment.driverEmployeeId ? `DRIVER:${assignment.driverEmployeeId}` : null,
+      ].filter(Boolean);
+      for (const slot of assignment.schedules) {
+        const first = localToday(new Date(Math.max(+slot.startAt, +startsAt)));
+        const last = localToday(new Date(Math.min(+slot.endAt, +endsAt) - 1));
+        for (let time = +reportDay(first); time <= +reportDay(last); time += 86400000) {
+          const date = dateText(new Date(time));
+          for (const key of keys) assignedDays.add(`${assignment.managementUnitId}:${key}:${date}`);
+        }
+      }
+    }
     const official = reports.filter(row => row.status === 'ACCEPTED' && row.confirmedById != null), officialDays = days.filter(row => row.status === 'ACCEPTED' && row.confirmedById != null);
-    const confirmedKeys = new Set([...official.flatMap(row => [row.vehicleId ? 'VEHICLE:' + row.vehicleId : 'IMPLEMENT:' + row.implementId, workSupplementalKey(row.valuesJson)].filter(Boolean).map(key => `${row.managementUnitId}:${key}:${dateText(row.reportDate)}`)), ...officialDays.map(row => `${row.managementUnitId}:${row.assetKey}:${dateText(row.reportDate)}`)]);
+    const confirmedKeys = new Set<string>(), timelyKeys = new Set<string>();
+    const diarySources = new Map<string, { reportIds: number[]; dayReportIds: number[] }>();
+    const addConfirmation = (row: typeof official[number] | typeof officialDays[number], keys: (string | null | undefined)[]) => {
+      const day = dateText(row.reportDate);
+      // Legacy confirmations without timestamps cannot establish a new late-report violation.
+      const late = dayCompliance(day, [row], now, 0, day === firstMonitoredDay ? firstOverdueAt : undefined).status === 'LATE';
+      for (const assetKey of keys) {
+        if (!assetKey) continue;
+        const key = `${row.managementUnitId}:${assetKey}:${day}`;
+        confirmedKeys.add(key);
+        if (!late) timelyKeys.add(key);
+        const sources = diarySources.get(key) ?? { reportIds: [], dayReportIds: [] };
+        ('assetKey' in row ? sources.dayReportIds : sources.reportIds).push(row.id);
+        diarySources.set(key, sources);
+      }
+    };
+    official.forEach(row => addConfirmation(row, [row.vehicleId ? `VEHICLE:${row.vehicleId}` : `IMPLEMENT:${row.implementId}`, workSupplementalKey(row.valuesJson), row.operatorEmployeeId ? `DRIVER:${row.operatorEmployeeId}` : null]));
+    officialDays.forEach(row => addConfirmation(row, [row.assetKey]));
     const evidence: ExceptionEvidence[] = [];
     const base = (asset: Pick<typeof assets[number], 'key' | 'code' | 'name'>, unitId: number, kind: ExceptionKind, start: string, finish: string, suffix = ''): ExceptionEvidence => ({ kind, key: `${sourceType}:${kind}:${asset.key}:${unitId}:${start}:${finish}${suffix}`, assetKey: asset.key, assetCode: asset.code, assetName: asset.name, managementUnitId: unitId, from: start, to: finish, state: 'NORMAL', reason: '', actual: null, standard: null, limit: null, reportIds: [], dayReportIds: [], configVersion: null, details: {} });
     if (gpsCheck) {
@@ -545,43 +567,36 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
         details: { jobId: report.jobId, jobCode: values.jobCode, jobName: values.jobName, allocationEvidenceId, purposeJobIds },
       });
     }
-    const checkedScheduleKeys = new Set(scheduleChecks.keys());
-    for (const { resource, unitId, day, gap } of driverGaps) {
-      const item = base(resource, unitId, 'MISSING', day, day);
-      evidence.push({ ...item, state: 'REVIEW', reason: scheduleGapReason(gap), details: { reportOverdue: false, scheduleGap: gap } });
-      checkedScheduleKeys.add(item.key);
-    }
-    const addFollowUp = (asset: typeof assets[number], owner: { unitId: number; basis: string }, day: string, gap?: ScheduleGap) => {
-      const reported = confirmedKeys.has(`${owner.unitId}:${asset.key}:${day}`);
-      const followUp = reportFollowUp(day, reported, gap, now);
-      const isWork = (row: typeof reports[number]) => row.managementUnitId === owner.unitId && dateText(row.reportDate) === day && (same(row, asset) || workSupplementalKey(row.valuesJson) === asset.key);
-      const isDayReport = (row: typeof days[number]) => row.managementUnitId === owner.unitId && row.assetKey === asset.key && dateText(row.reportDate) === day;
-      evidence.push({
-        ...base(asset, owner.unitId, 'MISSING', day, day), state: followUp.state, reason: followUp.reason,
-        actual: reported ? 1 : 0, standard: 1, limit: 1,
-        reportIds: official.filter(isWork).map(row => row.id), dayReportIds: officialDays.filter(isDayReport).map(row => row.id),
-        details: {
-          allocationBasis: owner.basis, reportOverdue: followUp.reportOverdue, ...(gap ? { scheduleGap: gap } : {}),
-          pendingReportIds: reports.filter(row => row.status !== 'ACCEPTED' && isWork(row)).map(row => row.id),
-          pendingDayReportIds: days.filter(row => row.status !== 'ACCEPTED' && isDayReport(row)).map(row => row.id),
-        },
-      });
-    };
-    for (let time = +reportDay(range.from); time <= +reportDay(range.to); time += 86400000) {
+    for (let time = +reportDay(missingFrom); time <= +reportDay(range.to); time += 86400000) {
       const day = dateText(new Date(time));
-      if (!missingReport(day, false, now)) continue;
+      const overdueAt = day === firstMonitoredDay ? firstOverdueAt : undefined;
+      if (!missingReport(day, false, now, overdueAt)) continue;
+      const add = (resource: Pick<typeof assets[number], 'key' | 'code' | 'name'>, unitId: number, basis?: string) => {
+        const key = `${unitId}:${resource.key}:${day}`;
+        const reported = confirmedKeys.has(key);
+        const assigned = assignedDays.has(key);
+        const followUp = assigned
+          ? { state: 'NORMAL' as const, reason: 'Xe hoặc tài xế đã có ít nhất một công việc trong ngày.', reportOverdue: false }
+          : reportFollowUp(day, reported, undefined, now, timelyKeys.has(key), overdueAt);
+        const deadlineName = overdueAt ? `hạn ngày ${firstOverdueOn}` : 'D+3';
+        evidence.push({
+          ...base(resource, unitId, 'MISSING', day, day), ...followUp,
+          reason: resource.key.startsWith('DRIVER:') && followUp.reportOverdue
+            ? reported ? `Đơn vị đã nhập bổ sung nhật ký tài xế sau ${deadlineName}.` : `Đơn vị chưa lưu hoàn thành nhật ký tài xế sau ${deadlineName}.`
+            : followUp.reason,
+          actual: reported ? 1 : 0, standard: 1, limit: 1,
+          ...diarySources.get(key),
+          details: { allocationBasis: basis, assigned, reportOverdue: followUp.reportOverdue, reportedLate: reported && followUp.reportOverdue,
+            ...(overdueAt ? { reportOverdueOn: firstOverdueOn } : {}) },
+        });
+      };
       for (const asset of assets) {
         const owner = ownerOn(asset, day);
-        if (!owner || !ids.includes(owner.unitId)) continue;
-        const key = missingKey(asset.key, owner.unitId, day);
-        addFollowUp(asset, owner, day, scheduleChecks.get(key)?.gap);
-        scheduleChecks.delete(key);
+        if (owner && ids.includes(owner.unitId)) add(asset, owner.unitId, owner.basis);
       }
-    }
-    for (const { assetKey, unitId, day, gap } of scheduleChecks.values()) {
-      const asset = byKey.get(assetKey);
-      const owner = asset && ownerOn(asset, day);
-      if (asset && owner?.unitId === unitId) addFollowUp(asset, owner, day, gap);
+      for (const { employee, unitId, start } of driverRoster) {
+        if (day >= start) add({ key: `DRIVER:${employee.id}`, code: employee.empCode, name: employee.fullName }, unitId);
+      }
     }
     const fuelGroups = new Map<string, { item: ExceptionEvidence; work: typeof official; idle: typeof officialDays; revision?: ConfigRevision }>();
     const add = (row: typeof official[number] | typeof officialDays[number], idle: boolean) => {
@@ -608,36 +623,7 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
       evidence.push(group.item);
     }
 
-    await this.persist(evidence, ids, range, rules.map(row => ({ id: row.id, updatedAt: row.updatedAt })), false, checkedScheduleKeys, lease);
-  }
-  private async lastScheduledDays(assetKeys: Set<string>, today: string) {
-    const end = new Date(+new Date(`${today}T00:00:00+07:00`) + 86400000);
-    const slots = { startAt: { lt: end }, OR: [{ active: true }, { reportable: true }] };
-    // Keep schedule continuity across unit changes. Only emit evidence for an authorized owner.
-    const assignments = await this.db.fleetWorkAssignment.findMany({
-      where: { schedules: { some: slots } },
-      select: {
-        vehicleId: true, implementId: true, snapshotJson: true, managementUnitId: true,
-        driverEmployee: { select: { id: true, empCode: true, fullName: true, position: true, status: true, complex: true, enterprise: true, team: true, farm: true } },
-        schedules: { where: slots, select: { endAt: true } },
-      },
-      orderBy: { id: 'asc' },
-    });
-    const assets = new Map<string, string>();
-    const drivers = new Map<number, { day: string; unitId: number; driver: typeof assignments[number]['driverEmployee'] }>();
-    for (const task of assignments) {
-      const primary = task.vehicleId ? `VEHICLE:${task.vehicleId}` : `IMPLEMENT:${task.implementId}`;
-      const keys = [primary, workSupplementalKey(task.snapshotJson)].filter((key): key is string => !!key && assetKeys.has(key));
-      for (const slot of task.schedules) {
-        const last = localToday(new Date(Math.min(+slot.endAt, +end) - 1));
-        for (const key of keys) if ((assets.get(key) || '') < last) assets.set(key, last);
-        const driver = task.driverEmployee;
-        if (driver && (drivers.get(driver.id)?.day || '') <= last) {
-          drivers.set(driver.id, { driver, day: last, unitId: task.managementUnitId });
-        }
-      }
-    }
-    return { assets, drivers };
+    await this.persist(evidence, ids, range, rules.map(row => ({ id: row.id, updatedAt: row.updatedAt })), false, undefined, lease);
   }
   private async persist(evidence: ExceptionEvidence[], ids: number[], range: { from: string; to: string }, rules: { id: number; updatedAt: Date }[], gpsOnly = false, checkedScheduleKeys = new Set<string>(), lease?: ReconcileLease) {
     const now = new Date();
@@ -650,28 +636,32 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
           { occurredAt: { gte: reportDay(range.from), lte: reportDay(range.to) } },
           ...(!gpsOnly ? [{ alertType: 'FUEL', occurredAt: { gte: reportDay(periodFor(range.from, 'MONTH').to), lte: reportDay(periodFor(range.to, 'MONTH').to) } }] : []),
           { dedupeKey: { in: [...new Set([...checkedScheduleKeys, ...evidence.filter(item => item.from < range.from || item.to > range.to).map(item => item.key)])] } },
+          { ...activeScheduleGap, NOT: { metadataJson: { path: '$.evidence.details.reportOverdue', equals: true } } },
         ],
       },
       select: { id: true, dedupeKey: true, status: true, title: true, metadataJson: true, explanationClosedAt: true, explanationRearmedAt: true },
     });
     const byKey = new Map(existing.map(row => [row.dedupeKey, row]));
-    const changes: { id?: number; data: Prisma.AlertEventCreateManyInput; eligible: boolean; newlyEligible: boolean; normalObserved: boolean }[] = [];
+    const changes: { id?: number; data: Prisma.AlertEventCreateManyInput; eligible: boolean; newlyEligible: boolean; normalObserved: boolean; addedViolation: boolean }[] = [];
     const collect = (item: ExceptionEvidence, resolved: boolean, normalObserved = resolved) => {
       const old = byKey.get(item.key);
       const prior = old?.metadataJson as unknown as { fingerprint?: string; history?: unknown[]; evidence?: ExceptionEvidence } | undefined;
-      const previousGap = prior?.evidence?.details.scheduleGap as ScheduleGap | undefined;
-      if (!item.details.scheduleGap && previousGap) item = { ...item, details: { ...item.details, scheduleGap: { ...previousGap, active: false } } };
+      const previousGap = prior?.evidence?.details.scheduleGap as { active: boolean; level: string; endedOn?: string } | undefined;
+      if (!item.details.scheduleGap && previousGap) item = { ...item, details: { ...item.details, scheduleGap: { ...previousGap, active: false, endedOn: previousGap.endedOn || localToday(now) } } };
       const signature = fingerprint({ item, resolved });
       if ((!old && resolved && item.kind !== 'GPS') || prior?.fingerprint === signature && !old?.explanationClosedAt) return;
       const history = [...(prior?.history || []), { at: now.toISOString(), actor: 'Hệ thống', state: resolved ? 'RESOLVED' : item.state, evidence: item }];
-      const currentGap = item.details.scheduleGap as ScheduleGap | undefined;
+      const currentGap = item.details.scheduleGap as { active: boolean; level: string } | undefined;
       const scheduleOnly = item.kind === 'MISSING' && (item.state === 'REVIEW' || (resolved && old?.title.startsWith('Chưa giao việc từ ngày thứ')));
       const scheduleThreshold = currentGap?.level === 'ALERT' ? 4 : 2;
       const [type, idText] = item.assetKey.split(':');
-      const eligible = !resolved && (type === 'VEHICLE' || type === 'IMPLEMENT') && qualifiesForExplanation(item.kind, item.state, item.details);
+      const eligible = !resolved && (type !== 'DRIVER' || item.kind === 'MISSING') && qualifiesForExplanation(item.kind, item.state, item.details);
       const previouslyEligible = !!prior?.evidence && old?.status !== 'RESOLVED' &&
         qualifiesForExplanation(prior.evidence.kind, prior.evidence.state, prior.evidence.details);
-      changes.push({ id: old?.id, eligible, newlyEligible: eligible && !previouslyEligible, normalObserved, data: {
+      const addedViolation = eligible && item.kind === 'MISSING' &&
+        (item.details.reportOverdue === true && prior?.evidence?.details.reportOverdue !== true ||
+          currentGap?.active && currentGap.level === 'ALERT' && (!previousGap?.active || previousGap.level !== 'ALERT'));
+      changes.push({ id: old?.id, eligible, newlyEligible: eligible && !previouslyEligible, normalObserved, addedViolation: !!addedViolation, data: {
         dedupeKey: item.key, sourceType, sourceId: item.assetKey, category: 'SYSTEM', alertType: item.kind,
         severity: item.state === 'VIOLATION' || item.state === 'REVIEW' && (!scheduleOnly || scheduleThreshold === 4) ? 'WARNING' : 'INFO',
         status: resolved ? 'RESOLVED' : 'OPEN',
@@ -689,18 +679,18 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
     for (const old of gpsOnly ? [] : existing) {
       const item = (old.metadataJson as unknown as { evidence?: ExceptionEvidence } | null)?.evidence;
       if (!item || old.status === 'RESOLVED' && (!old.explanationClosedAt || old.explanationRearmedAt) || seen.has(old.dedupeKey!) ||
-          (!checkedScheduleKeys.has(old.dedupeKey!) && (item.to < range.from || item.from > range.to))) continue;
-      const previousGap = item.details.scheduleGap as ScheduleGap | undefined;
-      const details = item.kind === 'MISSING' ? { ...item.details, reportOverdue: false, ...(previousGap ? { scheduleGap: { ...previousGap, active: false } } : {}) } : item.details;
+          (!checkedScheduleKeys.has(old.dedupeKey!) && !item.details.scheduleGap && (item.to < range.from || item.from > range.to))) continue;
+      const previousGap = item.details.scheduleGap as { active: boolean; level: string; endedOn?: string } | undefined;
+      const details = item.kind === 'MISSING' ? { ...item.details, reportOverdue: false, ...(previousGap ? { scheduleGap: { ...previousGap, active: false, endedOn: previousGap.endedOn || localToday(now) } } : {}) } : item.details;
       collect({ ...item, state: 'NORMAL', reason: 'Đã đối chiếu lại sau cập nhật dữ liệu; căn cứ ngoại lệ trước không còn hiệu lực.', details }, true, false);
     }
+    const auto = automaticExplanationsEnabled(now);
     for (let offset = 0; offset < changes.length; offset += 50) {
       const batch = changes.slice(offset, offset + 50);
       await this.db.$transaction(async tx => {
         if (lease) await this.renewLease(tx, lease);
-        for (const rule of rules) if (!await tx.alertRule.findFirst({ where: rule, select: { id: true } })) throw new ConflictException('Cấu hình UC19 vừa thay đổi; đối chiếu lại.');
+        for (const rule of rules) if (!await tx.alertRule.findFirst({ where: rule, select: { id: true } })) throw new ConflictException('Cấu hình ngoại lệ vận hành vừa thay đổi; đối chiếu lại.');
         const inserts = batch.filter(change => !change.id);
-        const auto = automaticExplanationsEnabled(now);
         for (const change of batch) {
           if (!change.id) continue;
           await lockExceptionSource(tx, change.id);
@@ -709,6 +699,8 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
           } });
           if (!current || current.dedupeKey !== change.data.dedupeKey) continue;
           if (current.explanationClosedAt) {
+            // Each diary day has its own key. A new day starts a new cycle.
+            if (change.data.alertType === 'MISSING' && (change.data.vehicleId || change.data.implementId)) continue;
             if (change.normalObserved && !current.explanationRearmedAt) {
               await tx.alertEvent.update({ where: { id: change.id }, data: { explanationRearmedAt: now } });
             } else if (change.eligible && current.explanationRearmedAt && now >= current.explanationRearmedAt) {
@@ -720,13 +712,26 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
             continue;
           }
           const updated = await tx.alertEvent.update({ where: { id: change.id }, data: change.data });
-          if (auto && change.newlyEligible) await createAutomaticExplanation(tx, updated);
+          if (change.addedViolation) await tx.fleetExceptionExplanation.updateMany({
+            where: {
+              automatic: true, status: { in: ['WAITING', 'SUPPLEMENT'] },
+              ...(updated.sharedExplanationId ? { id: updated.sharedExplanationId } : { alertEventId: updated.id }),
+            },
+            data: { assignmentCheckedAt: null },
+          });
+          if (auto && change.newlyEligible && !isVehicleFollowUpViolation(updated)) await createAutomaticExplanation(tx, updated);
         }
         if (inserts.length) await tx.alertEvent.createMany({ data: inserts.map(change => change.data) });
-        if (auto) for (const change of inserts.filter(change => change.newlyEligible)) {
+        if (auto) for (const change of inserts.filter(change => change.newlyEligible && !isVehicleFollowUpViolation(change.data))) {
           const source = await tx.alertEvent.findUniqueOrThrow({ where: { dedupeKey: change.data.dedupeKey! } });
           await createAutomaticExplanation(tx, source);
         }
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+    }
+    if (!gpsOnly) for (const unitId of ids) {
+      await this.db.$transaction(async tx => {
+        if (lease) await this.renewLease(tx, lease);
+        await reconcileVehicleFollowUpExplanations(tx, unitId, auto);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     }
   }

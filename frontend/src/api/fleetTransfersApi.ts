@@ -1,3 +1,4 @@
+import type { VehicleProfile } from '../types';
 import { assetOwnership } from '../utils/fleetRental';
 import { apiClient, apiService } from './client';
 import { FleetDocument } from './fleetDocumentsApi';
@@ -24,6 +25,7 @@ export interface FleetTransfer {
   events: Array<{ action: string; actorId: number; actorName: string; actorUsername?: string; actorGroupCode?: string | null; at: string; note: string; documentRef?: string | null; oldDate?: string; newDate?: string }>;
 }
 export interface AllocationAsset {
+  workshop?: Pick<VehicleProfile, 'maintenanceHourStandardId' | 'maintenanceKmStandardId' | 'maintenanceAlertTier' | 'activeWorkshopTypes'>;
   vehicleTypeId?: number | null;
   ownership?: string;
   typeCode?: string; regionCode?: string; notes?: string; driverCode?: string; attachedVehicleCode?: string; attachedVehicleName?: string;

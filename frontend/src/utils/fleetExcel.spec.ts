@@ -8,6 +8,7 @@ import { AssetImportRow, previewFleetAssetImport, previewUnifiedFleetAssetImport
 import { compareReportRows, comparisonWorkbook, readReportComparison } from './fleetReportComparison';
 import { fleetReportWorkbook, reportExcelData } from './fleetReportExcel';
 import { FleetReport, FleetReportRow } from '../api/fleetReportApi';
+import { usePermissions } from '../store/usePermissions';
 import { useAppStore } from '../store/useAppStore';
 import { driverManagementApi } from '../api/driverManagementApi';
 import { fleetTransfersApi } from '../api/fleetTransfersApi';
@@ -22,6 +23,44 @@ const source = { 'MÃ XE/MMTB': '0001', 'TÊN XE/MMTB': 'Máy đào', 'MÃ CHỦ
 const workbook = (rows: Record<string, unknown>[], name = 'Xe_MMTB') => { const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(rows), name); return book; };
 const templateBook = async (...args: Parameters<typeof buildFleetAssetTemplate>) => { const {book} = await buildFleetAssetTemplate(...args); return XLSX.read(await book.xlsx.writeBuffer(),{type:'buffer'}); };
 const fileFromBook = (book: XLSX.WorkBook, name = 'data.xlsx') => { const file = new File([XLSX.write(book, { type: 'array', bookType: 'xlsx' })], name); Object.defineProperty(file, 'arrayBuffer', { value: async () => XLSX.write(book, { type: 'array', bookType: 'xlsx' }) }); return file; };
+it('receives new descriptive references and years with suggestions, retaining the source without blocking', async () => {
+  const get = vi.mocked(apiClient.get).getMockImplementation()!;
+  vi.mocked(apiClient.get).mockImplementation(async (url, config: any) => {
+    if (config?.params?.type === 'VEHICLE_ORIGIN') return { data: { data: [{ name: 'TRUNG QUỐC', code: 'CN', status: 'HOAT_DONG' }] } } as any;
+    return get(url, config);
+  });
+  const [row] = await previewFleetAssetImport(fileFromBook(workbook([{ ...source, 'NHÃN HIỆU': 'Hãng mới', 'MODEL': 'Model mới', 'XUẤT XỨ': 'Trhung Quuoc', 'NĂM SẢN XUẤT': 2027, 'NĂM NHẬP': 2028 }])), 'VEHICLE', 'KOUN_MOM', [type], [], 'KLH', false, true);
+  expect(row.state).toBe('ready');
+  expect(row.fieldErrors).toEqual({});
+  expect(row.fieldWarnings?.origin.join(' ')).toContain('TRUNG QUỐC');
+  expect(row.payload).toMatchObject({ manufacturer: 'Hãng mới', modelName: 'Model mới', origin: 'Trhung Quuoc', manufactureYear: 2027, catalogAttributes: { receivedYear: '2028' }, receiptSource: { origin: 'Trhung Quuoc' } });
+  await saveFleetAssetRows([row], new Set([row.id]), () => {});
+  expect(apiService.createVehicle).toHaveBeenCalledWith(expect.objectContaining({ receiptSource: expect.any(Object) }), true);
+});
+it('receipt checks duplicate MMTB codes only and keeps protected unit and classification checks', async () => {
+  vi.mocked(apiService.getVehicles).mockResolvedValue([{ internalCode: 'OLD', licensePlate: '51A-12345', frameNumber: 'F1' }] as any);
+  const [ready, duplicate, wrongUnit, wrongType] = await previewFleetAssetImport(fileFromBook(workbook([
+    { ...source, 'BIỂN SỐ': '51A-12345', 'SỐ KHUNG': 'F1', 'NĂM SẢN XUẤT': -1 },
+    { ...source, 'MÃ XE/MMTB': 'OLD' },
+    { ...source, 'MÃ XE/MMTB': 'NEW2', 'ĐƠN VỊ SỬ DỤNG': 'Không có' },
+    { ...source, 'MÃ XE/MMTB': 'NEW3', 'MÃ CHỦNG LOẠI': 'Không có' },
+  ])), 'VEHICLE', 'KOUN_MOM', [type], [], 'KLH', false, true);
+  expect(ready.state).toBe('ready');
+  expect(ready.payload).not.toHaveProperty('manufactureYear');
+  expect(ready.payload.receiptSource).toMatchObject({ manufactureYear: -1 });
+  expect(duplicate).toMatchObject({ state: 'duplicate', fieldErrors: { code: expect.any(Array) } });
+  expect(wrongUnit).toMatchObject({ state: 'invalid', fieldErrors: { assignedUnitCode: expect.any(Array) } });
+  expect(wrongType).toMatchObject({ state: 'invalid', fieldErrors: { category: expect.any(Array) } });
+});
+it('attaches reception errors to their own source fields and leaves correct identifiers alone', async () => {
+  const rows = await previewFleetAssetImport(fileFromBook(workbook([{ ...source, 'NĂM SẢN XUẤT': -1, 'ĐƠN VỊ SỬ DỤNG': 'KHONG_CO', 'SĐT': '0900' }])), 'VEHICLE', 'KOUN_MOM', [type], [], 'KLH');
+  expect(rows[0].state).toBe('invalid');
+  expect(rows[0].fieldErrors?.manufactureYear[0]).toContain('Năm sản xuất');
+  expect(rows[0].fieldErrors?.assignedUnitCode[0]).toContain('Đơn vị sử dụng');
+  expect(rows[0].fieldErrors?.code).toBeUndefined();
+  expect(rows[0].fieldErrors?.managerPhone).toBeUndefined();
+  expect(rows[0].original?.['NĂM SẢN XUẤT']).toBe(-1);
+});
 beforeEach(() => { vi.clearAllMocks(); useAppStore.setState({currentUser: {id:1, role:'SUPER_ADMIN', username:'admin', fullName:'Admin'}}); vi.mocked(driverManagementApi.getUnits).mockResolvedValue([{id:10, code:'DV10', name:'Đơn vị 10', status:'ACTIVE', level:'TEAM', complexCode:'KOUN_MOM', managerName:'Người nhận'}] as any); vi.mocked(apiClient.get).mockImplementation(async (_url, config:any) => ({data:{data: config?.params?.type === 'COMPLEX' ? [{ code: 'KOUN_MOM', name: 'Khu liên hợp Koun Mom', status: 'HOAT_DONG' }] : config?.params?.type === 'VEHICLE_GROUP' ? ['MAY_CONG_TRINH','THIET_BI_PHU_TRO','TAI_SAN_KHAC','CUSTOM'].map(code=>({code,status:'HOAT_DONG'})) : config?.params?.type === 'RENTAL_CONTRACTOR' ? [{name:'Nhà thầu A',code:'NT-001',status:'HOAT_DONG'}] : []}}) as any); vi.mocked(apiService.getVehicles).mockResolvedValue([]); vi.mocked(apiService.getAllImplements).mockResolvedValue({ items: [], total: 0 } as any); vi.mocked(apiService.createVehicle).mockResolvedValue({} as any); vi.mocked(apiService.createImplement).mockResolvedValue({} as any); });
 
 it.each(['MÃ XE/MMTB','Mã tài sản (Bravo)','BIỂN SỐ','SỐ KHUNG','SỐ MÁY'])('blocks duplicate %s in a file while permitting duplicate names',async field=>{
@@ -51,15 +90,21 @@ it('leaves a missing code unresolved when the name matches multiple series', asy
   const [row] = await previewUnifiedFleetAssetImport(fileFromBook(workbook([{ ...source, 'MÃ XE/MMTB': '' }])), 'ALL', [type], [], 'KLH');
   expect(row).toMatchObject({ code: '', state: 'invalid', codeHint: expect.stringContaining('2 hồ sơ cùng tên') });
 });
-it('imports a unit and both quota rates atomically without a transfer or hand-entered HR',async()=>{
-  const [row]=await previewFleetAssetImport(fileFromBook(workbook([{...source,'ĐƠN VỊ SỬ DỤNG':'DV000010','Định mức theo giờ (Lít/h)':12.5,'Định mức theo km (Lít/km)':0.35}])),'VEHICLE','KOUN_MOM',[type],[],'KLH');
-  expect(row).toMatchObject({state:'ready',payload:{initialUnitId:10,catalogAttributes:{fuelQuotaHour:'12.5',fuelQuotaKm:'0.35'}}});
+it('imports a unit and one quota atomically without a transfer or hand-entered HR',async()=>{
+  const [row]=await previewFleetAssetImport(fileFromBook(workbook([{...source,'ĐƠN VỊ SỬ DỤNG':'DV000010','Định mức theo giờ (Lít/h)':12.5}])),'VEHICLE','KOUN_MOM',[type],[],'KLH');
+  expect(row).toMatchObject({state:'ready',payload:{initialUnitId:10,catalogAttributes:{fuelQuotaHour:'12.5'}}});
   expect(row.allocation).toBeUndefined();
   await saveFleetAssetRows([row],new Set([row.id]),()=>{});
   expect(apiService.createVehicle).toHaveBeenCalledWith(expect.objectContaining({initialUnitId:10}),true);
   expect(fleetTransfersApi.create).not.toHaveBeenCalled();
   expect(row.payload).not.toHaveProperty('managerPhone');
   expect(row.payload).not.toHaveProperty('initialUnitDate');
+});
+it.each([0,12.5])('marks both quota cells as invalid when both are supplied, including %s', async hour => {
+ const [row]=await previewFleetAssetImport(fileFromBook(workbook([{...source,'Định mức theo giờ (Lít/h)':hour,'Định mức theo km (Lít/km)':0.35}])),'VEHICLE','KOUN_MOM',[type],[],'KLH');
+ expect(row.state).toBe('invalid');
+ expect(row.fieldErrors?.fuelQuotaHour?.[0]).toContain('một định mức');
+ expect(row.fieldErrors?.fuelQuotaKm?.[0]).toContain('một định mức');
 });
 it('matches catalog variants uniquely, suggests typos and scopes models to the selected brand',async()=>{
   const get=vi.mocked(apiClient.get).getMockImplementation()!;
@@ -252,10 +297,11 @@ it('keeps formatted numeric identifiers and rejects duplicate column names', asy
   const sheet = XLSX.utils.aoa_to_sheet([['Mã', ' mã '], ['A', 'B']]);
   expect(() => worksheetRows(sheet)).toThrow('trùng');
 });
-it('reads older templates with two contractor aliases without losing the populated value and rejects conflicting aliases', async () => {
+it('reads older templates and reports conflicting aliases on their row', async () => {
   const file = fileFromBook(workbook([{ ...source, 'NHÀ THẦU CHO THUÊ': 'Nhà thầu A', 'ĐƠN VỊ CHO THUÊ XE': '' }]));
   expect((await readFleetAssetFile(file, 'VEHICLE'))[0].source.rentalContractor).toBe('Nhà thầu A');
-  await expect(readFleetAssetFile(fileFromBook(workbook([{ ...source, 'NHÀ THẦU CHO THUÊ': 'Nhà thầu A', 'ĐƠN VỊ CHO THUÊ XE': 'Nhà thầu B' }])), 'VEHICLE')).rejects.toThrow('có giá trị khác nhau');
+  const conflicting = await readFleetAssetFile(fileFromBook(workbook([{ ...source, 'NHÀ THẦU CHO THUÊ': 'Nhà thầu A', 'ĐƠN VỊ CHO THUÊ XE': 'Nhà thầu B' }])), 'VEHICLE');
+  expect(conflicting[0].parseFieldErrors.rentalContractor[0]).toContain('có giá trị khác nhau');
 });
 it('downloads a blank template with real catalog codes and accepts its headers', async () => {
   const book = await templateBook('VEHICLE', [type], [category]);
@@ -330,13 +376,19 @@ it.each(['VEHICLE', 'IMPLEMENT'] as const)('roundtrips the %s rental template wi
   expect(fleetTransfersApi.create).not.toHaveBeenCalled();
 });
 it.each(['VEHICLE', 'IMPLEMENT'] as const)('creates a new %s without requiring allocation or creating a transfer', async kind => {
-  useAppStore.setState({ currentUser: { id: 1, role: 'DISPATCHER', application: 'FLEET' } as any });
+  useAppStore.setState({ currentUser: { id: 1, role: 'DISPATCHER', application: 'FLEET', permissionGroupId: 2 } as any });
   const input = kind === 'VEHICLE' ? source : { ...source, 'MÃ CHỦNG LOẠI': 'DAN_CAY', 'MÃ NHÓM': 'THIET_BI_PHU_TRO' };
   const [row] = await previewFleetAssetImport(fileFromBook(workbook([input])), kind, 'KOUN_MOM', [type], [category], 'KLH');
   expect(row.state).toBe('ready');
   expect(row.allocation).toBeUndefined();
   const progress = vi.fn();
-  await saveFleetAssetRows([row], new Set([row.id]), progress);
+  const previous = usePermissions.getState();
+  try {
+    usePermissions.setState({ userId: '1', access: { groupId: 2, isActive: true, screens: [], actions: {}, permissions: { fleet: ['view'] } } });
+    await expect(saveFleetAssetRows([row], new Set([row.id]), progress)).rejects.toThrow('Không có quyền Nhập Excel');
+    usePermissions.setState({ access: { ...usePermissions.getState().access!, permissions: { fleet: ['view', 'import'] } } });
+    await saveFleetAssetRows([row], new Set([row.id]), progress);
+  } finally { usePermissions.setState(previous); }
   const create = kind === 'VEHICLE' ? apiService.createVehicle : apiService.createImplement;
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ code: '0001' }), true);
   for (const field of ['managementUnitId', 'assignedUnitCode', 'managerName', 'managerPhone', 'allocationDate']) expect(vi.mocked(create).mock.calls[0][0]).not.toHaveProperty(field);
@@ -641,4 +693,12 @@ it.each(['KLH','THUÊ',undefined] as const)('styles %s exports without changing 
  expect(sheet.getCell('B2').numFmt).toBe('@');
  expect(sheet.autoFilter).toBeTruthy();
  expect(sheet.pageSetup.orientation).toBe('landscape');
+});
+
+it('normalizes dotted dates without accepting mixed separators or junk timestamps', () => {
+  expect(strictExcelDate('12.2.2026')).toBe('2026-02-12');
+  expect(strictExcelDate('29.2.2024')).toBe('2024-02-29');
+  expect(() => strictExcelDate('31.2.2026')).toThrow('không tồn tại');
+  expect(() => strictExcelDate('12.2/2026')).toThrow('dd/mm/yyyy');
+  expect(() => strictExcelDate('2026-02-12Ttào lao')).toThrow('không hợp lệ');
 });

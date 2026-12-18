@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+vi.mock('../../../../backend/src/common/utils/daily-diary-workflow', async original => ({ ...await original<Record<string, unknown>>(), DAILY_DIARY_WORKFLOW: { driverEntry: true, staffDirectCompletion: false } }));
 import { MemoryRouter } from 'react-router-dom';
 import { WorkDailyReportsPage } from './WorkDailyReportsPage';
 import { dailyReportsApi, DailyAssignment, DailyEntry } from '../../api/dailyReportsApi';
@@ -23,6 +24,18 @@ beforeEach(() => {
   vi.mocked(dailyReportsApi.transition).mockResolvedValue({ ...report, status: 'ACCEPTED' });
 });
 afterEach(cleanup);
+it.each([['17:00', 2, 8], ['10:00', 0, 3], ['12:00', 1, 4]] as const)('defaults total/idle hours from a 07:00–%s schedule without interval inputs', async (end, idle, actual) => {
+  vi.mocked(dailyReportsApi.assignments).mockResolvedValue([{ ...task, startAt: date + 'T07:00:00+07:00', endAt: date + 'T' + end + ':00+07:00' }]);
+  vi.mocked(dailyReportsApi.list).mockResolvedValue({ items: [], total: 0 });
+  vi.mocked(dailyReportsApi.assignmentInputs).mockResolvedValue({ restPeriod: { start: '11:00', end: '13:00', enabled: true }, teamLeaders: [], supplementalAssets: [], assets: [{ type: 'VEHICLE', id: 31, code: 'XE-31', name: 'Máy kéo', fuelRates: task.fuelRates }] } as any);
+  render(<MemoryRouter><WorkDailyReportsPage /></MemoryRouter>);
+  fireEvent.click(within(await screen.findByRole('article')).getByRole('button', { name: 'Nhập nhật ký' }));
+  await waitFor(() => expect(screen.getByLabelText('Số giờ thực tế', { exact: true })).toHaveValue(actual));
+  expect(screen.getByLabelText('Giờ không hoạt động')).toHaveValue(idle);
+  expect(screen.queryByLabelText('Từ giờ làm việc')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Giờ không hoạt động'), { target: { value: String(idle + 1) } });
+  expect(screen.getByLabelText('Số giờ thực tế', { exact: true })).toHaveValue(actual - 1);
+});
 async function openReport() {
   render(<MemoryRouter><WorkDailyReportsPage /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'Xem nhật ký' }));
@@ -34,9 +47,9 @@ it('opens the driver diary as a full table and offers approval from the list', a
   expect(dialog.getByRole('table', { name: 'Nhật ký công việc dạng bảng' })).toBeVisible();
   expect(dialog.queryByLabelText('Đồng hồ đầu')).toBeNull();
   expect(dialog.queryByRole('button', { name: 'Từ chối' })).toBeNull();
-  expect(dialog.queryByRole('button', { name: 'Duyệt' })).toBeNull();
+  expect(dialog.queryByRole('button', { name: 'Xác nhận và khóa sổ' })).toBeNull();
   fireEvent.click(dialog.getByRole('button', { name: 'Quay lại danh sách' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Duyệt' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận và khóa sổ' }));
   await waitFor(() => expect(dailyReportsApi.transition).toHaveBeenCalledWith(report, 'confirm', ''));
 });
 it('lets a driver choose an employee leader when the assignment carried a sample leader', async () => {
@@ -63,7 +76,7 @@ it('keeps the table read-only when the account lacks confirmation rights', async
   vi.mocked(canUseScreen).mockImplementation((_screen, action = 'view') => action === 'view');
   const dialog = await openReport();
   expect(dialog.getByRole('table', { name: 'Nhật ký công việc dạng bảng' })).toBeVisible();
-  expect(dialog.queryByRole('button', { name: 'Duyệt' })).toBeNull();
+  expect(dialog.queryByRole('button', { name: 'Xác nhận và khóa sổ' })).toBeNull();
   expect(dialog.queryByRole('button', { name: 'Từ chối' })).toBeNull();
 });
 it('opens a proxy draft as a read-only table and places Edit on the list', async () => {

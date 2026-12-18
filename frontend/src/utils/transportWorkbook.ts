@@ -1,7 +1,9 @@
+import { checkExcelFile } from './excelImport';
 import * as XLSX from 'xlsx';
 import type { ImportWorkbookPayload } from '../types';
 
 export async function readTransportWorkbook(file: File): Promise<ImportWorkbookPayload> {
+  checkExcelFile(file);
   const buffer = await file.arrayBuffer();
   const digest = await crypto.subtle.digest('SHA-256', buffer);
   const checksum = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');

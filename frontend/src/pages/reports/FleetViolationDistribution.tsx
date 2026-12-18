@@ -12,12 +12,12 @@ const percent = new Intl.NumberFormat('vi-VN', { style: 'percent', maximumFracti
 export function FleetViolationDistribution({ metrics, units }: { metrics: ViolationSeries[]; units: ComparisonUnit[] }) {
   const byId = new Map(units.map(unit => [unit.id, unit]));
   return (
-    <section aria-label="Tỷ trọng vi phạm theo đơn vị" className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+    <section aria-label="Tỷ trọng vi phạm theo đơn vị" className="flex h-full min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-base font-bold text-slate-900">Tỷ trọng vi phạm theo đơn vị (Nhiều nhất / Ít nhất)</h3>
         <p className="text-xs text-slate-600">Tỷ trọng tính trên tổng số vi phạm cùng loại</p>
       </div>
-      <div className="mt-3 grid gap-3 md:grid-cols-3">
+      <div className="mt-3 flex flex-1 flex-wrap gap-3">
         {metrics.map(metric => (
           <ViolationChart key={metric.key} metric={metric} units={units} byId={byId} />
         ))}
@@ -53,7 +53,7 @@ function ViolationChart({
   const sliceLabel = (value: number) => `${number.format(value)} (${percent.format(value / total)})`;
 
   return (
-    <section aria-label={metric.title} className="flex min-w-0 flex-col rounded-xl border border-slate-100 bg-slate-50/60 p-3">
+    <section aria-label={metric.title} className="flex min-w-0 flex-1 basis-80 flex-col rounded-xl border border-slate-100 bg-slate-50/60 p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h4 className="text-sm font-bold text-slate-900">{metric.title}</h4>
         <p className="text-[11px] text-slate-600">{metric.period}</p>

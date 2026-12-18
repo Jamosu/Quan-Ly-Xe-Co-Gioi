@@ -1,10 +1,25 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, expect, it } from 'vitest';
-import { apiErrorMessage } from './apiError';
+import { apiErrorMessage, apiFileErrorMessage } from './apiError';
 import { apiClient } from './client';
 import { useAppStore } from '../store/useAppStore';
 
 const originalAdapter = apiClient.defaults.adapter;
+it('decodes workbook download errors so an empty selection has a clear message', async () => {
+  const message = 'Không có đợt đang mở và còn khối lượng để giao việc.';
+  const blob = new Blob();
+  Object.defineProperty(blob, 'text', { value: async () => JSON.stringify({ message }) });
+  expect(await apiFileErrorMessage(failure(409, blob))).toBe(message);
+});
+it('keeps workbook business errors through the shared response interceptor', async () => {
+  const message = 'Không có đợt đang mở và còn khối lượng để giao việc.';
+  const blob = new Blob();
+  Object.defineProperty(blob, 'text', { value: async () => JSON.stringify({ message }) });
+  apiClient.defaults.adapter = async config => { throw new AxiosError('Request failed', undefined, config, undefined, {
+    config, status: 409, data: blob, headers: {}, statusText: '',
+  }); };
+  await expect(apiClient.post('/fleet-work/batches/assignment-excel', { batchIds: [1] }, { responseType: 'blob' })).rejects.toMatchObject({ response: { data: { message } } });
+});
 afterEach(() => {
   apiClient.defaults.adapter = originalAdapter;
   useAppStore.setState({ headerAlert: null });

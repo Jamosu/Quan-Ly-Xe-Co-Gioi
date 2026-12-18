@@ -20,14 +20,23 @@ describe('Audit date bounds, pagination and download', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
   it('bounds the query and paginates on the server without exposing passwords or domain JSON', async () => {
-    const prisma = { operationalAuditLog: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(123) }, $transaction: (jobs: Promise<any>[]) => Promise.all(jobs) };
+    const prisma = { operationalAuditLog: { findMany: jest.fn().mockResolvedValue([
+      { id: 1, entityType: 'HTTP_REQUEST', action: 'LOGIN', actor: { id: 3, fullName: 'Tên mới' },
+        newValue: { method: 'POST', path: '/api/auth/login?token=secret', status: 200, actor: { username: 'admin', fullName: 'Tên lúc đăng nhập', passwordHash: 'secret' }, body: { password: 'secret' } } },
+      { id: 2, entityType: 'VEHICLE', actor: { id: 3 }, newValue: { passwordHash: 'secret' } },
+    ]), count: jest.fn().mockResolvedValue(123) }, $transaction: (jobs: Promise<any>[]) => Promise.all(jobs) };
     const result = await new AuditService(prisma as any).list({ ...query(), page: 2 });
     expect(result.pagination).toEqual({ total: 123, totalPages: 5, page: 2, limit: 30 });
     const args = prisma.operationalAuditLog.findMany.mock.calls[0][0];
     expect(args.orderBy).toEqual([{ createdAt: 'asc' }, { id: 'asc' }]);
     expect(args.take).toBe(30); expect(args.skip).toBe(30);
     expect(args.where.createdAt).toEqual({ gte: new Date(query().from), lte: new Date(query().to) });
-    expect(args.select).not.toHaveProperty('newValue');
+    expect(result.items[0]).toMatchObject({
+      actor: { id: 3, fullName: 'Tên lúc đăng nhập', username: 'admin' },
+      activity: { operation: 'Đăng nhập', path: '/api/auth/login', outcome: 'Thành công' },
+    });
+    expect(result.items.every(row => !('newValue' in row))).toBe(true);
+    expect(JSON.stringify(result)).not.toContain('secret');
     expect(args.select.actor.select).not.toHaveProperty('passwordHash');
   });
   it('downloads every filtered record across batches and escapes CSV formulas', async () => {

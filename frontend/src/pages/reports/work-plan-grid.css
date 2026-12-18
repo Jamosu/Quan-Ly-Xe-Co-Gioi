@@ -29,7 +29,7 @@
 }
 .work-plan-grid tbody th { padding: 0.65rem 0.25rem; background: #f4f8f6; }
 .work-plan-grid td:focus-within { box-shadow: inset 0 0 0 2px #097558; }
-.work-plan-grid td[data-invalid="true"] { background: #fff2f1; }
+.work-plan-grid td[data-invalid="true"] { background: #fecaca; }
 .work-plan-grid input, .work-plan-grid textarea, .work-plan-grid select {
   display: block;
   width: 100%;

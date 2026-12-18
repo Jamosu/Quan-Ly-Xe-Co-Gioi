@@ -6,7 +6,7 @@ import { scopedManagementUnitIds } from '../common/utils/management-scope';
 import { permits } from '../permissions/permission-catalog';
 import { reportDay, ReportValues } from '../daily-reports/daily-report-values';
 import { OperationTransitionDto, StandardDto } from './fleet-operations.dto';
-import { privateDocumentPath, storePlanDocument } from './plan-extraction';
+import { privateDocumentPath } from './plan-extraction';
 
 export const operationJson = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonObject;
 export function requireOperation(actor: OperationalActor, screen: string, action: 'view' | 'create' | 'edit' | 'approve' | 'confirm' | 'cancel') {
@@ -31,7 +31,7 @@ export class TechnicalStandardsService {
     const [complexes, vehicleTypes, jobs] = await Promise.all([this.complexes(actor), this.db.vehicleType.findMany({ select: { id: true, name: true, allowedWorkItems: { select: { id: true } } }, orderBy: { name: 'asc' } }), this.db.catalogItem.findMany({ where: { type: 'DISPATCH_JOB_ITEM', status: 'HOAT_DONG', metadataJson: { path: '$.usage', equals: 'WORK' } }, select: { id: true, name: true, code: true } })]);
     return { complexes, vehicleTypes, jobs };
   }
-  async save(dto: StandardDto, actor: OperationalActor, id?: number) { throw new BadRequestException('UC04 đã chuyển sang định mức theo mã xe, lưu minh chứng và áp dụng ngay.'); }
+  async save(dto: StandardDto, actor: OperationalActor, id?: number) { throw new BadRequestException('Hệ thống đã chuyển sang định mức theo mã xe, lưu minh chứng và áp dụng ngay.'); }
   async transition(id: number, dto: OperationTransitionDto, actor: OperationalActor) { throw new BadRequestException('Định mức theo mã xe không cần cấp duyệt.'); }
   async attach(id: number, expectedVersion: number, file: Express.Multer.File, actor: OperationalActor) { throw new BadRequestException('Đính kèm minh chứng ngay trong popup Cập nhật Xe/MMTB.'); }
   async document(id: number, actor: OperationalActor) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blankPlanItem, clipboardPlanRows, pastePlanCells, planRowErrors, serializeGridRow } from './workPlanGridValues';
+import { blankPlanItem, catalogPlanRow, clipboardPlanRows, pastePlanCells, planRowErrors, serializeGridRow, setPlanCell } from './workPlanGridValues';
 
 describe('bảng kế hoạch', () => {
   it('dán nhiều dòng Excel có STT, số lẻ, ô ghi chú nhiều dòng và ngày Việt Nam', () => {
@@ -22,10 +22,43 @@ describe('bảng kế hoạch', () => {
     const dates = pastePlanCells([], 0, 'startDate', [['01/11/2026', '02/11/2026']], []);
     expect(dates.items?.[0]).toMatchObject({ startDate: '01/11/2026', expectedEndDate: '02/11/2026', title: '' });
   });
+  it('chỉ chấp nhận mã công việc và vị trí khớp danh mục khi lưu bản nhập thủ công', () => {
+    const jobs = [{ id: 'job1', code: 'UI', name: 'Ủi đường' }];
+    const locations = [{ id: 'plot1', code: 'LO-01', name: 'Lô 01', label: 'Lô 01', farmName: 'Nông trường DP1.3' }];
+    const pasted = pastePlanCells([], 0, 'startDate', [['01/11/2026', '', 'UI', 'LO-01', 'Km', '0']], jobs);
+    const row = catalogPlanRow(pasted.items![0], jobs, locations, true);
+    expect(serializeGridRow(row)).toMatchObject({ title: 'Ủi đường', jobId: 'job1', workLocation: 'Lô 01 DP1.3', workLocationId: 'plot1' });
+    expect(planRowErrors(row, true)).toEqual({});
+    const invalid = catalogPlanRow({ ...row, title: 'Việc tự nhập', jobId: '', workLocationId: 'khac-xn' }, jobs, locations);
+    expect(planRowErrors(invalid, true)).toEqual({ title: expect.stringContaining('liên hệ A02/A03') });
+    expect(planRowErrors({ ...row, workLocation: 'Cổng kho vật tư', workLocationId: undefined }, true)).toEqual({});
+  });
   it('dán từ ô đang chọn, giữ ô trống và từ chối vùng vượt giới hạn', () => {
     const result = pastePlanCells([blankPlanItem()], 0, 'workLocation', [['A1', '', '5']], []);
     expect(result.items?.[0]).toMatchObject({ workLocation: 'A1', outputUnit: '', targetQuantity: 5 });
     expect(pastePlanCells([], 199, 'startDate', [['A'], ['B']], []).error).toContain('200');
     expect(pastePlanCells([], 0, 'notes', [['A', 'B']], []).error).toContain('số cột');
   });
+  it('điền ĐVT danh mục khi dán thiếu, giữ ĐVT đã nhập và dữ liệu bản nháp', () => {
+    const jobs = [{ id: '1', code: 'CTMB01', name: 'Đào hạ cote', metadataJson: { targetUnit: 'm3' } }];
+    const row = { ...blankPlanItem(), title: 'CTMB01' };
+    expect(catalogPlanRow(row, jobs, [], true).outputUnit).toBe('m3');
+    expect(catalogPlanRow({ ...row, outputUnit: 'ha' }, jobs, [], true).outputUnit).toBe('ha');
+    expect(catalogPlanRow(row, jobs, []).outputUnit).toBe('');
+  });
+});
+
+it('marks an unrecognized exported job choice at its cell even when saving a file draft', () => {
+  const row = { ...blankPlanItem(), title: 'CV01 · Tên đã sửa sai', workLocation: 'Lô 01', outputUnit: 'Ha', targetQuantity: 1, startDate: '10/12/2026' };
+  expect(planRowErrors(row, false)).toEqual({ title: expect.stringContaining('Chọn lại công việc') });
+});
+
+it('keeps an Excel date-format error until that cell is corrected and omits preview errors from saved data', () => {
+  const row = { ...blankPlanItem(), title: 'Ủi đường', workLocation: 'Lô 1', outputUnit: 'Ha', targetQuantity: 1, startDate: '2026-02-12', dateFormatErrors: { startDate: 'Chỉ dùng dấu /' } };
+  expect(planRowErrors(row, false).startDate).toBe('Chỉ dùng dấu /');
+  const fixed = setPlanCell(row, 'startDate', '12/02/2026', []);
+  expect(planRowErrors(fixed, false)).toEqual({});
+  expect(serializeGridRow(fixed)).not.toHaveProperty('dateFormatErrors');
+  expect(serializeGridRow(fixed).startDate).toBe('2026-02-12');
+  expect(planRowErrors(setPlanCell(row, 'startDate', '12.2.2026', []), false)).toHaveProperty('startDate');
 });

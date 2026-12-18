@@ -34,12 +34,14 @@ function fixture() {
     vehicle: { findMany: jest.fn().mockResolvedValue([{ id: 1, code: 'XE-001', name: 'Máy đào', complexCode: 'KOUN_MOM', managementUnitId: unit.id, allocationDate: new Date('2026-10-01'), assignedUnitCode: '' }]) },
     agriculturalImplement: { findMany: jest.fn().mockResolvedValue([]) },
     driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([{ complexCode: 'KOUN_MOM', managementUnitId: 7, isManagerProjection: false }]) },
+    employeeRecord: { findMany: jest.fn().mockResolvedValue([]) },
     fleetDailyReport: { findMany: jest.fn().mockResolvedValue([]) },
+    fleetExceptionExplanation: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     fleetVehicleDayReport: { findMany: jest.fn().mockResolvedValue([]) },
     fleetWorkAssignment: { findMany: jest.fn().mockResolvedValue([assignment('2026-11-10')]) },
     driverManagementUnit: { findMany: jest.fn().mockResolvedValue([unit]), findUnique: jest.fn().mockResolvedValue({ ...unit, status: 'ACTIVE' }) },
     alertEvent: {
-      findMany: jest.fn(async (query) => query.where?.exceptionScheduleActive === true
+      findMany: jest.fn(async (query) => query.where?.sharedExplanationId === null ? [] : query.where?.exceptionScheduleActive === true
         ? rows.filter(row => row.alertType === 'MISSING' && (query.where.explanationClosedAt ? !!row.explanationClosedAt : row.status === 'OPEN') && (row.metadataJson.evidence.details.scheduleGap as { active: boolean } | undefined)?.active)
         : rows.filter(row => row.alertType !== 'IDLE')),
       findFirst: jest.fn(async (_query) => rows.find(row => row.alertType === 'IDLE')),
@@ -60,65 +62,30 @@ function fixture() {
 }
 afterEach(() => jest.useRealTimers());
 
-it('persists and updates one vehicle-day when both conditions apply, then closes only the part that recovered', async () => {
-  jest.useFakeTimers();
-  const { rows, db, assignment, evaluate } = fixture();
-  jest.setSystemTime(new Date('2026-11-11T00:00:00+07:00'));
+it('does not create a scheduling warning before the D+3 deadline', async () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-11-13T00:00:00+07:00'));
+  const { rows, db, evaluate } = fixture();
   await evaluate('2026-11-11');
   expect(rows).toHaveLength(0);
-
-  jest.setSystemTime(new Date('2026-11-12T00:00:00+07:00'));
-  await evaluate('2026-11-12');
-  expect(rows).toHaveLength(1);
-  const alert = rows[0];
-  expect(alert).toMatchObject({
-    alertType: 'MISSING', status: 'OPEN', title: 'Chưa giao việc từ ngày thứ 2',
-    metadataJson: { evidence: { from: '2026-11-12', state: 'REVIEW', details: { reportOverdue: false, scheduleGap: { active: true } } } },
-  });
-  await evaluate('2026-11-12');
-  expect(alert.metadataJson.history).toHaveLength(1);
-
-  jest.setSystemTime(new Date('2026-11-16T00:00:00+07:00'));
-  await evaluate('2026-11-12');
-  expect(rows).toEqual([alert]);
-  expect(alert.metadataJson.evidence).toMatchObject({ state: 'VIOLATION', details: { reportOverdue: true, scheduleGap: { active: true } } });
-
-  db.fleetWorkAssignment.findMany.mockResolvedValue([assignment('2026-11-10'), assignment('2026-11-16', 99)]);
-  await evaluate('2026-11-16');
-  expect(alert.metadataJson.evidence).toMatchObject({ state: 'VIOLATION', details: { reportOverdue: true, scheduleGap: { active: false } } });
-
-  db.fleetVehicleDayReport.findMany.mockResolvedValue([{ id: 71, reportDate: new Date('2026-11-12'), managementUnitId: 7, assetKey: 'VEHICLE:1', vehicleId: 1, status: 'ACCEPTED', confirmedById: 8, snapshotJson: {} }]);
-  await evaluate('2026-11-12');
-  expect(alert).toMatchObject({ id: 1, status: 'RESOLVED', metadataJson: { evidence: { state: 'NORMAL', dayReportIds: [71] } } });
-  expect(alert.metadataJson.history).toHaveLength(4);
+  expect(db.fleetWorkAssignment.findMany).toHaveBeenCalledTimes(1);
 });
 
-it('keeps a confirmed old gap visible in the current period until the vehicle has a schedule, and preserves legacy IDs', async () => {
-  jest.useFakeTimers().setSystemTime(new Date('2026-11-02T08:00:00+07:00'));
-  const { rows, db, assignment, evaluate, service } = fixture();
-  db.fleetWorkAssignment.findMany.mockResolvedValue([assignment('2026-10-28')]);
-  db.fleetVehicleDayReport.findMany.mockResolvedValue([{ id: 71, reportDate: new Date('2026-10-30'), managementUnitId: 7, assetKey: 'VEHICLE:1', vehicleId: 1, status: 'ACCEPTED', confirmedById: 8, snapshotJson: {} }]);
-  await evaluate('2026-11-01', '2026-11-02');
-  const active = rows[0];
-  expect(active.metadataJson.evidence).toMatchObject({ from: '2026-10-30', state: 'REVIEW', details: { reportOverdue: false, scheduleGap: { active: true } } });
-  rows.push({ ...active, id: 9, dedupeKey: 'retired', alertType: 'IDLE' });
-  const actor = { id: 1, role: 'SUPER_ADMIN', unit: 'TOAN_KLH' } as const;
-  await service.list({ month: '2026-11', kind: 'MISSING', state: 'ACTIVE' }, actor);
-  expect(db.alertEvent.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { AND: expect.arrayContaining([
-    { alertType: 'MISSING' }, { OR: expect.arrayContaining([expect.objectContaining({ alertType: 'MISSING', exceptionScheduleActive: true })]) },
-  ]) } }));
-  db.fleetWorkAssignment.findMany.mockResolvedValue([assignment('2026-10-28'), assignment('2026-11-02')]);
-  await evaluate('2026-11-02');
-  expect(active).toMatchObject({ status: 'RESOLVED', title: 'Chưa giao việc từ ngày thứ 4', metadataJson: { evidence: { details: { scheduleGap: { active: false } } } } });
-  expect(rows.find(row => row.id === 9)).toMatchObject({ alertType: 'IDLE', status: 'OPEN' });
-  // Retired sources remain addressable for previously linked records.
-  const legacy = rows.find(row => row.id === 9)!;
-  db.alertEvent.findFirst.mockResolvedValueOnce({ ...legacy, managementUnitId: 7, managementUnit: { name: 'Đơn vị 7' } } as typeof legacy);
-
-  await expect(service.detail(9, actor)).resolves.toMatchObject({ id: 9, kind: 'IDLE' });
-  db.fleetWorkAssignment.findMany.mockClear();
-  await service.reconcile({ month: '2026-11', kind: 'IDLE' }, actor);
-  expect(db.fleetWorkAssignment.findMany).not.toHaveBeenCalled();
+it('keeps a confirmed diary submitted after D+3 as a late vehicle and driver day', async () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-11-20T00:00:00+07:00'));
+  const { rows, db, evaluate, unit } = fixture();
+  db.employeeRecord.findMany.mockResolvedValue([{
+    id: 5, isFleetDriver: true, fullName: 'Tài xế 5', empCode: 'TX-05', status: 'Hoạt động',
+    complex: unit.complexCode, enterprise: unit.name, createdAt: new Date('2026-10-01'),
+  }]);
+  const diary = { id: 4, managementUnitId: unit.id, vehicleId: 1, operatorEmployeeId: 5,
+    reportDate: new Date('2026-11-11'), confirmedById: 1, status: 'ACCEPTED', valuesJson: {},
+    submittedAt: new Date('2026-11-16'), confirmedAt: new Date('2026-11-16') };
+  db.fleetDailyReport.findMany.mockResolvedValue([diary]);
+  await evaluate('2026-11-11');
+  const late = rows.filter(row => row.alertType === 'MISSING');
+  expect(late).toHaveLength(2);
+  expect(late.map(row => row.metadataJson.evidence.assetKey)).toEqual(['VEHICLE:1', 'DRIVER:5']);
+  expect(late.every(row => row.metadataJson.evidence.details.reportedLate === true)).toBe(true);
 });
 
 it('skips productivity during reconciliation and keeps previous alerts readable by ID', async () => {
@@ -137,7 +104,7 @@ it('skips productivity during reconciliation and keeps previous alerts readable 
     },
   }]);
   await evaluate('2026-11-12');
-  expect(rows.map(row => row.alertType)).toEqual(['PURPOSE', 'MISSING', 'FUEL']);
+  expect(rows.map(row => row.alertType)).toEqual(['PURPOSE', 'FUEL']);
 
   const legacy = { ...rows[0], id: 9, alertType: 'PRODUCTIVITY', managementUnitId: 7, managementUnit: { name: 'Đơn vị 7' } };
   db.alertEvent.findFirst.mockResolvedValueOnce(legacy);
@@ -153,30 +120,42 @@ it('skips productivity during reconciliation and keeps previous alerts readable 
   expect(db.fleetDailyReport.findMany).not.toHaveBeenCalled();
 });
 
-it('turns driver and vehicle reminders red in place, and closes only the driver when assigned to another vehicle', async () => {
-  jest.useFakeTimers().setSystemTime(new Date('2026-11-12T08:00:00+07:00'));
-  const { rows, db, unit, assignment, evaluate } = fixture();
-  const driverEmployee = { id: 5, empCode: 'LX-005', fullName: 'Tài xế A', status: 'Hoạt động', position: 'Tài xế', complex: unit.complexCode, enterprise: unit.name };
-  const first = { ...assignment('2026-11-10'), driverEmployee };
-  db.fleetWorkAssignment.findMany.mockResolvedValue([first]);
+it('counts one completed diary for the vehicle and named driver without scheduling, and flags another driver', async () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-11-17T00:00:00+07:00'));
+  const { rows, db, evaluate, unit } = fixture();
+  db.employeeRecord.findMany.mockResolvedValue([5, 6].map(id => ({
+    id, isFleetDriver: true, fullName: 'Tài xế ' + id, empCode: 'TX-' + id, status: 'Hoạt động',
+    complex: unit.complexCode, enterprise: unit.name, createdAt: new Date('2026-10-01'),
+  })));
+  db.fleetWorkAssignment.findMany.mockResolvedValue([]);
+  db.fleetDailyReport.findMany.mockResolvedValue([{
+    id: 4, managementUnitId: unit.id, vehicleId: 1, operatorEmployeeId: 5, reportDate: new Date('2026-11-12'),
+    confirmedById: 1, status: 'ACCEPTED', valuesJson: {}, submittedAt: new Date('2026-11-12'), confirmedAt: new Date('2026-11-12'),
+  }]);
   await evaluate('2026-11-12');
-  const driverRow = rows.find(r => r.metadataJson.evidence.assetKey === 'DRIVER:5')!;
-  const vehicleRow = rows.find(r => r.metadataJson.evidence.assetKey === 'VEHICLE:1')!;
-  for (const row of [driverRow, vehicleRow]) expect(row).toMatchObject({ title: 'Chưa giao việc từ ngày thứ 2', severity: 'INFO', metadataJson: { evidence: { details: { scheduleGap: { level: 'REMINDER', lastScheduledDay: '2026-11-10' } } } } });
+  const overdue = rows.filter(row => row.alertType === 'MISSING' && row.status === 'OPEN');
+  expect(overdue.map(row => row.metadataJson.evidence.assetKey)).toEqual(['DRIVER:6']);
+  expect(overdue[0].metadataJson.evidence.details).toMatchObject({ reportOverdue: true, reportedLate: false });
+});
 
-  jest.setSystemTime(new Date('2026-11-14T00:00:00+07:00'));
-  await evaluate('2026-11-14');
-  await evaluate('2026-11-14');
-  expect(rows).toHaveLength(2);
-  for (const row of [driverRow, vehicleRow]) {
-    expect(row).toMatchObject({ title: 'Chưa giao việc từ ngày thứ 4', severity: 'WARNING', metadataJson: { evidence: { state: 'REVIEW', details: { reportOverdue: false, scheduleGap: { level: 'ALERT' } } } } });
-    expect(row.metadataJson.history).toHaveLength(2);
-  }
-
-  db.fleetWorkAssignment.findMany.mockResolvedValue([first, { ...assignment('2026-11-14'), vehicleId: 2, driverEmployee }]);
-  await evaluate('2026-11-14');
-  expect(driverRow.status).toBe('RESOLVED');
-  expect(vehicleRow.status).toBe('OPEN');
+it('excludes the whole assigned day from D+3 even when one of three jobs has no diary', async () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-11-17T00:00:00+07:00'));
+  const { rows, db, unit, evaluate } = fixture();
+  db.employeeRecord.findMany.mockResolvedValue([5, 6].map(id => ({
+    id, isFleetDriver: true, fullName: 'Tài xế ' + id, empCode: 'TX-' + id, status: 'Hoạt động',
+    complex: unit.complexCode, enterprise: unit.name, createdAt: new Date('2026-10-01'),
+  })));
+  db.fleetWorkAssignment.findMany.mockResolvedValue(['07', '09', '13'].map(hour => ({
+    managementUnitId: unit.id, vehicleId: 1, implementId: null, driverEmployeeId: 5, snapshotJson: {},
+    schedules: [{ startAt: new Date(`2026-11-12T${hour}:00:00+07:00`), endAt: new Date(`2026-11-12T${hour}:45:00+07:00`) }],
+  })));
+  db.fleetDailyReport.findMany.mockResolvedValue([1, 2].map(id => ({
+    id, managementUnitId: unit.id, vehicleId: 1, operatorEmployeeId: 5, reportDate: new Date('2026-11-12'),
+    confirmedById: 1, status: 'ACCEPTED', valuesJson: {}, submittedAt: new Date('2026-11-16'), confirmedAt: new Date('2026-11-16'),
+  })));
+  await evaluate('2026-11-12');
+  expect(rows.filter(row => row.alertType === 'MISSING' && row.status === 'OPEN')
+    .map(row => row.metadataJson.evidence.assetKey)).toEqual(['DRIVER:6']);
 });
 
 it('flags an accepted job only against the handover in effect for its unit and day', async () => {

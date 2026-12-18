@@ -1,4 +1,5 @@
-import { ExecutionContext } from '@nestjs/common';
+import { ArgumentsHost, ConflictException, ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { HttpExceptionFilter } from '../filters/http-exception.filter';
 import { lastValueFrom, of, throwError } from 'rxjs';
 import { LoggingInterceptor } from './logging.interceptor';
 
@@ -35,7 +36,19 @@ describe('Persistent activity attribution', () => {
     const interceptor = new LoggingInterceptor({ operationalAuditLog: { create } } as any);
     const request = { method: 'POST', url: '/api/catalogs/employees', user: { id: 1 } };
     expect(await lastValueFrom(interceptor.intercept(context(request), { handle: () => of({ id: 3 }) }))).toEqual({ id: 3 });
-    await expect(lastValueFrom(interceptor.intercept(context(request), { handle: () => throwError(() => Object.assign(new Error('conflict'), { status: 409 })) }))).rejects.toThrow('conflict');
+    const error = new ConflictException('conflict');
+    await expect(lastValueFrom(interceptor.intercept(context(request), { handle: () => throwError(() => error) }))).rejects.toBe(error);
+    const json = jest.fn();
+    const response = { status: jest.fn().mockReturnValue({ json }) };
+    const host = { switchToHttp: () => ({ getRequest: () => request, getResponse: () => response }) } as ArgumentsHost;
+    const filter = new HttpExceptionFilter(interceptor);
+    await filter.catch(error, host);
     expect(create.mock.calls[1][0].data.reason).toContain('HTTP 409');
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 409 }));
+
+    const guardRequest = { method: 'DELETE', url: '/api/users/3?token=secret', route: { path: '/api/users/:id' }, params: { id: '3' }, user: { id: 1 } };
+    await filter.catch(new ForbiddenException(), { switchToHttp: () => ({ getRequest: () => guardRequest, getResponse: () => response }) } as ArgumentsHost);
+    expect(create.mock.calls[2][0].data).toMatchObject({ action: 'DELETE', entityId: 3, newValue: { status: 403, path: '/api/users/:id' } });
+    expect(JSON.stringify(create.mock.calls)).not.toContain('secret');
   });
 });

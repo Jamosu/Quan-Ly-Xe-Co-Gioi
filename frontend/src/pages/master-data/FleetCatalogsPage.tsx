@@ -2,12 +2,14 @@ import { ListToolbar } from '../../components/filters/ListToolbar';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Search } from 'lucide-react';
-import { FLEET_CATALOGS } from '../../config/fleetCatalogs';
+import { fleetCatalogLinks } from '../../config/fleetCatalogs';
+import { canUsePath, usePermissions } from '../../store/usePermissions';
 
 export const FleetCatalogsPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [name, setName] = useState('');
-  const visible = FLEET_CATALOGS.filter((item) => item.title.toLocaleLowerCase("vi").includes(name.trim().toLocaleLowerCase("vi")) && `${item.title} ${item.description}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
+  usePermissions();
+  const visible = fleetCatalogLinks(canUsePath).filter((item) => item.title.toLocaleLowerCase("vi").includes(name.trim().toLocaleLowerCase("vi")) && `${item.title} ${item.description}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
   return <div className="catalog-directory space-y-6 pb-6">
     <h1 className="sr-only">Danh mục</h1>
     <ListToolbar

@@ -6,4 +6,4 @@ export const FLEET_ATTRIBUTE_CATALOGS = [
   { key: 'fuelType', type: 'FUEL_TYPE', title: 'Loại nhiên liệu', column: 'S' },
 ] as const;
 export type FleetAttributeKey = typeof FLEET_ATTRIBUTE_CATALOGS[number]['key'];
-export type FleetCatalogAttributes = Partial<Record<FleetAttributeKey, string>> & { productivity?: string; fuelQuotaHour?: string; fuelQuotaKm?: string; classificationReview?: string; firstUseYear?: string; receivedYear?: string; usedYearsAtReception?: string };
+export type FleetCatalogAttributes = Partial<Record<FleetAttributeKey, string>> & { productivity?: string; fuelQuotaHour?: string; fuelQuotaKm?: string; classificationReview?: string; firstUseYear?: string; receivedYear?: string; usedYearsAtReception?: string; receiptSource?: string };

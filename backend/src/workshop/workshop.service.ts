@@ -42,6 +42,7 @@ import {
 } from '@prisma/client';
 import { AlertsService } from '../alerts/alerts.service';
 import { OperationalActor, scopedUnit } from '../common/utils/operational-access';
+import { REPAIR_STAFF_GROUP } from '../permissions/permission-catalog';
 import { PrismaService } from '../prisma/prisma.service';
 import { stopDailyVehicleWork, vehicleWorkBlockers, vehicleWorkRetired, workshopProcessingStatuses } from '../common/utils/daily-vehicle-work';
 import { validateProcessedAt, validateWorkshopProgress } from './workshop-progress';
@@ -126,6 +127,10 @@ export class WorkshopService {
 
   private unitWhere(actor: OperationalActor): Prisma.WorkshopRequestWhereInput {
     const unit = scopedUnit(actor);
+    if (actor.permissionGroup?.code === REPAIR_STAFF_GROUP) {
+      if (!unit || unit === 'TOAN_KLH') throw new ForbiddenException('Nhân sự sửa chữa cần phạm vi một KLH.');
+      return { type: WorkshopRequestType.REPAIR, OR: [{ vehicle: { complexCode: unit } }, { implement: { unit } }] };
+    }
     return unit ? { OR: [{ vehicle: { unit } }, { implement: { unit } }] } : {};
   }
 
@@ -685,11 +690,16 @@ export class WorkshopService {
       if (current.vehicleId) await tx.$queryRaw`SELECT id FROM vehicles WHERE id = ${current.vehicleId} FOR UPDATE`;
       if (current.implementId) await tx.$queryRaw`SELECT id FROM agricultural_implements WHERE id = ${current.implementId} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM workshop_requests WHERE id = ${id} FOR UPDATE`;
-      const request = await tx.workshopRequest.findUnique({ where: { id }, include: REQUEST_INCLUDE });
+      const request = await tx.workshopRequest.findUnique({ where: { id, AND: [this.unitWhere(actor)] }, include: REQUEST_INCLUDE });
       if (!request) throw new NotFoundException('Không tìm thấy phiếu.');
       const route = dto.repairRoute || request.repairRoute;
       const status = dto.status || request.status;
       const resetting = status === WorkshopRequestStatus.CANCELLED || (request.status === WorkshopRequestStatus.CANCELLED && status === WorkshopRequestStatus.RECEIVED);
+      if (actor.permissionGroup?.code === REPAIR_STAFF_GROUP &&
+        (resetting || request.status === WorkshopRequestStatus.HANDED_OVER ||
+          status === WorkshopRequestStatus.HANDED_OVER || status === WorkshopRequestStatus.COMPLETED)) {
+        throw new ForbiddenException('Bàn giao, đóng hoặc hủy xử lý phiếu cần quyền xác nhận tương ứng.');
+      }
       const { processedAt, ...values } = dto;
       validateWorkshopProgress(request, status, { ...request, ...values }, dto.explanationReason);
       validateProcessedAt(processedAt, request.createdAt, request.lastProcessedAt);
@@ -785,10 +795,15 @@ export class WorkshopService {
   }
 
   async updateDocument(id: number, type: WorkshopDocumentType, dto: UpdateWorkshopDocumentDto, actor: OperationalActor) {
-    await this.findOne(id, actor);
+    const current = await this.findOne(id, actor);
+    const repairStaff = actor.permissionGroup?.code === REPAIR_STAFF_GROUP;
+    if (repairStaff && type === WorkshopDocumentType.BM12_ACCEPTANCE)
+      throw new ForbiddenException('Biểu mẫu nghiệm thu cần quyền xác nhận.');
     return this.prisma.$transaction(async tx => {
+      if (repairStaff && current.vehicleId) await tx.$queryRaw`SELECT id FROM vehicles WHERE id = ${current.vehicleId} FOR UPDATE`;
+      if (repairStaff && current.implementId) await tx.$queryRaw`SELECT id FROM agricultural_implements WHERE id = ${current.implementId} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM workshop_requests WHERE id = ${id} FOR UPDATE`;
-      const request = await tx.workshopRequest.findUnique({ where: { id }, include: REQUEST_INCLUDE });
+      const request = await tx.workshopRequest.findUnique({ where: { id, AND: [this.unitWhere(actor)] }, include: REQUEST_INCLUDE });
       if (!request || TERMINAL_STATUSES.includes(request.status)) throw new BadRequestException('Phiếu đã đóng; không được sửa biểu mẫu.');
       if (!this.documentTypes(request.type, request.repairRoute).includes(type)) throw new BadRequestException('Biểu mẫu không thuộc loại phiếu này.');
       validateProcessedAt(dto.processedAt, request.createdAt, request.lastProcessedAt);

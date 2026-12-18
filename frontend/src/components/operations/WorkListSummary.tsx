@@ -11,7 +11,6 @@ const tones = {
 };
 
 export const workListCards = 'grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))]';
-export const workListCriteria = 'grid min-w-0 items-center gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:gap-4';
 
 export function WorkListSummary<T extends string>({ cards, selected, onSelect, loading }: {
   cards: { id: T; label: string; count?: number; tone: keyof typeof tones }[];

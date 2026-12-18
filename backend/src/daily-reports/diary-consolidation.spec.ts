@@ -1,4 +1,4 @@
-import { assertLateEntryReason } from './daily-report-values';
+import { assertDiaryDate } from './daily-report-values';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { SaveDailyReportDto } from './daily-reports.dto';
@@ -6,12 +6,10 @@ import { requestPermission } from '../permissions/permission-catalog';
 import { DiaryControlsService } from '../fleet-operations/diary-controls.service';
 
 const now = new Date('2026-11-14T12:00:00+07:00');
-it('distinguishes a previous day, D+3, overdue entry and a draft originally entered on time', () => {
-  expect(() => assertLateEntryReason('2026-11-13', '', undefined, now)).not.toThrow();
-  expect(() => assertLateEntryReason('2026-11-11', '', undefined, now)).not.toThrow();
-  expect(() => assertLateEntryReason('2026-11-10', '  ', undefined, now)).toThrow('nguyên nhân nhập bù');
-  expect(() => assertLateEntryReason('2026-11-10', 'Bổ sung biên bản ngày', undefined, now)).not.toThrow();
-  expect(() => assertLateEntryReason('2026-11-10', '', { createdAt: new Date('2026-11-10T08:00:00+07:00') }, now)).not.toThrow();
+it('allows direct entry for overdue days and rejects future days in UTC+7', () => {
+  expect(() => assertDiaryDate('2026-11-10', now)).not.toThrow();
+  expect(() => assertDiaryDate('2026-11-14', now)).not.toThrow();
+  expect(() => assertDiaryDate('2026-11-15', now)).toThrow('tương lai');
 });
 it('accepts a nonworking day without a fabricated operator/job but validates working rows and the activity enum', async () => {
   const day = { clientRequestId: '55555555-5555-4555-8555-555555555555', managementUnitId: 1, vehicleId: 1, reportDate: '2026-11-14', activity: 'READY_IDLE', activityReason: 'Chưa có việc', receivedFuel: 0 };
@@ -37,7 +35,6 @@ it.each([
 ])('rejects a reused day-report request whose content changed: %j', async changed => {
   const service = new DiaryControlsService({} as never);
   jest.spyOn(service as any, 'asset').mockResolvedValue({ kind: 'VEHICLE', id: 1, date: new Date('2026-11-14'), where: { vehicleId: 1, implementId: null } });
-  jest.spyOn(service, 'writable').mockResolvedValue();
   const request = { clientRequestId: '55555555-5555-4555-8555-555555555555', managementUnitId: 1, assetKey: 'VEHICLE:1', reportDate: '2026-11-14', activity: 'READY_IDLE', reason: 'Chưa có việc', receivedFuel: 0, lateEntryReason: '', submit: true };
   const old = { ...request, reportDate: new Date(request.reportDate), createdById: 1, version: 1, status: 'SUBMITTED_ON_TIME', snapshotJson: { receivedFuel: 0, lateEntryReason: '' } };
   const tx = { $queryRaw: jest.fn().mockResolvedValue([]), fleetVehicleDayReport: { findUnique: jest.fn().mockResolvedValue(old) } };

@@ -16,9 +16,22 @@ export const withWorkCode = <T extends CodedRow>(row: T) => withFleetCode(row, '
 export const withDiaryCode = <T extends CodedRow>(row: T) => withFleetCode(row, '2');
 export const withActivityCode = <T extends CodedRow>(row: T) => withFleetCode(row, '3');
 
+export function fleetCodeFilter(code: string, type: '0' | '1' | '2' | '3') {
+  const parts = /^(\d{2})(\d{2})(\d{2})([0-3])(\d{3,10})$/.exec(code.trim());
+  if (!parts || parts[4] !== type) return { id: 0 };
+  const [, year, month, day, , number] = parts;
+  const id = Number(number);
+  const date = `20${year}-${month}-${day}`;
+  const start = new Date(`${date}T00:00:00+07:00`);
+  if (id < 1 || id > 2147483647 || number !== String(id).padStart(3, '0') || !Number.isFinite(+start) || fleetLocalDay(start) !== date) return { id: 0 };
+  return { id, createdAt: { gte: start, lt: new Date(+start + 86400000) } };
+}
+
 export const workBackdateDays = 7;
+export const workDayAssignmentRowLimit = 20;
 
 export function oldestFleetDay(now = new Date(), daysBack = 3) {
   return fleetLocalDay(new Date(+now - daysBack * 86400000));
 }
+
 

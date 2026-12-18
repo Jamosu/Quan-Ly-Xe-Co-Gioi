@@ -1,7 +1,9 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, within, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { PERMISSION_SCREENS } from '../../../backend/src/permissions/permission-catalog';
 import { Sidebar } from './Sidebar';
+import { guideTopics } from './guideTopics';
+import { visibleTask } from './guide/task';
 import { useAppStore } from '../store/useAppStore';
 import { canUsePath, usePermissions } from '../store/usePermissions';
 
@@ -13,6 +15,33 @@ function grant(permissions: Record<string, string[]>) {
 }
 afterEach(() => { cleanup(); useAppStore.setState(previousApp); usePermissions.setState(previousPermissions); });
 
+it('groups the vehicle diary and fuel report immediately before vehicle history', () => {
+  grant({ fleet: ['view'], reports: ['view'], vehicleActivityReport: ['view'], vehicleFuelReport: ['view'], menuFleetHistory: ['view'] });
+  render(<MemoryRouter initialEntries={['/bao-cao/xe-ngay']}><Sidebar /></MemoryRouter>);
+  const links = screen.getAllByRole('link').map(item => item.getAttribute('href'));
+  const start = links.indexOf('/bao-cao/xe-ngay');
+  expect(links.slice(start, start + 3)).toEqual(['/bao-cao/xe-ngay', '/bao-cao/nhien-lieu-theo-xe', '/bao-cao/lich-su-xe']);
+});
+
+it('hides daily work for A01 while preserving reports, direct grants and other groups', () => {
+  grant({ dailyReports: ['view'], workExceptions: ['view'], fieldInspections: ['view'], exceptionExplanations: ['view'],
+    reports: ['view'], vehicleActivityReport: ['view'] });
+  const access = { ...usePermissions.getState().access!, groupCode: 'A01' };
+  usePermissions.setState({ access });
+  render(<MemoryRouter initialEntries={['/bao-cao/xe-ngay']}><Sidebar /></MemoryRouter>);
+  expect(screen.queryByText('Công việc hằng ngày')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Nhập báo cáo ngày' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Nhật ký hoạt động xe' })).toBeVisible();
+  expect(canUsePath('/nhap-bao-cao-ngay')).toBe(true);
+  act(() => usePermissions.setState({ access: { ...access, groupCode: 'A03' } }));
+  expect(screen.getByText('Công việc hằng ngày')).toBeVisible();
+  act(() => usePermissions.setState({ access }));
+  act(() => useAppStore.setState({ isSidebarCollapsed: true }));
+  expect(screen.queryByRole('button', { name: /Công việc hằng ngày/ })).toBeNull();
+  act(() => useAppStore.setState({ isSidebarCollapsed: false, currentUser: { ...useAppStore.getState().currentUser!, application: 'FLEET', role: 'SUPER_ADMIN' } }));
+  expect(screen.getByText('Công việc hằng ngày')).toBeVisible();
+});
+
 it('puts all daily-work destinations in one sidebar and keeps assignment entry under the single diary menu', () => {
   grant({ workPlans: ['view'], workAssignments: ['view'], dailyReports: ['view'], workExceptions: ['view'], fieldInspections: ['view'] });
   render(<MemoryRouter initialEntries={['/nhap-bao-cao-ngay?view=assignments&date=2026-11-16']}><Sidebar /></MemoryRouter>);
@@ -20,6 +49,29 @@ it('puts all daily-work destinations in one sidebar and keeps assignment entry u
     expect(screen.getByRole('link', { name: label })).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Việc đã giao / Đôn đốc' })).toBeNull();
   expect(screen.getByRole('link', { name: 'Nhập báo cáo ngày' })).toHaveAttribute('aria-current', 'page');
+  const dailyLinks = screen.getAllByRole('link');
+  const diaryIndex = dailyLinks.indexOf(screen.getByRole('link', { name: 'Nhập báo cáo ngày' }));
+  expect(dailyLinks[diaryIndex + 1]).toHaveAccessibleName('Đợt & Lũy kế');
+});
+
+it.each(['A02', 'A03'])('shows all three exception links after reloading %s access', groupCode => {
+  grant({ exceptionExplanations: ['view'] });
+  const access = { ...usePermissions.getState().access!, groupCode };
+  usePermissions.setState({ access });
+  render(<MemoryRouter initialEntries={['/giai-trinh-ngoai-le']}><Sidebar /></MemoryRouter>);
+  expect(screen.queryByRole('link', { name: 'Kiểm tra hiện trường' })).toBeNull();
+  act(() => usePermissions.setState({ access: { ...access, permissions: {
+    ...access.permissions, workExceptions: ['view'], fieldInspections: ['view'],
+  } } }));
+  for (const [name, path] of [
+    ['Ngoại lệ vận hành', '/ngoai-le-van-hanh'],
+    ['Kiểm tra hiện trường', '/kiem-tra-hien-truong'],
+    ['Giải trình ngoại lệ', '/giai-trinh-ngoai-le'],
+  ]) {
+    const link = screen.getByRole('link', { name });
+    expect(link).toBeVisible();
+    expect(link).toHaveAttribute('href', path);
+  }
 });
 
 it.each(['workAssignments', 'workPlans'])('keeps batch access for the existing %s view permission without granting writes', permission => {
@@ -56,3 +108,83 @@ it('opens Workplace as a separate link and preserves the daily-work accordion', 
   expect(screen.getByRole('link', { name: 'Giao công việc' })).toHaveAttribute('href', '/giao-cong-viec');
 });
 
+it('provides distinct actionable steps and an outcome for every guide entry', () => {
+  for (const [path, tasks] of Object.entries(guideTopics)) {
+    expect(new Set(tasks.map(item => item.title)).size, path).toEqual(tasks.length);
+    for (const item of tasks) {
+      expect(item.steps.length, item.title).toBeGreaterThanOrEqual(3);
+      expect(item.result.trim().length, item.title).toBeGreaterThan(0);
+      for (const value of [...item.steps, item.result]) {
+        expect(value.split('**').length % 2, value).toEqual(1);
+      }
+    }
+  }
+});
+
+it('keeps direct fleet recall separate from approval of an explanation', () => {
+  const visible = (path: string) => guideTopics[path].filter(item => visibleTask(path, item)).map(item => item.title);
+  grant({ menuAllocation: ['view'], allocation: ['view','create'] });
+  const path = '/doi-xe/phan-xe';
+  const guideTitle = 'Thu hồi ngay về bãi';
+  expect(visible(path)).not.toContain(guideTitle);
+  usePermissions.setState({ access: { ...usePermissions.getState().access!, groupCode: 'A03' } });
+  expect(visible(path)).toContain(guideTitle);
+  expect(visible('/giai-trinh-ngoai-le')).not.toContain('Theo dõi thu hồi theo quyết định riêng trên phiếu GT');
+  usePermissions.setState({ access: { ...usePermissions.getState().access!, permissions: {
+    menuAllocation: ['view'], allocation: ['view'], exceptionExplanations: ['view','approve']
+  } } });
+  expect(visible(path)).not.toContain(guideTitle);
+});
+
+it('updates guide links, steps and illustrations with the same live grants as the sidebar', async () => {
+  const original = [HTMLDialogElement.prototype.showModal, HTMLDialogElement.prototype.close, Element.prototype.scrollIntoView] as const;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  Element.prototype.scrollIntoView = () => {};
+  try {
+    grant({ dailyReports: ['view'] });
+    render(<MemoryRouter><Sidebar /></MemoryRouter>);
+    const button = { name: 'Hướng dẫn sử dụng' };
+    fireEvent.click(screen.getByRole('button', button));
+    const guide = within(await screen.findByRole('dialog'));
+    expect(guide.getAllByRole('link').map(a => a.getAttribute('href'))).toEqual(['/nhap-bao-cao-ngay']);
+    expect(guide.getByRole('img')).toHaveAttribute('src', '/user-guide/nhap-bao-cao-ngay.png');
+    expect(guide.queryByText('Nhật ký hệ thống')).toBeNull();
+    act(() => grant({ workPlans: ['view'] }));
+    expect(guide.getAllByRole('link').map(a => a.getAttribute('href'))).toEqual(['/ke-hoach-xi-nghiep', '/giao-cong-viec/dot-cong-viec']);
+    expect(guide.queryByText(/Trễ nhật ký/)).toBeNull();
+    expect(guide.queryByRole('button', { name: /Lập kế hoạch bằng Excel/ })).toBeNull();
+    act(() => grant({ workPlans: ['view', 'create'] }));
+    const search = guide.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'nhap bang thu cong' } });
+    fireEvent.click(guide.getByRole('button', { name: /Cách 2/ }));
+    const popup = within(guide.getByRole('dialog', { name: /Cách 2/ }));
+    expect(popup.getAllByRole('listitem')).toHaveLength(5);
+    fireEvent.click(popup.getByRole('button', { name: 'Bước tiếp theo' }));
+    expect(popup.getByText('Bước 2/5')).toBeVisible();
+    expect(popup.getByText('Kết quả cần kiểm tra')).toBeVisible();
+    fireEvent.click(popup.getByRole('button', { name: /Lập kế hoạch bằng Excel/ }));
+    expect(guide.getByRole('dialog', { name: /Lập kế hoạch bằng Excel/ })).toBeVisible();
+    act(() => grant({ workPlans: ['view'] }));
+    expect(guide.queryByRole('dialog')).toBeNull();
+    expect(guide.queryByText(/Upload Excel mẫu/)).toBeNull();
+    fireEvent.change(search, { target: { value: '' } });
+    act(() => {
+      useAppStore.setState({ currentUser: { id: 17, role: 'SUPER_ADMIN', application: 'FLEET', username: 'admin', fullName: 'Admin' } });
+      usePermissions.setState({ userId: '17', access: { groupId: null, isActive: true, permissions: null, screens, actions: {} } });
+    });
+    const sections = document.querySelectorAll('dialog.fleet-guide section[data-path]');
+    expect(sections.length).toBeGreaterThanOrEqual(41);
+    for (const section of sections) {
+      expect(section.querySelector('button[aria-haspopup="dialog"]'), section.getAttribute('data-path')!).not.toBeNull();
+    }
+    fireEvent.click(guide.getByRole('button', { name: /Thu hồi ngay về bãi/ }));
+    expect(guide.getByRole('dialog', { name: /Thu hồi ngay về bãi/ })).toHaveTextContent('Phiếu giải trình D+3 nếu có vẫn giữ nguyên');
+    act(() => usePermissions.setState({ userId: 'other' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', button)).toBeNull();
+  } finally {
+    cleanup();
+    [HTMLDialogElement.prototype.showModal, HTMLDialogElement.prototype.close, Element.prototype.scrollIntoView] = original;
+  }
+});

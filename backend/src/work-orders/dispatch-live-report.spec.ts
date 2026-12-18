@@ -1,5 +1,6 @@
 import { Role, Unit } from '@prisma/client';
 import { DispatchSheetImportService } from './dispatch-sheet-import.service';
+import { planDiaryDemoId } from '../daily-reports/daily-report-values';
 
 const filter = { source: 'production', scope: 'page', fromDate: '2026-10-27', toDate: '2026-10-27', unit: 'ALL', page: 1, pageSize: 30 } as const;
 const admin = { id: 1, role: Role.SUPER_ADMIN, unit: Unit.TOAN_KLH };
@@ -78,20 +79,23 @@ it('limits all three sources to the authorized unit and blocks drivers', async (
   await expect(service.report(filter, { ...admin, role: Role.DRIVER }, true)).rejects.toThrow('Tài xế');
 });
 
-it('reads only approved linked diaries in the same date and unit filter, preserving fuel zero and the actual asset snapshot', async () => {
+it('reads approved linked and direct diaries in the same date and unit filter, preserving fuel zero and the actual asset snapshot', async () => {
   const report = diary(9, '2026-10-27T08:00:00Z');
-  const db = database([], [], [report]);
+  const direct = { ...diary(10, '2026-10-27T09:00:00Z'), assignmentId: null };
+  const db = database([], [], [report, direct]);
   const result = await new DispatchSheetImportService(db as never).report({ ...filter, unit: 'DP1' }, admin, true);
   expect(db.fleetDailyReport.findMany.mock.calls[0][0]).toMatchObject({ where: {
-    assignmentId: { not: null }, operatorEmployeeId: { not: null }, status: 'ACCEPTED', confirmedById: { not: null }, confirmedAt: { not: null },
+    operatorEmployeeId: { not: null }, status: 'ACCEPTED', confirmedById: { not: null }, confirmedAt: { not: null },
     reportDate: { gte: new Date('2026-10-27T00:00:00Z'), lt: new Date('2026-10-28T00:00:00Z') },
     managementUnit: { OR: [{ name: { contains: 'DP1' } }, { code: { endsWith: 'DP1' } }] },
   } });
+  expect(db.fleetDailyReport.findMany.mock.calls[0][0].where).not.toHaveProperty('assignmentId');
   expect(result.rows[0]).toMatchObject({ id: 'FLEET-DIARY-9', sequence: 1, firstEnteredAt: '2026-10-27T08:00:00.000Z', source: 'Nhật ký tài xế đã duyệt', enteredBy: 'Tài xế nhập',
     values: { equipmentCode: 'NHAT-KY-9', equipmentName: 'Máy ủi đã chọn', workDate: '2026-10-27', actualHours: 2, actualOutput: 0, fuelRate: 0, standardFuel: 0, receivedFuel: 0, notes: 'Ghi chú gốc' },
     fleetDiary: { reportId: 9, displayCode: '2610272009', approvedBy: 'A04 duyệt', approvedAt: '2026-10-28T10:00:00.000Z', onBehalf: false },
   });
   expect(result.rows[0].comparison).toBeUndefined(); expect(result.rows[0].orderCode).toBeUndefined();
+  expect(result.rows[1]).toMatchObject({ id: 'FLEET-DIARY-10', source: 'Nhật ký nhập trực tiếp đã duyệt' });
 });
 
 it('filters approved rows by their own diary code even when they share a plan', async () => {
@@ -103,17 +107,19 @@ it('filters approved rows by their own diary code even when they share a plan', 
   expect(result.rows.map(row => row.fleetDiary)).toEqual([expect.objectContaining({ reportId: 9, displayCode: '2610272009' })]);
 });
 
-it('sorts all sources by first entry rather than work date, edits or approval, with numeric tie breaks and shared page numbers', async () => {
+it('sorts all sources by work date before first entry and assigns stable numbers before pagination', async () => {
   const legacy = order(dispatch(31, { submittedByUserId: 5, status: 'DRAFT', reportStartedAt: new Date('2026-10-27T06:00:00Z'), updatedAt: new Date('2026-10-29T10:00:00Z') }));
   const imported = { id: 7, createdAt: new Date('2026-10-27T07:00:00Z'), createdBy: { fullName: 'Người import' }, managementUnitId: 138, managementUnit: { name: 'DP1' }, categoryDetails: { importedSheet: { values: { workDate: '2026-10-01', equipmentCode: 'EXCEL-XE' } } } };
-  const diaries = [diary(10, '2026-10-27T05:00:00Z'), diary(2, '2026-10-27T05:00:00Z')];
+  const diaries = [diary(10, '2026-10-27T05:00:00Z'), diary(2, '2026-10-27T05:00:00Z'),
+    { ...diary(4, '2026-10-23T05:00:00Z'), reportDate: new Date('2026-10-28') }];
+  const period = { ...filter, fromDate: '2026-10-01', toDate: '2026-10-28' };
   const db = database([legacy], [imported], diaries);
-  const result = await new DispatchSheetImportService(db as never).report(filter, admin, true);
-  expect(result.rows.map(row => [row.id, row.sequence])).toEqual([['FLEET-DIARY-2', 1], ['FLEET-DIARY-10', 2], ['DISPATCH-31', 3], ['EXCEL-7', 4]]);
-  const reversed = await new DispatchSheetImportService(database([legacy], [imported], diaries) as never).report({ ...filter, sortDirection: 'desc', page: 2, pageSize: 2 }, admin);
-  expect(reversed.rows.map(row => [row.id, row.sequence])).toEqual([['FLEET-DIARY-10', 2], ['FLEET-DIARY-2', 1]]);
-  const page = await new DispatchSheetImportService(database([legacy], [imported], diaries) as never).report({ ...filter, page: 2, pageSize: 2 }, admin);
-  expect(page.rows.map(row => row.sequence)).toEqual([3, 4]); expect(page.total).toBe(4);
+  const result = await new DispatchSheetImportService(db as never).report(period, admin, true);
+  expect(result.rows.map(row => [row.id, row.sequence])).toEqual([['EXCEL-7', 1], ['FLEET-DIARY-2', 2], ['FLEET-DIARY-10', 3], ['DISPATCH-31', 4], ['FLEET-DIARY-4', 5]]);
+  const reversed = await new DispatchSheetImportService(database([legacy], [imported], diaries) as never).report({ ...period, sortDirection: 'desc', page: 1, pageSize: 2 }, admin);
+  expect(reversed.rows.map(row => [row.id, row.sequence])).toEqual([['FLEET-DIARY-4', 5], ['DISPATCH-31', 4]]);
+  const page = await new DispatchSheetImportService(database([legacy], [imported], diaries) as never).report({ ...period, page: 2, pageSize: 2 }, admin);
+  expect(page.rows.map(row => row.sequence)).toEqual([3, 4]); expect(page.total).toBe(5);
 });
 
 it('reads the current version once after correction and reapproval, keeping its original identity and position', async () => {
@@ -126,14 +132,32 @@ it('reads the current version once after correction and reapproval, keeping its 
 
 it('includes approved proxy entries and never interprets kilometres as working hours', async () => {
   const original = diary(1, '2026-10-27T05:00:00Z');
-  const report = { ...original, meterType: 'KM', createdBy: { fullName: 'Nguyễn Văn A' }, valuesJson: { ...original.valuesJson, entryMode: 'ON_BEHALF', notes: 'Nguyễn Văn A Nhập Hộ.', supplementalAssetCode: 'TB01', supplementalAssetName: 'Thiết bị kéo' } };
+  const report = { ...original, meterType: 'KM', createdBy: { fullName: 'Nguyễn Văn A' }, valuesJson: { ...original.valuesJson, entryMode: 'ON_BEHALF', proxyEnteredByName: 'Nguyễn Văn A', notes: 'Nguyễn Văn A Nhập Hộ. Ghi chú của người dùng', supplementalAssetCode: 'TB01', supplementalAssetName: 'Thiết bị kéo' } };
   const result = await new DispatchSheetImportService(database([], [], [report]) as never).report({ ...filter, operatorName: 'Người vận hành' }, admin, true);
-  expect(result.rows[0]).toMatchObject({ source: 'Nhật ký nhập hộ đã duyệt', enteredBy: 'Nguyễn Văn A', values: { actualHours: null, operatingTotal: 2, notes: 'Nguyễn Văn A Nhập Hộ.' }, fleetDiary: { onBehalf: true, implementName: 'TB01 · Thiết bị kéo' } });
+  expect(result.rows[0]).toMatchObject({ source: 'Nhật ký nhập hộ đã duyệt', enteredBy: 'Nguyễn Văn A', values: { actualHours: null, operatingTotal: 2, notes: 'Ghi chú của người dùng' }, fleetDiary: { onBehalf: true, implementName: 'TB01 · Thiết bị kéo' } });
   const empty = await new DispatchSheetImportService(database([], [], [report]) as never).report({ ...filter, operatorName: 'Tài xế khác' }, admin, true);
   expect(empty.rows).toHaveLength(0);
   const explicitHours = { ...original, valuesJson: { ...original.valuesJson, actualHours: 0 } };
   const zero = await new DispatchSheetImportService(database([], [], [explicitHours]) as never).report(filter, admin, true);
   expect(zero.rows[0].values.actualHours).toBe(0);
+  const distinctHours = { ...report, valuesJson: { ...report.valuesJson, actualHours: 1.5 } };
+  const results = await new DispatchSheetImportService(database([], [], [distinctHours]) as never).report(filter, admin, true);
+  expect(results.rows[0].values).toMatchObject({ actualHours: 1.5, operatingTotal: 2 });
+});
+
+it('omits the old generated note only on the matching demo diary', async () => {
+  const original = diary(1, '2026-10-27T05:00:00Z');
+  const clientRequestId = planDiaryDemoId('diary-' + planDiaryDemoId('work-0-0'));
+  const notes = 'Dữ liệu mẫu DP1. Đã đối chiếu vị trí và khối lượng theo đoạn.';
+  const legacy = { ...original, clientRequestId, valuesJson: { ...original.valuesJson, entryMode: 'ON_BEHALF',
+    proxyEnteredByName: 'Admin', notes: 'Admin Nhập Hộ. ' + notes } };
+  const results = await new DispatchSheetImportService(database([], [], [
+    legacy,
+    { ...legacy, id: 2, clientRequestId: 'user-record' },
+    { ...legacy, id: 3, valuesJson: { ...legacy.valuesJson, notes: 'Admin Nhập Hộ. Nội dung đã sửa' } },
+    { ...legacy, id: 4, valuesJson: { ...legacy.valuesJson, notesEnteredByUser: 1 } },
+  ]) as never).report(filter, admin, true);
+  expect(results.rows.map(row => row.values.notes)).toEqual(['', notes, 'Nội dung đã sửa', 'Admin Nhập Hộ. ' + notes]);
 });
 
 it('keeps imported results and applies cell filters and page export without duplicates', async () => {

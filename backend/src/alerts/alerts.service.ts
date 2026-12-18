@@ -25,6 +25,7 @@ import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/u
 import { backendApplication } from '../common/utils/backend-application';
 import { headerViewScope } from '../common/utils/header-view-scope';
 import { allocationPermission } from '../vehicles/allocation-access';
+import { FLEET_MAINTENANCE_STANDARDS_ENABLED, delegatedAdministration } from '../permissions/permission-catalog';
 
 type AlertDb = Prisma.TransactionClient | PrismaService;
 
@@ -166,13 +167,15 @@ export class AlertsService {
       { category: AlertCategory.FUEL },
       { category: AlertCategory.COMPLIANCE, alertType: { not: 'RENTAL_EXPIRED' } },
     ] } : {};
-    where.sourceType = { notIn: ['FLEET_UC19', 'FLEET_COMPLIANCE', 'FLEET_UC21_NOTICE'] };
-    if (actor.role !== Role.SUPER_ADMIN) where.AND = [{
+    where.sourceType = { notIn: ['FLEET_UC19', 'FLEET_COMPLIANCE', 'FLEET_UC21_NOTICE',
+      ...(!FLEET_MAINTENANCE_STANDARDS_ENABLED && actor.application === 'FLEET' ? ['MaintenanceOccurrence'] : [])] };
+    where.AND = [{ OR: [{ alertType: { not: 'WORK_LOCATION_PROPOSED' } }, { alertType: 'WORK_LOCATION_PROPOSED', metadataJson: { path: '$.recipientId', equals: actor.id } }] }];
+    if (actor.role !== Role.SUPER_ADMIN) where.AND.push({
       OR: [{ alertType: { not: 'FLEET_PLAN_SUBMITTED' } }, {
         alertType: 'FLEET_PLAN_SUBMITTED',
         managementUnit: { responsibleEmployeeId: actor.employeeRecordId ?? -1 },
       }],
-    }];
+    });
     if (complexCode && complexCode !== 'ALL') where.complexCode = complexCode;
     if (actor.application === 'UNIT_DISPATCH') where.alertType = { not: 'ALLOCATION_WORKFLOW' };
     if (hasGlobalOperationalAccess(actor)) return where;
@@ -200,6 +203,7 @@ export class AlertsService {
     if (['FLEET_COMPLIANCE', 'FLEET_UC21_NOTICE'].includes(alert.sourceType)) throw new NotFoundException(`Không tìm thấy cảnh báo #${id}.`);
     if (alert.sourceType === 'FLEET_UC19') throw new NotFoundException('Xem kết quả tại Ngoại lệ vận hành theo quyền được cấp.');
     this.assertCategory(alert.category, alert.alertType);
+    if (alert.alertType === 'WORK_LOCATION_PROPOSED' && !await this.prisma.alertEvent.findFirst({ where: { AND: [{ id }, await this.scopeWhere(actor)] }, select: { id: true } })) throw new ForbiddenException('Thông báo vị trí chỉ dành cho người nhận.');
     if (alert.alertType === 'FLEET_PLAN_SUBMITTED' && !await this.prisma.alertEvent.findFirst({ where: { AND: [{ id }, await this.scopeWhere(actor)] }, select: { id: true } }))
       throw new ForbiddenException('Thông báo này dành cho Trưởng cơ giới của kế hoạch.');
     if (alert.alertType === 'ALLOCATION_WORKFLOW' && !await this.prisma.alertEvent.findFirst({ where: { AND: [{ id }, await this.scopeWhere(actor)] }, select: { id: true } }))
@@ -548,8 +552,16 @@ export class AlertsService {
     return { total: items.length, byCategory };
   }
 
-  getRules() {
-    return this.prisma.alertRule.findMany({ where: { ...(backendApplication() !== 'UNIT_DISPATCH' ? { category: { notIn: removedFleetCategories } } : {}), NOT: { code: { startsWith: 'UC19_SETTINGS_' } } }, orderBy: [{ category: 'asc' }, { name: 'asc' }], include: { updatedBy: { select: { id: true, fullName: true } } } });
+  private catalogRule(rule: { category: string; code: string }) {
+    return ['GPS', 'MAINTENANCE', 'EQUIPMENT'].includes(rule.category) || rule.code.startsWith('VEHICLE_INSPECTION');
+  }
+
+  getRules(actor?: OperationalActor) {
+    const scoped = actor?.role !== Role.SUPER_ADMIN && delegatedAdministration(actor, 'gpsRuleCatalog', 'view');
+    return this.prisma.alertRule.findMany({ where: { ...(scoped ? { OR: [
+      { category: { in: [AlertCategory.GPS, AlertCategory.MAINTENANCE, AlertCategory.EQUIPMENT] } },
+      { code: { startsWith: 'VEHICLE_INSPECTION' } },
+    ] } : {}), ...(backendApplication() !== 'UNIT_DISPATCH' ? { category: { notIn: removedFleetCategories } } : {}), NOT: { code: { startsWith: 'UC19_SETTINGS_' } } }, orderBy: [{ category: 'asc' }, { name: 'asc' }], include: { updatedBy: { select: { id: true, fullName: true } } } });
   }
 
   private assertCategory(category: AlertCategory, alertType?: string) {
@@ -564,27 +576,30 @@ export class AlertsService {
   }
 
   async createRule(dto: CreateAlertRuleDto, actor: OperationalActor) {
-    if (dto.code.startsWith('UC19_SETTINGS_')) throw new BadRequestException('Cấu hình UC19 tại Ngoại lệ vận hành.');
+    if (actor.role !== Role.SUPER_ADMIN && delegatedAdministration(actor, 'gpsRuleCatalog', 'create') && !['GPS','MAINTENANCE','EQUIPMENT'].includes(dto.category)) throw new ForbiddenException('Ngoài Cấu hình GPS.');
+    if (dto.code.startsWith('UC19_SETTINGS_')) throw new BadRequestException('Cấu hình tại mục Ngoại lệ vận hành.');
     this.assertCategory(dto.category);
     this.validateRuleConfig(dto.configJson);
     return this.prisma.alertRule.create({ data: { ...dto, severity: dto.severity || 'WARNING', status: 'DRAFT', configJson: dto.configJson as Prisma.InputJsonValue | undefined, updatedById: actor.id } });
   }
 
-  async removeRule(id: number) {
+  async removeRule(id: number, actor?: OperationalActor) {
     const item = await this.prisma.alertRule.findUnique({ where: { id }, include: { _count: { select: { events: true } } } });
     if (!item) throw new NotFoundException('Không tìm thấy quy tắc cảnh báo.');
-    if (item.code.startsWith('UC19_SETTINGS_')) throw new BadRequestException('Giữ lịch sử cấu hình UC19; chỉnh tại Ngoại lệ vận hành.');
+    if (actor && actor.role !== Role.SUPER_ADMIN && delegatedAdministration(actor, 'gpsRuleCatalog', 'delete') && !this.catalogRule(item)) throw new ForbiddenException('Ngoài Cấu hình GPS.');
+    if (item.code.startsWith('UC19_SETTINGS_')) throw new BadRequestException('Để giữ lịch sử cấu hình, hãy chỉnh tại mục Ngoại lệ vận hành.');
     this.assertCategory(item.category);
     if (item._count.events) throw new BadRequestException('Quy tắc đã có lịch sử cảnh báo. Hãy ngưng hoạt động.');
     return this.prisma.alertRule.delete({ where: { id } });
   }
 
   async updateRule(id: number, dto: UpdateAlertRuleDto, actor: OperationalActor) {
-    if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chỉ quản trị viên được sửa quy tắc cảnh báo.');
+    if (actor.role !== Role.SUPER_ADMIN && !delegatedAdministration(actor, 'gpsRuleCatalog', 'edit')) throw new ForbiddenException('Chưa có quyền sửa quy tắc cảnh báo.');
     this.validateRuleConfig(dto.configJson);
     const exists = await this.prisma.alertRule.findUnique({ where: { id } });
     if (!exists) throw new NotFoundException(`Không tìm thấy quy tắc cảnh báo #${id}.`);
-    if (exists.code.startsWith('UC19_SETTINGS_')) throw new BadRequestException('Cấu hình UC19 tại Ngoại lệ vận hành.');
+    if (actor.role !== Role.SUPER_ADMIN && !this.catalogRule(exists)) throw new ForbiddenException('Ngoài Cấu hình GPS.');
+    if (exists.code.startsWith('UC19_SETTINGS_')) throw new BadRequestException('Cấu hình tại mục Ngoại lệ vận hành.');
     this.assertCategory(exists.category);
     return this.prisma.alertRule.update({
       where: { id },

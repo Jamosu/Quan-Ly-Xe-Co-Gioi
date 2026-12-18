@@ -56,7 +56,7 @@ describe('SearchableSelect', () => {
     await userEvent.click(screen.getByRole('textbox', { name: 'Loại xe' }));
     await userEvent.click(screen.getByRole('option', { name: 'Máy đào' }));
     await userEvent.click(screen.getByRole('option', { name: 'Máy ủi' }));
-    expect(screen.getByRole('textbox', { name: 'Loại xe' })).toHaveValue('Máy đào, Máy ủi');
+    expect(screen.getByRole('textbox', { name: 'Loại xe' })).toHaveValue('Đã chọn 2 mục');
     await userEvent.click(screen.getByRole('option', { name: /^Máy đào/ }));
     expect(screen.getByRole('textbox', { name: 'Loại xe' })).toHaveValue('Máy ủi');
     await userEvent.keyboard('{Escape}');

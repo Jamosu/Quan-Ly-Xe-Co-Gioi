@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Download, ExternalLink, FileText, Paperclip, Plus } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { downloadFleetDocument, FleetDocument } from '../../api/fleetDocumentsApi';
-import { FleetFileInput, fleetDriveLinkError, fleetFileSize } from './FleetFileInput';
+import { FleetFileInput, fleetDocumentLinkError, fleetFileSize } from './FleetFileInput';
 
 export function FleetDocuments({ path, documents = [], onAdded }: {
   path: string;
@@ -44,7 +44,7 @@ export function FleetDocuments({ path, documents = [], onAdded }: {
       <form className="mt-3 space-y-3" onSubmit={async event => {
         event.preventDefault();
         if (!note.trim() || busy) return;
-        const validation = fleetDriveLinkError(splitDocumentLinks(links));
+        const validation = fleetDocumentLinkError(splitDocumentLinks(links));
         if (validation) { setError(validation); return; }
         setError('');
         setBusy(true);

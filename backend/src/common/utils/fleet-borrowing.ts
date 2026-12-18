@@ -11,10 +11,11 @@ type BorrowingUsage = 'ORDER' | 'DAILY_REPORT';
 const loanWhere = (usage: BorrowingUsage): Prisma.FleetBorrowingWhereInput => usage === 'DAILY_REPORT'
   ? { OR: [{ stage: { in: PHYSICAL_BORROWING_STAGES } }, { stage: 'COMPLETED', returnedAt: { not: null } }] }
   : { stage: { in: RESERVED_BORROWING_STAGES } };
-type LoanWindow = Pick<FleetBorrowing, 'stage' | 'workflow' | 'startAt' | 'receivedAt' | 'returnedAt'>;
+type LoanWindow = Pick<FleetBorrowing, 'stage' | 'workflow' | 'startAt' | 'endAt' | 'receivedAt' | 'returnedAt'>;
 
 export const loanCoversDiary = (row: LoanWindow, startAt: Date, endAt: Date) =>
   ['BORROWED', 'RETURN_REQUESTED', 'COMPLETED'].includes(row.stage) && !!row.receivedAt && row.receivedAt <= startAt &&
+  ((row.workflow as Prisma.JsonObject | null)?.termPolicy !== 'WEEKLY' || row.endAt >= endAt) &&
   (row.returnedAt ? row.returnedAt >= endAt : row.stage !== 'COMPLETED');
 
 export function loanBlocksOwnerDiary(row: LoanWindow, startAt: Date, endAt: Date) {
@@ -25,7 +26,7 @@ export function loanBlocksOwnerDiary(row: LoanWindow, startAt: Date, endAt: Date
 
 const coversLoan = (row: FleetBorrowing, startAt: Date, endAt: Date, usage: BorrowingUsage) => usage === 'DAILY_REPORT'
   ? loanCoversDiary(row, startAt, endAt)
-  : row.startAt <= startAt && row.stage === 'BORROWED' && row.endAt >= endAt;
+  : row.startAt <= startAt && !!row.receivedAt && row.receivedAt <= startAt && row.stage === 'BORROWED' && row.endAt >= endAt;
 const blocksOwner = (row: FleetBorrowing, startAt: Date, endAt: Date, usage: BorrowingUsage) => usage === 'DAILY_REPORT'
   ? loanBlocksOwnerDiary(row, startAt, endAt)
   : row.startAt < endAt && (PHYSICAL_BORROWING_STAGES.includes(row.stage) || row.endAt > startAt);

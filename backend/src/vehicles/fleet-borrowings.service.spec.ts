@@ -1,7 +1,8 @@
 import { OperationalActor } from '../common/utils/operational-access';
 import { Application, Role, Unit } from '@prisma/client';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
-import { FleetBorrowingsService } from './fleet-borrowings.service';
+import { FleetBorrowingsService, isConsecutiveLoan } from './fleet-borrowings.service';
+import { isLongBorrowing } from '../common/utils/borrowing-term';
 import { requireFleetFiles } from './fleet-documents';
 import { assertBorrowingResourceUse, borrowingResourceScope } from '../common/utils/fleet-borrowing';
 
@@ -9,6 +10,7 @@ const cg = { id: 1, application: Application.FLEET, role: Role.SUPER_ADMIN, unit
 const dispatchAdmin = { ...cg, id: 2, application: Application.UNIT_DISPATCH };
 const lender = { ...dispatchAdmin, id: 3, role: Role.FARM_MANAGER };
 const borrower = { ...lender, id: 4 };
+const driveLink = 'https://drive.google.com/file/d/borrow-test/view';
 const startAt = new Date(Date.now() - 3600000), endAt = new Date(Date.now() + 4 * 86400000);
 const condition = { description: 'Bình thường', meterType: 'HOURS' as const, meter: 100, fuel: 20, accessories: 'Không có' };
 function fixture() {
@@ -29,6 +31,7 @@ function fixture() {
       create: jest.fn(async ({ data }) => row = { ...data, id: 1, stage: 'PENDING_LENDER', version: 1, createdAt: new Date(), updatedAt: new Date() }),
       findUnique: jest.fn(async () => row ? { ...row, events: [...events] } : null),
       findFirst: jest.fn(async () => null), findMany: jest.fn(async ({ where }) => row && (!where?.stage?.in || where.stage.in.includes(row.stage)) ? [row] : []), count: jest.fn(async () => row ? 1 : 0),
+      groupBy: jest.fn(async () => []),
       update: jest.fn(async ({ data }) => row = { ...row, ...data, version: row.version + 1, updatedAt: new Date() }),
     },
     fleetBorrowingEvent: { create: jest.fn(async ({ data }) => { const event = { ...data, id: events.length + 1, createdAt: new Date() }; events.push(event); return event; }), findMany: jest.fn(async () => [...events]) },
@@ -37,21 +40,91 @@ function fixture() {
   tx.$transaction = async fn => fn(tx);
   const service = new FleetBorrowingsService(tx);
   const create = (actor: OperationalActor = borrower, assets = [{ assetType: 'VEHICLE' as const, assetId: 11 }]) => service.create({ fromUnitId: 10, toUnitId: 20, assets, startAt: startAt.toISOString(), endAt: endAt.toISOString(), purpose: 'Thi công', reason: 'Thiếu xe' }, actor, [{ originalname: 'bien-ban.pdf', buffer: Buffer.from('evidence') }, { originalname: 'hien-trang.jpg', buffer: Buffer.from('photo') }] as Express.Multer.File[]);
-  const advance = (action: any, actor: OperationalActor = cg, expectedVersion = row.version, fields = {}) => service.advance(1, { action, expectedVersion, note: `Xác nhận ${action}`, ...(['handover', 'request_return'].includes(action) ? { condition } : {}), ...(['request_return', 'receive_return'].includes(action) ? { hasDiscrepancy: false } : {}), ...fields }, actor);
+  const advance = (action: any, actor: OperationalActor = cg, expectedVersion = row.version, fields = {}) => service.advance(1, { action, expectedVersion, note: `Xác nhận ${action}`, ...(['handover', 'request_return'].includes(action) ? { condition } : {}), ...(['request_return', 'receive_return'].includes(action) ? { hasDiscrepancy: false } : {}), ...(action === 'request_return' ? { documentUrls: [driveLink] } : {}), ...fields }, actor);
   return { tx, service, create, advance, asset, events, row: () => row };
 }
+
+it('rejects borrowing from the same unit before repeat checking or creating any record', async () => {
+  const { service, tx } = fixture();
+  const dto = { fromUnitId: 20, toUnitId: 20, assets: [{ assetType: 'VEHICLE' as const, assetId: 11 }],
+    startAt: startAt.toISOString(), endAt: endAt.toISOString(), purpose: 'Thi công', reason: 'Thiếu xe', documentUrls: [driveLink] };
+  await expect(service.repeatCheck(dto, borrower)).rejects.toThrow('khác nhau');
+  await expect(service.create(dto, borrower)).rejects.toThrow('khác nhau');
+  expect(tx.fleetBorrowing.create).not.toHaveBeenCalled();
+  expect(tx.fleetBorrowing.groupBy).not.toHaveBeenCalled();
+});
+
+it('keeps due indicators in scope during manual status management', async () => {
+  const { tx, service, asset } = fixture();
+  const own = { ...asset, status: 'SUA_CHUA', maintenanceHourStandardId: 1, maintenanceKmStandardId: null, alertTier: 'RED' };
+  const other = { ...own, id: 12, managementUnitId: 20, assignedUnitCode: 'XN-B' };
+  tx.vehicle.findMany = jest.fn().mockResolvedValue([own, other]);
+  tx.agriculturalImplement.findMany = jest.fn().mockResolvedValue([]);
+  tx.catalogItem = { findMany: jest.fn().mockResolvedValue([]) };
+  tx.workshopRequest = { groupBy: jest.fn().mockResolvedValue([{ vehicleId: 11, type: 'MAINTENANCE' }]) };
+  tx.repairTicket = { groupBy: jest.fn().mockResolvedValue([{ vehicleId: 11 }]) };
+  tx.maintenanceRecord = { groupBy: jest.fn().mockResolvedValue([]) };
+  const a04 = { ...lender, application: Application.FLEET, permissionGroupId: 4,
+    permissionGroup: { code: 'A04', isActive: true, permissions: { allocation: ['view', 'create'] } } };
+
+  const standard = await service.context(a04, Unit.KOUN_MOM);
+  expect(standard.assets.every(row => !('workshop' in row) || row.workshop === undefined)).toBe(true);
+  expect(tx.workshopRequest.groupBy).not.toHaveBeenCalled();
+
+  const overview = await service.context(a04, Unit.KOUN_MOM, true);
+  expect(tx.workshopRequest.groupBy).not.toHaveBeenCalled();
+  expect(overview.assets).toEqual([
+    expect.objectContaining({ id: 11, workshop: { maintenanceHourStandardId: 1, maintenanceKmStandardId: null,
+      maintenanceAlertTier: 'RED', activeWorkshopTypes: [] } }),
+    expect.objectContaining({ id: 12, workshop: undefined }),
+  ]);
+});
+
+it.each(['A02', 'A03'])('requires the lending A04 before %s can approve a long loan', async code => {
+  const f = fixture();
+  await f.create(dispatchAdmin);
+  f.row().endAt = new Date(+startAt + 17 * 86400000);
+  f.row().documents = [{ id: 1 }];
+  const account = (group: string, borrowing: string[], id = lender.id): OperationalActor => ({
+    ...lender, id, application: Application.FLEET, permissionGroupId: 1,
+    permissionGroup: { code: group, isActive: true, permissions: { borrowing } },
+  });
+  const owner = account('A04', ['view', 'confirm', 'cancel']);
+  const reviewer = account(code, ['view', 'confirm', 'approve', 'cancel'], 7);
+  for (const actor of [reviewer, account('A04', ['view']), account('A05', ['view', 'confirm']), account('A04', ['view', 'confirm'], borrower.id)]) {
+    await expect(f.advance('lender_approve', actor)).rejects.toBeInstanceOf(ForbiddenException);
+  }
+  await expect(f.advance('cg_approve', reviewer)).rejects.toBeInstanceOf(ForbiddenException);
+  await expect(f.advance('reject', owner, f.row().version, { note: ' ' })).rejects.toThrow('Nhập nội dung');
+  expect((await f.service.reminders(reviewer)).items).toEqual([]);
+  await f.advance('lender_approve', owner, f.row().version, { note: undefined });
+  expect(f.events.at(-1).note).toBe('Chấp nhận cho mượn');
+  expect(f.row().stage).toBe('PENDING_CG');
+  expect((await f.service.reminders(reviewer)).items).toEqual([expect.objectContaining({
+    alertType: 'BORROWING_REVIEW', targetUrl: '/doi-xe/tiep-nhan?borrowingId=1',
+  })]);
+  expect((await f.service.reminders(owner)).items).toEqual([]);
+  expect((await f.service.reminders(account(code, ['view'], 7))).items).toEqual([]);
+  await expect(f.advance('handover', owner)).rejects.toBeInstanceOf(ForbiddenException);
+  await expect(f.advance('return_documents', reviewer, f.row().version, { note: '' })).rejects.toThrow('Nhập nội dung');
+  await f.advance('cg_approve', reviewer, f.row().version, { note: '' });
+  expect(f.events.at(-1).note).toBe('Xác nhận hồ sơ hợp lệ');
+  expect((await f.service.reminders(reviewer)).items).toEqual([]);
+  expect(f.row().stage).toBe('PENDING_HANDOVER');
+  expect(f.events.map(event => event.action)).toEqual(['create', 'lender_approve', 'cg_approve']);
+});
 
 it('shows a pending borrowing notice only to the side that can perform the next action', async () => {
   const f = fixture(); await f.create(dispatchAdmin);
   expect((await f.service.reminders(lender)).items).toEqual([expect.objectContaining({
-    title: 'Chờ bên cho mượn duyệt · XE-11', sourceType: 'FLEET_BORROWING_REMINDER',
+    title: 'Chờ bên cho mượn đồng ý · XE-11', sourceType: 'FLEET_BORROWING_REMINDER',
   })]);
   expect((await f.service.reminders(borrower)).items).toEqual([]);
   await f.advance('lender_approve', lender);
-  expect((await f.service.reminders(cg)).items).toEqual([expect.objectContaining({ title: 'Chờ Ban Cơ giới duyệt · XE-11' })]);
+  expect((await f.service.reminders(lender)).items).toEqual([expect.objectContaining({ title: 'Chờ bàn giao · XE-11' })]);
 });
 
-it('requires both approvals and lets only the lender confirm return and close atomically', async () => {
+it('lets a short loan proceed and only the lender confirm return and close atomically', async () => {
   const f = fixture(); await f.create(dispatchAdmin);
   await expect(f.advance('cg_approve', cg)).rejects.toBeInstanceOf(ForbiddenException);
   await expect(f.advance('lender_approve', borrower)).rejects.toBeInstanceOf(ForbiddenException);
@@ -62,7 +135,8 @@ it('requires both approvals and lets only the lender confirm return and close at
   await f.advance('handover', lender);
   await expect(assertBorrowingResourceUse(f.tx, 'VEHICLE', f.asset, [20], startAt, endAt)).rejects.toBeInstanceOf(ConflictException);
   await f.advance('receive', borrower);
-  await expect(assertBorrowingResourceUse(f.tx, 'VEHICLE', f.asset, [20], startAt, endAt)).resolves.toBeUndefined();
+  await expect(assertBorrowingResourceUse(f.tx, 'VEHICLE', f.asset, [20], startAt, endAt)).rejects.toBeInstanceOf(ConflictException);
+  await expect(assertBorrowingResourceUse(f.tx, 'VEHICLE', f.asset, [20], f.row().receivedAt, endAt)).resolves.toBeUndefined();
   await expect(assertBorrowingResourceUse(f.tx, 'VEHICLE', f.asset, [10], startAt, endAt)).rejects.toBeInstanceOf(ConflictException);
   await f.advance('request_return', borrower);
   await expect(assertBorrowingResourceUse(f.tx, 'VEHICLE', f.asset, [20], startAt, endAt)).rejects.toBeInstanceOf(ConflictException);
@@ -100,13 +174,13 @@ it('keeps rejected history and denies cross-unit detail and creation', async () 
   await expect(f.service.detail(1, borrower)).rejects.toBeInstanceOf(ForbiddenException);
 });
 
-it('refuses approval for a conflicting loan and refuses physical return while issued work remains', async () => {
-  const f = fixture(); await f.create(); await f.advance('lender_approve', lender);
+it('refuses reservation for a conflicting loan and refuses physical return while issued work remains', async () => {
+  const f = fixture(); await f.create();
   f.tx.fleetBorrowing.findFirst.mockResolvedValue({ id: 99 });
-  await expect(f.advance('cg_approve')).rejects.toBeInstanceOf(ConflictException);
-  expect(f.row().stage).toBe('PENDING_CG');
+  await expect(f.advance('lender_approve', lender)).rejects.toBeInstanceOf(ConflictException);
+  expect(f.row().stage).toBe('PENDING_LENDER');
   f.tx.fleetBorrowing.findFirst.mockResolvedValue(null);
-  await f.advance('cg_approve'); await f.advance('handover', lender); await f.advance('receive', borrower); await f.advance('request_return', borrower);
+  await f.advance('lender_approve', lender); await f.advance('handover', lender); await f.advance('receive', borrower); await f.advance('request_return', borrower);
   f.tx.workExecutionSegment.findFirst.mockResolvedValue({ id: 9 });
   await expect(f.advance('receive_return', lender)).rejects.toBeInstanceOf(ConflictException);
   expect(f.row().stage).toBe('RETURN_REQUESTED');
@@ -121,9 +195,11 @@ it('covers the entire order window and blocks overdue custody until actual retur
   expect(scope.OR[0]).toMatchObject({ AND: expect.arrayContaining([{ id: { notIn: [11] } }]) });
 });
 
-it('keeps overdue custody available to daily journals while preserving the order deadline and historical ownership', async () => {
+it('keeps legacy overdue custody available to daily journals and enforces the deadline on new loans', async () => {
   const f = fixture(); await f.create();
   Object.assign(f.row(), { stage: 'BORROWED', startAt: new Date('2020-01-01'), receivedAt: new Date('2020-01-01T05:00:00Z'), endAt: new Date('2020-01-02') });
+  await expect(assertBorrowingResourceUse(f.tx, 'VEHICLE', f.asset, [20], startAt, endAt, undefined, 'DAILY_REPORT')).rejects.toThrow();
+  delete f.row().workflow.termPolicy;
   await expect(assertBorrowingResourceUse(f.tx, 'VEHICLE', f.asset, [20], startAt, endAt, undefined, 'DAILY_REPORT')).resolves.toBeUndefined();
   await expect(assertBorrowingResourceUse(f.tx, 'VEHICLE', f.asset, [20], startAt, endAt)).rejects.toThrow();
   await expect(assertBorrowingResourceUse(f.tx, 'VEHICLE', f.asset, [10], startAt, endAt, undefined, 'DAILY_REPORT')).rejects.toThrow();
@@ -131,6 +207,51 @@ it('keeps overdue custody available to daily journals while preserving the order
   await expect(assertBorrowingResourceUse(f.tx, 'VEHICLE', f.asset, [20], startAt, endAt, undefined, 'DAILY_REPORT')).resolves.toBeUndefined();
   const scope = await borrowingResourceScope(f.tx, 'VEHICLE', [20], startAt, endAt, 'DAILY_REPORT');
   expect(scope.OR[1]).toEqual({ id: { in: [11] } });
+});
+
+it('classifies exactly seven days as short and a repeat just before a full calendar month as long', () => {
+  const received = new Date('2026-01-31T14:30:00+07:00');
+  expect(isConsecutiveLoan(received, new Date('2026-02-28T14:29:59+07:00'))).toBe(true);
+  expect(isConsecutiveLoan(received, new Date('2026-02-28T14:30:00+07:00'))).toBe(false);
+  expect(isLongBorrowing(received, new Date(+received + 7 * 86400000))).toBe(false);
+  expect(isLongBorrowing(received, new Date(+received + 8 * 86400000))).toBe(true);
+});
+
+it('keeps an eight-day loan blocked until returned documentation is resubmitted and approved', async () => {
+  const f = fixture(); await f.create();
+  Object.assign(f.row(), { endAt: new Date(+startAt + 8 * 86400000) });
+  await f.advance('lender_approve', lender);
+  await expect(f.advance('handover', lender)).rejects.toBeInstanceOf(ForbiddenException);
+  await f.advance('return_documents');
+  await expect(f.advance('cg_approve')).rejects.toBeInstanceOf(ForbiddenException);
+  await expect(f.advance('resubmit_documents', borrower, undefined, { documentUrls: ['http://example.com/a'] })).rejects.toThrow('HTTPS');
+  await f.advance('resubmit_documents', borrower, undefined, { documentUrls: [driveLink] });
+  await f.advance('cg_approve');
+  expect(f.row()).toMatchObject({ stage: 'PENDING_HANDOVER', approvedAt: expect.any(Date) });
+});
+
+it('requires evidence for an extension exceeding seven days and for returning the vehicle', async () => {
+  const f = fixture(); await f.create();
+  await f.advance('lender_approve', lender); await f.advance('handover', lender); await f.advance('receive', borrower);
+  const extensionEndAt = new Date(+startAt + 8 * 86400000).toISOString();
+  await expect(f.advance('request_extension', borrower, undefined, { extensionEndAt })).rejects.toThrow('HTTPS');
+  await f.advance('request_extension', borrower, undefined, { extensionEndAt, documentUrls: [driveLink] });
+  expect(f.row().endAt).toEqual(endAt);
+  await f.advance('return_extension_documents');
+  await expect(f.advance('approve_extension')).rejects.toBeInstanceOf(ForbiddenException);
+  await f.advance('resubmit_extension_documents', borrower, undefined, { documentUrls: [driveLink] });
+  await f.advance('approve_extension');
+  expect(f.row().endAt.toISOString()).toBe(extensionEndAt);
+  await expect(f.advance('request_return', borrower, undefined, { documentUrls: [] })).rejects.toThrow('HTTPS');
+  await f.advance('request_return', borrower);
+  expect(f.row().workflow.returnDocumentIds).toEqual([10]);
+});
+
+it('requires separate Drive evidence for a repeat borrowing', async () => {
+  const f = fixture();
+  f.tx.fleetBorrowing.findFirst.mockResolvedValueOnce({ receivedAt: new Date(Date.now() - 86400000) });
+  await expect(f.create()).rejects.toThrow('biên bản bàn giao');
+  expect(f.tx.fleetBorrowing.create).not.toHaveBeenCalled();
 });
 
 it('requires a condition at delivery and records extension request/approval without changing the allocated unit', async () => {

@@ -1,3 +1,5 @@
+import { isFleetAdmin } from './permission-catalog';
+type Editor = { id: number; username: string; application: string; role: string; code?: string };
 import {
   Body,
   Controller,
@@ -16,9 +18,11 @@ import { CatalogWrite } from "../common/guards/catalog-write.guard";
 import { PermissionGroupsService } from "./permission-groups.service";
 import {
   AssignPermissionGroupDto,
+  AccountPermissionsDto,
   CreateEntryAccountDto,
   CreatePermissionGroupDto,
   UpdatePermissionGroupDto,
+  UpdateUnitRegionScopeDto,
 } from "./permission-group.dto";
 
 @ApiTags("Nhóm quyền chức năng")
@@ -36,18 +40,36 @@ export class PermissionGroupsController {
   @Get("accounts") @CatalogWrite("delete") accounts() {
     return this.service.accounts();
   }
+  @Get('accounts/:id/permissions') @CatalogWrite('delete')
+  personal(@Param('id', ParseIntPipe) id: number) {
+    return this.service.personal(id);
+  }
+  @Patch('accounts/:id/permissions') @CatalogWrite('delete')
+  savePersonal(@Param('id', ParseIntPipe) id: number, @Body() dto: AccountPermissionsDto, @CurrentUser() actor: Editor) {
+    return this.service.savePersonal(id, dto, actor.id, isFleetAdmin(actor));
+  }
+  @Get("units/:id/region-scope") @CatalogWrite("delete") regionScope(@Param("id", ParseIntPipe) id: number) {
+    return this.service.unitRegionScope(id);
+  }
+  @Patch("units/:id/region-scope") @CatalogWrite("delete") updateRegionScope(
+    @Param("id", ParseIntPipe) id: number,
+    @Body() dto: UpdateUnitRegionScopeDto,
+    @CurrentUser("id") actorId: number,
+  ) {
+    return this.service.updateUnitRegionScope(id, dto, actorId);
+  }
   @Post() @CatalogWrite("delete") create(
     @Body() dto: CreatePermissionGroupDto,
-    @CurrentUser("username") actor: string,
+    @CurrentUser() actor: Editor,
   ) {
-    return this.service.create(dto, actor);
+    return this.service.create(dto, actor.username, isFleetAdmin(actor));
   }
   @Patch(":id") @CatalogWrite("delete") update(
     @Param("id", ParseIntPipe) id: number,
     @Body() dto: UpdatePermissionGroupDto,
-    @CurrentUser("username") actor: string,
+    @CurrentUser() actor: Editor,
   ) {
-    return this.service.update(id, dto, actor);
+    return this.service.update(id, dto, actor.username, isFleetAdmin(actor));
   }
   @Delete(":id") @CatalogWrite("delete") remove(
     @Param("id", ParseIntPipe) id: number,

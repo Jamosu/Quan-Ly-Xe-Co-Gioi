@@ -719,7 +719,7 @@ export const ConstructionOrderFormBlocks: React.FC<ConstructionOrderFormBlocksPr
                     <th className="p-3 w-28 text-center">Khối lượng</th>
                     <th className="p-3 min-w-[160px]">Máy công trình đề xuất</th>
                     <th className="p-3 w-32 text-center">Định mức dầu</th>
-                    <th className="p-3 w-28 text-center">Thao tác</th>
+                    <th className="p-3 w-28 text-center">Tác vụ</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">

@@ -18,3 +18,10 @@ it('blocks duplicate/reference-only codes, unconfigured types, and moving existi
   expect(rows.map(row => !!row.error)).toEqual([false,true,true,true,true]);
   expect(() => previewTypeImport(XLSX.utils.book_new(), types, groups)).toThrow('file mẫu');
 });
+it('retains physical Excel row numbers and raw invalid status for feedback', () => {
+  const rows = previewTypeImport(book([[], ['NEW', '', 'THIET_BI_PHU_TRO', 'DAN_CAY', '', 'sai']]), types, groups);
+  expect(rows[0].row).toBe(3);
+  expect(Object.keys(rows[0].fieldErrors!).sort()).toEqual(['active', 'name']);
+  expect(rows[0].originalValues?.active).toBe('sai');
+  expect(rows[0].fieldErrors?.assetGroup).toBeUndefined();
+});

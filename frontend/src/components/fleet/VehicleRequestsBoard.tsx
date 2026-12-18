@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { ListToolbar } from '../filters/ListToolbar';
 import { SelectText } from '../common/SelectText';
 import { Button } from '../common/Button';
+import { ExcelExportButton } from '../common/ExcelExportButton';
 import { CheckCircle2, Clock, Eye, Paperclip, Search, Send } from 'lucide-react';
 import { VehicleRequest, REQUEST_STAGES } from '../../api/allocationWorkflowApi';
 import { DataTable, Column } from '../data-display/DataTable';
@@ -14,7 +15,7 @@ export const REQUEST_PHASES = [
   { key: 'FULFILLED', name: 'Hoàn thành', color: 'border-emerald-500', icon: CheckCircle2, iconBadge: 'bg-emerald-50 text-emerald-700', valueColor: 'text-emerald-800', stages: ['FULFILLED'] },
 ];
 const day = (s: string) => new Date(s).toLocaleDateString('vi-VN', { timeZone: 'Asia/Bangkok' });
-export function VehicleRequestsBoard({ records, columns, onOpen, actions }: { actions?: ReactNode; records: VehicleRequest[]; columns: Column<VehicleRequest>[]; onOpen: (row: VehicleRequest) => void }) {
+export function VehicleRequestsBoard({ records, columns, onOpen, actions, canExport }: { actions?: ReactNode; canExport?: boolean; records: VehicleRequest[]; columns: Column<VehicleRequest>[]; onOpen: (row: VehicleRequest) => void }) {
   const [view, setView] = useState<'list' | 'kanban'>('list');
   const [phase, setPhase] = useState('');
   const [search, setSearch] = useState('');
@@ -41,7 +42,15 @@ export function VehicleRequestsBoard({ records, columns, onOpen, actions }: { ac
         <SelectText aria-label="Lọc loại xe yêu cầu" value={vehicleType} onChange={setVehicleType} className="rounded-xl border p-2 text-sm"><option value="">Tất cả loại xe</option>{types.map(value => <option key={value} value={value}>{value}</option>)}</SelectText>
         <Button type="button" variant="outline" onClick={() => { setSearch(''); setPhase(''); setUnit(''); setVehicleType(''); }}>Xóa bộ lọc</Button>
       </>}
-      actions={<>{actions}</>}
+      actions={<>{canExport && <ExcelExportButton variant="outline" disabled={!filtered.length} onExport={async () => {
+        const { writeExcelRows } = await import('../../utils/excelFile');
+        writeExcelRows(filtered.map(row => ({
+          'Số đơn': `YC-${row.id}`, 'XN yêu cầu': row.managementUnit.name, 'Loại xe': row.vehicleType.name,
+          'Số lượng': row.quantity, 'Từ ngày': day(row.startAt), 'Đến ngày': day(row.endAt),
+          'Công việc': row.purpose, 'Lý do': row.reason, 'Trạng thái': REQUEST_STAGES[row.stage] || row.stage,
+          'Ngày lập': day(row.createdAt),
+        })), 'nhu-cau-bo-sung-xe.xlsx', 'Nhu cầu bổ sung xe');
+      }} />}{actions}</>}
     />
     <ListKanbanSwitch view={view} onChange={setView} />
     {view === 'list' ? <DataTable columns={columns} data={filtered} useGlobalFilters={false} showSearch={false} showExport={false} onRowClick={onOpen} /> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{REQUEST_PHASES.map(p => {

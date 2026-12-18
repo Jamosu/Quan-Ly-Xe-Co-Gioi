@@ -13,20 +13,25 @@ export class ProposeAllocationDto extends FleetDocumentLinksDto {
   @IsString() @IsNotEmpty() @MaxLength(2000) reason: string;
   @IsString() @IsNotEmpty() @MaxLength(2000) purpose: string;
   @IsOptional() @IsString() @MaxLength(191) destination?: string;
+  @IsOptional() @IsInt() @Min(1) destinationDepotId?: number;
 }
-export class DirectAllocationDto extends ProposeAllocationDto {
-  @IsString() @IsNotEmpty() @MaxLength(191) decisionBy: string;
-  @IsDateString() decisionDate: string;
-  @IsString() @IsNotEmpty() @MaxLength(2000) decisionRef: string;
-  @IsString() @IsNotEmpty() @MaxLength(2000) decisionNote: string;
+export class SignedAllocationDto extends ProposeAllocationDto {
+  @IsIn(['INITIAL_ALLOCATION', 'TRANSFER']) kind: string;
+  @IsString() @IsNotEmpty() @MaxLength(191) handoverRef: string;
 }
 
 export class AllocationBaselineDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => BorrowingAssetDto) assets: BorrowingAssetDto[];
 }
 
+export class DirectRecallDto extends AllocationBaselineDto {
+  @IsInt() @Min(1) fromUnitId: number;
+  @IsInt() @Min(1) destinationDepotId: number;
+  @IsOptional() @IsString() @MaxLength(2000) reason?: string;
+}
+
 export class AllocationActionDto extends FleetDocumentLinksDto {
-  @IsIn(['review', 'return', 'decision', 'prepare_handover', 'handover', 'receive', 'discrepancy', 'resolve']) action: string;
+  @IsIn(['review', 'return', 'decision', 'prepare_handover', 'handover', 'receive', 'discrepancy', 'resolve', 'complete_signed']) action: string;
   @IsInt() @Min(0) expectedVersion: number;
   @IsString() @IsNotEmpty() @MaxLength(2000) note: string;
   @IsOptional() @IsIn(['AGREED', 'ADJUSTED', 'REJECTED', 'DIRECT']) decision?: string;

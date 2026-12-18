@@ -2,23 +2,34 @@
 @tailwind components;
 @tailwind utilities;
 
+.plan-excel-table .data-table-grid { border-collapse: collapse; }
+.plan-excel-table .data-table-grid :is(th, td):not([hidden]) { border: 1px solid #a7b7a1; }
+.plan-excel-table .data-table-grid th { background: #e2efda; color: #263c30; }
+.plan-excel-table .data-table-row:nth-child(even) { background: #f4f8f1; }
+@media (min-width: 768px) {
+  .plan-excel-table .data-table-content { max-height: 70vh; overflow: auto; }
+  .plan-excel-table thead { position: sticky; top: 0; z-index: 3; }
+  .plan-excel-table .data-table-grid [data-column="user"] { position: sticky; right: var(--plan-actions-width, 104px); width: 48px !important; background: white; z-index: 2; }
+  .plan-excel-table .data-table-grid [data-column="status"] { position: sticky; right: calc(var(--plan-actions-width, 104px) + var(--plan-user-width, 48px)); width: 104px !important; background: white; z-index: 2; }
+  .plan-excel-table .data-table-grid [data-column="actions"] { width: 104px !important; }
+  .plan-excel-table .data-table-grid thead :is([data-column="user"], [data-column="status"], [data-column="actions"]) { background: #e2efda; }
+}
+
 @layer base {
   :root {
     --field-inset: 0.75rem;
     --field-inset-compact: 3px;
   }
 
-  :where(
-    input:not([type]),
-    input:is([type="text"], [type="search"], [type="email"], [type="password"], [type="tel"], [type="url"]),
-    input:is([type="number"], [type="date"], [type="datetime-local"], [type="month"], [type="time"], [type="week"]),
-    select, textarea, .searchable-select-control
-  ) {
+  /* Match the base element reset while allowing field-specific spacing and icons. */
+  input:where(:not([type]), [type="text"], [type="search"], [type="email"], [type="password"], [type="tel"], [type="url"],
+    [type="number"], [type="date"], [type="datetime-local"], [type="month"], [type="time"], [type="week"]),
+  select, textarea, .searchable-select-control {
     padding-inline: var(--field-inset);
   }
 
-  :where(.searchable-select-control input) { padding-inline: 0; }
-  :where(.searchable-select-cell) { padding-inline: var(--field-inset-compact); }
+  .searchable-select-control :where(input) { padding-inline: 0; }
+  .searchable-select-cell { padding-inline: var(--field-inset-compact); }
 }
 
 .advanced-filter-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -38,7 +49,62 @@
 
 /* Keep every field and action within the table's own available width. */
 .data-table-content { container-type: inline-size; }
+/* Pin the whole header so merged rows keep their natural heights. */
+@media screen {
+  .data-table[data-layout="table"] > :is(.data-table-content, .data-table-scroll),
+  .overflow-x-auto:not(.data-table-scroll):has(> table > thead),
+  .fleet-mobile-sheet[data-sheet-mode="excel"] .data-table-scroll {
+    max-height: 68vh;
+    max-height: 68dvh;
+    overflow: auto;
+    scroll-padding-top: 4rem;
+  }
+  .work-plan-scroll { scroll-padding-top: 4rem; }
+  :is(.work-plan-scroll, .data-table-scroll, .data-table-content):has(> table > thead > tr:nth-child(2)) {
+    scroll-padding-top: 9rem;
+  }
+  .data-table[data-layout="table"] > :is(.data-table-content, .data-table-scroll) > table > thead,
+  .overflow-x-auto:not(.data-table-scroll) > table > thead,
+  .work-plan-scroll > .work-plan-grid > thead,
+  .dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid > thead,
+  .daily-entry-sheet .fleet-mobile-sheet[data-sheet-mode="excel"] .data-table-grid > thead {
+    position: sticky;
+    top: 0;
+    z-index: 6;
+    box-shadow: 0 1px 0 #cbd8d4;
+  }
+  :is(.data-table-grid, .work-plan-grid, .overflow-x-auto > table) > thead:not([class*="bg-"]),
+  .data-table-grid > thead[class*="bg-slate-50/"] { background-color: #f8fafc; }
+}
 .data-table .data-table-row[hidden] { display: none !important; }
+.table-cell-text { display: block; white-space: pre-line; overflow-wrap: anywhere; }
+@media screen and (min-width: 768px) {
+  .data-table-grid :is(.table-cell-text, .table-cell-value) {
+    display: block;
+    overflow: visible;
+    white-space: nowrap;
+  }
+  .fleet-app .data-table[data-layout="table"]:not([data-column-views="false"]) .data-table-grid {
+    table-layout: auto;
+    width: max-content !important;
+    min-width: 100% !important;
+  }
+  .data-table[data-layout="table"] .data-table-content { overflow-x: auto; }
+  .data-table[data-layout="table"]:not([data-column-views="false"]) .data-table-grid :is(th, td) { white-space: nowrap; }
+  .data-table[data-layout="table"] .data-table-grid :is(th, td)[data-column="actions"] { position: sticky; right: 0; background: white; z-index: 1; }
+  .data-table[data-layout="table"] .data-table-grid th[data-column="actions"] { background: #f8fafc; }
+  .fleet-app .data-table[data-layout="table"] .data-table-grid.employee-directory-grid { width: 100% !important; }
+  .fleet-app .data-table[data-layout="table"] .data-table-grid.employee-directory-grid :is(th, td, .table-cell-value) { white-space: normal; }
+  .employee-directory-grid th[data-column="status"] { min-width: 7.5rem; }
+  .employee-directory-grid th[data-column="actions"] { min-width: 7rem; }
+}
+@media screen {
+  .fleet-app table > thead > tr > :is(th, td) {
+    text-align: center;
+    vertical-align: middle;
+  }
+  .data-plain-table .data-table-grid:not(.text-left, .text-right) { text-align: center; }
+}
 .data-table[data-view] .data-table-grid th[hidden], .data-table[data-view] .data-table-grid td[hidden] { display: none !important; }
 .data-table[data-layout="table"] .data-table-grid th:not([hidden]), .data-table[data-layout="table"] .data-table-grid td:not([hidden]) { display: table-cell !important; }
 .data-table[data-view="primary"] .data-table-grid { width: 100% !important; min-width: 0 !important; }
@@ -46,8 +112,8 @@
 .data-plain-table[data-view="primary"] .data-table-grid th, .data-plain-table[data-view="primary"] .data-table-grid td { width: auto !important; }
 .fleet-app [data-compact-column="rowNumber"] { --compact-column-width: 28px; }
 /* Audit icons need less room than a user name shown as text. */
-.fleet-app table:has(td[data-compact-column="user"] button) { --user-column-width: 40px; }
-.fleet-app [data-compact-column="user"] { --compact-column-width: var(--user-column-width, 56px); }
+.fleet-app table:has(td[data-compact-column="user"] button) { --user-column-width: 48px; }
+.fleet-app [data-compact-column="user"] { --compact-column-width: var(--user-column-width, 64px); }
 .fleet-app table col[data-compact-column],
 .fleet-app .data-table[data-layout="table"] .data-table-grid :is(th, td)[data-compact-column] {
   box-sizing: border-box;
@@ -65,10 +131,11 @@
 .data-table-grid th > div { max-width: 100%; min-width: 0; }
 .data-table-grid td .truncate { white-space: normal; overflow: visible; text-overflow: clip; }
 .data-table-grid td [class*="line-clamp-"] { -webkit-line-clamp: unset; }
+.data-table-grid :is(th, td)[data-column="actions"] { text-align: center; vertical-align: middle; }
 .data-table-grid td[data-column="actions"] .table-row-actions,
 .data-table-grid td[data-column="actions"] > .flex { flex-wrap: nowrap; }
-.table-action-cell { display: grid; justify-items: center; gap: 3px; }
-.table-action-line { display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 3px; }
+.table-action-cell { display: flex; min-width: 0; overflow-x: auto; }
+.table-action-line { display: flex; align-items: center; gap: 3px; min-width: max-content; margin-inline: auto; }
 .table-action-line > .table-action-icon {
   display: inline-flex;
   flex: 0 0 auto;
@@ -84,7 +151,7 @@
   box-shadow: none;
 }
 .table-action-line > .table-action-icon:hover:not(:disabled) { background: #edf4ef; }
-.table-action-line > .table-action-icon:focus-visible { outline: 2px solid #23814f; outline-offset: 1px; }
+.table-action-line > .table-action-icon:focus-visible { outline: 2px solid #23814f; outline-offset: -2px; }
 .table-action-line > .table-action-icon:disabled { opacity: 0.35; }
 .table-action-line > .table-action-icon.text-red-600 { color: #dc2626; }
 .data-table[data-layout="stacked"] .data-table-grid { display: block; width: 100% !important; min-width: 0 !important; }
@@ -103,7 +170,9 @@
 .data-table[data-layout="stacked"] .data-table-row td .whitespace-nowrap { white-space: normal !important; }
 .data-table-label { display: block; margin-bottom: 0.35rem; font-size: 10px; font-weight: 700; color: var(--muted); }
 .data-table[data-layout="stacked"] td[data-column="user"], .data-table[data-layout="stacked"] td[data-column="actions"] { align-self: end; }
-.data-table[data-layout="stacked"] td[data-column="actions"] > div, .data-table[data-layout="stacked"] td[data-column="user"] > div { justify-content: flex-start; }
+.data-table[data-layout="stacked"] .data-table-row td[data-column="actions"] { text-align: center; }
+.data-table[data-layout="stacked"] td[data-column="actions"] > div { justify-content: center; }
+.data-table[data-layout="stacked"] td[data-column="user"] > div { justify-content: flex-start; }
 .data-plain-table[data-layout="stacked"] td[data-label]:not([data-label=""])::before { content: attr(data-label); display: block; margin-bottom: 0.35rem; font-size: 10px; font-weight: 700; color: var(--muted); }
 .data-plain-table[data-layout="stacked"][data-header-controls="true"] .data-table-grid thead { position: static; width: auto; height: auto; margin: 0; padding: 0; overflow: visible; clip-path: none; display: block; }
 .data-plain-table[data-layout="stacked"][data-header-controls="true"] .data-table-grid thead tr { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.75rem; }
@@ -235,8 +304,8 @@ select option {
 }
 
 .thaco-vehicle-popup .leaflet-popup-content-wrapper {
-  padding: 6px 8px !important;
-  border-radius: 12px !important;
+  padding: 5px 6px !important;
+  border-radius: 10px !important;
   box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.25), 0 8px 10px -6px rgba(15, 23, 42, 0.15) !important;
   border: 1px solid #cbd5e1 !important;
   background: rgba(255, 255, 255, 0.98) !important;
@@ -244,12 +313,34 @@ select option {
 }
 
 .thaco-vehicle-popup .leaflet-popup-content {
-  margin: 4px 2px !important;
+  margin: 3px 2px !important;
   line-height: 1.3 !important;
 }
 
 .thaco-vehicle-popup .leaflet-popup-tip-container {
   display: none !important;
+}
+
+[data-gps-popup-id] {
+  zoom: 0.8;
+}
+
+[data-gps-popup-handle] {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+[data-gps-popup-handle]:active {
+  cursor: grabbing;
+}
+
+.gps-popup-grip {
+  align-self: stretch;
+  flex: 0 0 16px;
+  cursor: inherit;
+  color: #475569;
+  font-size: 17px;
 }
 
 .gps-region-name,

@@ -1,4 +1,6 @@
+import { assetStatusInput } from '../vehicles/asset-status';
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -12,7 +14,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { ExcelImportInterceptor } from '../common/utils/excel-import';
 import 'multer';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
@@ -48,7 +50,7 @@ export class ImplementsController {
 
   @Post('import')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(ExcelImportInterceptor())
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Import thiết bị từ file Excel — tự động map NHOM_TB → usageMode (Nông cụ/Công trình/Vận hành)' })
   @ApiResponse({ status: 200, description: 'Số dòng created/updated/skipped và danh sách lỗi.' })
@@ -56,15 +58,15 @@ export class ImplementsController {
     @UploadedFile() file: Express.Multer.File,
     @Query('unit') unit?: string,
   ) {
-    if (!file?.buffer) throw new Error('Không tìm thấy file. Gửi multipart/form-data với trường "file".');
+    if (!file?.buffer?.length) throw new BadRequestException('Chọn tệp Excel có dữ liệu.');
     return this.implementsService.importFromWorkbook(file.buffer, unit);
   }
 
   @Post('import-row')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)
   importRow(@Body() dto: ImportImplementDto, @CurrentUser() actor: OperationalActor) {
-    const {initialUnitId,initialUnitDate,...profile}=dto;
-    return this.implementsService.create(profile, actor, {initialUnitId,initialUnitDate});
+    const {initialUnitId,initialUnitDate,receiptSource,...profile}=dto;
+    return this.implementsService.create(profile, actor, {initialUnitId,initialUnitDate,receiptSource});
   }
 
   @Get()
@@ -101,6 +103,13 @@ export class ImplementsController {
   @ApiOperation({ summary: 'Tra cứu lịch sử sửa chữa MMTB, gồm phiếu cũ và hồ sơ xưởng, chỉ đọc' })
   repairHistory(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) {
     return this.implementsService.repairHistory(id, actor);
+  }
+
+  @Patch(':id/status')
+  @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
+  changeStatus(@Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown>, @CurrentUser() actor: OperationalActor) {
+    const { status, statusChangeReason } = assetStatusInput(body);
+    return this.implementsService.update(id, { status }, actor, statusChangeReason);
   }
 
   @Patch(':id')

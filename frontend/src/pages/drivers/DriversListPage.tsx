@@ -1914,7 +1914,7 @@ export const DriversListPage: React.FC = () => {
                                     <th className="px-3 py-2">Đội/Tổ · Chức danh</th>
                                     <th className="px-3 py-2">GPLX</th>
                                     <th className="px-3 py-2">Trạng thái</th>
-                                    <th className="px-3 py-2 text-center">Thao tác</th>
+                                    <th className="px-3 py-2 text-center">Tác vụ</th>
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">

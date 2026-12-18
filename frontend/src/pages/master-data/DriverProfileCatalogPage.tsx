@@ -1,3 +1,4 @@
+import { excelFileIssue, showExcelImportError } from '../../utils/excelImport';
 import { SelectText } from '../../components/common/SelectText';
 import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -44,6 +45,8 @@ import {
   setDriverEmploymentStatuses,
   getDriverUnitTypes,
   setDriverUnitTypes,
+  unitTypeLabels as TYPE_LABELS,
+  unitTypeLabel,
 } from '../../data/driverCatalogData';
 
 type Tab =
@@ -64,23 +67,12 @@ const TABS: Array<{ id: Tab; label: string; icon: React.ElementType }> = [
   { id: 'unit-types', label: 'Loại đơn vị quản lý', icon: Layers },
 ];
 
-const TYPE_LABELS: Record<DriverManagementUnitType, string> = {
-  BAN: 'Ban',
-  PHONG: 'Phòng',
-  TRUNG_TAM: 'Trung tâm',
-  XI_NGHIEP: 'Xí nghiệp',
-  NONG_TRUONG: 'Nông trường',
-  DOI: 'Đội',
-  TO: 'Tổ',
-  KHAC: 'Khác',
-};
-
 const blankUnit = (level: DriverManagementLevel) => ({
   complexCode: 'KOUN_MOM',
   code: '',
   name: '',
   level,
-  unitType: (level === 'OWNER' ? 'BAN' : 'DOI') as DriverManagementUnitType,
+  unitType: (level === 'OWNER' ? 'BAN' : 'KHAC') as DriverManagementUnitType,
   parentId: '',
   description: '',
   status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE',
@@ -372,7 +364,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
           u.code,
           u.name,
           u.complexCode,
-          TYPE_LABELS[u.unitType] || u.unitType,
+          unitTypeLabel(u.unitType),
           u.description || '',
           u.status === 'ACTIVE' ? 'Hoạt động' : 'Không hoạt động',
         ]);
@@ -452,7 +444,12 @@ export const DriverProfileCatalogPage: React.FC = () => {
   };
 
   // Hàm Upload File
-  const handleUploadFile = () => {
+  const handleUploadFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const issue = excelFileIssue(file);
+    if (issue) { showExcelImportError(issue); return; }
     alert('Tính năng nhập dữ liệu file Excel đã sẵn sàng. Vui lòng chuẩn bị file theo đúng template mẫu.');
   };
 
@@ -485,7 +482,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
       if (editingUnit) {
         await driverManagementApi.updateUnit(editingUnit.id, {
           name: unitForm.name,
-          unitType: unitForm.unitType,
+          ...(unitForm.unitType !== editingUnit.unitType ? { unitType: unitForm.unitType } : {}),
           description: unitForm.description,
           status: unitForm.status,
         });
@@ -654,6 +651,10 @@ export const DriverProfileCatalogPage: React.FC = () => {
   // Handler Unit Types
   const saveUnitType = (e: React.FormEvent) => {
     e.preventDefault();
+    if (unitTypeForm.code?.trim().toUpperCase() === 'DOI') {
+      setError('Mã loại đơn vị này đã ngừng sử dụng.');
+      return;
+    }
     const updated = [...unitTypes];
     if (editingUnitType) {
       const idx = updated.findIndex((i) => i.id === editingUnitType.id);
@@ -1222,7 +1223,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
                                   {unit.complexCode}
                                 </span>
                               </td>
-                              <td className="py-2.5 px-3 font-medium text-slate-600">{TYPE_LABELS[unit.unitType]}</td>
+                              <td className="py-2.5 px-3 font-medium text-slate-600">{unitTypeLabel(unit.unitType)}</td>
                               {activeTab === 'teams' && (
                                 <td className="py-2.5 px-3 font-medium text-slate-700">{unit.parent?.name || '—'}</td>
                               )}
@@ -1704,7 +1705,7 @@ export const DriverProfileCatalogPage: React.FC = () => {
               </div>
               <div className="flex justify-between border-b border-slate-200 pb-2">
                 <span className="text-slate-500 font-bold">Loại đơn vị:</span>
-                <span className="font-semibold text-slate-800">{TYPE_LABELS[viewingUnit.unitType]}</span>
+                <span className="font-semibold text-slate-800">{unitTypeLabel(viewingUnit.unitType)}</span>
               </div>
               {viewingUnit.level === 'TEAM' && (
                 <div className="flex justify-between border-b border-slate-200 pb-2">

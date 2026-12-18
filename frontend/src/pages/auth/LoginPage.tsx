@@ -1,11 +1,10 @@
 import { isAxiosError } from 'axios';
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Lock,
   UserPlus,
   User,
-  Shield,
   Eye,
   EyeOff,
   AlertCircle,
@@ -31,39 +30,33 @@ import { apiErrorMessage } from '../../api/apiError';
 interface QuickLoginAccount {
   name: string;
   role: string;
-  username: string;
+  username: string | null;
   icon?: 'truck';
+  note?: string;
 }
-
-const MAIN_SAMPLE_ACCOUNTS: QuickLoginAccount[] = [
-  { name: 'Lãnh đạo KLH', role: 'A01 · Tài khoản mẫu', username: 'demo.a01' },
-  { name: 'Giám đốc Ban Cơ giới', role: 'A02 · Tài khoản mẫu', username: 'demo.a02' },
-  { name: 'Chuyên viên Ban Cơ giới', role: 'A03 · Tài khoản mẫu', username: 'demo.a03' },
-  { name: 'Trưởng Cơ giới XN Chuối DP1', role: 'A04 · Tài khoản mẫu', username: 'demo.a04.dp1' },
-  { name: 'Kế hoạch XN Chuối DP1', role: 'A05 · Tài khoản mẫu', username: 'demo.a05' },
-  { name: 'Tài xế báo cáo ngày', role: 'Tài xế · Tài khoản mẫu', username: 'taixe.mau', icon: 'truck' },
-];
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const location = useLocation();
   const setSelectedKLH = useAppStore((s) => s.setSelectedKLH);
 
   const usernameField = useRef<HTMLInputElement>(null);
   const passwordField = useRef<HTMLInputElement>(null);
   const showDemo = import.meta.env.DEV && ['localhost', '127.0.0.1'].includes(window.location.hostname);
   const inDemo = showDemo && import.meta.env.VITE_FLEET_PRESENTATION_DEMO === '1';
-  const [demoAccounts, setDemoAccounts] = useState<QuickLoginAccount[]>([]);
+  const showInternalAccounts = !import.meta.env.DEV && import.meta.env.VITE_FLEET_INTERNAL_LOGIN_OPTIONS === '1';
+  const accountListUrl = inDemo ? '/api/presentation-demo/accounts' : showInternalAccounts ? '/login-accounts.json' : null;
+  const [configuredAccounts, setConfiguredAccounts] = useState<QuickLoginAccount[]>([]);
   useEffect(() => {
-    if (!inDemo) return;
+    if (!accountListUrl) return;
     const controller = new AbortController();
-    const url = '/api/presentation-demo/accounts';
-    void fetch(url, { signal: controller.signal }).then(async response => {
-      if (response.ok) setDemoAccounts(await response.json());
+    void fetch(accountListUrl, { signal: controller.signal }).then(async response => {
+      if (!response.ok) return;
+      const accounts = await response.json();
+      if (!controller.signal.aborted && Array.isArray(accounts)) setConfiguredAccounts(accounts);
     }).catch(() => {});
     return () => controller.abort();
-  }, [inDemo]);
-  const sampleAccounts = inDemo ? demoAccounts : showDemo ? MAIN_SAMPLE_ACCOUNTS : [];
+  }, [accountListUrl]);
+  const accountListTitle = inDemo ? 'Tài khoản Demo' : 'Gợi ý tài khoản DP1 / DP2';
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -71,7 +64,6 @@ export const LoginPage: React.FC = () => {
   const [loginHelp, setLoginHelp] = useState('');
   const [showErrorModal, setShowErrorModal] = useState(false);
   const [errorFilter, setErrorFilter] = useState('');
-  const redirectUrl = (location.state as any)?.from?.pathname || '/dashboard';
 
   const performLogin = async (loginUser: string, loginPass?: string) => {
     setLoading(true);
@@ -90,8 +82,7 @@ export const LoginPage: React.FC = () => {
       setSessionAuth(data.accessToken, data.user);
       setSelectedKLH(data.user?.role === 'SUPER_ADMIN' ? 'ALL' : data.user?.complexCode || 'ALL');
 
-      if (data.user?.role === 'DRIVER') window.location.assign('/nhat-ky-tai-xe.html');
-      else navigate(redirectUrl, { replace: true });
+      navigate('/dashboard', { replace: true });
     } catch (error) {
       const message = apiErrorMessage(error);
       if (isAxiosError(error) && error.response?.data?.error?.code === 'LOGIN_HELP') {
@@ -118,12 +109,8 @@ export const LoginPage: React.FC = () => {
     const passwordInput = passwordField.current;
     if (!userInput || !passwordInput) return;
 
-    if (userInput.value.trim().toLowerCase() === username && passwordInput.value) {
-      void performLogin(username, passwordInput.value);
-      return;
-    }
+    if (userInput.value.trim().toLowerCase() !== username.toLowerCase()) passwordInput.value = '';
     userInput.value = username;
-    passwordInput.value = '';
     setErrorMessage('');
     passwordInput.focus();
   };
@@ -296,7 +283,7 @@ export const LoginPage: React.FC = () => {
               Đăng nhập
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-2">
-              Sử dụng tài khoản được cấp để truy cập hệ thống.
+              Nhập mã nhân viên hoặc tên tài khoản hệ thống cùng mật khẩu đã cấp.
             </p>
           </div>
 
@@ -337,7 +324,7 @@ export const LoginPage: React.FC = () => {
                   autoComplete="username"
                   type="text"
                   required
-                  placeholder="Nhập tên đăng nhập (VD: admin, long.ct)"
+                  placeholder="Mã nhân viên hoặc tên đăng nhập"
                   className="w-full bg-[#f0f4f9] hover:bg-[#e9eff6] focus:bg-white text-slate-800 pl-11 pr-4 py-3 sm:py-3.5 rounded-xl text-xs sm:text-sm font-medium outline-none focus:ring-2 focus:ring-[#007A33]/30 border border-transparent focus:border-[#007A33] transition-all placeholder:text-slate-400"
                 />
               </div>
@@ -415,40 +402,15 @@ export const LoginPage: React.FC = () => {
             </button>
           </form>
 
-          <div className="relative flex py-5 sm:py-6 items-center">
+          {!!configuredAccounts.length && <section aria-label={accountListTitle} className="mb-4">
+            <div className="relative flex items-center py-4">
             <span className="flex-grow border-t border-slate-200" />
-            <span className="mx-3 text-xs text-slate-500">Chọn tài khoản</span>
+              <h3 className="mx-3 text-xs font-semibold text-slate-600">{accountListTitle}</h3>
             <span className="flex-grow border-t border-slate-200" />
-          </div>
-
-          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 mb-4">
-            {[
-              { name: 'Admin', role: 'Quản trị hệ thống', username: 'admin', icon: 'shield' },
-              { name: 'Quản lý phần mềm', role: 'Điều hành', username: 'quanly.toanhe' },
-            ].map(account => (
-              <button
-                key={account.username}
-                type="button"
-                disabled={loading}
-                onClick={() => selectAccount(account.username)}
-                className="min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition-colors flex items-center gap-2.5 disabled:opacity-60 text-left"
-              >
-                {account.icon ? <Shield className="size-4 shrink-0 text-[#007A33]" /> : <User className="size-4 shrink-0 text-[#007A33]" />}
-                <span className="min-w-0">
-                  <span className="block text-sm font-bold">{account.name}</span>
-                  <span className="block text-xs text-slate-600">{account.role}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-
-          {!!sampleAccounts.length && (
-            <section aria-label={inDemo ? 'Tài khoản Demo' : 'Tài khoản mẫu'} className="mb-4">
-              <h2 className="mb-2 text-xs font-semibold text-slate-600">
-                {inDemo ? 'Tài khoản Demo' : 'Tài khoản mẫu · Bản chính'}
-              </h2>
+            </div>
               <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2">
-                {sampleAccounts.map(account => {
+                {configuredAccounts.map(account => {
+                  const { username } = account;
                   const Icon = account.icon === 'truck' ? Truck : User;
                   const className = 'min-h-[52px] px-3 py-2.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition-colors flex items-center gap-2.5 disabled:opacity-60 text-left';
                   const content = (
@@ -457,22 +419,24 @@ export const LoginPage: React.FC = () => {
                       <span className="min-w-0">
                         <span className="block text-sm font-bold">{account.name}</span>
                         <span className="block text-xs text-slate-600">{account.role}</span>
+                        {(account.note || !inDemo && username) && <span className="mt-0.5 block break-all text-xs text-slate-600">{account.note || username}</span>}
                       </span>
                     </>
                   );
                   return (
-                    <button key={account.username} id={account.username} type="button" disabled={loading} className={className}
-                      onClick={() => inDemo ? void performLogin(account.username) : selectAccount(account.username)}>
+                    <button key={username ?? account.role} id={username ?? undefined} type="button" disabled={loading || !username} className={className}
+                      onClick={() => {
+                        if (!username) return;
+                        if (inDemo) void performLogin(username);
+                        else selectAccount(username);
+                      }}>
                       {content}
                     </button>
                   );
                 })}
               </div>
-              {!inDemo && <p className="mt-2 text-xs text-slate-500">Chọn tài khoản rồi nhập mật khẩu hiện có để đăng nhập bản chính.</p>}
-            </section>
-          )}
-
-
+              {!inDemo && <p className="mt-2 text-xs text-slate-500">Chọn tài khoản để điền tên đăng nhập, rồi dùng mật khẩu đã cấp.</p>}
+          </section>}
 
           {/* Support Box & Error Catalog Quick Link */}
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm text-slate-600 leading-relaxed flex items-center justify-between gap-3">

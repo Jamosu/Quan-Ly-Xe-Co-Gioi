@@ -1,3 +1,4 @@
+import { excelFileIssue, showExcelImportError } from '../../utils/excelImport';
 import { SelectText } from '../../components/common/SelectText';
 import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
@@ -896,6 +897,8 @@ export const CommonCatalogsPage: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const issue = excelFileIssue(file);
+    if (issue) { e.target.value = ''; showExcelImportError(issue); return; }
     const reader = new FileReader();
     reader.onload = async (evt) => {
       try {
@@ -1008,6 +1011,8 @@ export const CommonCatalogsPage: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const issue = excelFileIssue(file);
+    if (issue) { e.target.value = ''; showExcelImportError(issue); return; }
     const reader = new FileReader();
     reader.onload = async (evt) => {
       try {
@@ -1200,6 +1205,8 @@ export const CommonCatalogsPage: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const issue = excelFileIssue(file);
+    if (issue) { e.target.value = ''; showExcelImportError(issue); return; }
     const reader = new FileReader();
     reader.onload = async (evt) => {
       try {

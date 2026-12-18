@@ -2,7 +2,7 @@ import { Application, Role } from '@prisma/client';
 import { ApplicationGuard } from './application.guard';
 const reflector = { getAllAndOverride: () => false };
 const guard = new ApplicationGuard(reflector as never);
-const context = (method: string, path: string, application: Application = Application.UNIT_DISPATCH, role: Role = Role.SUPER_ADMIN, body?: { role: Role }) => ({ getHandler() {}, getClass() {}, switchToHttp: () => ({ getRequest: () => ({ method, originalUrl: `/api${path}`, user: { id: 5, role, application }, body }) }) }) as never;
+const context = (method: string, path: string, application: Application = Application.UNIT_DISPATCH, role: Role = Role.SUPER_ADMIN, body?: Record<string, unknown>, groupCode?: string) => ({ getHandler() {}, getClass() {}, switchToHttp: () => ({ getRequest: () => ({ method, originalUrl: `/api${path}`, user: { id: 5, role, application, permissionGroup: groupCode ? { code: groupCode } : undefined }, body }) }) }) as never;
 describe('application boundary', () => {
   it.each([['GET', '/gps/live'], ['GET', '/gps/devices'], ['PUT', '/gps/vehicles/143/connection'], ['GET', '/gps/vehicles/143/history'], ['GET', '/gps/alarms'], ['GET', '/gps/geofences'], ['POST', '/gps/geofences'], ['GET', '/gps/map-settings'], ['PUT', '/gps/map-settings']])('denies dispatch credentials %s %s', (method, path) => {
     expect(() => guard.canActivate(context(method, path))).toThrow();
@@ -21,7 +21,7 @@ describe('application boundary', () => {
   });
   it('preserves the fleet application boundary and existing endpoints', () => {
     expect(guard.canActivate(context('POST', '/vehicles', Application.FLEET))).toBe(true);
-    expect(guard.canActivate(context('POST', '/daily-reports', Application.FLEET))).toBe(true);
+    expect(guard.canActivate(context('POST', '/daily-reports', Application.FLEET, Role.FARM_MANAGER, undefined, 'A04'))).toBe(true);
     expect(() => guard.canActivate(context('GET', '/daily-reports', Application.UNIT_DISPATCH))).toThrow();
   });
 });
@@ -40,19 +40,43 @@ describe('fleet vehicle-only scope', () => {
     expect(() => guard.canActivate(context('PATCH', '/users/7', Application.FLEET, Role.SUPER_ADMIN, body))).toThrow();
   });
 
-  it('allows driver notification reads and receipts while keeping alert management blocked', () => {
-    expect(guard.canActivate(context('GET', '/alerts', Application.FLEET, Role.DRIVER))).toBe(true);
-    expect(guard.canActivate(context('PATCH', '/alerts/1/read', Application.FLEET, Role.DRIVER))).toBe(true);
-    for (const [method, path] of [['GET', '/alerts/rules'], ['GET', '/alerts/statistics'], ['PATCH', '/alerts/1/status'], ['POST', '/daily-reports/assignments/1/remind']])
-      expect(() => guard.canActivate(context(method, path, Application.FLEET, Role.DRIVER))).toThrow();
-  });
-
-  it.each([['GET', '/auth/profile'], ['GET', '/daily-reports'], ['GET', '/daily-reports/assignments'], ['GET', '/daily-reports/assignments/1/inputs'], ['GET', '/daily-reports/1'], ['GET', '/daily-reports/1/history'], ['POST', '/daily-reports'], ['PUT', '/daily-reports/1'], ['POST', '/daily-reports/1/submit'], ['POST', '/auth/logout']])('admits only the driver diary operation %s %s', (method, path) => {
+  it.each([
+    ['GET', '/auth/profile'], ['GET', '/fleet-work/mine?date=2026-12-09'],
+    ['POST', '/fleet-work/1/acknowledge'], ['POST', '/auth/logout'],
+  ])('admits driver assignment and session requests %s %s', (method, path) => {
     expect(guard.canActivate(context(method, path, Application.FLEET, Role.DRIVER))).toBe(true);
   });
 
-  it.each([['GET', '/daily-reports/context'], ['GET', '/daily-reports/export'], ['POST', '/daily-reports/batch'], ['POST', '/daily-reports/1/confirm'], ['POST', '/daily-reports/1/reject'], ['GET', '/fleet-work'], ['GET', '/users'], ['POST', '/users'], ['GET', '/dashboard'], ['GET', '/permission-groups/access']])('blocks driver administration or approval %s %s', (method, path) => {
+  it.each([
+    ['GET', '/alerts'], ['PATCH', '/alerts/1/read'], ['GET', '/daily-reports'],
+    ['POST', '/daily-reports'], ['PUT', '/daily-reports/1'], ['POST', '/daily-reports/1/submit'],
+    ['POST', '/daily-reports/activity'], ['PUT', '/daily-reports/activity/1'],
+    ['POST', '/daily-reports/activity/1/transition'], ['GET', '/fleet-work'], ['GET', '/dashboard'],
+  ])('blocks driver diary and management requests %s %s', (method, path) => {
     expect(() => guard.canActivate(context(method, path, Application.FLEET, Role.DRIVER))).toThrow();
+  });
+
+  it.each([
+    ['POST', '/daily-reports'], ['POST', '/Daily-Reports/'],
+    ['PUT', '/daily-reports/1'], ['POST', '/daily-reports/1/submit'],
+    ['POST', '/daily-reports/batch'], ['POST', '/daily-reports/unplanned/batch'],
+    ['POST', '/daily-reports/activity'], ['PUT', '/daily-reports/activity/1'],
+    ['POST', '/daily-reports/activity/1/transition'],
+  ])('allows diary entry for Admin and A04 %s %s', (method, path) => {
+    const invoke = (code: string) => guard.canActivate(context(method, path, Application.FLEET, Role.FARM_MANAGER, { action: 'submit' }, code));
+    expect(invoke('A04')).toBe(true);
+    if (/\/submit$|\/unplanned\/batch$|\/transition$/.test(path)) expect(() => invoke('A05')).toThrow();
+    else expect(invoke('A05')).toBe(true);
+    expect(guard.canActivate(context(method, path, Application.FLEET, Role.SUPER_ADMIN, { action: 'submit' }))).toBe(true);
+  });
+
+  it('lets A05 enter scheduled drafts without review, reopen or export', () => {
+    const check = (method: string, path: string) => guard.canActivate(context(method, path, Application.FLEET, Role.FARM_MANAGER, undefined, 'A05'));
+    expect(check('GET', '/daily-reports')).toBe(true);
+    expect(check('POST', '/daily-reports/scheduled-batch')).toBe(true);
+    expect(() => check('GET', '/daily-reports/export')).toThrow();
+    expect(() => check('POST', '/daily-reports/review-batch')).toThrow();
+    expect(() => check('POST', '/daily-reports/1/reopen')).toThrow();
   });
 
   it.each([

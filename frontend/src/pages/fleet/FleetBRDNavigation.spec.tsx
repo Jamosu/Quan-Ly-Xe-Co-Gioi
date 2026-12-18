@@ -17,7 +17,7 @@ vi.mock('../../api/fleetTransfersApi', async (importOriginal) => {
 });
 vi.mock('./VehiclesPage', () => ({ VehiclesPage: ({ assetScope }: any) => <p>Hồ sơ máy {assetScope}</p> }));
 vi.mock('./EquipmentPage', () => ({ EquipmentPage: () => <p>Hồ sơ nông cụ</p> }));
-vi.mock('../../api/fleetBorrowingsApi', async original => ({ ...await original<typeof import('../../api/fleetBorrowingsApi')>(), fleetBorrowingsApi: { context: vi.fn(async (complexCode?: string) => ({ assets: await fleetTransfersApi.assets(complexCode), units: await driverManagementApi.getUnits({}), manageableUnitIds: null, canApproveCg: true })) } }));
+vi.mock('../../api/fleetBorrowingsApi', async original => ({ ...await original<typeof import('../../api/fleetBorrowingsApi')>(), fleetBorrowingsApi: { repeatCheck: vi.fn().mockResolvedValue({ assetKeys: [] }), context: vi.fn(async (complexCode?: string) => ({ assets: await fleetTransfersApi.assets(complexCode), units: await driverManagementApi.getUnits({}), manageableUnitIds: null, canApproveCg: true })) } }));
 const LocationProbe = () => { const location = useLocation(); return <output data-testid="allocation-location">{location.pathname}{location.search}</output>; };
 beforeEach(() => { usePermissions.setState({ userId: '1', access: { groupId: null, isActive: true, permissions: null, screens: [], actions: {} } }); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -30,13 +30,15 @@ it('merges the asset menus and keeps the allocation module and reception permiss
   expect(screen.queryByRole('link', { name: 'Danh sách MMTB' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Thiết bị & Nông cụ' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Lịch sử Xe/MMTB' })).toBeNull();
-  expect(screen.getByRole('link', { name: 'Mượn / Cho mượn Xe/MMTB' }).getAttribute('href')).toBe('/doi-xe/tiep-nhan');
+  expect(screen.getByRole('link', { name: 'Mượn xe MMTB' }).getAttribute('href')).toBe('/doi-xe/tiep-nhan');
   expect(screen.queryByRole('link', { name: 'Hồ sơ giao nhận Xe/MMTB' })).toBeNull();
   await screen.findByText('XE-07');
   fireEvent.click(screen.getByRole('button', { name: 'Chọn nghiệp vụ phương tiện này' }));
   fireEvent.click(screen.getByRole('button', { name: 'Mượn xe' }));
-  await waitFor(() => expect(screen.getByLabelText('Xe mượn')).toHaveValue('XE-07 · Xe 07'));
-  expect(screen.getByLabelText('Đơn vị cho mượn')).toHaveValue('Đơn vị 1');
+  await waitFor(() => expect(screen.getByRole('table', { name: 'Xe/MMTB đã chọn' })).toHaveTextContent('XE-07'));
+  expect(screen.getByRole('table', { name: 'Xe/MMTB đã chọn' })).toHaveTextContent('Xe 07');
+  expect(screen.getByRole('button', { name: 'Xe mượn' }).textContent).toBe('');
+  expect(screen.getByRole('button', { name: 'Đơn vị cho mượn' })).toHaveTextContent('Đơn vị 1');
   expect(screen.getByTestId('allocation-location')).toHaveTextContent(/^\/doi-xe\/phan-xe$/);
   expect(fleetTransfersApi.create).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: /Xóa hồ sơ/ })).toBeNull();
@@ -86,7 +88,7 @@ it('restores rental navigation separately while retaining allocation, GPS and re
   expect(screen.getByRole('link', { name: 'Quản lý Xe & MMTB thuê' })).toHaveAttribute('href', '/doi-xe/xe-thue');
   expect(screen.queryByRole('link', { name: 'Theo dõi hư hỏng / Sửa chữa' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Danh sách lệnh điều xe' })).toBeNull();
-  expect(screen.getByRole('link', { name: 'Mượn / Cho mượn Xe/MMTB' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Mượn xe MMTB' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Mở menu GPS & Giám sát' }));
   expect(screen.getByRole('link', { name: 'Thiết bị GPS & Cảm biến' })).toBeInTheDocument();
 });

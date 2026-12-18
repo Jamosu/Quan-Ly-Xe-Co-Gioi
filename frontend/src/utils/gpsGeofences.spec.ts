@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { GpsFence } from '../api/gpsApi';
-import { fenceKindLabel, fenceLabelPoint, fenceLabelsVisible, fenceMapStyle, fencePopupHtml, fenceSpeedLabel } from './gpsGeofences';
+import { fenceKindLabel, fenceLabelPoint, fenceLabelsVisible, fenceMapStyle, fencePopupHtml } from './gpsGeofences';
 it('keeps saved colors, highlights the selected region and dims only other regions', () => {
   expect(fenceMapStyle({ id: 'a', color: '#16a34a' }, 'a')).toMatchObject({ color: '#16a34a', opacity: 1, fillOpacity: 0.3, weight: 4, dimmed: false });
   expect(fenceMapStyle({ id: 'b', color: '#ea580c' }, 'a')).toMatchObject({ color: '#ea580c', opacity: 0.22, fillOpacity: 0.025, dimmed: true });
@@ -13,10 +13,9 @@ it('shows names at the 500 m scale or closer and accounts for latitude', () => {
   expect(fenceLabelsVisible(18, 13.44)).toBe(true);
   expect(fenceLabelsVisible(13, 60)).toBe(true);
 });
-it('keeps zero limits, missing configuration and escapes external fence text', () => {
+it('escapes fence text and omits legacy alerts and speed settings from the map popup', () => {
   const fence = { id: 'zone', name: '<img onerror=alert(1)>', type: 'circle', radius: 200, vehicles: [], alerts: ['out'] } as unknown as GpsFence;
-  expect(fenceSpeedLabel(fence)).toBe('Chưa cấu hình tốc độ');
-  expect(fenceSpeedLabel({ ...fence, maxSpeedKmH: 0 })).toBe('Tối đa 0 km/h');
+  expect(fencePopupHtml({ ...fence, maxSpeedKmH: 30 })).not.toMatch(/Cảnh báo|30 km/);
   expect(fencePopupHtml(fence)).toContain('&lt;img');
   expect(fencePopupHtml(fence)).not.toContain('<img');
 });

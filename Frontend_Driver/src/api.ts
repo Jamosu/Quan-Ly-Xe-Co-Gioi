@@ -4,26 +4,11 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { getDeviceId, loadSession, saveSession } from './session';
 import { DriverSession } from './types';
 
-function resolveApiBaseUrl(): string {
-  try {
-    const hostUri = Constants?.expoConfig?.hostUri;
-    if (hostUri) {
-      const metroHost = hostUri.split(':')[0];
-      if (metroHost) {
-        return `http://${metroHost}:3001/api`;
-      }
-    }
-
-    const raw = process.env.EXPO_PUBLIC_API_BASE_URL ?? Constants?.expoConfig?.extra?.apiBaseUrl;
-    if (raw) return raw.replace(/\/$/, '');
-  } catch {
-    // fallback to current LAN IP
-  }
-
-  return 'http://10.23.2.206:3001/api';
-}
-
-export const API_BASE_URL = resolveApiBaseUrl();
+export const API_BASE_URL = (
+  process.env.EXPO_PUBLIC_API_BASE_URL?.trim() ||
+  Constants.expoConfig?.extra?.apiBaseUrl ||
+  'https://localhost:3120/api'
+).replace(/\/+$/, '');
 
 export const api = axios.create({ baseURL: API_BASE_URL, timeout: 20000 });
 

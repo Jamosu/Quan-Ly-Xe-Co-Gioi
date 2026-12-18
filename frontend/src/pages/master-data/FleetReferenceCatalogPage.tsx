@@ -1,3 +1,4 @@
+import { vehicleReferenceTypes } from '../../../../backend/src/permissions/permission-catalog';
 import { useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
 import { SelectText } from '../../components/common/SelectText';
 import { catalogDisplayCode, SHORT_CATALOG_TYPES } from '../../../../backend/src/common/utils/catalog-code';
@@ -45,11 +46,17 @@ export const FleetReferenceCatalogPage: React.FC<{ type: keyof typeof metadata; 
   const [readOnly, setReadOnly] = useState(false);
   const [saving, setSaving] = useState(false);
   const user = useAppStore((state) => state.currentUser);
-  const isAdmin = isCatalogAdmin(user);
+  const menu = type === 'ASSET_STATUS' ? 'menuCatalogStatus' : type === 'INSPECTION_TYPE' ? 'menuCatalogInspection'
+    : vehicleReferenceTypes.includes(type) ? 'menuCatalogVehicles' : '';
+  const specific = (action: string) => !!menu && user?.role === 'FARM_MANAGER' && !!user.permissionGroupId && canUseScreen(menu, action);
+  const canDelete = isCatalogAdmin(user) || specific('delete');
   usePermissions();
-  const canEdit = canEditCatalog(user, ['VEHICLE_GROUP', 'VEHICLE_CATEGORY'].includes(type)) && canUseScreen('catalogs', 'edit');
-  const canCreate = canEditCatalog(user, ['VEHICLE_GROUP', 'VEHICLE_CATEGORY'].includes(type)) && canUseScreen('catalogs', 'create');
+  const canEdit = specific('edit') || canEditCatalog(user, ['VEHICLE_GROUP', 'VEHICLE_CATEGORY'].includes(type)) && canUseScreen('catalogs', 'edit');
+  const canCreate = specific('create') || canEditCatalog(user, ['VEHICLE_GROUP', 'VEHICLE_CATEGORY'].includes(type)) && canUseScreen('catalogs', 'create');
   const existingForm = !!editor || items.some(item => item.id === form?.id);
+  const autoCode = type === 'RENTAL_CONTRACTOR' && !existingForm;
+  const displayName = (item: CatalogItem) => type === 'ASSET_OWNERSHIP'
+    ? item.metadataJson?.displayName ?? fleetOwnershipStatus({ ownership: item.name }) : item.name;
   const canSave = existingForm ? canEdit : canCreate;
 
   const load = useCallback(async () => {
@@ -92,7 +99,12 @@ export const FleetReferenceCatalogPage: React.FC<{ type: keyof typeof metadata; 
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!form || !canSave || (type !== 'RENTAL_CONTRACTOR' && !form.code.trim()) || !form.name.trim()) return;
+    if (!form || readOnly || saving || !canSave) return;
+    const visibleCode = (form.metadataJson?.displayCode ?? catalogDisplayCode(form)).trim();
+    if ((!autoCode && !visibleCode) || !displayName(form).trim()) {
+      setError('Vui lòng nhập mã và tên danh mục.');
+      return;
+    }
     setSaving(true); setError('');
     try {
       const payload = { ...form, code: form.code.trim(), name: form.name.trim(), updatedUser: user?.username, updatedDate: new Date().toISOString().slice(0, 10) };
@@ -112,7 +124,7 @@ export const FleetReferenceCatalogPage: React.FC<{ type: keyof typeof metadata; 
   };
 
   const handleDelete = async (item: CatalogItem) => {
-    if (!isAdmin) {
+    if (!canDelete) {
       setError('Chỉ có quản trị viên (Admin) mới có quyền xóa triệt để danh mục.');
       return;
     }
@@ -131,7 +143,7 @@ export const FleetReferenceCatalogPage: React.FC<{ type: keyof typeof metadata; 
 
   const columns: Column<CatalogItem>[] = [
     { key: 'code', title: 'Mã', sortable: true, render: (row) => <span className="font-mono text-xs font-semibold text-emerald-800">{catalogDisplayCode(row)}</span> },
-    { key: 'name', title: 'Tên', sortable: true, render: row => type === 'ASSET_OWNERSHIP' ? fleetOwnershipStatus({ ownership: row.name }) : row.name },
+    { key: 'name', title: 'Tên', sortable: true, render: displayName },
     ...(type === 'MMTB_CODE' ? [{ key: 'defaultFuelQuotaRate', title: 'Định mức chung', render: (row: CatalogItem) => row.metadataJson?.defaultFuelQuotaRate != null ? `${row.metadataJson.defaultFuelQuotaRate.toLocaleString('vi-VN')} ${fuelUnits[row.metadataJson.defaultFuelQuotaUnit!] || ''}` : 'Chưa thiết lập' }] : []),
     { key: 'description', title: type === 'VEHICLE_GROUP' ? 'Các loại tiêu biểu' : 'Mô tả', render: (row) => <p className="max-w-xl whitespace-normal text-sm text-slate-500">{row.description || '—'}</p> },
     ...(type === 'INSPECTION_TYPE' ? [
@@ -153,11 +165,11 @@ export const FleetReferenceCatalogPage: React.FC<{ type: keyof typeof metadata; 
         <TableRowActions
           onView={() => open(row, true)}
           onEdit={() => open(row)}
-          onDelete={isAdmin ? () => void handleDelete(row) : undefined}
+          onDelete={canDelete ? () => void handleDelete(row) : undefined}
           disabledEdit={!canEdit}
-          disabledDelete={!isAdmin}
+          disabledDelete={!canDelete}
           deleteTitle="Xóa triệt để danh mục"
-          requireAdminToDelete={true}
+          requireAdminToDelete={false}
         />
       ),
     },
@@ -187,7 +199,7 @@ export const FleetReferenceCatalogPage: React.FC<{ type: keyof typeof metadata; 
     )}
     {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     <DataTable primaryColumns={type === 'MMTB_CODE' ? ['code', 'name', 'defaultFuelQuotaRate'] : undefined} catalogFields={[
-      { key: 'code', label: 'Mã', text: true }, { key: 'name', label: 'Tên' }, { key: 'description', label: type === 'VEHICLE_GROUP' ? 'Các loại tiêu biểu' : 'Mô tả', text: true },
+      { key: 'code', label: 'Mã', text: true, value: (row: CatalogItem) => catalogDisplayCode(row) }, { key: 'name', label: 'Tên', value: displayName }, { key: 'description', label: type === 'VEHICLE_GROUP' ? 'Các loại tiêu biểu' : 'Mô tả', text: true },
       ...(type === 'MMTB_CODE' ? [{ key: 'defaultFuelQuotaRate', label: 'Định mức chung', value: (row: CatalogItem) => row.metadataJson?.defaultFuelQuotaRate }, { key: 'defaultFuelQuotaUnit', label: 'Đơn vị định mức', value: (row: CatalogItem) => row.metadataJson?.defaultFuelQuotaUnit ? fuelUnits[row.metadataJson.defaultFuelQuotaUnit] : '' }] : []),
       ...(type === 'INSPECTION_TYPE' ? [
         { key: 'assetGroups', label: 'Nhóm áp dụng', value: (row: CatalogItem) => row.metadataJson?.assetGroups?.map((code) => groups.find((group) => group.code === code)?.name || code) },
@@ -205,8 +217,16 @@ export const FleetReferenceCatalogPage: React.FC<{ type: keyof typeof metadata; 
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         <fieldset disabled={readOnly || !canSave || saving} className="space-y-4">
 
-          <label className="block text-xs font-semibold">Mã *<input required={type !== 'RENTAL_CONTRACTOR'} maxLength={SHORT_CATALOG_TYPES.includes(type) ? 8 : 100} disabled={type === 'RENTAL_CONTRACTOR' || items.some((item) => item.id === form.id)} placeholder={type === 'RENTAL_CONTRACTOR' ? 'Tự cấp khi lưu (NT-001, NT-002...)' : undefined} className={inputClass} value={items.some(item=>item.id===form.id)?catalogDisplayCode(form):form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} /></label>
-          <label className="block text-xs font-semibold">Tên *<input required maxLength={191} disabled={type === 'ASSET_OWNERSHIP'} className={inputClass} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+          <label className="block text-xs font-semibold">Mã *<input required={!autoCode} maxLength={SHORT_CATALOG_TYPES.includes(type) ? 8 : 100}
+            disabled={autoCode} placeholder={autoCode ? 'Tự cấp khi lưu (NT-001, NT-002...)' : undefined} className={inputClass}
+            value={existingForm ? form.metadataJson?.displayCode ?? catalogDisplayCode(form) : form.code}
+            onChange={event => setForm(existingForm
+              ? { ...form, metadataJson: { ...form.metadataJson, displayCode: event.target.value } }
+              : { ...form, code: event.target.value })} /></label>
+          <label className="block text-xs font-semibold">Tên *<input required maxLength={191} className={inputClass} value={displayName(form)}
+            onChange={event => setForm(type === 'ASSET_OWNERSHIP'
+              ? { ...form, metadataJson: { ...form.metadataJson, displayName: event.target.value } }
+              : { ...form, name: event.target.value })} /></label>
           {type === 'MMTB_CODE' && <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-xs font-semibold">Định mức nhiên liệu chung<input type="number" min="0" step="any" placeholder="Chưa thiết lập" className={inputClass} value={form.metadataJson?.defaultFuelQuotaRate ?? ''} onChange={event => setForm({ ...form, metadataJson: { ...form.metadataJson, defaultFuelQuotaRate: event.target.value === '' ? null : Number(event.target.value), defaultFuelQuotaUnit: form.metadataJson?.defaultFuelQuotaUnit || 'L_PER_HOUR' } })} /></label>
             <label className="block text-xs font-semibold">Đơn vị định mức<SelectText className={inputClass} value={form.metadataJson?.defaultFuelQuotaUnit || 'L_PER_HOUR'} onChange={value => setForm({ ...form, metadataJson: { ...form.metadataJson, defaultFuelQuotaUnit: value as keyof typeof fuelUnits } })}>{Object.entries(fuelUnits).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</SelectText></label>

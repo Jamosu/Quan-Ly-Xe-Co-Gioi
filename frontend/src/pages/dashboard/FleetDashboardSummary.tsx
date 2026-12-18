@@ -1,19 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { Link } from 'react-router-dom';
 import {
   ArrowUpRight,
   Boxes,
+  Truck,
+  Settings2,
   Building2,
   CheckCircle2,
   ChevronRight,
   Clock,
   Search,
-  ShieldAlert,
-  ShieldCheck,
-  PauseCircle,
-  Settings2,
-  AlertTriangle,
-  Wrench,
   X,
 } from 'lucide-react';
 import { FleetAssetRow } from '../../utils/fleetAssets';
@@ -30,11 +27,33 @@ import { DashboardFleetBreakdown } from './DashboardFleetBreakdown';
 import { DashboardFleetTrend } from './DashboardFleetTrend';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
-import { FleetSummaryCards, InspectionSummaryCards } from '../../components/fleet/FleetSummaryCards';
+import { DashboardDonut } from './DashboardDonut';
 import { useAppStore } from '../../store/useAppStore';
 import { canUsePath, canUseScreen, usePermissions } from '../../store/usePermissions';
 import { inspectionDaysRemaining, inspectionStatus } from '../workshop/inspectionStatus';
 
+const labelMap: Record<string, string> = {
+  ALL: 'Tất cả xe & MMTB',
+  VEHICLE: 'Xe',
+  IMPLEMENT: 'Máy móc thiết bị',
+  assigned: 'Đã phân bổ về đơn vị',
+  unassigned: 'Chưa phân bổ',
+  ready: 'Có thể vận hành',
+  active: 'Đang làm việc',
+  idle: 'Đang chờ vận hành',
+  repair: 'Hư hỏng / cần sửa chữa',
+  maintenance: 'Bảo dưỡng định kỳ',
+  workshop: 'Đang xử lý tại xưởng',
+  paused: 'Tạm dừng / niêm cất',
+  overdue: 'Tới hạn / quá hạn kiểm định',
+  expiring: 'Sắp hết hạn kiểm định (30 ngày)',
+  valid: 'Còn hạn kiểm định',
+  inspectionUnknown: 'Chưa có thời hạn kiểm định',
+  inspection: 'Xe có thời hạn kiểm định',
+  gps: 'Đã gắn GPS',
+};
+
+const groupColors = ['#047857', '#0284c7', '#d97706', '#7c3aed', '#64748b'];
 const number = (value: number) => value.toLocaleString('vi-VN');
 const managementId = (row: FleetAssetRow) => row.vehicle?.managementUnitId || row.implement?.managementUnitId || undefined;
 const unitKey = (row: FleetAssetRow) => managementId(row) ? `ID:${managementId(row)}` : `${row.complex}:${row.assignedUnit}`;
@@ -60,9 +79,10 @@ export function FleetDashboardSummary({
   const isEnterpriseAccount = usePermissions(s => s.access?.groupCode) === 'A04';
 
   const [unit, setUnit] = useState('');
-  const [detail, setDetail] = useState<FleetFilterId | 'assigned' | null>(null);
+  const [detail, setDetail] = useState<FleetFilterId | FleetAssetRow['assetType'] | null>(null);
   const [groupFilter, setGroupFilter] = useState('ALL');
   const [searchUnit, setSearchUnit] = useState('');
+  const unitLimit = usePhoneLayout() ? 4 : 8;
   const [showAllUnits, setShowAllUnits] = useState(false);
 
   const detailRef = useRef<HTMLElement>(null);
@@ -87,7 +107,8 @@ export function FleetDashboardSummary({
   const active = useMemo(() => rows.filter(row => !row.liquidated), [rows]);
   const scoped = unit ? active.filter(row => unitKey(row) === unit) : active;
   const summary = summarizeFleet(scoped);
-  const waitingVehicles = scoped.filter(isWaitingMotorizedVehicle);
+  const vehicles = scoped.filter(row => row.assetType === 'VEHICLE');
+  const waitingVehicles = vehicles.filter(isWaitingMotorizedVehicle);
   const valid = !loading && !error;
 
   const units = useMemo(() => {
@@ -110,7 +131,7 @@ export function FleetDashboardSummary({
     return FLEET_GROUP_META.map((group, i) => ({
       ...group,
       total: groupRows.filter(row => row.group === group.code).length,
-      shade: ['#047857', '#0284c7', '#d97706', '#7c3aed', '#64748b'][i] || '#047857',
+      shade: groupColors[i] || '#047857',
     }));
   }, [groupRows]);
 
@@ -128,7 +149,7 @@ export function FleetDashboardSummary({
         return {
           ...row,
           total: unitAssets.length,
-          groups: FLEET_GROUP_META.map((group, index) => ({ ...group, total: unitAssets.filter(asset => asset.group === group.code).length, color: ['#047857', '#0284c7', '#d97706', '#7c3aed', '#64748b'][index] })),
+          groups: FLEET_GROUP_META.map((group, index) => ({ ...group, total: unitAssets.filter(asset => asset.group === group.code).length, color: groupColors[index] })),
           unknown: unitAssets.filter(asset => !FLEET_GROUP_META.some(group => group.code === asset.group)).length,
           vehicles,
           implements: implementsCount,
@@ -149,15 +170,17 @@ export function FleetDashboardSummary({
 
   const visibleAllocation = useMemo(() => {
     if (unit) return allocation.filter(row => row.key === unit);
-    if (searchUnit.trim() || showAllUnits || allocation.length <= 8) return filteredAllocation;
-    return filteredAllocation.slice(0, 8);
-  }, [unit, searchUnit, showAllUnits, allocation, filteredAllocation]);
+    if (searchUnit.trim() || showAllUnits || allocation.length <= unitLimit) return filteredAllocation;
+    return filteredAllocation.slice(0, unitLimit);
+  }, [unit, searchUnit, showAllUnits, allocation, filteredAllocation, unitLimit]);
 
   const visible = useMemo(() => {
     if (!detail) return [];
     return scoped.filter(row => {
       const matchGroup = groupFilter === 'ALL' || row.group === groupFilter;
       if (!matchGroup) return false;
+      if (detail === 'VEHICLE' || detail === 'IMPLEMENT') return row.assetType === detail;
+      if (detail === 'active') return row.assetType === 'VEHICLE' && row.operatingState === 'ACTIVE';
       if (detail === 'assigned') return !row.unassigned;
       if (detail === 'idle') return isWaitingMotorizedVehicle(row);
       return matchesFleetMetric(row, detail);
@@ -206,24 +229,6 @@ export function FleetDashboardSummary({
       return `${groupContextLabel ? `${groupContextLabel} · ` : ''}Nhóm: ${gName}`;
     }
     if (!detail) return '';
-    const labelMap: Record<string, string> = {
-      ALL: 'Tất cả phương tiện',
-      assigned: 'Đã phân bổ về đơn vị',
-      unassigned: 'Chưa phân bổ',
-      ready: 'Có thể vận hành',
-      active: 'Đang làm việc',
-      idle: 'Đang chờ vận hành',
-      repair: 'Hư hỏng / cần sửa chữa',
-      maintenance: 'Bảo dưỡng định kỳ',
-      workshop: 'Đang xử lý tại xưởng',
-      paused: 'Tạm dừng / niêm cất',
-      overdue: 'Tới hạn / quá hạn kiểm định',
-      expiring: 'Sắp hết hạn kiểm định (30 ngày)',
-      valid: 'Còn hạn kiểm định',
-      inspectionUnknown: 'Chưa có thời hạn kiểm định',
-      inspection: 'Xe có thời hạn kiểm định',
-      gps: 'Đã gắn GPS',
-    };
     return labelMap[detail] || detail;
   }, [detail, groupFilter, groups, groupContextLabel]);
 
@@ -237,7 +242,6 @@ export function FleetDashboardSummary({
     { id: 'assigned' as const, label: 'Đã phân bổ', value: summary.total - summary.unassigned, color: '#147d62', onSelect: () => selectDetail('assigned') },
     { id: 'unassigned' as const, label: 'Chưa phân bổ', value: summary.unassigned, color: '#d9992d', onSelect: () => selectDetail('unassigned') },
   ];
-  const allocationRate = (value: number) => (value / summary.total).toLocaleString('vi-VN', { style: 'percent', maximumFractionDigits: 1 });
   const statusSegments = [
     { id: 'ACTIVE', color: '#15805c' },
     { id: 'READY', color: '#439fc7' },
@@ -248,7 +252,7 @@ export function FleetDashboardSummary({
     { id: 'UNKNOWN', color: '#a5b5be' },
   ] as const;
   const statusCounts = new Map<NonNullable<FleetAssetRow['operatingState']>, number>();
-  for (const row of scoped) {
+  for (const row of vehicles) {
     const state = row.operatingState ?? 'UNKNOWN';
     statusCounts.set(state, (statusCounts.get(state) ?? 0) + 1);
   }
@@ -265,6 +269,19 @@ export function FleetDashboardSummary({
     },
   }));
 
+  const priorities = [
+    { id: 'repair', label: 'Hư hỏng', color: '#dc525f' },
+    { id: 'maintenance', label: 'Bảo dưỡng', color: '#d9992d' },
+    { id: 'workshop', label: 'Đang ở xưởng', color: '#8961c6' },
+    { id: 'paused', label: 'Tạm dừng', color: '#637f95' },
+  ] as const;
+  const inspections = [
+    { id: 'overdue', label: 'Tới hạn / Quá hạn', name: 'quá hạn', color: '#dc525f' },
+    { id: 'expiring', label: 'Sắp hết hạn (30 ngày)', name: 'sắp hết hạn', color: '#d9992d' },
+    { id: 'valid', label: 'Còn hạn', name: 'còn hạn', color: '#15805c' },
+    { id: 'inspectionUnknown', label: 'Chưa có thời hạn', name: 'chưa có thời hạn', color: '#91a6b8' },
+  ] as const;
+
   return (
     <div className="fleet-home">
       <header className="fleet-home-header">
@@ -280,72 +297,57 @@ export function FleetDashboardSummary({
 
       {error && <p role="alert" className="fleet-home-error">{error}</p>}
 
-      <section className="fleet-home-overview-metrics" aria-label="Tổng quan đội xe" aria-busy={loading}>
-        {[
-          { label: 'Tổng xe & MMTB', total: summary.total, note: `${number(summary.vehicles)} xe · ${number(summary.implements)} MMTB`, filter: 'ALL' as const, icon: Boxes, tone: 'green' },
-          { label: 'Phân bổ', filter: 'assigned' as const, icon: Building2, tone: 'blue' },
-          { label: 'Đang làm việc', total: statusCounts.get('ACTIVE') ?? 0, filter: 'active' as const, icon: CheckCircle2, tone: 'green' },
-          { label: 'Đang chờ vận hành', total: waitingVehicles.length, note: 'Chỉ xe cơ giới', filter: 'idle' as const, icon: Clock, tone: 'violet' },
-        ].map(row => {
-          const Icon = row.icon;
-          const icon = <span className={`fleet-home-metric-icon is-${row.tone}`}><Icon size={19} aria-hidden="true" /></span>;
-          if (row.filter === 'assigned') {
+      <section className="grid min-w-0 gap-3" aria-label="Tổng quan đội xe" aria-busy={loading}>
+        <div className="fleet-kpi-strip">
+          {[
+            { label: 'Tổng xe & MMTB', total: summary.total, filter: 'ALL' as const, icon: Boxes, tone: 'green' },
+            { label: 'Xe', total: summary.vehicles, filter: 'VEHICLE' as const, icon: Truck, tone: 'blue' },
+            { label: 'MMTB', total: summary.implements, filter: 'IMPLEMENT' as const, icon: Settings2, tone: 'violet' },
+            { label: 'Đang làm việc', note: 'Chỉ xe', total: statusCounts.get('ACTIVE') ?? 0, filter: 'active' as const, icon: CheckCircle2, tone: 'green' },
+            { label: 'Đang chờ vận hành', total: waitingVehicles.length, note: 'Chỉ xe cơ giới', filter: 'idle' as const, icon: Clock, tone: 'violet' },
+          ].map(row => {
+            const Icon = row.icon;
+            const icon = <span className={`fleet-home-metric-icon is-${row.tone}`}><Icon size={19} aria-hidden="true" /></span>;
             return (
-              <div key={row.filter} className={`fleet-home-metric fleet-home-allocation-metric is-tone-${row.tone}`} role="group" aria-label="Phân bổ xe và MMTB">
+              <button
+                key={row.filter}
+                type="button"
+                className={`fleet-home-metric is-tone-${row.tone}`}
+                disabled={!valid}
+                aria-label={`${row.label}: ${valid ? number(row.total) : 'chưa tải được'}`}
+                aria-pressed={detail === row.filter && groupFilter === 'ALL'}
+                onClick={() => selectDetail(row.filter)}
+              >
                 {icon}
-                <div className="fleet-home-metric-body">
-                  <span>Phân bổ</span>
-                  <div className="fleet-home-allocation-metric-values">
-                    {allocationSegments.map(item => (
-                      <button key={item.id} type="button" disabled={!valid} aria-label={`${item.label}: ${valid ? number(item.value) : 'chưa tải được'}`} aria-pressed={detail === item.id && groupFilter === 'ALL'} onClick={item.onSelect}>
-                        <span className="flex flex-wrap items-baseline gap-x-1">
-                          <b>{valid ? number(item.value) : '—'}</b>
-                          {valid && summary.total > 0 && <small>{allocationRate(item.value)}</small>}
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
-                          {item.label}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                  {valid && summary.total > 0 && (
-                    <div className="my-0.5 flex h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
-                      {allocationSegments.map(item => (
-                        <span key={item.id} style={{ width: `${item.value / summary.total * 100}%`, backgroundColor: item.color }} />
-                      ))}
-                    </div>
-                  )}
-                  <small>{valid ? unitName || `${units.length} xí nghiệp / đơn vị` : metricNote}</small>
-                </div>
-              </div>
+                <span className="fleet-home-metric-body">
+                  <span>{row.label}</span>
+                  <b>{valid ? number(row.total) : '—'}</b>
+                  {(!valid || row.note) && <small>{valid ? row.note : metricNote}</small>}
+                </span>
+              </button>
             );
-          }
-          return (
-            <button
-              key={row.filter}
-              type="button"
-              className={`fleet-home-metric is-tone-${row.tone}`}
-              disabled={!valid}
-              aria-label={`${row.label}: ${valid ? number(row.total) : 'chưa tải được'}`}
-              aria-pressed={detail === row.filter && groupFilter === 'ALL'}
-              onClick={() => selectDetail(row.filter)}
-            >
-              {icon}
-              <span className="fleet-home-metric-body">
-                <span>{row.label}</span>
-                <b>{valid ? number(row.total) : '—'}</b>
-                {(!valid || row.note) && <small>{valid ? row.note : metricNote}</small>}
-              </span>
-            </button>
-          );
-        })}
-        <GpsOverviewMetric vehicleIds={scoped.filter(row => row.assetType === 'VEHICLE').map(row => row.assetId)} />
+          })}
+          <GpsOverviewMetric vehicleIds={vehicles.map(row => row.assetId)} />
+        </div>
+        <div className="fleet-home-chart-grid fleet-rings">
+          <DashboardDonut title="Tình trạng vận hành của xe" totalLabel="Xe" segments={statusSegments.map(segment => ({
+            ...segment, label: 'shortLabel' in segment ? segment.shortLabel : fleetOperatingLabels[segment.id],
+            value: statusCounts.get(segment.id) ?? 0,
+          }))} loading={loading} error={error} />
+          <div role="group" aria-label="Phân bổ xe và MMTB" className="grid min-w-0">
+            <DashboardDonut showZeroPercent title="Phân bổ xe và MMTB" totalLabel="Hồ sơ" loading={loading} error={error}
+              segments={allocationSegments.map(item => ({
+                ...item, selected: item.id === detail && groupFilter === 'ALL',
+                ariaLabel: `${item.label}: ${valid ? number(item.value) : 'chưa tải được'}`,
+              }))}>
+              {valid && <span className="text-xs text-slate-500">{unitName || `${units.length} xí nghiệp / đơn vị`}</span>}
+            </DashboardDonut>
+          </div>
+        </div>
       </section>
 
-      <div className="fleet-home-chart-grid">
-        <DashboardFleetBreakdown title="Tình trạng đội xe" totalLabel="Xe & MMTB" segments={statusSegments.map(segment => ({ ...segment, label: 'shortLabel' in segment ? segment.shortLabel : fleetOperatingLabels[segment.id], value: statusCounts.get(segment.id) ?? 0 }))} loading={loading} error={error} />
-        <DashboardFleetBreakdown title="Cơ cấu đội xe" totalLabel="Hồ sơ" segments={unknown ? [...groupSegments, { id: 'uncategorized', label: 'Chưa phân nhóm', value: unknown, color: '#a5b5be' }] : groupSegments} loading={loading} error={error}>
+      <div className="fleet-comparisons">
+        <DashboardFleetBreakdown title="Cơ cấu xe & MMTB" totalLabel="Hồ sơ" segments={unknown ? [...groupSegments, { id: 'uncategorized', label: 'Chưa phân nhóm', value: unknown, color: '#a5b5be' }] : groupSegments} loading={loading} error={error}>
           {groupContext && (
             <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-slate-600">
               <span>{`5 nhóm · ${groupContextLabel} · ${number(groupRows.length)} hồ sơ`}</span>
@@ -353,255 +355,86 @@ export function FleetDashboardSummary({
             </div>
           )}
         </DashboardFleetBreakdown>
+        <DashboardFleetBreakdown title="Xe & MMTB cần xử lý" totalLabel="hồ sơ" loading={loading} error={error}
+          segments={priorities.map(item => ({
+            ...item, value: summary[item.id], selected: detail === item.id, onSelect: () => selectDetail(item.id),
+            ariaLabel: `${item.id === 'workshop' ? 'Đang sửa chữa / Bảo dưỡng' : item.label} ${valid ? number(summary[item.id]) : 'chưa tải được'}`,
+          }))} />
+        <DashboardFleetBreakdown title="Hạn đăng kiểm / Kiểm định" totalLabel="xe cơ giới" loading={loading} error={error}
+          segments={inspections.map(item => ({
+            ...item, value: summary[item.id], selected: detail === item.id, onSelect: () => selectDetail(item.id),
+            ariaLabel: `Kiểm định ${item.name}: ${valid ? number(summary[item.id]) : 'chưa tải được'} xe`,
+          }))}>
+          <div className="flex flex-wrap justify-between gap-1 px-1 text-xs text-slate-500">
+            <span>{valid ? `${number(summary.inspection)} xe có hạn` : '—'}</span>
+            {canUsePath('/xuong-btsc/dang-kiem') && <Link to="/xuong-btsc/dang-kiem?section=expiry" className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">Sổ kiểm định<ArrowUpRight size={12} /></Link>}
+          </div>
+        </DashboardFleetBreakdown>
       </div>
 
       {!isEnterpriseAccount && (canUseScreen('dashboard') || canUsePath('/bao-cao/so-sanh-klh')) && <DashboardFleetTrend />}
 
-      <section className="fleet-home-priorities" aria-label="Xe cần xử lý">
-        <h2><ShieldAlert size={17} aria-hidden="true" /> Xe cần xử lý</h2>
-        <div className="fleet-home-priority-grid">
-          {[
-            { label: 'Hư hỏng', value: summary.repair, filter: 'repair' as const, tone: 'rose', icon: AlertTriangle },
-            { label: 'Bảo dưỡng', value: summary.maintenance, filter: 'maintenance' as const, tone: 'amber', icon: Wrench },
-            { label: 'Đang sửa chữa / Bảo dưỡng', value: summary.workshop, filter: 'workshop' as const, tone: 'violet', icon: Settings2 },
-            { label: 'Tạm dừng', value: summary.paused, filter: 'paused' as const, tone: 'slate', icon: PauseCircle },
-          ].map(row => {
-            const Icon = row.icon;
-            return (
-              <button
-                type="button"
-                key={row.filter}
-                disabled={!valid}
-                aria-label={`${row.label} ${valid ? number(row.value) : 'chưa tải được'}`}
-                aria-pressed={detail === row.filter}
-                onClick={() => selectDetail(row.filter)}
-                className={`fleet-home-metric is-tone-${row.tone}`}
-              >
-                <span className={`fleet-home-metric-icon is-${row.tone}`}><Icon size={18} aria-hidden="true" /></span>
-                <span className="fleet-home-metric-body"><span>{row.label}</span><b>{valid ? number(row.value) : '—'}</b></span>
-                <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-slate-400" />
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-        <section className="fleet-home-panel">
-          <div className="fleet-home-panel-title">
-            <div className="flex items-center gap-2">
-              <ShieldCheck size={16} className="text-slate-500" />
-              <h2>Hạn đăng kiểm / Kiểm định</h2>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-500">{valid ? `${number(summary.inspection)} xe có hạn` : '—'}</span>
-              {canUsePath('/xuong-btsc/dang-kiem') && (
-                <Link
-                  to="/xuong-btsc/dang-kiem?section=expiry"
-                  className="inline-flex items-center gap-0.5 text-xs font-semibold text-primary hover:underline"
-                >
-                  Sổ kiểm định
-                  <ArrowUpRight size={12} />
-                </Link>
-              )}
-            </div>
-          </div>
-
-          {valid ? (
-            <div className="p-2.5 space-y-2">
-              <div className="fleet-home-inspection-grid">
-                {[
-                  {
-                    key: 'overdue' as const,
-                    title: 'Tới hạn / Quá hạn',
-                    count: summary.overdue,
-                    color: 'text-rose-700',
-                    bg: 'border-rose-400 bg-white',
-                    activeBg: 'bg-rose-50/40 ring-2 ring-emerald-600 shadow-sm',
-                    ariaLabel: `Kiểm định quá hạn: ${number(summary.overdue)} xe`,
-                  },
-                  {
-                    key: 'expiring' as const,
-                    title: 'Sắp hết hạn (30 ngày)',
-                    count: summary.expiring,
-                    color: 'text-amber-700',
-                    bg: 'border-amber-400 bg-white',
-                    activeBg: 'bg-amber-50/40 ring-2 ring-emerald-600 shadow-sm',
-                    ariaLabel: `Kiểm định sắp hết hạn: ${number(summary.expiring)} xe`,
-                  },
-                  {
-                    key: 'valid' as const,
-                    title: 'Còn hạn kiểm định',
-                    count: summary.valid,
-                    color: 'text-emerald-800',
-                    bg: 'border-emerald-500 bg-white',
-                    activeBg: 'bg-emerald-50/40 ring-2 ring-emerald-600 shadow-sm',
-                    ariaLabel: `Kiểm định còn hạn: ${number(summary.valid)} xe`,
-                  },
-                  {
-                    key: 'inspectionUnknown' as const,
-                    title: 'Chưa có thời hạn',
-                    count: summary.inspectionUnknown,
-                    color: 'text-slate-700',
-                    bg: 'border-slate-300 bg-white',
-                    activeBg: 'bg-slate-50 ring-2 ring-emerald-600 shadow-sm',
-                    ariaLabel: `Kiểm định chưa có thời hạn: ${number(summary.inspectionUnknown)} xe`,
-                  },
-                ].map(item => {
-                  const isSelected = detail === item.key;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      aria-label={item.ariaLabel}
-                      onClick={() => {
-                        setDetail(item.key);
-                        setGroupFilter('ALL');
-                      }}
-                      className={`fleet-home-inspection-card text-left px-2.5 py-1.5 rounded-xl border border-b-[3px] transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm ${item.bg} ${isSelected ? item.activeBg : ''}`}
-                    >
-                      <div className="flex items-start justify-between gap-1 w-full">
-                        <span className="text-[11px] font-semibold text-slate-700">{item.title}</span>
-                        <ChevronRight size={13} className="text-slate-400 shrink-0 mt-0.5" />
-                      </div>
-                      <b className={`text-base font-extrabold tabular-nums tracking-tight ${item.color}`}>
-                        {number(item.count)}
-                      </b>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="pt-2 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100">
-                <span>Chỉ tính xe cơ giới</span>
-                <span className="font-medium text-slate-700">Tổng xe cơ giới: {number(summary.vehicles)}</span>
-              </div>
-            </div>
-          ) : (
-            <p className="fleet-home-empty">{loading ? 'Đang tải kiểm định…' : 'Chưa tải được dữ liệu'}</p>
-          )}
-        </section>
-
-
-      {/* Phân bổ theo đơn vị dùng toàn chiều ngang. */}
-      {!isEnterpriseAccount && <div className="fleet-home-allocation-section">
-        {/* Panel Trái: Phân bổ theo đơn vị / Xí nghiệp (ĐẦY ĐỦ TẤT CẢ XÍ NGHIỆP) */}
-        <section className="fleet-home-panel">
-          <div className="fleet-home-panel-title">
-            <div className="flex items-center gap-2">
-              <Building2 size={16} className="text-slate-500" />
-              <h2>Phân bổ theo đơn vị</h2>
-            </div>
+      {!isEnterpriseAccount && (
+        <section className="fleet-home-panel fleet-unit-panel" aria-label="Phân bổ theo đơn vị">
+          <header className="fleet-unit-tools">
+            <h2><Building2 size={16} aria-hidden="true" />Phân bổ theo đơn vị</h2>
             <span>{allocation.length} đơn vị</span>
-          </div>
-
-          {valid ? (
-            <div className="p-4 space-y-3">
-              {/* Controls: Search & Reset */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="relative flex-1 min-w-[200px]">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="Tìm xí nghiệp / nông trường..."
-                    value={searchUnit}
-                    onChange={e => setSearchUnit(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-800 focus:bg-white focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                  />
-                  {searchUnit && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchUnit('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
-                </div>
-
-                {unit && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUnit('');
-                      setDetail('ALL');
-                    }}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline"
-                  >
-                    Bỏ chọn xí nghiệp
-                    <X size={13} />
-                  </button>
-                )}
+            {valid && <>
+              <div className="fleet-unit-search">
+                <Search size={14} aria-hidden="true" />
+                <input type="text" aria-label="Tìm xí nghiệp / nông trường" placeholder="Tìm xí nghiệp / nông trường..."
+                  value={searchUnit} onChange={event => {
+                    setSearchUnit(event.target.value);
+                    if (unit) { setUnit(''); setDetail(null); setGroupFilter('ALL'); }
+                  }} />
+                {searchUnit && <button type="button" aria-label="Xóa tìm kiếm đơn vị" onClick={() => setSearchUnit('')}><X size={14} /></button>}
               </div>
-
-              {unit && (
-                <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2 text-xs text-emerald-800 flex items-center justify-between">
-                  <span><b>{unitName}</b></span>
-                  <span className="font-bold">{active.filter(asset => unitKey(asset) === unit).length} xe</span>
-                </div>
-              )}
-
-              {/* Units List */}
-              <div className="fleet-home-allocation">
-                {visibleAllocation.map(row => {
-                  const isCurrent = unit === row.key;
-                  return (
-                    <button
-                      key={row.key}
-                      type="button"
-                      onClick={() => {
-                        setUnit(row.key);
-                        setDetail('ALL');
-                        setGroupFilter('ALL');
-                      }}
-                      className={`group transition-all rounded-lg p-2 ${isCurrent ? 'bg-primary-50/70 ring-1 ring-primary' : 'hover:bg-slate-50'}`}
-                    >
-                      <span
-                        className="fleet-home-allocation-name font-semibold text-slate-700 group-hover:text-primary flex-1 min-w-0"
-                        title={`${row.name}: ${number(row.total)} xe`}
-                      >
-                        {row.name}
-                      </span>
-                      <div className="fleet-home-allocation-bar shrink-0" aria-label={`Cơ cấu 5 nhóm của ${row.name}`}>
-                        {row.groups.filter(group => group.total > 0).map(group => <span key={group.code} title={`${group.name}: ${number(group.total)}`} style={{ width: `${group.total / row.total * 100}%`, background: group.color }} />)}
-                      </div>
-                      <span className="fleet-home-allocation-counts">
-                        {row.groups.map(group => <span key={group.code} title={group.name}><i style={{ background: group.color }} />{group.name}: <strong>{number(group.total)}</strong></span>)}
-                        {row.unknown > 0 && <span>Chưa phân nhóm: {number(row.unknown)}</span>}
-                      </span>
-                      <b className="tabular-nums font-bold text-slate-800 shrink-0">{number(row.total)}</b>
-                      <ChevronRight size={14} className="text-slate-300 group-hover:text-primary shrink-0" />
-                    </button>
-                  );
-                })}
-
-                {!visibleAllocation.length && (
-                  <p className="fleet-home-empty py-4 text-center">
-                    {searchUnit ? 'Không tìm thấy xí nghiệp phù hợp' : 'Chưa có đơn vị được phân bổ.'}
-                  </p>
-                )}
-              </div>
-
-              {/* Toggle to view all enterprises */}
-              {!searchUnit && !unit && allocation.length > 8 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllUnits(prev => !prev)}
-                  className="w-full mt-2 py-2 rounded-lg border border-dashed border-slate-300 text-xs font-semibold text-primary hover:bg-slate-50 transition-colors"
-                >
-                  {showAllUnits
-                    ? 'Thu gọn'
-                    : `Xem thêm ${allocation.length - 8} đơn vị`}
+              {unit ? (
+                <button type="button" onClick={() => { setUnit(''); setDetail('ALL'); setGroupFilter('ALL'); }}>
+                  Bỏ chọn xí nghiệp <X size={13} />
+                </button>
+              ) : !searchUnit.trim() && allocation.length > unitLimit && (
+                <button type="button" aria-expanded={showAllUnits} onClick={() => setShowAllUnits(prev => !prev)}>
+                  {showAllUnits ? 'Thu gọn' : `Xem thêm ${allocation.length - unitLimit} đơn vị`}
                 </button>
               )}
+            </>}
+          </header>
+          {valid && visibleAllocation.length > 0 ? <>
+            <div className="fleet-unit-legend">
+              {groups.map(group => <span key={group.code}><i style={{ background: group.shade }} />{group.name}</span>)}
+              {visibleAllocation.some(row => row.unknown > 0) && <span><i />Chưa phân nhóm</span>}
             </div>
-          ) : (
-            <p className="fleet-home-empty">{loading ? 'Đang tải phân bổ…' : 'Chưa tải được dữ liệu'}</p>
-          )}
+            <div className="fleet-home-allocation">
+              {visibleAllocation.map(row => (
+                <button key={row.key} type="button" aria-pressed={unit === row.key}
+                  onClick={() => { setUnit(row.key); setDetail('ALL'); setGroupFilter('ALL'); }}>
+                  <span className="fleet-unit-name" title={row.name}>{row.name}</span>
+                  <span className="fleet-unit-types">{number(row.vehicles)} xe · {number(row.implements)} MMTB</span>
+                  <span className="fleet-home-allocation-bar" aria-label={`Cơ cấu 5 nhóm của ${row.name}`}>
+                    {row.groups.filter(group => group.total > 0).map(group => (
+                      <span key={group.code} title={`${group.name}: ${number(group.total)}`}
+                        style={{ width: `${group.total / row.total * 100}%`, background: group.color }} />
+                    ))}
+                  </span>
+                  <span className="fleet-home-allocation-counts">
+                    {row.groups.map(group => (
+                      <span key={group.code} title={group.name}>
+                        <i style={{ background: group.color }} /><span className="sr-only">{group.name}: </span><strong>{number(group.total)}</strong>
+                      </span>
+                    ))}
+                    {row.unknown > 0 && <span title="Chưa phân nhóm"><i /><span className="sr-only">Chưa phân nhóm: </span><strong>{number(row.unknown)}</strong></span>}
+                  </span>
+                  <b><span className="sr-only">Tổng </span>{number(row.total)}</b>
+                  <ChevronRight size={13} aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </> : <p className="fleet-home-empty">{!valid ? (loading ? 'Đang tải phân bổ…' : 'Chưa tải được dữ liệu')
+            : searchUnit ? 'Không tìm thấy xí nghiệp phù hợp' : 'Chưa có đơn vị được phân bổ.'}</p>}
         </section>
+      )}
 
-      </div>}
-
-      {/* 5. Detail Table (Mở khi bấm vào số liệu) */}
       {detail && (
         <section
           ref={detailRef}
@@ -615,7 +448,7 @@ export function FleetDashboardSummary({
               </h2>
               <Badge variant="blue">{filterLabel}</Badge>
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700">
-                {number(visible.length)} phương tiện
+                {number(visible.length)} hồ sơ
               </span>
             </div>
 
@@ -644,32 +477,15 @@ export function FleetDashboardSummary({
           </div>
 
           <div className="p-4 space-y-4">
-            {/* Quick Switch Filter Pills */}
-            <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-100 text-xs">
-              <span className="text-slate-400 font-medium mr-1">Chuyển nhanh:</span>
-              {[
-                { key: 'ALL' as const, label: 'Tất cả' },
-                { key: 'active' as const, label: 'Đang làm việc' },
-                { key: 'idle' as const, label: 'Đang chờ vận hành' },
-                { key: 'repair' as const, label: 'Hư hỏng' },
-                { key: 'maintenance' as const, label: 'Bảo dưỡng' },
-                { key: 'overdue' as const, label: 'Quá hạn KĐ' },
-                { key: 'expiring' as const, label: 'Sắp hết hạn KĐ' },
-                { key: 'unassigned' as const, label: 'Chưa phân bổ' },
-              ].map(f => (
-                <button
-                  type="button"
-                  key={f.key}
-                  onClick={() => {
-                    setDetail(f.key);
-                    setGroupFilter('ALL');
-                  }}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${detail === f.key ? 'bg-primary text-white font-semibold' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
-                >
-                  {f.label}
-                </button>
-              ))}
-
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="flex min-w-0 flex-wrap items-center gap-2 font-semibold text-slate-600">
+                Lọc danh sách
+                <select className="min-h-10 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                  value={detail} onChange={event => selectDetail(event.target.value as NonNullable<typeof detail>)}>
+                  {Object.entries(labelMap).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+              </label>
+              {groupFilter !== 'ALL' && <button type="button" className="inline-flex items-center gap-1 font-semibold text-primary" onClick={() => setGroupFilter('ALL')}>Bỏ lọc nhóm<X size={14} /></button>}
               {unit && (
                 <button
                   type="button"
@@ -680,26 +496,6 @@ export function FleetDashboardSummary({
                   <X size={12} />
                 </button>
               )}
-            </div>
-
-            {/* Existing summary cards toggle inside detail for seamless exploration */}
-            <div className="space-y-3">
-              <FleetSummaryCards
-                splitOperating
-                scope={unitName || 'Xe & MMTB trong phạm vi đang xem'}
-                summary={{ ...summary, idle: waitingVehicles.length }}
-                loading={loading}
-                error={error}
-                selected={detail}
-                onSelect={setDetail}
-              />
-              <InspectionSummaryCards
-                summary={summary}
-                loading={loading}
-                error={error}
-                selected={detail}
-                onSelect={value => setDetail(value === 'unknown' ? 'inspectionUnknown' : value as FleetFilterId)}
-              />
             </div>
 
             {/* Vehicle List DataTable */}

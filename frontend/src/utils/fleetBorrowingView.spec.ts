@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { borrowingMonthRange, borrowingStatus, currentBorrowingMonth, borrowingMilestones } from './fleetBorrowingView';
+import { borrowingYearRange, borrowingStatus, currentBorrowingYear, borrowingMilestones } from './fleetBorrowingView';
 import type { FleetBorrowing } from '../api/fleetBorrowingsApi';
 afterEach(() => { vi.useRealTimers(); });
 it.each([
   ['PENDING_LENDER', 'Đã gửi đơn'], ['PENDING_CG', 'Chấp nhận'],
-  ['PENDING_HANDOVER', 'Đã duyệt'], ['HANDED_OVER', 'Đã duyệt'], ['BORROWED', 'Đã duyệt'],
+  ['PENDING_HANDOVER', 'Giao nhận / Đang mượn'], ['HANDED_OVER', 'Giao nhận / Đang mượn'], ['BORROWED', 'Giao nhận / Đang mượn'],
   ['RETURN_REQUESTED', 'Đã hoàn trả'], ['PENDING_CLOSE', 'Đã hoàn trả'], ['COMPLETED', 'Đã xác nhận hoàn trả'],
   ['REJECTED', 'Từ chối'],
 ])('maps %s to %s and separates borrower return from lender confirmation', (stage, label) => {
@@ -17,11 +17,9 @@ it('uses each real confirmation event for its milestone instead of copying the l
   expect(borrowingMilestones(record).at(-1)?.actor).toBe('Người 5');
   expect(borrowingMilestones({ ...record, stage: 'PENDING_LENDER', events: [events[0]] }).slice(1).every(milestone => milestone.at === null)).toBe(true);
 });
-it('uses the current Vietnam month and derives full calendar months including leap years', () => {
-  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-30T18:00:00Z'));
-  expect(currentBorrowingMonth()).toBe('2026-10');
-  expect(borrowingMonthRange(currentBorrowingMonth())).toEqual({ borrowFrom: '2026-10-01', borrowTo: '2026-10-31' });
-  expect(borrowingMonthRange('2024-02')).toEqual({ borrowFrom: '2024-02-01', borrowTo: '2024-02-29' });
-  expect(borrowingMonthRange('2026-02').borrowTo).toBe('2026-02-28');
-  expect(borrowingMonthRange('')).toEqual({ borrowFrom: '', borrowTo: '' });
+it('uses the full calendar year at the Vietnam New Year boundary', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2025-12-31T17:00:00Z'));
+  expect(currentBorrowingYear()).toBe('2026');
+  expect(borrowingYearRange(currentBorrowingYear())).toEqual({ borrowFrom: '2026-01-01', borrowTo: '2026-12-31' });
 });

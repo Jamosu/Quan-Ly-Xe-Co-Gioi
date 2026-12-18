@@ -36,6 +36,7 @@ describe('alert navigation', () => {
     expect(resolveAlertTarget(alert({ id: 10, targetUrl: '/lai-xe/quan-ly-gplx?driverId=7' })))
       .toBe('/lai-xe/quan-ly-gplx?driverId=7');
     expect(resolveAlertTarget(alert({ id: 11, targetUrl: '//malicious.example/path' })))
-      .toBe('/canh-bao/chua-xu-ly?alertId=11');
+      .toBeUndefined();
+    expect(resolveAlertTarget(alert({ targetUrl: '/thong-bao?tab=alerts' }))).toBeUndefined();
   });
 });

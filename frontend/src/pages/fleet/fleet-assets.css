@@ -113,18 +113,80 @@
   overflow-wrap: anywhere;
 }
 
-@container (min-width: 970px) {
+.fleet-assets-deadlines {
+  align-items: start;
+}
+
+.fleet-app .fleet-assets-deadlines .fleet-summary-card {
+  min-height: 44px;
+  padding-block: 4px;
+}
+
+.fleet-assets-deadlines .fleet-summary-head {
+  min-height: 0;
+}
+
+.fleet-app .fleet-assets-deadlines .fleet-summary-value {
+  font-size: clamp(15px, 3.8cqi, 17px);
+}
+
+@container (min-width: 930px) {
   .fleet-assets-deadlines {
-    grid-auto-flow: column;
-    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .fleet-assets-deadlines:has(> :only-child) {
-    grid-template-columns: minmax(0, 1fr);
+  .fleet-assets-deadlines:has(#fleet-overview-inspection:not([hidden])):has(#fleet-overview-maintenance:not([hidden])) {
+    align-items: stretch;
   }
 
-  .fleet-assets-deadlines .fleet-summary-label {
-    min-height: 2.6em;
+  .fleet-assets-deadlines > .fleet-assets-panel {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .fleet-assets-deadlines > .fleet-assets-panel > div:not([hidden]),
+  .fleet-assets-deadlines > .fleet-assets-panel > div:not([hidden]) > .fleet-summary-container {
+    display: grid;
+    flex: 1;
+  }
+}
+
+@container (min-width: 440px) {
+  .fleet-assets-deadlines .fleet-workshop-grid {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  .fleet-assets-deadlines .fleet-workshop-grid > button {
+    grid-column: span 3;
+  }
+
+  .fleet-assets-deadlines .fleet-workshop-grid > button:nth-child(-n+3) {
+    grid-column: span 4;
+  }
+}
+
+@container (max-width: 439px) {
+  .fleet-assets-deadlines .fleet-summary-grid.fleet-inspection-grid,
+  .fleet-assets-deadlines .fleet-summary-grid.fleet-workshop-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .fleet-assets-deadlines .fleet-inspection-grid > :nth-child(4),
+  .fleet-assets-deadlines .fleet-workshop-grid > button {
+    grid-column: span 2;
+  }
+
+  .fleet-app .fleet-assets-deadlines .fleet-summary-container .fleet-inspection-grid > :last-child:nth-child(odd),
+  .fleet-app .fleet-assets-deadlines .fleet-summary-container .fleet-workshop-grid > :last-child:nth-child(odd) {
+    grid-column: 2 / span 2;
+    width: auto;
+    justify-self: stretch;
+  }
+}
+
+@container (min-width: 1000px) {
+  #fleet-overview-operation .fleet-summary-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
   }
 }
 
@@ -133,4 +195,25 @@
   .fleet-assets-clear {
     min-height: 44px;
   }
+}
+
+.fleet-asset-actions .table-action-cell > .table-action-line:has(> :nth-child(4)) {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  justify-content: center;
+  gap: 3px;
+}
+
+.fleet-asset-actions .table-action-cell > .table-action-line:has(> :nth-child(5)) {
+  grid-template-columns: repeat(3, max-content);
+}
+
+.fleet-asset-actions .table-action-line > .fleet-status-action {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.fleet-asset-actions .table-action-line > .fleet-status-action:hover:not(:disabled) {
+  background: #d1fae5;
+  color: #065f46;
 }

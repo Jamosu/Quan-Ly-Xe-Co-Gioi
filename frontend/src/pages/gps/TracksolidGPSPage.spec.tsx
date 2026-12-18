@@ -9,7 +9,7 @@ import { gpsApi, GpsVehicle } from '../../api/gpsApi';
 import { useAppStore } from '../../store/useAppStore';
 import { GPSSensorsPage } from '../fleet/GPSSensorsPage';
 
-vi.mock('../../api/gpsApi', async () => ({ ...await vi.importActual('../../api/gpsApi'), gpsApi: { connectionHistory: vi.fn().mockResolvedValue([]), savePolling: vi.fn(), live: vi.fn(), address: vi.fn(), fences: vi.fn(), saveFenceSpeed: vi.fn(), devices: vi.fn(), connect: vi.fn(), updateVehicle: vi.fn(), vehicleProfile: vi.fn() } }));
+vi.mock('../../api/gpsApi', async () => ({ ...await vi.importActual('../../api/gpsApi'), gpsApi: { connectionHistory: vi.fn().mockResolvedValue([]), savePolling: vi.fn(), live: vi.fn(), address: vi.fn(), fences: vi.fn(), speedAlert: vi.fn(), devices: vi.fn(), connect: vi.fn(), updateVehicle: vi.fn(), vehicleProfile: vi.fn() } }));
 vi.mock('../../components/maps/FleetGpsMap', () => ({ FleetGpsMap: ({ markers, regions, selectedRegionId, selectedId, focusRegion, requireGoogleMap }: any) => <div aria-label="Bản đồ GPS đường phố và vệ tinh" data-testid="gps-map">{JSON.stringify({ markers, regions, selectedRegionId, selectedId, focusRegion, requireGoogleMap })}</div> }));
 vi.mock('../../components/common/SearchableSelect', async importOriginal => {
   const { SearchableSelect } = await importOriginal<typeof import('../../components/common/SearchableSelect')>();
@@ -20,6 +20,42 @@ vi.mock('../../components/common/SearchableSelect', async importOriginal => {
   } };
 });
 const vehicle: GpsVehicle = { id: 143, code: 'XD1-TCD-001', plate: '2A-0490', name: 'Xe tải chuyên dụng', complexCode: 'KOUN_MOM', gpsImei: '351510093667296', currentLat: 13.1, currentLng: 106.2, currentSpeedKmH: 0, lastGpsUpdate: '2026-01-22T06:00:00Z', currentLocationName: null, heartbeatTime: null, accOn: false, satellites: null, connectionState: 'ONLINE' };
+it('uses the vehicle code first and shows a framed record for each job with its assigned driver', async () => {
+  const details = { workLocation: 'Lô 17 & đường nội bộ', startAt: '2026-11-08T00:30:00Z', endAt: '2026-11-08T02:30:00Z', driverName: 'Tài xế phân công' };
+  vi.mocked(gpsApi.live).mockResolvedValue({ configured: true, lastSyncedAt: null, error: null, vehicles: [{ ...vehicle,
+    defaultDriver: { id: 10, fullName: 'Tài xế mặc định' },
+    assignmentsTomorrow: [{ ...details, id: 4, title: 'Phục vụ di chuyển', plannedQuantity: 20, outputUnit: 'km',
+      startAt: '2026-11-09T00:00:00Z', endAt: '2026-11-09T02:00:00Z', driverName: 'Tài xế mẫu DP1' }],
+    assignmentsToday: [
+      { ...details, id: 1, title: 'San đường <lô 17>', plannedQuantity: 1.25, outputUnit: 'km' },
+      { ...details, driverName: 'Tài xế ca sau', id: 2, title: 'Vận chuyển', plannedQuantity: 0, outputUnit: 'tấn' },
+      { ...details, id: 3, title: 'Kiểm tra đường', plannedQuantity: null, outputUnit: null },
+    ],
+  }] });
+  render(<MemoryRouter initialEntries={['/gps/realtime?vehicleId=143']}><TracksolidGPSPage /></MemoryRouter>);
+
+  await waitFor(() => expect(screen.getByTestId('gps-map')).toHaveTextContent('Công việc hôm nay'));
+  const card = screen.getByRole('button', { name: new RegExp(vehicle.code + ' Biển số: ' + vehicle.plate) });
+  expect(card.querySelector('b')?.textContent?.trim()).toBe(vehicle.code);
+  expect(within(card).getByText('Biển số: ' + vehicle.plate)).toBeInTheDocument();
+  expect(gpsApi.live).toHaveBeenCalledWith(expect.any(String), expect.any(String), undefined, true);
+  const { markers } = JSON.parse(screen.getByTestId('gps-map').textContent!);
+  expect(markers[0].label).toBe(vehicle.code);
+  const popup = new DOMParser().parseFromString(markers[0].popupHtml, 'text/html');
+  expect(popup.body.textContent).toContain(vehicle.code);
+  expect(popup.body.textContent).not.toContain(vehicle.plate);
+  expect(popup.body.textContent).not.toContain('Tài xế mặc định');
+  expect(popup.querySelector('table')?.textContent).not.toContain('Tài xế');
+  const items = [...popup.querySelectorAll('section li')];
+  expect(items).toHaveLength(4);
+  expect(items[3].querySelector('dt')?.textContent).toBe('Công việc ngày mai:');
+  const values = (index: number) => [...items[index].querySelectorAll('dd')].map(node => node.textContent);
+  expect(values(0)).toEqual(['San đường <lô 17>', '1,25 km', 'Lô 17 & đường nội bộ', '07:30 – 09:30', 'Tài xế phân công']);
+  expect(values(1)).toEqual(['Vận chuyển', '0 tấn', 'Lô 17 & đường nội bộ', '07:30 – 09:30', 'Tài xế ca sau']);
+  expect(values(2)[1]).toBe('Chưa xác định');
+  expect(values(3)).toEqual(['Phục vụ di chuyển', '20 km', 'Lô 17 & đường nội bộ', '07:00 – 09:00', 'Tài xế mẫu DP1']);
+});
+
 const device = { imei: '351510093667296', deviceName: 'QTVP_2A-0490_XN-DP1', model: 'Wetrack Lite', sim: null, expiration: null, detectedPlates: ['2A0490'], linkedVehicle: null, suggestedVehicleId: 143, ambiguous: false };
 const iconCatalog = [{code:'truck' as const,name:'Ảnh tải từ DB',enabled:true,imageDataUrl:null},{code:'boat' as const,name:'Ảnh đường thủy từ DB',enabled:true,imageDataUrl:null}];
 beforeEach(() => { vi.mocked(gpsApi.address).mockResolvedValue({ vehicleId: vehicle.id, imei: vehicle.gpsImei, lat: vehicle.currentLat, lng: vehicle.currentLng, gpsTime: vehicle.lastGpsUpdate, address: null, source: null }); vi.mocked(gpsApi.fences).mockResolvedValue([]); vi.mocked(gpsApi.vehicleProfile).mockResolvedValue({frameNumber:'KHUNG-DB',engineNumber:'MAY-DB',notes:'Ghi chú từ database', manufactureYear:2021}); });
@@ -195,17 +231,16 @@ it('overlays multiple independent zones, focuses one without hiding others and r
   expect(screen.getByTestId('gps-map')).toHaveTextContent('"focusRegion":{"id":"zone-1"');
   fireEvent.click(screen.getByRole('button', { name: 'Bộ lọc nâng cao' }));
   expect(screen.getByLabelText('Ghim theo dõi xe đang chọn')).not.toBeChecked();
-  fireEvent.click(screen.getByRole('button', { name: 'Giới hạn tốc độ' }));
-  expect(screen.getByLabelText('Tốc độ tối thiểu')).toHaveValue(10);
-  expect(screen.getByLabelText('Tốc độ tối đa')).toHaveValue(30);
+  expect(screen.queryByRole('button', { name: 'Giới hạn tốc độ' })).not.toBeInTheDocument();
 });
 
 it('focuses the source event coordinates separately from a vehicle current position', async () => {
   const alert = { id: 71, vehicleId: vehicle.id, sourceId: 'zone', title: 'Vượt tốc độ tối đa trong vùng', message: 'Xe 2A-0490: 40 km/h, giới hạn 30 km/h', metricValue: 40, thresholdValue: 30, occurredAt: '2026-10-21T08:00:00Z', targetUrl: '', metadataJson: { fenceId: 'zone', fenceName: 'Vùng 1', lat: 13.2, lng: 106.3, sampleTime: '2026-10-21T08:00:00Z', violation: 'HIGH' } };
-  vi.mocked(gpsApi.live).mockResolvedValue({ configured: true, error: null, lastSyncedAt: null, vehicles: [vehicle], speedAlerts: [alert] });
-  render(<MemoryRouter initialEntries={['/gps/realtime?vehicleId=143']}><TracksolidGPSPage /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: /Xe 2A-0490: 40 km\/h/ }));
-  expect(screen.getByTestId('gps-map')).toHaveTextContent('"id":-71,"lat":13.2,"lng":106.3');
+  vi.mocked(gpsApi.live).mockResolvedValue({ configured: true, error: null, lastSyncedAt: null, vehicles: [vehicle] });
+  vi.mocked(gpsApi.speedAlert).mockResolvedValue(alert);
+  render(<MemoryRouter initialEntries={['/gps/realtime?vehicleId=143&alertId=71']}><TracksolidGPSPage /></MemoryRouter>);
+  await waitFor(() => expect(screen.getByTestId('gps-map')).toHaveTextContent('"id":-71,"lat":13.2,"lng":106.3'));
+  expect(screen.queryByText(/Thông báo tốc độ theo vùng/)).not.toBeInTheDocument();
   expect(screen.getByTestId('gps-map')).toHaveTextContent('"selectedId":-71');
   expect(screen.getByTestId('gps-map')).toHaveTextContent('Vị trí sự kiện tốc độ');
 });
@@ -295,30 +330,26 @@ it('marks long offline vehicles in both the list and map popup without changing 
   expect(screen.getByTestId('gps-map')).toHaveTextContent('"color":"#64748b"');
 });
 
-it('counts temporary and long offline devices separately and filters by each card', async () => {
+it('includes long offline devices when filtering Offline', async () => {
   const recent = { ...vehicle, connectionState: 'OFFLINE' as const };
   const old = { ...vehicle, id: 999, code: 'OLD', plate: 'OLD', gpsImei: '351510093667297', connectionState: 'OFFLINE' as const, offlineOver7Days: true };
   vi.mocked(gpsApi.live).mockResolvedValue({ configured: true, lastSyncedAt: null, error: null, vehicles: [recent, old] });
   render(<MemoryRouter initialEntries={['/gps/realtime?vehicleId=143']}><TracksolidGPSPage /></MemoryRouter>);
   await waitFor(() => expect(within(screen.getByRole('button', { name: /Tổng số thiết bị/ })).getByText('2')).toBeInTheDocument());
-  const temporary = screen.getByRole('button', { name: /Mất kết nối tạm thời 1/ });
-  const permanent = screen.getByRole('button', { name: /Mất kết nối hoàn toàn 1/ });
-  fireEvent.click(permanent);
+  const offlineCard = screen.getByRole('button', { name: /Mất kết nối 2/ });
+  fireEvent.click(offlineCard);
   fireEvent.click(screen.getByRole('button', { name: 'Bộ lọc nâng cao' }));
-  expect(selectedValue(screen.getByLabelText('Lọc trạng thái GPS'))).toBe('OFFLINE_LONG');
-  expect(screen.getByTestId('gps-map')).toHaveTextContent('"id":999');
-  expect(screen.getByTestId('gps-map')).not.toHaveTextContent('"id":143');
-  fireEvent.click(temporary);
+  expect(selectedValue(screen.getByLabelText('Lọc trạng thái GPS'))).toBe('OFFLINE');
   expect(screen.getByTestId('gps-map')).toHaveTextContent('"id":143');
-  expect(screen.getByTestId('gps-map')).not.toHaveTextContent('"id":999');
+  expect(screen.getByTestId('gps-map')).toHaveTextContent('"id":999');
   fireEvent.click(screen.getByRole('button', { name: /Tổng số thiết bị/ }));
   expect(selectedValue(screen.getByLabelText('Lọc trạng thái GPS'))).toBe('ALL');
 });
 
-it('marks long offline devices inside the existing device table columns', async () => {
+it('keeps expired devices out of offline warnings inside existing device columns', async () => {
   vi.mocked(gpsApi.live).mockResolvedValue({ configured: true, lastSyncedAt: null, error: null, vehicles: [{ ...vehicle, connectionState: 'EXPIRED', offlineOver7Days: true }] });
   render(<MemoryRouter initialEntries={['/gps/realtime?vehicleId=143']}><GPSSensorsPage /></MemoryRouter>);
-  expect((await screen.findAllByText('Mất kết nối hoàn toàn')).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText('Hết hạn dịch vụ')).length).toBeGreaterThan(0);
   const headers = screen.getAllByRole('columnheader').map(header => header.textContent);
   expect(headers.slice(-3)).toEqual(['TRẠNG THÁI', 'User', 'Tác vụ']);
 });
@@ -329,7 +360,7 @@ it('keeps a previously received fix separate from the current offline state in t
   await screen.findByText('IMEI: 351510093667296');
   expect(screen.getByText('Model: Wetrack Lite')).toBeInTheDocument();
   expect(screen.queryByText('Online', { exact: true })).not.toBeInTheDocument();
-  expect(screen.getAllByText('Mất kết nối tạm thời').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Mất kết nối').length).toBeGreaterThan(0);
   const headers = screen.getAllByRole('columnheader').map(header => header.textContent?.toLowerCase());
   expect(headers.slice(-3)).toEqual(['trạng thái', 'user', 'tác vụ']);
 });
@@ -523,4 +554,47 @@ it('selects and renders a newly added database icon instead of falling back to a
   await waitFor(()=>expect(gpsApi.updateVehicle).toHaveBeenCalledWith(143,{gpsIcon:'icon-custom'}));
   await waitFor(()=>expect(screen.getByTestId('gps-map')).toHaveTextContent('"iconType":"icon-custom"'));
   expect(screen.getByTestId('gps-map')).toHaveTextContent(custom.imageDataUrl);
+});
+
+it('shows five Tracksolid filters without the supplemental warning bar or unlinked vehicles', async () => {
+  const variants: Partial<GpsVehicle>[] = [
+    { currentSpeedKmH: 7 }, { accOn: true }, { accOn: false },
+    { connectionState: 'OFFLINE', offlineOver7Days: true },
+    { connectionState: 'INACTIVE', offlineOver7Days: true },
+    { connectionState: 'EXPIRED', offlineOver7Days: true },
+    { accOn: null }, { gpsImei: null, connectionState: 'UNLINKED' },
+  ];
+  const vehicles = variants.map((item, index) => ({
+    ...vehicle, id: index + 1, code: 'GPS-' + index, plate: 'TEST-' + index, gpsImei: 'imei-' + index, ...item,
+  }));
+  vi.mocked(gpsApi.live).mockResolvedValue({ configured: true, lastSyncedAt: null, error: null, vehicles });
+  render(<MemoryRouter><TracksolidGPSPage /></MemoryRouter>);
+  await screen.findByRole('button', { name: /Tổng số thiết bị 7/ });
+  expect(screen.queryByText('Cảnh báo bổ sung')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Chưa ghép GPS/ })).not.toBeInTheDocument();
+  expect(screen.queryByText('Biển số: TEST-7')).not.toBeInTheDocument();
+  for (const label of ['Đang di chuyển', 'Dừng bật ACC', 'Dừng xe', 'Mất kết nối', 'Chưa kích hoạt']) {
+    const card = screen.getByRole('button', { name: label + ' 1' });
+    fireEvent.click(card);
+    expect(screen.getByText('1 xe phù hợp bộ lọc')).toBeInTheDocument();
+  }
+  expect(screen.getByTestId('gps-map')).not.toHaveTextContent('TEST-7');
+});
+
+it('combines device status cards with search and clears both filters', async () => {
+  const offline = { ...vehicle, id: 144, code: 'GPS-002', gpsImei: '222', connectionState: 'OFFLINE' as const };
+  vi.mocked(gpsApi.live).mockResolvedValue({ vehicles: [vehicle, offline], configured: true, error: null, lastSyncedAt: null });
+  render(<MemoryRouter><GPSSensorsPage /></MemoryRouter>);
+  const summary = within(screen.getByLabelText('Tình trạng GPS hiện tại'));
+  const all = await summary.findByRole('button', { name: /Tổng số thiết bị 2/ });
+  expect(summary.getAllByRole('button')).toHaveLength(6);
+  fireEvent.click(summary.getByRole('button', { name: /Mất kết nối 1/ }));
+  expect(screen.queryByText('IMEI: 351510093667296')).toBeNull();
+  expect(screen.getByText('IMEI: 222')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Tìm thiết bị GPS'), { target: { value: 'XD1' } });
+  expect(screen.queryByText('IMEI: 222')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Xóa bộ lọc' }));
+  expect(all).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('IMEI: 351510093667296')).toBeVisible();
+  expect(screen.getByText('IMEI: 222')).toBeVisible();
 });

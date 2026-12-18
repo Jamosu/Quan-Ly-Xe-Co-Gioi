@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BellRing, Map, Truck } from 'lucide-react';
+import { BellRing, Layers, Map, Truck } from 'lucide-react';
 import { AlertThresholdsPage } from '../alerts/AlertThresholdsPage';
 import { GpsVehicleIconsPage } from './GpsVehicleIconsPage';
 import { GpsMapSettingsPage } from './GpsMapSettingsPage';
 import { apiClient } from '../../api/client';
 import { gpsApi } from '../../api/gpsApi';
+
+import { GpsOverlaySettings } from './GpsOverlaySettings';
 
 const tabs = [
   {
@@ -29,6 +31,7 @@ const tabs = [
     icon: Map,
     color: 'bg-sky-50 text-sky-700 border-sky-200',
   },
+  { id: 'overlays', label: 'Lớp phủ KMZ', unit: '', icon: Layers, color: 'bg-amber-50 text-amber-800 border-amber-200' },
 ] as const;
 
 export function GpsSettingsPage() {
@@ -108,7 +111,7 @@ export function GpsSettingsPage() {
     <div className="space-y-5 pb-6">
       <h1 className="sr-only">Cấu hình GPS</h1>
 
-      <div role="tablist" aria-label="Cấu hình GPS" className="grid gap-3 grid-cols-2 sm:grid-cols-3">
+      <div role="tablist" aria-label="Cấu hình GPS" className="grid gap-3 grid-cols-2 lg:grid-cols-4">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const selected = active === tab.id;
@@ -125,7 +128,7 @@ export function GpsSettingsPage() {
               onClick={() => select(tab.id)}
               className={`flex flex-col rounded-2xl border p-3.5 sm:p-4 text-left transition hover:shadow-md ${tab.color} ${
                 selected ? 'ring-2 ring-current' : ''
-              } last:col-span-2 sm:last:col-span-1`}
+              }`}
             >
               <div className="flex items-start justify-between gap-2 sm:gap-3">
                 <span className="text-xs sm:text-sm font-bold">
@@ -133,10 +136,10 @@ export function GpsSettingsPage() {
                 </span>
                 <Icon className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" aria-hidden="true" />
               </div>
-              <p className="mt-2.5 sm:mt-3 text-xl sm:text-2xl font-bold text-slate-900">
+              {tab.unit && <p className="mt-2.5 sm:mt-3 text-xl sm:text-2xl font-bold text-slate-900">
                 {loading ? '…' : (count ?? '—')}{' '}
                 <span className="text-xs font-medium text-slate-500">{tab.unit}</span>
-              </p>
+              </p>}
             </button>
           );
         })}
@@ -157,7 +160,7 @@ export function GpsSettingsPage() {
               ) : tab.id === 'icons' ? (
                 <GpsVehicleIconsPage embedded />
               ) : (
-                <GpsMapSettingsPage embedded />
+                tab.id === 'map' ? <GpsMapSettingsPage embedded /> : <GpsOverlaySettings />
               )}
             </div>
           )

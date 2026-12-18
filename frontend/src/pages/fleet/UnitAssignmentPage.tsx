@@ -1,9 +1,10 @@
+import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { splitDocumentLinks } from '../../utils/documentLinks';
-import { useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
+import { fleetProfileTechnicalStatus, useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
 import { AllocationSelection, AllocationWorkspace } from '../../components/fleet/AllocationWorkspace';
-import { FleetFileInput, fleetDriveLinkError } from '../../components/fleet/FleetFileInput';
+import { FleetFileInput, fleetDocumentLinkError } from '../../components/fleet/FleetFileInput';
 import { AllocationBaselineDialog } from '../../components/fleet/AllocationBaselineDialog';
-import { FleetSummaryCards, InspectionSummaryCards } from '../../components/fleet/FleetSummaryCards';
+import { FleetSummaryCards, FleetTechnicalStatusCards, InspectionSummaryCards } from '../../components/fleet/FleetSummaryCards';
 import { FleetTransferHistory } from '../../components/fleet/FleetTransferHistory';
 import { fleetState, FleetFilterId, FleetSummaryRow, matchesFleetMetric, summarizeFleet, fleetOperatingLabels, isEquipmentAttached, isFleetInspectionVehicle } from '../../utils/fleetSummary';
 import React, { useState, useEffect, useRef } from 'react';
@@ -24,6 +25,7 @@ import { apiClient, apiService } from '../../api/client';
 import { CatalogItem } from '../../data/catalogData';
 import { fleetGroups, MISSING_FLEET_GROUP } from '../../config/fleetCatalogs';
 import { useAppStore } from '../../store/useAppStore';
+import { isFleetAdmin } from '../../../../backend/src/permissions/permission-catalog';
 import { canUseScreen, usePermissions } from '../../store/usePermissions';
 import { AuditUserPopover } from '../../components/common/AuditUserPopover';
 import { TableRowActions } from '../../components/common/TableRowActions';
@@ -34,6 +36,7 @@ import {
   Tractor,
   Truck,
   ShieldCheck,
+  ChevronDown,
   ShieldAlert,
   CheckCircle2,
   ArrowRightLeft,
@@ -111,14 +114,13 @@ interface ImplementItemRecord {
   attachedVehicleName?: string;
 }
 
-type CardFilter = FleetFilterId;
-
-const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: AllocationSelection) => void }> = ({ onSelectAllocation }) => {
+const BackupAllocationPage: React.FC<{ defaultCollapsed?: boolean; onSelectAllocation: (selection: AllocationSelection) => void }> = ({ onSelectAllocation, defaultCollapsed = false }) => {
   useFleetStatusCatalog(state => state.names);
   const currentUser = useAppStore(state => state.currentUser);
   const canWrite = ['SUPER_ADMIN', 'FARM_MANAGER'].includes(currentUser?.role || '');
-  usePermissions();
-  const canInitialAllocate = (currentUser?.role === 'SUPER_ADMIN' || (!!usePermissions.getState().access?.groupId && canUseScreen('allocation','create'))) && currentUser?.application !== 'UNIT_DISPATCH';
+  const access = usePermissions(state => state.access);
+  const canInitialAllocate = (currentUser?.role === 'SUPER_ADMIN' || (!!access?.groupId && canUseScreen('allocation','create'))) && currentUser?.application !== 'UNIT_DISPATCH';
+  const canBorrow = canWrite && canUseScreen('borrowing', 'create');
   const [handoverMode, setHandoverMode] = useState<'borrow' | 'initial' | 'transfer'>('borrow');
   const initialAllocation = handoverMode === 'initial';
   const isTransfer = handoverMode === 'transfer';
@@ -139,7 +141,17 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
   const [assetKindFilter, setAssetKindFilter] = useState<'ALL' | 'VEHICLE' | 'IMPLEMENT'>('ALL');
   const [selectedVehicleIdx, setSelectedVehicleIdx] = useState<number>(0);
   const [selectedImplementIdx, setSelectedImplementIdx] = useState<number>(0);
-  const [cardFilter, setCardFilter] = useState<CardFilter>('ALL');
+  const [cardFilter, setCardFilter] = useState<FleetFilterId>('ALL');
+  const phone = usePhoneLayout();
+  const [showMobileOverview, setShowMobileOverview] = useState(false);
+  const [collapsedOverview, setCollapsedOverview] = useState({ allocation: defaultCollapsed, groups: defaultCollapsed, inspection: defaultCollapsed, maintenance: defaultCollapsed });
+  const overviewToggle = (key: keyof typeof collapsedOverview, title: string) => (
+    <button type="button" className="fleet-assets-overview-toggle" aria-expanded={!collapsedOverview[key]}
+      aria-controls={`fleet-overview-${key}`} aria-label={`${collapsedOverview[key] ? 'Hiện' : 'Ẩn'} ${title}`}
+      onClick={() => setCollapsedOverview(previous => ({ ...previous, [key]: !previous[key] }))}>
+      {collapsedOverview[key] ? 'Hiện' : 'Ẩn'} <ChevronDown size={14} aria-hidden="true" />
+    </button>
+  );
   const resultsRef = useRef<HTMLDivElement>(null);
   const [resultPage, setResultPage] = useState(1);
   const [modalVehicleFilter, setModalVehicleFilter] = useState<'ALL' | 'UNASSIGNED' | 'WAITING'>('ALL');
@@ -304,7 +316,7 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
       setHandoverError(isTransfer ? 'Chỉ điều chuyển tài sản đã phân bổ.' : 'Phân bổ ban đầu chỉ áp dụng tài sản chưa phân bổ.');
       return;
     }
-    const fileError = isTransfer ? fleetDriveLinkError(splitDocumentLinks(transferLinks)) : '';
+    const fileError = isTransfer ? fleetDocumentLinkError(splitDocumentLinks(transferLinks)) : '';
     if (fileError) {
       setHandoverError(fileError);
       return;
@@ -424,8 +436,17 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
     const handlePageRefresh = () => {
       void fetchAssignments();
     };
+    const refreshRoster = () => {
+      setSelectedAssetKeys([]);
+      setShowSelection(false);
+      void fetchAssignments();
+    };
+    window.addEventListener('allocation-records-changed', refreshRoster);
     window.addEventListener('thaco_refresh_current_page', handlePageRefresh);
-    return () => window.removeEventListener('thaco_refresh_current_page', handlePageRefresh);
+    return () => {
+      window.removeEventListener('allocation-records-changed', refreshRoster);
+      window.removeEventListener('thaco_refresh_current_page', handlePageRefresh);
+    };
   }, [fetchAssignments]);
 
   useEffect(() => {
@@ -467,8 +488,7 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
     ? missingGroupRows
     : ownershipRows.filter(row => selectedGroupFilter === 'ALL' || row.assetGroup === selectedGroupFilter);
   const showArchived = cardFilter === 'paused';
-  const matchesCard = (row: UnitAssignmentRecord, card: CardFilter) => !!row.summaryRow && matchesFleetMetric(row.summaryRow, card);
-  const selectCard = (next: CardFilter) => {
+  const selectCard = (next: FleetFilterId) => {
     setResultPage(1);
     if (next === 'paused') {
       setSelectedStatusFilter('ALL');
@@ -480,7 +500,7 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
   const showResults = () => {
     window.requestAnimationFrame(() => resultsRef.current?.scrollIntoView?.({ block: 'start' }));
   };
-  const selectSummaryCard = (next: CardFilter) => {
+  const selectSummaryCard = (next: FleetFilterId) => {
     selectCard(next);
     showResults();
   };
@@ -610,9 +630,9 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
   const statusFilterOptions: SelectOption[] = [
     { value: 'active', label: fleetOperatingLabels.ACTIVE },
     { value: 'newly_assigned', label: fleetOperatingLabels.READY },
-    { value: 'maintenance', label: fleetOperatingLabels.MAINTENANCE },
-    { value: 'repair', label: fleetOperatingLabels.REPAIR },
-    { value: 'workshop', label: fleetOperatingLabels.WORKSHOP },
+    { value: 'maintenance', label: fleetProfileTechnicalStatus.BAO_DUONG },
+    { value: 'repair', label: fleetProfileTechnicalStatus.SUA_CHUA },
+    { value: 'workshop', label: fleetProfileTechnicalStatus.DANG_XU_LY_XUONG },
     { value: 'paused', label: FLEET_ARCHIVED_LABEL },
     { value: 'UNASSIGNED', label: 'Chưa phân bổ đơn vị' },
   ];
@@ -712,13 +732,18 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
   const currentRows = scopedRows.filter(row => row.status !== 'paused' &&
     (selectedStatusFilter === 'UNASSIGNED' ? row.isUnassigned : selectedStatusFilter === 'ALL' || row.status === selectedStatusFilter));
   const summary = summarizeFleet(currentRows.flatMap(row => row.summaryRow ? [row.summaryRow] : []));
-  const filteredAssignments = (showArchived ? archivedRows : currentRows).filter(row => matchesCard(row, cardFilter));
+  const filteredAssignments = (showArchived ? archivedRows : currentRows).filter(row => row.summaryRow && matchesFleetMetric(row.summaryRow, cardFilter));
   const groupCounts = new Map<string | undefined, number>();
   for (const row of currentOwnershipRows.filter(matchesScopeFilters)) {
     groupCounts.set(row.assetGroup, (groupCounts.get(row.assetGroup) || 0) + 1);
   }
   const visibleCount = filteredAssignments.length.toLocaleString('vi-VN');
-  const statusLabel = (row: UnitAssignmentRecord) => ({ active: fleetOperatingLabels.ACTIVE, newly_assigned: fleetOperatingLabels.READY, maintenance: fleetOperatingLabels.MAINTENANCE, repair: fleetOperatingLabels.REPAIR, workshop: fleetOperatingLabels.WORKSHOP, paused: FLEET_ARCHIVED_LABEL, unassigned: 'Chưa phân bổ', unknown: 'Chưa xác định' }[row.status]);
+  const statusLabel = (row: UnitAssignmentRecord) => ({
+    active: fleetOperatingLabels.ACTIVE, newly_assigned: fleetOperatingLabels.READY,
+    maintenance: fleetProfileTechnicalStatus.BAO_DUONG, repair: fleetProfileTechnicalStatus.SUA_CHUA,
+    workshop: fleetProfileTechnicalStatus.DANG_XU_LY_XUONG, paused: FLEET_ARCHIVED_LABEL,
+    unassigned: 'Chưa phân bổ', unknown: 'Chưa xác định',
+  }[row.status]);
 
   const handleExportExcel = async (advance: AdvanceExcelExport) => {
     const labels = ['STT', 'Mã xe / MMTB', 'Biển số', 'Nhóm Xe/MMTB', 'Chủng loại', 'Đơn vị cũ', 'Nơi tập kết cũ', 'Đơn vị hiện tại', 'NS Quản lý cơ giới', 'SĐT Quản lý', 'Mã NS', 'Ngày phân bổ', 'Thuộc', 'Trạng thái'];
@@ -735,6 +760,10 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
   };
 
   const selectedCatalogAssets = borrowingContext?.assets.filter(asset => selectedAssetKeys.includes(asset.key)) || [];
+  const canTransferSelection = access?.groupCode !== 'A04' || (operationAssets || []).every(row => {
+    const unitId = borrowingContext?.assets.find(asset => asset.key === row.id)?.managementUnitId;
+    return unitId != null && borrowingContext?.manageableUnitIds?.includes(unitId);
+  });
   const selectionIssue = selectedAssetKeys.length > 100 ? 'Mỗi phiếu được chọn tối đa 100 xe/MMTB.'
     : selectedAssets.length !== selectedAssetKeys.length ? 'Danh sách đã thay đổi. Bỏ chọn và chọn lại xe.'
     : new Set(selectedAssets.map(row => !!row.isUnassigned)).size > 1 ? 'Chọn riêng xe chưa phân bổ và xe đã có đơn vị.'
@@ -865,7 +894,7 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
       title: 'TRẠNG THÁI',
       width: '100px',
       align: 'center',
-      render: (row) => <div className="space-y-1"><Badge variant={row.status === 'repair' ? 'red' : row.status === 'workshop' ? 'purple' : row.status === 'active' ? 'green' : row.status === 'paused' ? 'gray' : 'amber'}>{statusLabel(row)}</Badge>{row.isUnassigned && row.status !== 'paused' && <span className="block text-[10px] font-semibold text-rose-600">Chưa phân bổ</span>}</div>,
+      render: (row) => <div className="space-y-1"><Badge variant={row.status === 'workshop' ? 'purple' : row.status === 'repair' ? 'red' : row.status === 'active' ? 'green' : row.status === 'paused' ? 'gray' : 'amber'}>{statusLabel(row)}</Badge>{row.isUnassigned && row.status !== 'paused' && <span className="block text-[10px] font-semibold text-rose-600">Chưa phân bổ</span>}</div>,
     },
     {
       key: 'user',
@@ -899,57 +928,84 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
   return (
     <div className="space-y-3 sm:space-y-4">
       {loadError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">Không thể tải hồ sơ phân bổ: {loadError}. Dùng nút Làm mới trên header để thử lại.</div>}
-      <section aria-label="Tổng quan phân bổ" className="fleet-assets-overview">
+      {!defaultCollapsed && phone && <Button type="button" variant="outline" className="w-full" aria-expanded={showMobileOverview}
+        onClick={() => setShowMobileOverview(value => !value)}>Tổng quan phân bổ</Button>}
+      <section aria-label="Tổng quan phân bổ" className="fleet-assets-overview" hidden={!defaultCollapsed && phone && !showMobileOverview}>
         <section className="fleet-assets-panel">
           <header className="fleet-assets-panel-heading">
             <h2><Building2 aria-hidden="true" />Tình trạng phân bổ</h2>
             {cardFilter !== 'ALL' && <button type="button" onClick={() => setCardFilter('ALL')} className="fleet-assets-clear"><X size={14} aria-hidden="true" /> Bỏ lọc thống kê</button>}
+            {overviewToggle('allocation', 'Tình trạng phân bổ')}
           </header>
-          <FleetSummaryCards summary={summary} loading={loading} error={loadError} selected={cardFilter} onSelect={selectSummaryCard} groupKindFilter="ALL" archivedCount={archivedRows.length} allocationOverview splitOperating omitInspection ariaLabel="Thống kê phân bổ" />
+          <div id="fleet-overview-allocation" hidden={collapsedOverview.allocation}>
+            <FleetSummaryCards summary={summary} loading={loading} error={loadError} selected={cardFilter} onSelect={selectSummaryCard} groupKindFilter="ALL" archivedCount={archivedRows.length} allocationOverview splitOperating omitInspection omitWorkshopCards ariaLabel="Thống kê phân bổ" />
+          </div>
         </section>
 
-      <section className="fleet-assets-panel">
-        <header className="fleet-assets-panel-heading">
-          <h2><Boxes aria-hidden="true" />Nhóm danh mục Xe & MMTB</h2>
-          {selectedGroupFilter !== 'ALL' && (
-            <button
-              type="button"
-              onClick={() => selectGroup('ALL')}
-              className="fleet-assets-clear"
-            >
-              <X className="h-3 w-3" /> Xem tất cả nhóm
-            </button>
-          )}
-        </header>
-        <div aria-label="Nhóm Xe/MMTB" className="mobile-summary-grid fleet-group-grid">
-          {FLEET_GROUP_META.map(({ code, icon: Icon, color, cardBorder, valueColor }) => {
-            const count = loading || loadError ? '—' : (groupCounts.get(code) ?? 0).toLocaleString('vi-VN');
-            const isSelected = selectedGroupFilter === code;
-            return (
-            <button
-              key={code}
-              type="button"
-              aria-label={`${groupName(code)} ${count} tài sản`}
-              aria-pressed={isSelected}
-              onClick={() => { selectGroup(isSelected ? 'ALL' : code); showResults(); }}
-              className={`fleet-summary-card fleet-assets-group-card rounded-xl border border-b-[3px] bg-white px-2.5 py-1.5 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm ${cardBorder} ${isSelected ? 'bg-emerald-50/40 ring-2 ring-emerald-600 shadow-sm' : ''}`}
-            >
-              <div className="fleet-summary-main">
-                <div className="fleet-summary-head">
-                  <span className={`fleet-assets-group-icon ${color}`}><Icon size={14} aria-hidden="true" /></span>
-                  <span className="fleet-summary-label font-semibold text-slate-700">{groupName(code)}</span>
-                </div>
-                <p className={`fleet-summary-value font-extrabold tabular-nums tracking-tight ${valueColor}`}>{count}</p>
-              </div>
-            </button>
-            );
-          })}
+        <section className="fleet-assets-panel">
+          <header className="fleet-assets-panel-heading">
+            <h2><Boxes aria-hidden="true" />Nhóm danh mục Xe & MMTB</h2>
+            {selectedGroupFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => selectGroup('ALL')}
+                className="fleet-assets-clear"
+              >
+                <X className="h-3 w-3" /> Xem tất cả nhóm
+              </button>
+            )}
+            {overviewToggle('groups', 'Nhóm danh mục Xe & MMTB')}
+          </header>
+          <div id="fleet-overview-groups" hidden={collapsedOverview.groups}>
+            <div aria-label="Nhóm Xe/MMTB" className="mobile-summary-grid fleet-group-grid">
+              {FLEET_GROUP_META.map(({ code, icon: Icon, color, cardBorder, valueColor }) => {
+                const count = loading || loadError ? '—' : (groupCounts.get(code) ?? 0).toLocaleString('vi-VN');
+                const isSelected = selectedGroupFilter === code;
+                return (
+                <button
+                  key={code}
+                  type="button"
+                  aria-label={`${groupName(code)} ${count} tài sản`}
+                  aria-pressed={isSelected}
+                  onClick={() => { selectGroup(isSelected ? 'ALL' : code); showResults(); }}
+                  className={`fleet-summary-card fleet-assets-group-card rounded-xl border border-b-[3px] bg-white px-2.5 py-1.5 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm ${cardBorder} ${isSelected ? 'bg-emerald-50/40 ring-2 ring-emerald-600 shadow-sm' : ''}`}
+                >
+                  <div className="fleet-summary-main">
+                    <div className="fleet-summary-head">
+                      <span className={`fleet-assets-group-icon ${color}`}><Icon size={14} aria-hidden="true" /></span>
+                      <span className="fleet-summary-label font-semibold text-slate-700">{groupName(code)}</span>
+                    </div>
+                    <p className={`fleet-summary-value font-extrabold tabular-nums tracking-tight ${valueColor}`}>{count}</p>
+                  </div>
+                </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+        <div className="fleet-assets-deadlines">
+          <section aria-label="Hạn đăng kiểm / Kiểm định" className="fleet-assets-panel">
+            <header className="fleet-assets-panel-heading">
+              <h2><ShieldCheck aria-hidden="true" />Hạn đăng kiểm / Kiểm định</h2>
+              {overviewToggle('inspection', 'Hạn đăng kiểm / Kiểm định')}
+            </header>
+            <div id="fleet-overview-inspection" hidden={collapsedOverview.inspection}>
+              <InspectionSummaryCards summary={summary} inspectionTotal={summary.inspection} loading={loading} error={loadError}
+                selected={cardFilter === 'inspectionUnknown' ? 'unknown' : cardFilter}
+                onSelect={key => selectSummaryCard((key === 'unknown' ? 'inspectionUnknown' : key) as FleetFilterId)} />
+            </div>
+          </section>
+          <section aria-label="Sửa chữa / bảo dưỡng" className="fleet-assets-panel">
+            <header className="fleet-assets-panel-heading">
+              <h2><Wrench aria-hidden="true" />Sửa chữa / bảo dưỡng</h2>
+              {overviewToggle('maintenance', 'Sửa chữa / bảo dưỡng')}
+            </header>
+            <div id="fleet-overview-maintenance" hidden={collapsedOverview.maintenance}>
+              <FleetTechnicalStatusCards counts={summary} loading={loading} error={loadError}
+                selected={cardFilter} onSelect={selectSummaryCard} />
+            </div>
+          </section>
         </div>
-      </section>
-      <section aria-label="Hạn đăng kiểm / Kiểm định" className="fleet-assets-panel">
-        <header className="fleet-assets-panel-heading"><h2><ShieldCheck aria-hidden="true" />Hạn đăng kiểm / Kiểm định</h2></header>
-        <InspectionSummaryCards summary={summary} inspectionTotal={summary.inspection} loading={loading} error={loadError} selected={cardFilter === 'inspectionUnknown' ? 'unknown' : cardFilter} onSelect={key => selectSummaryCard((key === 'unknown' ? 'inspectionUnknown' : key) as CardFilter)} />
-      </section>
       </section>
       {!loading && missingGroupRows.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
@@ -1154,7 +1210,7 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
             <Button
               size="sm"
               icon={<Plus className="h-4 w-4" />}
-              disabled={loading || !canWrite || showArchived || currentOwnershipRows.length === 0}
+              disabled={loading || !canWrite || (!canInitialAllocate && !canBorrow) || showArchived || currentOwnershipRows.length === 0}
               onClick={() => {
                 setSelectedAssetKeys([]);
                 setOperationAssets([]);
@@ -1407,14 +1463,25 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
       {/* Phiếu Lập Bàn Giao Thống Nhất */}
       <Modal isOpen={operationAssets !== null} onClose={() => setOperationAssets(null)} title="Chọn nghiệp vụ Xe/MMTB" size="md" footer={null}>
         {operationAssets && <div className="space-y-3">
-          {operationAssets.length > 0 && <><p className="text-sm font-semibold">{operationAssets.map(row => row.vehicleCode).join(", ")}</p>
-          <p className="text-sm text-slate-600">{operationAssets.length} xe/MMTB · Đơn vị hiện tại {operationAssets[0]?.unitName}</p></>}
+          {operationAssets.length > 0 && <p className="text-sm text-slate-700">{operationAssets.length} xe/MMTB đã chọn · {operationAssets[0].unitName}</p>}
           <div className="grid gap-3 sm:grid-cols-2">
-            <Button disabled={!canInitialAllocate || !!operationAssets[0]?.isUnassigned} onClick={() => { onSelectAllocation({ kind: 'TRANSFER', assetKeys: operationAssets.map(row => row.id) }); setOperationAssets(null); }}>Điều chuyển</Button>
-            <Button disabled={!canInitialAllocate || !!operationAssets[0]?.isUnassigned} onClick={() => { onSelectAllocation({ kind: 'RECALL', assetKeys: operationAssets.map(row => row.id) }); setOperationAssets(null); }}>Thu hồi</Button>
-            <Button disabled={!canWrite || !canUseScreen('borrowing', 'create') || !!operationAssets[0]?.isUnassigned} onClick={() => { setSelectedAssetKeys(operationAssets.map(row => row.id)); setHandoverMode('borrow'); setShowUnifiedHandoverModal(true); setOperationAssets(null); }}>Mượn xe</Button>
+            {canInitialAllocate && !operationAssets.length && <div>
+              <Button className="w-full" onClick={() => { onSelectAllocation({ kind: 'INITIAL_ALLOCATION', assetKeys: [] }); setOperationAssets(null); }}>Phân xe</Button>
+              <p className="mt-1 text-xs text-slate-600">Giao xe chưa phân bổ cho một xí nghiệp.</p>
+            </div>}
+            {canInitialAllocate && <div>
+              <Button className="w-full" disabled={!canTransferSelection} onClick={() => { onSelectAllocation({ kind: 'TRANSFER', assetKeys: operationAssets.map(row => row.id) }); setOperationAssets(null); }}>Điều chuyển</Button>
+              <p className="mt-1 text-xs text-slate-600">Chuyển xe sang xí nghiệp khác.</p>
+            </div>}
+            {canInitialAllocate && (isFleetAdmin(currentUser) || currentUser?.role === 'FARM_MANAGER' && ['A02','A03'].includes(access?.groupCode || '') && canUseScreen('menuAllocation')) && <div>
+              <Button className="w-full" onClick={() => { onSelectAllocation({ kind: 'RECALL', assetKeys: operationAssets.map(row => row.id) }); setOperationAssets(null); }}>Thu hồi</Button>
+              <p className="mt-1 text-xs text-slate-600">Áp dụng ngay khi xác nhận, đưa xe về bãi và rút lịch chưa thực hiện từ hôm nay.</p>
+            </div>}
+            {canBorrow && <div>
+              <Button className="w-full" onClick={() => { setSelectedAssetKeys(operationAssets.map(row => row.id)); setHandoverMode('borrow'); setShowUnifiedHandoverModal(true); setOperationAssets(null); }}>Mượn xe</Button>
+              <p className="mt-1 text-xs text-slate-600">Mượn xe từ đơn vị khác theo thời hạn.</p>
+            </div>}
           </div>
-          <p className="text-xs text-slate-500">Chọn nghiệp vụ cần thực hiện. Thao tác cần quyền tương ứng.</p>
         </div>}
       </Modal>
       <BorrowingRequestModal isOpen={showUnifiedHandoverModal && handoverMode === 'borrow'} context={borrowingContext} assetKeys={selectedAssetKeys} groups={groups} onClose={() => setShowUnifiedHandoverModal(false)} onCreated={fetchAssignments} />
@@ -1704,12 +1771,12 @@ const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: Allocatio
   );
 };
 
-export function UnitAssignmentPage() {
+export function UnitAssignmentPage({ defaultCollapsed }: { defaultCollapsed?: boolean }) {
  const [selection, setSelection] = useState<AllocationSelection | null>(null);
  usePermissions(s => s.access);
  const actor = useAppStore(s => s.currentUser);
  const { search } = useLocation();
  if (new URLSearchParams(search).has('transferId')) return <Navigate to={{ pathname: '/doi-xe/lich-su', search }} replace />;
  const showRoster = actor?.role === 'SUPER_ADMIN' || canUseScreen('allocation', 'create');
- return <div className="min-w-0"><AllocationWorkspace selection={selection} hideAssignmentIntro={showRoster} />{showRoster && <BackupAllocationPage onSelectAllocation={setSelection} />}</div>;
+ return <div className="min-w-0"><AllocationWorkspace selection={selection} hideAssignmentIntro={showRoster} />{showRoster && <BackupAllocationPage defaultCollapsed={defaultCollapsed} onSelectAllocation={setSelection} />}</div>;
 }

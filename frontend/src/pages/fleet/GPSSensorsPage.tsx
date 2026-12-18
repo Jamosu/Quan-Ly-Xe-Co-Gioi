@@ -7,7 +7,7 @@ import { DataTable, Column } from '../../components/data-display/DataTable';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
-import { gpsVietnamTime, gpsTrackMotion as gpsMotion, gpsMotionStyles, gpsWarning, gpsWarnings, GpsMotion } from '../../utils/gpsPresentation';
+import { gpsVietnamTime, gpsMotion, gpsMotionStyles, gpsWarning, gpsWarnings, GpsMotion } from '../../utils/gpsPresentation';
 import { gpsApi, GpsVehicle } from '../../api/gpsApi';
 import { useAppStore } from '../../store/useAppStore';
 import { AuditUserPopover } from '../../components/common/AuditUserPopover';
@@ -212,6 +212,7 @@ export const GPSSensorsPage: React.FC = () => {
         title="Thiết bị GPS & Cảm biến"
         searchPlaceholder="Tìm IMEI, mã xe, biển số, model hoặc trạng thái"
         filterSearchLabel="Tìm thiết bị GPS"
+        rowFilter={filterSensor}
         filterCount={status === 'ALL' ? 0 : 1}
         onResetFilters={() => setStatus('ALL')}
         actions={canConnect && (
@@ -221,7 +222,7 @@ export const GPSSensorsPage: React.FC = () => {
         )}
         primaryColumns={['imei', 'vehicleCode', 'gpsSignal', 'lastGpsUpdate', 'heartbeatTime', 'status', 'user', 'actions']}
         columns={columns}
-        data={sensorList.filter(filterSensor)}
+        data={sensorList}
         useGlobalFilters={false}
         catalogFields={[
           { key: 'vehicleCode', label: 'Xe / MMTB', value: row => `${row.vehicleCode} · ${row.vehicleDesc}` },

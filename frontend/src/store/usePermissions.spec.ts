@@ -12,9 +12,19 @@ const setup=()=>{
 it('gives ungrouped Admin all menus and actions, independently of A01-A06',()=>{
   useAppStore.setState({currentUser:{id:1,username:'admin',code:'USR-001',fullName:'Admin',role:'SUPER_ADMIN',permissionGroupId:null}});
   usePermissions.setState({userId:'1',access:{groupId:null,isActive:true,permissions:null,screens:[],actions:{}}});
-  expect(canUsePath('/doi-xe/quyet-dinh-tgd')).toBe(true);
+  expect(canUsePath('/doi-xe/phan-xe')).toBe(true);
   expect(canUsePath('/phan-quyen/nhom-quyen')).toBe(true);
   expect(canUseScreen('allocation','approve')).toBe(true);
+});
+it.each(['/gps/speed-alert', '/gps/offline-logs'])('reserves %s for Fleet Admin despite saved grants', path => {
+  setup();
+  usePermissions.setState({ access: { ...usePermissions.getState().access!, permissions: { gps: ['view'], menuGpsSpeed: ['view'], menuGpsOffline: ['view'] } } });
+  const user = useAppStore.getState().currentUser!;
+  useAppStore.setState({ currentUser: { ...user, application: 'FLEET' } });
+  expect(canUsePath(path)).toBe(false);
+  expect(canUsePath(path + '/?x=1')).toBe(false);
+  useAppStore.setState({ currentUser: { ...user, application: 'FLEET', role: 'SUPER_ADMIN', permissionGroupId: null } });
+  expect(canUsePath(path)).toBe(true);
 });
 it('allows only granted screens and actions',()=>{setup();expect(canUsePath('/doi-xe')).toBe(true);expect(canUseScreen('fleet','edit')).toBe(true);expect(canUseScreen('fleet','create')).toBe(false);expect(canUsePath('/phan-quyen/nguoi-dung')).toBe(false);});
 it('keeps account administration restricted after retiring the separate contacts page', () => {

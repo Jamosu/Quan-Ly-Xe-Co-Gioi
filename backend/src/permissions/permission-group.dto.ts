@@ -1,5 +1,6 @@
 import {
   ArrayNotEmpty,
+  ArrayMaxSize,
   ArrayUnique,
   IsArray,
   IsBoolean,
@@ -26,6 +27,16 @@ export class CreatePermissionGroupDto {
 export class UpdatePermissionGroupDto extends PartialType(
   CreatePermissionGroupDto,
 ) {}
+export class AccountPermissionsDto {
+  @IsInt() @Min(1) groupId: number;
+  @IsInt() @Min(0) revision: number;
+  @IsObject() permissions: Record<string, string[]>;
+}
+export class UpdateUnitRegionScopeDto {
+  @IsInt() @Min(1) accountId: number;
+  @IsArray() @ArrayMaxSize(500) @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) expectedUnitIds: number[];
+  @IsArray() @ArrayMaxSize(500) @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) managementUnitIds: number[];
+}
 export class AssignPermissionGroupDto {
   @IsOptional() @IsArray() @ArrayNotEmpty() @ArrayUnique() @Matches(/^[\w-]{1,100}$/, { each: true }) complexes?: string[];
   @IsOptional() @IsIn(['UNIT', 'COMPLEX']) scopeLevel?: 'UNIT' | 'COMPLEX';
@@ -37,7 +48,7 @@ export class CreateEntryAccountDto {
   @IsOptional() @IsString() @MaxLength(191) enterpriseId?: string;
   @IsInt() @Min(1) employeeRecordId: number;
   @IsOptional() @IsIn(['FARM_MANAGER','WORKSHOP_MANAGER','DRIVER']) role?: 'FARM_MANAGER'|'WORKSHOP_MANAGER'|'DRIVER';
-  @IsString() @Matches(/^[a-zA-Z0-9._-]{3,100}$/) username: string;
+  @IsString() @MaxLength(191) @Matches(/^(?:[a-zA-Z0-9._-]{3,100}|[^\s@]+@[^\s@]+\.[^\s@]+)$/) username: string;
   @IsString() @IsNotEmpty() @MaxLength(191) fullName: string;
   @IsString() @MinLength(6) @MaxLength(128) password: string;
   @IsInt() @Min(1) groupId: number;

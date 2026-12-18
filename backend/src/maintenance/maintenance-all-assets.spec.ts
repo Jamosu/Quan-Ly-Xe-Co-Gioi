@@ -17,6 +17,7 @@ const database = () => {
     agriculturalImplement: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue({ id: 20, code: 'NC', unit: Unit.KOUN_MOM, totalMachineHours: null, odoKm: null }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     maintenanceOccurrence: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockImplementation(async ({ create }) => ({ id: create.milestoneId, ...create })) },
     operationalAuditLog: { create: jest.fn().mockResolvedValue({}) },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
   db.$transaction.mockImplementation(async (callback) => callback(db));
@@ -40,6 +41,22 @@ it('synchronizes both meter sets and combines their alert tiers without inventin
   expect(db.maintenanceOccurrence.upsert).toHaveBeenCalledTimes(2);
   expect(db.maintenanceOccurrence.upsert.mock.calls.map(([input]) => input.create.cycleIndex)).toEqual([0, 2]);
   expect(db.vehicle.update).toHaveBeenCalledWith({ where: { id: 10 }, data: { alertTier: 'AMBER' } });
+});
+
+it('confirms reached milestones on profile release and preserves the other meter warning', async () => {
+  const { db, alerts, service } = database();
+  const completedAt = new Date('2026-12-13T01:00:00Z');
+  db.vehicle.findUnique.mockResolvedValueOnce({ totalMachineHours: 250, odoKm: 4500,
+    maintenanceHourStandard: standards[0], maintenanceKmStandard: standards[1] } as any);
+
+  await expect(service.confirmDueOnProfileRelease(db as never, 10, actor.id, completedAt, 'Đã bảo dưỡng'))
+    .resolves.toMatchObject({ alertTier: 'AMBER' });
+  expect(db.maintenanceOccurrence.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ dueMeter: 250, status: 'COMPLETED', completedAt }) }));
+  expect(db.maintenanceOccurrence.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ dueMeter: 5000, status: 'UPCOMING', alertTier: 'AMBER' }) }));
+  expect(alerts.resolveByDedupeKey).toHaveBeenCalledWith('MAINTENANCE:OCCURRENCE:1', db);
+  expect(db.vehicle.update).toHaveBeenCalledWith({ where: { id: 10 }, data: { alertTier: 'AMBER', hoursSinceLastService: 0 } });
+  expect(db.operationalAuditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'VEHICLE_MAINTENANCE_CONFIRMED',
+    actorId: actor.id, reason: 'Đã bảo dưỡng', newValue: { occurrences: [{ id: 1, metric: 'ENGINE_HOUR', dueMeter: 250 }], totalMachineHours: 250, odoKm: 4500 } }) });
 });
 
 it('preserves scheduled work while updating meter progress', async () => {

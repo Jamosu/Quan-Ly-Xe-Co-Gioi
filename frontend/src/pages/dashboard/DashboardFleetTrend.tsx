@@ -120,7 +120,7 @@ export function DashboardFleetTrend() {
             : !currentTrend ? <p role="status" className="fleet-home-empty">Đang tải số liệu phát sinh…</p>
             : !hasActivity ? <p role="status" className="fleet-home-empty my-auto py-12 text-center">Kỳ này chưa ghi nhận phát sinh.</p>
             : <>
-              <div className="mt-2 h-48 min-w-0 sm:h-56">
+              <div className="mt-2 h-40 min-w-0 sm:h-44">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={currentTrend} accessibilityLayer margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                     <CartesianGrid vertical={false} stroke="#e2e8f0" strokeDasharray="4 4" />
@@ -156,7 +156,7 @@ export function DashboardFleetTrend() {
               return (
                 <div key={item.key} className="flex min-w-0 flex-col text-center">
                   <dt className="order-last pt-2 text-xs font-medium leading-tight text-slate-700">{item.name}</dt>
-                  <dd className="flex h-32 flex-col items-center justify-end border-b border-slate-200 sm:h-40">
+                  <dd className="flex h-28 flex-col items-center justify-end border-b border-slate-200 sm:h-32">
                     <strong className="mb-1 text-sm tabular-nums text-slate-900">{total == null ? '—' : number.format(total)}</strong>
                     <span className="w-3/5 max-w-12 rounded-t-md" aria-hidden="true"
                       style={{ height: `${(total ?? 0) / largestTotal * 80}%`, backgroundColor: item.color }} />

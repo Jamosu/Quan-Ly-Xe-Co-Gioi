@@ -95,7 +95,7 @@ export function LoginScreen() {
                 onBlur={() => setFocusedField(null)}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="Nhập tên đăng nhập (VD: minh.nv)"
+                placeholder="Nhập tên đăng nhập"
                 placeholderTextColor="#94A3B8"
                 style={styles.input}
                 selectionColor={colors.brand}
@@ -129,7 +129,7 @@ export function LoginScreen() {
                 onFocus={() => setFocusedField('password')}
                 onBlur={() => setFocusedField(null)}
                 secureTextEntry={secure}
-                placeholder="Nhập mật khẩu (Mặc định: Thaco@1234$)"
+                placeholder="Nhập mật khẩu"
                 placeholderTextColor="#94A3B8"
                 style={styles.input}
                 selectionColor={colors.brand}
@@ -217,7 +217,46 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 16,
   },
-
+  sampleContainer: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  sampleLabel: {
+    color: '#475569',
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  chip: {
+    backgroundColor: '#EDF2F7',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  chipActive: {
+    backgroundColor: '#ECFDF5',
+    borderColor: colors.brand,
+  },
+  chipText: {
+    color: '#334155',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  chipTextActive: {
+    color: colors.brand,
+    fontWeight: '800',
+  },
   label: {
     color: '#0F172A',
     fontSize: 13,

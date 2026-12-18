@@ -10,5 +10,7 @@ import { OperationalRealtimeModule } from '../operational-realtime/operational-r
 import { GpsAddressService } from './gps-address.service';
 import { GpsTrackHistoryService } from './gps-track-history.service';
 
-@Module({ exports: [GpsService], imports: [AlertsModule, OperationalRealtimeModule], controllers: [GpsController], providers: [GpsService, TracksolidClient, GpsMapSettingsService, GpsVehicleIconsService, GpsGeofenceSpeedService, GpsAddressService, GpsTrackHistoryService] })
+import { GpsOverlayService } from './gps-overlay.service';
+
+@Module({ exports: [GpsService], imports: [AlertsModule, OperationalRealtimeModule], controllers: [GpsController], providers: [GpsOverlayService, GpsService, TracksolidClient, GpsMapSettingsService, GpsVehicleIconsService, GpsGeofenceSpeedService, GpsAddressService, GpsTrackHistoryService] })
 export class GpsModule {}

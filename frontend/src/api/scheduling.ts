@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import type { DriverManagementUnit } from './driverManagementApi';
 
 export type AvailabilityStatus = 'AVAILABLE' | 'WARNING' | 'UNAVAILABLE';
 export type WorkOrderStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'OPEN_FOR_CLAIM' | 'ASSIGNED' | 'DRIVER_ACCEPTED' | 'IN_PROGRESS' | 'SUBMITTED_FOR_ACCEPTANCE' | 'REWORK_REQUIRED' | 'ACCEPTED' | 'CLOSED' | 'REJECTED' | 'CANCELLED';
@@ -316,6 +317,10 @@ export const schedulingApi = {
   async locations(params: { type?: string; unit?: string; complexCode?: string; enterpriseCode?: string; farmCode?: string; search?: string; active?: boolean } = {}) {
     return payload<OperationalLocation[]>(await apiClient.get('/operational-locations', { params }));
   },
+  async worksiteUnits() { return payload<Array<DriverManagementUnit & { assignedToAccount?: boolean }>>(await apiClient.get('/operational-locations/worksites/units')); },
+  async worksites() { return payload<OperationalLocation[]>(await apiClient.get('/operational-locations/worksites')); },
+  async proposeWorksite(data: Record<string, unknown>) { return payload(await apiClient.post('/operational-locations/worksites', data)); },
+  async updateWorksite(id: number, data: Record<string, unknown>) { return payload<OperationalLocation>(await apiClient.patch(`/operational-locations/worksites/${id}`, data)); },
   async createLocation(data: Record<string, unknown>) { return payload<OperationalLocation>(await apiClient.post('/operational-locations', data)); },
   async updateLocation(id: number, data: Record<string, unknown>) { return payload<OperationalLocation>(await apiClient.patch(`/operational-locations/${id}`, data)); },
   async deactivateLocation(id: number) { return payload<OperationalLocation>(await apiClient.post(`/operational-locations/${id}/deactivate`)); },

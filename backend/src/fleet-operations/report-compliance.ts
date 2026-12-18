@@ -1,7 +1,7 @@
 export interface ComplianceRecord { status: string; confirmedById: number | null; confirmedAt: Date | null; submittedAt: Date | null }
 export const complianceDeadline = (date: string) => new Date(+new Date(`${date}T00:00:00+07:00`) + 4 * 86400000);
-export function dayCompliance(date: string, records: ComplianceRecord[], now = new Date(), unreportedAssignments = 0) {
-  const deadline = complianceDeadline(date), due = now >= deadline;
+export function dayCompliance(date: string, records: ComplianceRecord[], now = new Date(), unreportedAssignments = 0, deadline = complianceDeadline(date)) {
+  const due = now >= deadline;
   const accepted = records.filter(row => row.status === 'ACCEPTED' && row.confirmedById != null);
   const pending = records.some(row => row.status === 'SUBMITTED_ON_TIME' || row.status === 'REVISION_REQUESTED');
   const complete = accepted.length > 0 && !pending && unreportedAssignments === 0;

@@ -6,22 +6,21 @@ import { ResponsiveTable } from './ResponsiveTable';
 
 afterEach(cleanup);
 
-it.each([
-  [3, [3]],
-  [4, [2, 2]],
-  [5, [3, 2]],
-  [6, [3, 3]],
-] as const)('shows all %i row actions in balanced lines', (count, lines) => {
+it.each([3, 4, 5, 6])('shows all %i row actions on one line', count => {
   const runAction = vi.fn();
   const openRow = vi.fn();
   const { container } = render(<DataTable data={[{ id: 1, code: 'XE-1' }]} onRowClick={openRow}
     columns={[
       { key: 'code', title: 'Mã' },
-      { key: 'actions', title: 'Tác vụ', render: () => Array.from({ length: count }, (_, index) => (
+      { key: 'actions', title: 'Thao tác', render: () => Array.from({ length: count }, (_, index) => (
         <button key={index} onClick={() => runAction(index)}>Tác vụ {index + 1}</button>
       )) },
     ]} />);
-  expect([...container.querySelectorAll('.table-action-line')].map(line => line.querySelectorAll('button').length)).toEqual(lines);
+  expect(screen.getByRole('columnheader', { name: 'Tác vụ' })).toHaveClass('text-center');
+  expect(container.querySelector('td[data-column="actions"]')).toHaveClass('text-center');
+  const lines = container.querySelectorAll('td[data-column="actions"] .table-action-line');
+  expect(lines).toHaveLength(1);
+  expect(lines[0].querySelectorAll('button')).toHaveLength(count);
   fireEvent.click(screen.getByRole('button', { name: `Tác vụ ${count}` }));
   expect(runAction).toHaveBeenCalledWith(count - 1);
   expect(openRow).not.toHaveBeenCalled();

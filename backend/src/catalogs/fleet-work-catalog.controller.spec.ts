@@ -2,12 +2,27 @@ import { Application, Role, Unit } from '@prisma/client';
 import { FleetWorkCatalogController } from './fleet-work-catalog.controller';
 
 describe('Fleet production work catalog', () => {
-  const service = { dispatchCatalogs: jest.fn(), saveDispatchCatalog: jest.fn(), removeDispatchCatalog: jest.fn() };
+  const service = { dispatchCatalogs: jest.fn(), saveDispatchCatalog: jest.fn(), removeDispatchCatalog: jest.fn(), changeWorkUnit: jest.fn(), createWorkUnit: jest.fn(), workUnitCatalogs: jest.fn().mockResolvedValue([]) };
   const db = { catalogItem: { findUnique: jest.fn() } };
   const controller = new FleetWorkCatalogController(service as never, db as never);
   const admin = { id: 1, role: Role.SUPER_ADMIN, unit: Unit.KOUN_MOM, application: Application.FLEET };
   const dto = { type: 'DISPATCH_JOB_ITEM' as const, code: 'CV01', name: 'Cày', parentCode: 'NN' };
-  beforeEach(() => jest.resetAllMocks());
+  beforeEach(() => { jest.resetAllMocks(); service.workUnitCatalogs.mockResolvedValue([]); });
+  it('keeps unit edits under catalog edit and deletion limited to Admin', () => {
+    const entry = { ...admin, role: Role.FARM_MANAGER, permissionGroupId: 2, permissionGroup: { isActive: true, permissions: { catalogs: ['view', 'edit'] } } };
+    controller.renameUnit({ unit: 'Ha', targetUnit: 'ha' }, entry);
+    expect(service.changeWorkUnit).toHaveBeenCalledWith('Ha', 'ha', entry);
+    expect(() => controller.removeUnit({ unit: 'ha' }, entry)).toThrow();
+    controller.removeUnit({ unit: 'ha' }, admin);
+    expect(service.changeWorkUnit).toHaveBeenCalledWith('ha', null, admin);
+    expect(() => controller.renameUnit({ unit: 'ha', targetUnit: 'km' }, { ...entry, permissionGroup: { isActive: true, permissions: { catalogs: ['view'] } } })).toThrow();
+  });
+  it('requires create permission for standalone units independently of edit', () => {
+    const entry = { ...admin, role: Role.FARM_MANAGER, permissionGroupId: 2, permissionGroup: { isActive: true, permissions: { catalogs: ['view', 'create'] } } };
+    controller.createUnit({ unit: 'Bao' }, entry);
+    expect(service.createWorkUnit).toHaveBeenCalledWith('Bao', entry);
+    expect(() => controller.createUnit({ unit: 'Bao' }, { ...entry, permissionGroup: { isActive: true, permissions: { catalogs: ['view'] } } })).toThrow();
+  });
 
   it('returns production jobs without downtime or reporting items', async () => {
     service.dispatchCatalogs.mockResolvedValue({ groups: [{ id: 'NN' }], jobs: [

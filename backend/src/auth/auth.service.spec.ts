@@ -1,4 +1,3 @@
-import { randomBytes } from 'crypto';
 import { UnauthorizedException } from '@nestjs/common';
 import { Role, Unit } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
@@ -23,7 +22,8 @@ describe('Stored passwords are the only login credential', () => {
     db = {
       user: {
         findFirst: jest.fn(async () => user), findUnique: jest.fn(async () => user),
-        update: jest.fn(async ({ data }) => { Object.assign(user, data); return { id: user.id }; }),
+        findMany: jest.fn().mockResolvedValue([]),
+        update: jest.fn(async ({ data }) => { Object.assign(user, Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined))); return { id: user.id }; }),
         upsert: jest.fn(), create: jest.fn(),
       },
       mobileSession: { create: jest.fn().mockResolvedValue({}) },
@@ -46,9 +46,7 @@ describe('Stored passwords are the only login credential', () => {
     expect((await failed('other')).code).toBeUndefined();
     expect(await failed(' ADMIN ')).toMatchObject({ code: 'LOGIN_HELP', message: expect.stringContaining('Hãy liên hệ Chuyên viên cơ giới hoặc CNTT để hỗ trợ') });
     expect((await failed('admin')).code).toBe('LOGIN_HELP');
-    const validPassword = randomBytes(24).toString('hex');
-    user.passwordHash = await bcrypt.hash(validPassword, 4);
-    await expect(auth.login({ username: 'admin', password: validPassword })).resolves.toMatchObject({ accessToken: 'signed-token' });
+    await expect(auth.login({ username: 'admin', password: 'Private-account-42!' })).resolves.toMatchObject({ accessToken: 'signed-token' });
     expect((await failed('admin')).code).toBeUndefined();
     expect(db.user.update).not.toHaveBeenCalled();
   });
@@ -86,6 +84,21 @@ describe('Stored passwords are the only login credential', () => {
     expect(jwt.sign).not.toHaveBeenCalled();
   });
 
+  it('matches a full employee email ahead of a legacy username with the same local part', async () => {
+    db.user.findMany.mockResolvedValue([user]);
+    await expect(auth.login({ username: ' Plan@Fleet.Test ', password: 'Private-account-42!' })).resolves.toMatchObject({ accessToken: 'signed-token' });
+    expect(db.user.findMany).toHaveBeenCalledWith({ where: { application: 'FLEET', OR: [
+      { username: 'plan@fleet.test' }, { employeeRecord: { email: 'plan@fleet.test' } },
+    ] }, take: 2, include: { permissionGroup: { select: { code: true, isActive: true } } } });
+    expect(db.user.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('rejects an email shared by two Fleet accounts', async () => {
+    db.user.findMany.mockResolvedValue([user, { ...user, id: 2 }]);
+    await expect(auth.login({ username: 'plan@fleet.test', password: 'Private-account-42!' })).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(db.user.findFirst).not.toHaveBeenCalled();
+  });
+
   it('rejects a driver account without an employee link', async () => {
     user.role = Role.DRIVER;
     await expect(auth.login({ username: 'admin', password: 'Private-account-42!' })).rejects.toThrow('liên kết đúng hồ sơ');
@@ -97,7 +110,7 @@ describe('Stored passwords are the only login credential', () => {
     await expect(auth.login({ username: 'driver', password: 'Private-account-42!' })).resolves.toMatchObject({ accessToken: 'signed-token', user: { role: Role.DRIVER } });
   });
 
-  it.each([null, { id: 21, position: 'Tài xế', status: 'Đang làm việc' }, { id: 20, position: 'Trưởng cơ giới XN', status: 'Đang làm việc' }, { id: 20, position: 'Tài xế', status: 'Đã nghỉ việc' }])('rejects an invalid driver employee link: %j', async employee => {
+  it.each([null, { id: 21, position: 'Tài xế', status: 'Đang làm việc' }, { id: 20, position: 'Trưởng cơ giới XN', softwareRole: 'A04', status: 'Đang làm việc' }, { id: 20, position: 'Tài xế', status: 'Đã nghỉ việc' }])('rejects an invalid driver employee link: %j', async employee => {
     Object.assign(user, { role: Role.DRIVER, employeeRecordId: 20 });
     db.employeeRecord.findUnique.mockResolvedValue(employee);
     await expect(auth.login({ username: 'driver', password: 'Private-account-42!' })).rejects.toBeInstanceOf(UnauthorizedException);

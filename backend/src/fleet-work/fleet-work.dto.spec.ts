@@ -1,7 +1,8 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { SaveFleetWorkDto } from './fleet-work.dto';
+import { SaveFleetWorkDayDto, SaveFleetWorkDto } from './fleet-work.dto';
+import { planAssignmentRowLimit } from '../common/utils/work-plan-excel-columns';
 import { workDriverMatches, workPeriod } from './fleet-work.service';
 
 const valid = { clientRequestId: '55555555-5555-4555-8555-555555555555', managementUnitId: 1, driverEmployeeId: 2, vehicleId: 3, jobId: 'job-1', title: 'Ủi đường', workLocation: 'Lô 7', startAt: '2026-11-11T07:00:00+07:00', endAt: '2026-11-11T17:00:00+07:00' };
@@ -17,4 +18,11 @@ it('requires a current driver record matching the execution unit, not the team-l
   expect(workDriverMatches(employee, units)).toBe(true);
   expect(workDriverMatches({ ...employee, enterprise: ' xn dp1 '.normalize('NFD') }, units)).toBe(true);
   for (const patch of [{ status: 'Đã nghỉ việc' }, { complex: 'SNOUL' }, { enterprise: 'XN DP2' }, { position: 'Trưởng cơ giới XN' }]) expect(workDriverMatches({ ...employee, ...patch }, units)).toBe(false);
+});
+
+it('accepts the complete plan and still validates the last row', async () => {
+  const rows = Array.from({ length: planAssignmentRowLimit }, () => valid);
+  expect(await validate(plainToInstance(SaveFleetWorkDayDto, { items: rows }))).toEqual([]);
+  expect(await validate(plainToInstance(SaveFleetWorkDayDto, { items: [...rows, valid] }))).toHaveLength(1);
+  expect(await validate(plainToInstance(SaveFleetWorkDayDto, { items: [...rows.slice(1), { ...valid, title: '' }] }))).toHaveLength(1);
 });

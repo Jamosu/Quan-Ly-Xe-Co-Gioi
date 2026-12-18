@@ -13,7 +13,7 @@ export interface CatalogItem {
   displayCode?: string;
   // Old organization IDs remain usable after an audited merge.
   equipmentCount?: number;
-  metadataJson?: { organizationSourceCodes?: string[]; organizationMergedIds?: string[]; organizationPreviousNames?: string[]; organizationParentId?: string; companyId?: number | null; cultivatedAreaHa?: number | null; plannedAreaHa?: number | null; defaultFuelQuotaRate?: number | null; defaultFuelQuotaUnit?: 'L_PER_HOUR' | 'L_PER_KM' | 'L_PER_HA' | null; vehicleRegionCode?: string; retiredBy?: string; assetGroup?: string; assetGroups?: string[]; validityMonths?: number | null; reminderDays?: number | null; issuingAgency?: string; referenceDocument?: string; displayCode?: string; functionalGroup?: string; compatibleVehicles?: string; defaultMaintenanceHours?: number };
+  metadataJson?: { organizationVisibility?: 'MECHANICAL_ONLY' | 'SHARED'; organizationSourceCodes?: string[]; organizationMergedIds?: string[]; organizationPreviousNames?: string[]; organizationParentId?: string; companyId?: number | null; cultivatedAreaHa?: number | null; plannedAreaHa?: number | null; defaultFuelQuotaRate?: number | null; defaultFuelQuotaUnit?: 'L_PER_HOUR' | 'L_PER_KM' | 'L_PER_HA' | null; vehicleRegionCode?: string; retiredBy?: string; assetGroup?: string; assetGroups?: string[]; validityMonths?: number | null; reminderDays?: number | null; issuingAgency?: string; referenceDocument?: string; displayCode?: string; displayName?: string; functionalGroup?: string; compatibleVehicles?: string; defaultMaintenanceHours?: number };
   id: string;
   code: string;
   name: string;

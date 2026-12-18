@@ -1,7 +1,7 @@
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { useScopeCatalog } from '../hooks/useScopeCatalog';
-import { useWorkflowAlerts } from '../hooks/useWorkflowAlerts';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useNotifications } from '../hooks/NotificationContext';
+import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -15,40 +15,23 @@ import {
   CheckCircle2,
   Info,
   X,
-  MapPin,
   Menu,
-  ClipboardList,
-  Wrench,
-  ArrowRightLeft,
-  KeyRound,
 } from 'lucide-react';
 import { useAppStore, HeaderAlert, AlertItem } from '../store/useAppStore';
 import { apiClient } from '../api/client';
-import { canUseScreen, usePermissions } from '../store/usePermissions';
-import { usesFixedUnitScope } from '../../../backend/src/permissions/permission-catalog';
-import { ALERT_PURPOSE_LABELS, AlertPurpose, compareOperationalAlerts, groupAlertPurposes, navigateToAlert, resolveAlertTarget } from '../utils/alertNavigation';
+import { canUsePath, usePermissions } from '../store/usePermissions';
+import { REPAIR_STAFF_GROUP, usesFixedUnitScope } from '../../../backend/src/permissions/permission-catalog';
+import { compareOperationalAlerts, requiresFollowUp, resolveAlertTarget } from '../utils/alertNavigation';
 
 import { KlhHeaderFilter } from '../components/filters/KlhHeaderFilter';
 import { RegionHeaderFilter } from '../components/filters/RegionHeaderFilter';
+import { WorkflowNotice, OverdueDiaryNoticeDetails } from '../components/fleet/OverdueDiaryNotice';
 
-const alertDisplayDate = (alert: { category?: string; metadataJson?: { expiryDate?: string } | null; createdAt?: string | Date }) => {
-  if (alert.category === 'COMPLIANCE' && alert.metadataJson?.expiryDate) {
-    const [year, month, day] = alert.metadataJson.expiryDate.split('-');
-    return `${day}/${month}/${year}`;
-  }
-  return alert.createdAt
-    ? new Date(alert.createdAt).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })
-    : '';
-};
-
-const purposeIcons = {
-  SOS: AlertCircle, MAINTENANCE: Wrench, DIARY: ClipboardList, SCHEDULE: ClipboardList,
-  HANDOVER: ArrowRightLeft, BORROWING: KeyRound, GPS: MapPin,
-} as const;
+import { Modal } from '../components/common/Modal';
+const Notifications = React.lazy(() => import('../pages/alerts/NotificationsPage'));
 
 export const Topbar: React.FC = () => {
   const {
-    systemAlerts,
     selectedKLH,
     selectedRegion,
     selectedManagementUnit,
@@ -56,8 +39,6 @@ export const Topbar: React.FC = () => {
     setGlobalRefreshing,
     headerAlert,
     setHeaderAlert,
-    setSystemAlerts,
-    markAlertRead,
     currentUser,
     logout,
     isSidebarCollapsed,
@@ -71,30 +52,38 @@ export const Topbar: React.FC = () => {
   const [unitLabel, setUnitLabel] = useState('');
   const scopeLabel = [klhLabel, selectedManagementUnit !== 'ALL' ? unitLabel || 'Đơn vị đã chọn' : regionLabel].filter(Boolean).join(' · ');
   const [scopeOpen, setScopeOpen] = useState(false);
-  const [showNotifications, setShowNotifications] = useState(false);
-  const [selectedPurpose, setSelectedPurpose] = useState<AlertPurpose>();
-  const [systemUnreadTotal, setSystemUnreadTotal] = useState(0);
   const [showUserMenu, setShowUserMenu] = useState(false);
-  const notificationRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const access = usePermissions(state => state.access);
   const permissionUserId = usePermissions(state => state.userId);
-  const showScopeFilters = !!access && permissionUserId === String(currentUser?.id) && !usesFixedUnitScope(access.groupCode);
-  const canReadAlerts = !!access && permissionUserId === String(currentUser?.id) && canUseScreen('alerts') && canUseScreen('menuAlertsOpen');
-  const { items: workflowAlerts, markSeen, compliance: canReadComplianceReminders, explanations: canReadExplanationReminders } = useWorkflowAlerts();
-  const complianceReportUrl = '/bao-cao/hieu-qua-van-hanh?report=tuan-thu';
+  const showScopeFilters = !!access && permissionUserId === String(currentUser?.id) && !usesFixedUnitScope(access.groupCode) && access.groupCode !== REPAIR_STAFF_GROUP;
+  const feed = useNotifications();
+  const workflowAlerts = feed?.items || [];
+  const unread = workflowAlerts.filter(item => !item.isRead).length;
+  const pendingCount = workflowAlerts.filter(requiresFollowUp).length;
+  const [inboxOpen, toggleInbox] = useState(false);
+  useEffect(() => { toggleInbox(false); }, [location.pathname, location.search, currentUser?.id]);
+  const [overdueDetailsId, setOverdueDetailsId] = useState<AlertItem['id']>();
+  const overdueDetails = workflowAlerts.find(alert => alert.id === overdueDetailsId && alert.overdueDiary && !alert.overdueDiary.canExplain);
+  const openBorrowingId = location.pathname === '/doi-xe/tiep-nhan'
+    ? new URLSearchParams(location.search).get('borrowingId') : null;
+  const notices = workflowAlerts.filter(alert => {
+    if (feed?.isDeferred(alert) || (alert.isRead && !requiresFollowUp(alert))) return false;
+    if (alert.status === 'RESOLVED' || alert.status === 'DISMISSED') return false;
+    if (alert.overdueDiary) return location.pathname !== '/giai-trinh-ngoai-le';
+    if (alert.pendingDiary) return !location.pathname.startsWith('/nhap-bao-cao-ngay');
+    const target = resolveAlertTarget(alert);
+    if (!target || !canUsePath(target) || target === location.pathname + location.search) return false;
+    return alert.sourceType !== 'FLEET_BORROWING_REMINDER' || alert.sourceId !== openBorrowingId;
+  }).sort((a, b) => Number(b.alertType === 'BORROWING_REVIEW') - Number(a.alertType === 'BORROWING_REVIEW')
+    || Number(!!b.overdueDiary) - Number(!!a.overdueDiary) || compareOperationalAlerts(a, b));
+  useEffect(() => { setOverdueDetailsId(undefined); }, [feed?.key]);
 
   // Đóng dropdown khi click bên ngoài
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent | TouchEvent) => {
-      if (
-        notificationRef.current &&
-        !notificationRef.current.contains(event.target as Node)
-      ) {
-        setShowNotifications(false);
-      }
       if (
         userMenuRef.current &&
         !userMenuRef.current.contains(event.target as Node)
@@ -113,73 +102,32 @@ export const Topbar: React.FC = () => {
 
   // Tự động đóng dropdown khi chuyển trang
   useEffect(() => {
-    setShowNotifications(false);
     setShowUserMenu(false);
   }, [location.pathname]);
 
-  // ── Fetch real alerts from /alerts API ──────────────────────────────────
-  const fetchAlerts = useCallback(async () => {
-    if (!canReadAlerts) return;
-    try {
-      const complexParam = selectedKLH !== 'ALL' ? selectedKLH : undefined;
-      const res = await apiClient.get('/alerts', { params: { bell: '1', limit: 8, complexCode: complexParam } });
-      const payload = res.data?.data || res.data;
-      const items = Array.isArray(payload) ? payload : payload?.items || [];
-      if (Array.isArray(items)) {
-        const current = useAppStore.getState();
-        if (current.currentUser?.id === currentUser?.id && current.selectedKLH === selectedKLH && canUseScreen('alerts') && canUseScreen('menuAlertsOpen')) {
-          setSystemAlerts(items);
-          setSystemUnreadTotal(payload?.summary?.unread ?? items.filter(item => !item.isRead).length);
-        }
-      }
-    } catch {
-      // Silent fail – bell badge stays at 0 if API unreachable
-    }
-  }, [selectedKLH, setSystemAlerts, canReadAlerts, currentUser?.id]);
-
-  useEffect(() => {
-    if (!canReadAlerts) { setSystemAlerts([]); setSystemUnreadTotal(0); return; }
-    void fetchAlerts();
-    // Re-poll every 60 seconds to keep badge fresh
-    const timer = setInterval(() => void fetchAlerts(), 60_000);
-    const refresh = () => void fetchAlerts();
-    const refreshGpsAlert = (event: Event) => { if ((event as CustomEvent<{ entityType?: string }>).detail?.entityType === 'GpsGeofenceSpeed') void fetchAlerts(); };
-    window.addEventListener('thaco_alerts_refresh', refresh);
-    window.addEventListener('operational-data-updated', refreshGpsAlert);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('thaco_alerts_refresh', refresh);
-      window.removeEventListener('operational-data-updated', refreshGpsAlert);
-    };
-  }, [fetchAlerts, canReadAlerts, setSystemAlerts]);
-
-  const unreadSystem = canReadAlerts ? systemAlerts.filter(item => !item.isRead) : [];
-  const transferNotices = new Set(workflowAlerts.filter(alert => alert.sourceType === 'FLEET_ALLOCATION_NOTICE').map(alert => `${alert.sourceId}|${alert.title}`));
-  const unreadAlerts = [
-    ...unreadSystem.filter(alert => alert.alertType !== 'ALLOCATION_WORKFLOW' || !transferNotices.has(`${alert.sourceId}|${alert.title}`)),
-    ...workflowAlerts.filter(alert => !alert.isRead),
-  ].sort(compareOperationalAlerts);
-  const alertGroups = groupAlertPurposes(unreadAlerts);
-  const purposes = (Object.keys(ALERT_PURPOSE_LABELS) as AlertPurpose[]).filter(key =>
-    alertGroups.has(key) || key === 'MAINTENANCE' && canReadAlerts || key === 'DIARY' && canReadComplianceReminders);
-  const activePurpose = selectedPurpose && purposes.includes(selectedPurpose) ? selectedPurpose
-    : purposes.find(purpose => alertGroups.has(purpose)) ?? purposes[0];
-  const activeAlerts = activePurpose ? alertGroups.get(activePurpose) ?? [] : [];
-  const unreadLabel = `${unreadAlerts.length}${canReadAlerts && systemUnreadTotal > unreadSystem.length ? '+' : ''}`;
-  const openAlert = async (alert: (typeof systemAlerts)[number]) => {
-    setShowNotifications(false);
-    if (workflowAlerts.some(item => item.sourceType === alert.sourceType && item.id === alert.id)) {
-      navigate(resolveAlertTarget(alert));
-      try { await markSeen(alert); } catch { /* Keep the reminder until its receipt can be saved. */ }
+  const openAlert = async (alert: AlertItem) => {
+    if (alert.overdueDiary && !alert.overdueDiary.canExplain) {
+      feed?.defer([alert]);
+      setOverdueDetailsId(alert.id);
       return;
     }
-    await navigateToAlert(alert, navigate, markAlertRead, () => setSystemUnreadTotal(total => Math.max(0, total - 1)));
+    const path = resolveAlertTarget(alert);
+    if (path && canUsePath(path)) navigate(path);
+    else if (feed?.workflow) toggleInbox(true);
+    else return;
+    await feed?.markSeen(alert).catch(() => undefined);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setShowUserMenu(false);
-    logout();
-    navigate('/login');
+    try {
+      await apiClient.post('/auth/logout', {}, { timeout: 3000 });
+    } catch {
+      // Leave the local session even if the server cannot be reached.
+    } finally {
+      logout();
+      navigate('/login');
+    }
   };
 
   const getRoleBadge = (role?: string) => {
@@ -229,6 +177,11 @@ export const Topbar: React.FC = () => {
       // Do not duplicate if already handled by axios interceptor
       if (reason?.isAxiosError) return;
       const message = reason?.message || (typeof reason === 'string' ? reason : 'Lỗi không xác định khi tải dữ liệu');
+      // M_ID is absent from Fleet bundles. Keep browser diagnostics and any rejection involving Fleet code.
+      if (message === "Cannot read properties of undefined (reading 'M_ID')") {
+        const stack = typeof reason?.stack === 'string' ? reason.stack : '';
+        if (!stack.includes(window.location.origin + '/')) return;
+      }
       setHeaderAlert({
         type: 'error',
         message: `Lỗi hệ thống: ${message}`,
@@ -368,122 +321,21 @@ export const Topbar: React.FC = () => {
         )}
       </div>
 
-      {/* Right Actions: Notification & User */}
+      {/* Tài khoản */}
       <div className="flex items-center gap-1 md:gap-2.5 shrink-0">
 
-        {/* SOS Emergency Bell */}
-        <div className="relative" ref={notificationRef}>
-          <button
-            onClick={() => setShowNotifications(!showNotifications)}
-            className="w-11 h-11 md:w-8 md:h-8 flex items-center justify-center rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 relative transition-colors"
-            title="Thông báo & Cảnh báo"
-            aria-label="Thông báo & Cảnh báo"
-            aria-expanded={showNotifications}
-            aria-controls={showNotifications ? 'topbar-alerts' : undefined}
-          >
-            <Bell className="w-4 h-4 text-slate-600" aria-hidden="true" />
-            {unreadAlerts.length > 0 && (
-              <span className="absolute -top-1 -right-1 bg-rose-600 text-white font-bold text-[9px] min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center border-2 border-white">
-                {unreadLabel}
-              </span>
-            )}
+        {feed?.workflow && <>
+          <button type="button" aria-label="Thông báo" aria-haspopup="dialog" aria-expanded={inboxOpen}
+            title={unread ? 'Thông báo chưa đọc (' + unread + ')' : pendingCount ? pendingCount + ' việc chờ xử lý' : 'Thông báo'} onClick={() => toggleInbox(!inboxOpen)}
+            className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 md:h-9 md:w-9">
+            <Bell size={20} />
+            {!unread && pendingCount > 0 && <span title="Còn việc cần xử lý" className="absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-white" />}
+            {unread > 0 && <span className="absolute -right-1 -top-1 min-w-5 rounded-full border-2 border-white bg-rose-600 px-1 text-[10px] font-bold leading-4 text-white">{unread > 99 ? '99+' : unread}</span>}
           </button>
-
-          {/* Notifications Dropdown */}
-          {showNotifications && (
-            <div id="topbar-alerts" className="fixed left-3 right-3 top-16 md:absolute md:left-auto md:top-auto md:right-0 mt-2 md:w-[420px] bg-white rounded-xl shadow-xl border border-slate-200 z-50 animate-in fade-in zoom-in-95 overflow-hidden">
-              {/* Header */}
-              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-slate-50/80">
-                <div className="flex items-center gap-1.5">
-                  <Bell className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
-                  <span className="font-bold text-xs text-slate-900">{canReadAlerts ? 'Thông báo & Cảnh báo' : 'Thông báo của tôi'}</span>
-                </div>
-                {(canReadAlerts || canReadComplianceReminders || canReadExplanationReminders) && (
-                  <NavLink
-                    to={canReadAlerts ? '/canh-bao/chua-xu-ly' : complianceReportUrl}
-                    onClick={() => setShowNotifications(false)}
-                    className="text-[11px] font-semibold text-emerald-700 hover:underline"
-                  >
-                    {canReadAlerts ? 'Xem tất cả' : 'Báo cáo tuân thủ'}
-                  </NavLink>
-                )}
-              </div>
-
-              <div className="max-h-[min(65dvh,26rem)] overflow-y-auto">
-                {purposes.length > 0 && (
-                  <div className="grid grid-cols-2 gap-1.5 border-b border-slate-100 p-2.5" role="group" aria-label="Loại cảnh báo">
-                    {purposes.map(purpose => {
-                      const Icon = purposeIcons[purpose as keyof typeof purposeIcons] ?? Bell;
-                      const selected = purpose === activePurpose;
-                      const hasUnread = alertGroups.has(purpose);
-                      return <button type="button" key={purpose} aria-pressed={selected} onClick={() => setSelectedPurpose(purpose)}
-                        className={`flex min-h-11 min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-xs font-semibold ${selected ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
-                        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span className="min-w-0 flex-1 break-words">{ALERT_PURPOSE_LABELS[purpose]}</span>
-                        {hasUnread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-600" aria-label="Có mục chưa đọc" />}
-                      </button>;
-                    })}
-                  </div>
-                )}
-                {activeAlerts.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-10 gap-2 text-center">
-                    <CheckCircle2 className="w-8 h-8 text-emerald-600" aria-hidden="true" />
-                    <p className="text-xs font-semibold text-slate-600">{activePurpose ? 'Mục này không có thông báo chưa đọc' : 'Không có thông báo chưa đọc'}</p>
-                  </div>
-                ) : (
-                  <section aria-label={activePurpose ? ALERT_PURPOSE_LABELS[activePurpose] : undefined} className="divide-y divide-slate-100">
-                    {activeAlerts.map((alert) => {
-                      const isCrit = alert.severity === 'CRITICAL';
-                      const isWarn = alert.severity === 'WARNING';
-                      return (
-                        <button
-                          type="button"
-                          key={`${alert.sourceType ?? ''}:${alert.id}`}
-                          className="block w-full px-3 py-2.5 text-left hover:bg-slate-50 transition-colors sm:px-4"
-                          onClick={() => void openAlert(alert)}
-                        >
-                          <div className="flex items-start gap-2.5">
-                            <div className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-[10px] font-black border ${
-                              alert.category === 'SOS' ? 'bg-rose-600 text-white border-rose-700'
-                              : isCrit ? 'bg-rose-50 text-rose-700 border-rose-200'
-                              : isWarn ? 'bg-amber-50 text-amber-700 border-amber-200'
-                              : 'bg-blue-50 text-blue-700 border-blue-200'
-                            }`} aria-label={alert.category === 'SOS' ? 'SOS' : isCrit ? 'Khẩn cấp' : isWarn ? 'Cảnh báo' : 'Thông tin'}>
-                              {alert.category === 'SOS' ? 'SOS' : isCrit ? '!' : isWarn ? '⚠' : 'i'}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="text-xs font-bold text-slate-900 leading-snug line-clamp-2">{alert.title}</p>
-                              {(alert.vehicle?.plate || alert.vehicle?.code || alert.location) && (
-                                <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1">
-                                  {(alert.vehicle?.plate || alert.vehicle?.code) && <span className="font-mono font-semibold text-slate-700">{alert.vehicle.plate || alert.vehicle.code}</span>}
-                                  {alert.location && <><MapPin className="w-2.5 h-2.5 text-slate-400" /><span className="truncate">{alert.location}</span></>}
-                                </p>
-                              )}
-                            </div>
-                            <span className="text-[10px] text-slate-400 shrink-0 font-medium">{alertDisplayDate(alert)}</span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </section>
-                )}
-              </div>
-
-              {/* Footer */}
-              {activePurpose === 'DIARY' && canReadAlerts && canReadComplianceReminders && (
-                <div className="px-4 py-2 border-t border-slate-100 text-center">
-                  <NavLink to={complianceReportUrl} onClick={() => setShowNotifications(false)}
-                    className="text-[11px] font-semibold text-emerald-700 hover:underline">
-                    Mở báo cáo tuân thủ
-                  </NavLink>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="h-6 w-px bg-slate-200 hidden sm:block" />
-
+          {inboxOpen && <Modal isOpen title="Thông báo" size="3xl" onClose={() => toggleInbox(false)} hideFooter>
+            <React.Suspense fallback={<p role="status">Đang tải thông báo…</p>}><Notifications /></React.Suspense>
+          </Modal>}
+        </>}
         {/* User Profile */}
         <div className="relative" ref={userMenuRef}>
           <button
@@ -547,6 +399,13 @@ export const Topbar: React.FC = () => {
         </div>
       </div>
 
+      {!inboxOpen && !overdueDetails && notices.length > 0 && <WorkflowNotice
+        notices={notices} onClose={items => feed?.defer(items)} onOpen={alert => void openAlert(alert)}
+        onInbox={() => toggleInbox(true)} />}
+      {overdueDetails && <OverdueDiaryNoticeDetails key={overdueDetails.id} notice={overdueDetails} onClose={() => {
+        setOverdueDetailsId(undefined);
+        void feed?.markSeen(overdueDetails).catch(() => undefined);
+      }} />}
     </header>
   );
 };

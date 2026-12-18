@@ -90,6 +90,7 @@ export interface VehicleProfile extends importRentalFields {
   currentOdoKm: number;
   currentEngineHours: number;
   gpsImei?: string;
+  hasGps?: boolean;
   fuelSensorImei?: string;
   inspectionExpiry?: string;
   inspectionExpiryDate?: string | null;
@@ -132,6 +133,9 @@ export interface VehicleProfile extends importRentalFields {
   regionCode?: string;
   categoryGroup?: string;
   maintenanceAlertTier?: 'GREEN' | 'AMBER' | 'RED' | string;
+  maintenanceHourStandardId?: number | null;
+  maintenanceKmStandardId?: number | null;
+  activeWorkshopTypes?: ('REPAIR' | 'MAINTENANCE')[];
   hoursSinceLastService?: number;
   lastGpsUpdate?: string;
   currentLat?: number | null;

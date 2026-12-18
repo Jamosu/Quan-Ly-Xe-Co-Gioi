@@ -46,7 +46,8 @@ it('preserves later stops, technical blockers and rental pauses despite a daily 
   const vehicles = [1, 2, 3, 4, 5].map(id => ({ id, status: id === 4 ? VehicleStatus.SUA_CHUA : VehicleStatus.CHO_PHAN_CONG, rentalState: id === 5 ? 'PAUSED' : null }));
   const result = await withDailyVehicleWork(db as never, vehicles, new Date('2026-11-07T03:00:00Z'));
   expect(result.map(row => !!row.dailyWorkUntil)).toEqual([false, true, false, false, false]);
-  expect(db.vehicle.findMany.mock.calls[0][0].where).toMatchObject({ id: { in: [2, 3] }, workshopRequests: { none: expect.any(Object) }, unavailability: { none: expect.any(Object) } });
+  expect(db.vehicle.findMany.mock.calls[0][0].where).toMatchObject({ id: { in: [2, 3] }, unavailability: { none: expect.any(Object) } });
+  expect(db.vehicle.findMany.mock.calls[0][0].where).not.toHaveProperty('workshopRequests');
   expect(db.fleetWorkSchedule.findMany.mock.calls[0][0].where.assignment.OR[0].vehicleId.in).toEqual([1, 2, 3]);
   expect((await withDailyVehicleWork(db as never, vehicles, new Date('2026-11-07T10:00:00Z'))).every(row => row.dailyWorkUntil == null)).toBe(true);
 });

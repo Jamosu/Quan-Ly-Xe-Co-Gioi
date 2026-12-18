@@ -18,7 +18,7 @@ it('reports failures without inventing zero connections', async () => {
  expect(screen.queryByText('0 / 0 / 0')).toBeNull();
  expect(container.querySelector('b')).toHaveTextContent('—');
 });
-it('counts the shared long-offline flag within scope, including expired devices without inferring from old positions', async () => {
+it('counts the shared long-offline flag within scope, excluding expired devices without inferring from old positions', async () => {
  vi.mocked(gpsApi.live).mockResolvedValue({ vehicles: [
   { id: 1, gpsImei: 'test-device-1', connectionState: 'OFFLINE', offlineOver7Days: true },
   { id: 2, gpsImei: 'test-device-2', connectionState: 'EXPIRED', offlineOver7Days: true },
@@ -27,7 +27,7 @@ it('counts the shared long-offline flag within scope, including expired devices 
   { id: 5, gpsImei: 'test-device-5', connectionState: 'OFFLINE', lastGpsUpdate: null, offlineOver7Days: false },
  ] } as any);
  const { container } = render(<MemoryRouter><GpsOverviewMetric vehicleIds={[1,2,4,5]} /></MemoryRouter>);
- await waitFor(() => expect(container.querySelector('b')).toHaveTextContent('1 / 1 / 2 / 4'));
+ await waitFor(() => expect(container.querySelector('b')).toHaveTextContent('1 / 2 / 1 / 4'));
  expect(container.querySelector('b strong')).toHaveClass('text-rose-700');
 });
 it('does not report a zero long-offline count when the GPS source is unavailable', async () => {

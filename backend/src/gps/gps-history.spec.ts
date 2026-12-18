@@ -8,8 +8,8 @@ import { GpsTrackHistoryService, historyPolicy, twoMonthCutoff, nextTrackWindow,
 import { gpsAlarmKind, gpsPeriod, gpsPoint, normalizeTrack } from './gps.utils';
 
 const actor = { id: 1, role: Role.SUPER_ADMIN, unit: Unit.KOUN_MOM };
-const imei = '000000000000001';
-const vehicle = { id: 143, gpsImei: imei, code: 'V143', plate: 'TEST-01' };
+const imei = '351510093667296';
+const vehicle = { id: 143, gpsImei: imei, code: 'V143', plate: '2A-0490' };
 const period = { begin: '2026-10-20T00:00:00Z', end: '2026-10-20T05:00:00Z' };
 beforeEach(() => { jest.useFakeTimers().setSystemTime(new Date('2026-10-20T08:00:00Z')); });
 afterEach(() => jest.useRealTimers());
@@ -133,13 +133,13 @@ it('requires roles, scoped linked vehicles, and valid nested geofence inputs', a
   await expect(service.createFence(fence, actor)).rejects.toThrow('đã ghép'); expect(provider.createFence).not.toHaveBeenCalled();
   expect(await validate(plainToInstance(GpsFenceDto, { ...fence, points: [{ lat: 100, lng: 106 }], alerts: ['unknown'], radius: 199 }))).not.toHaveLength(0);
 });
-it('creates the zone, assignments, empty speed rule and audit atomically without contacting Tracksolid', async () => {
+it('creates the boundary, assignments and audit without contacting Tracksolid', async () => {
   const { provider, db, service } = fixture();
   provider.listDevices.mockRejectedValue(new Error('Tracksolid 1006'));
   const result = await service.createFence(fence, actor);
   expect(result).toEqual({ id: 'local-zone', warning: null });
   expect(db.gpsGeofence.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ points: fence.points, vehicles: { create: [{ vehicleId: 143 }] } }) }));
-  expect(db.gpsGeofenceSpeedRule.create).toHaveBeenCalledWith({ data: { fenceId: 'local-zone' } });
+  expect(db.gpsGeofenceSpeedRule.create).not.toHaveBeenCalled();
   expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
   expect(db.operationalAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ actorId: 1, action: 'GPS_GEOFENCE_CREATED' }) }));
   for (const method of Object.values(provider)) expect(method).not.toHaveBeenCalled();
@@ -156,7 +156,7 @@ it('saves a display-only zone without vehicles or alerts and keeps it visible un
   expect(await service.fences(actor, 'KOUN_MOM', 'KLH')).toEqual([expect.objectContaining({ id: 'local-zone', vehicles: [], canDelete: true })]);
   expect(await service.fences({ ...actor, role: Role.FARM_MANAGER })).toEqual([]);
   await expect(service.createFence(displayFence, { ...actor, role: Role.DISPATCHER, application: Application.UNIT_DISPATCH })).rejects.toThrow('toàn hệ thống');
-  await expect(service.createFence({ ...displayFence, alerts: ['out'] }, actor)).rejects.toThrow('Chọn xe');
+  await expect(service.createFence({ ...displayFence, alerts: ['out'] }, actor)).rejects.toThrow('chỉ dùng để hiển thị');
   for (const method of Object.values(provider)) expect(method).not.toHaveBeenCalled();
 });
 it('saves roads locally without calling Tracksolid and refuses vehicle bindings or alerts for a road', async () => {
@@ -166,7 +166,7 @@ it('saves roads locally without calling Tracksolid and refuses vehicle bindings 
   await expect(service.createFence(road, actor)).resolves.toMatchObject({ id: 'local-zone' });
   expect(db.gpsGeofence.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'polyline', points: road.points, radius: null, vehicles: { create: [] } }) }));
   await expect(service.createFence({ ...road, vehicleIds: [143] }, actor)).rejects.toThrow('Đường chỉ hiển thị');
-  await expect(service.createFence({ ...road, alerts: ['out'] }, actor)).rejects.toThrow('Đường chỉ hiển thị');
+  await expect(service.createFence({ ...road, alerts: ['out'] }, actor)).rejects.toThrow('chỉ dùng để hiển thị');
   for (const method of Object.values(provider)) expect(method).not.toHaveBeenCalled();
 });
 it('soft deletes local zones and closes alerts in one transaction without changing Tracksolid', async () => {
@@ -184,24 +184,19 @@ it('does not let a scoped operator change a zone shared with vehicles outside th
   const scopedActor = { ...actor, role: Role.DISPATCHER, application: Application.UNIT_DISPATCH };
   db.gpsGeofence.findMany.mockResolvedValue([{ ...localFence, vehicles: [{ vehicleId: 143 }, { vehicleId: 999 }] }]);
   const rows = await service.fences(scopedActor);
-  expect(rows[0]).toMatchObject({ canDelete: false, vehicles: [{ id: 143, code: 'V143', plate: 'TEST-01' }] });
-  await expect(service.saveFenceSpeed(localFence.id, { minSpeedKmH: null, maxSpeedKmH: 30 }, scopedActor)).rejects.toThrow('phạm vi');
+  expect(rows[0]).toMatchObject({ canDelete: false, vehicles: [{ id: 143, code: 'V143', plate: '2A-0490' }] });
   await expect(service.deleteFence(localFence.id, scopedActor)).rejects.toThrow('phạm vi');
-  expect(speed.save).not.toHaveBeenCalled();
   expect(db.gpsGeofence.updateMany).not.toHaveBeenCalled();
 });
 
-it('rejects unauthorized or unknown speed settings and scopes historical alert reads to visible vehicles', async () => {
-  const { db, localFence, provider, speed, service } = fixture();
-  await expect(service.saveFenceSpeed('zone', { minSpeedKmH: null, maxSpeedKmH: 30 }, { ...actor, role: Role.FARM_MANAGER })).rejects.toThrow('Chỉ quản trị');
-  await expect(service.saveFenceSpeed('unknown', { minSpeedKmH: null, maxSpeedKmH: 30 }, actor)).rejects.toThrow('phạm vi');
-  db.gpsGeofence.findMany.mockResolvedValueOnce([{ ...localFence, id: 'zone' }]);
-  await service.saveFenceSpeed('zone', { minSpeedKmH: null, maxSpeedKmH: 30 }, actor);
-  expect(speed.save).toHaveBeenCalledWith('zone', { minSpeedKmH: null, maxSpeedKmH: 30 }, actor);
+it('scopes historical alert reads to visible vehicles', async () => {
+  const { provider, speed, service } = fixture();
   await service.speedAlert(1, actor);
   expect(speed.detail).toHaveBeenCalledWith(1, [143]);
   expect(provider.fences).not.toHaveBeenCalled();
 });
+
+
 
 describe('two calendar months of local Fleet GPS history', () => {
   const env = process.env;

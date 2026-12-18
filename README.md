@@ -1,6 +1,15 @@
-**[Cài Fleet đầy đủ và GPS từ gói bàn giao riêng](deploy/README.md)**
+# Cài Fleet trên máy chủ mới
 
-**[Cài GPS Fleet trên máy chủ riêng](gps/README.md)**
+Trên Linux có Docker Compose v2 hỗ trợ `--wait`, Git, Bash, flock, OpenSSL và curl, chạy trong thư mục vừa clone
+
+```bash
+bash deploy.sh --init 127.0.0.1
+cat .fleet/admin-password
+```
+
+Mở https://127.0.0.1:3120 với tài khoản **admin** sau khi tin cậy CA của máy mới. Để dùng trong LAN, thay 127.0.0.1 bằng IPv4 của máy chủ ngay từ đầu. [Hướng dẫn cấu hình HTTPS, GPS, HRM, ứng dụng tài xế và sao lưu](DEPLOY_DOCKER.md).
+
+Bản cài mới dùng mã ứng dụng Fleet 3120 với cơ sở dữ liệu trống ngoài tài khoản quản trị. Không cần chạy seed, nhập dump hay chạy bộ vá GPS.
 
 # 🚜 THACO AGRI - Hệ Thống Quản Lý Xe Cơ Giới & Phương Tiện Vận Chuyển
 > **THACO AGRI Fleet Management System (QLXCG)**  
@@ -166,100 +175,11 @@ Mockup/
 
 ## 🚀 5. Hướng Dẫn Cài Đặt & Khởi Chạy
 
-### 📋 Yêu cầu môi trường:
-* **Node.js:** Phiên bản `>= 18.x` (khuyên dùng Node.js LTS 20.x).
-* **Trình quản lý gói:** `npm` (hoặc `yarn` / `pnpm`).
-* **Cơ sở dữ liệu:** MySQL 8.0 trở lên.
-
-### Bước 1: Clone Repository
-```bash
-git clone https://github.com/Jamosu/Quan-Ly-Xe-Co-Gioi.git
-cd Quan-Ly-Xe-Co-Gioi
-```
-
-### Bước 2: Cài đặt Dependencies
-```bash
-# Cài đặt dependencies cho Root
-npm install
-
-# Cài đặt dependencies cho Backend
-cd backend && npm install
-
-# Cài đặt dependencies cho Frontend
-cd ../frontend && npm install
-cd ..
-```
-
-### Bước 3: Cấu hình Biến Môi Trường (`.env`)
-Tạo file `backend/.env` với cấu hình kết nối Database và JWT:
-```env
-NODE_ENV=development
-PORT=3001
-APP_NAME="THACO AGRI - QLXCG Backend"
-APP_URL=http://localhost:3001
-
-# Chuỗi kết nối MySQL
-DATABASE_URL="mysql://root:Password@localhost:3306/thaco_agri_qlxcg"
-
-# JWT Secret Key
-JWT_SECRET="THACO_AGRI_KOUN_MOM_SECRET_KEY_2026_VERY_SECURE"
-JWT_EXPIRES_IN="7d"
-
-# CORS
-CORS_ORIGIN="http://localhost:5173"
-```
-
-### Bước 4: Khởi tạo Cơ sở dữ liệu Prisma
-```bash
-cd backend
-
-# Tạo Prisma Client
-npx prisma generate
-
-# Đồng bộ Schema vào Database
-npx prisma db push
-
-# Nạp dữ liệu mẫu ban đầu (Seed Data)
-npm run prisma:seed
-
-cd ..
-```
-
-### Bước 5: Chạy ứng dụng (Development Mode)
-Bạn có thể khởi chạy đồng thời cả Backend và Frontend từ thư mục gốc:
-
-```bash
-# Khởi chạy đồng thời Backend (Port 3001) và Frontend (Port 5173)
-npm run dev:all
-```
-
-Hoặc khởi chạy từng thành phần độc lập trong 2 terminal riêng biệt:
-```bash
-# Terminal 1: Chạy Backend API
-npm run dev:backend
-# -> API chạy tại: http://localhost:3001
-# -> Swagger Docs: http://localhost:3001/api/docs
-
-# Terminal 2: Chạy Frontend React
-npm run dev:frontend
-# -> Ứng dụng Web mở tại: http://localhost:5173
-```
-
----
+Xem [cách cài mới bằng Docker](DEPLOY_DOCKER.md). Nếu đã được cấp gói dữ liệu riêng, dùng [hướng dẫn khôi phục riêng](deploy/README.md) trên máy trống. Chọn một phương án trước khi khởi tạo.
 
 ## 🔑 6. Tài Khoản & Phân Quyền Mặc Định
 
-Sau khi chạy lệnh `npm run prisma:seed`, hệ thống cung cấp sẵn các tài khoản demo tương ứng với các cấp quản trị:
-
-| Tài khoản (Username) | Mật khẩu | Vai trò (Role) | Phạm vi quản lý |
-| :--- | :--- | :--- | :--- |
-| `admin` | `Thaco@123` | **ADMIN** | Toàn quyền quản trị hệ thống (Super Admin) |
-| `bancogioi` | `Thaco@123` | **BAN_CO_GIOI** | Ban Cơ giới Tập đoàn / Khu liên hợp |
-| `dieuhanh_km` | `Thaco@123` | **DIEU_HANH_KLH** | Điều hành sản xuất KLH Koun Mom |
-| `quanly_xn1` | `Thaco@123` | **QUAN_LY_XN** | Quản lý Xí nghiệp Chuối DP1 |
-| `driver_hung` | `Thaco@123` | **DRIVER** | Lái xe / Thợ máy cơ giới |
-
----
+Trình cài mới tạo một quản trị viên Fleet tên `admin`. Mỗi lần cài mới có mật khẩu ngẫu nhiên riêng trong `.fleet/admin-password`. Đăng nhập và đổi mật khẩu trước khi cấp quyền truy cập mạng. Chưa có nhân viên hoặc tài khoản tài xế.
 
 ## 🎨 7. Quy Chuẩn Thiết Kế & Lập Trình
 

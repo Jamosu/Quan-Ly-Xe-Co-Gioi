@@ -78,7 +78,13 @@ it('keeps the camera on a free map during zone refresh and fits only an explicit
   const fit = vi.spyOn(L.Map.prototype, 'fitBounds').mockImplementation(function () { return this; });
   const region = { id: 'zone', label: 'Vùng', points: [{ lat: 13, lng: 106 }, { lat: 13.01, lng: 106.01 }, { lat: 13, lng: 106.01 }] };
   const { rerender } = render(<MemoryRouter><FleetGpsMap preserveViewport regions={[region]} /></MemoryRouter>);
+  expect(fit).not.toHaveBeenCalled();
+  const vehicle = { id: 1, label: 'GPS', lat: 14, lng: 107 };
+  rerender(<MemoryRouter><FleetGpsMap preserveViewport regions={[region]} markers={[vehicle]} /></MemoryRouter>);
+  expect(fit).toHaveBeenCalledTimes(1);
+  expect((fit.mock.calls[0][0] as L.LatLngBounds).getCenter()).toEqual(L.latLng(14, 107));
   fit.mockClear();
+  rerender(<MemoryRouter><FleetGpsMap preserveViewport markers={[{ ...vehicle, lat: 14.1 }]} regions={[region]} /></MemoryRouter>);
   rerender(<MemoryRouter><FleetGpsMap preserveViewport regions={[{ ...region, label: 'Tên mới' }]} /></MemoryRouter>);
   expect(fit).not.toHaveBeenCalled();
   rerender(<MemoryRouter><FleetGpsMap preserveViewport regions={[]} /></MemoryRouter>);

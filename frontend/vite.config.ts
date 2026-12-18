@@ -1,9 +1,29 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { randomUUID } from 'node:crypto';
+import type { Plugin } from 'vite';
+
+function webVersion(): Plugin {
+  const version = randomUUID();
+  return {
+    name: 'fleet-web-version',
+    apply: 'build',
+    transformIndexHtml: () => [
+      { tag: 'meta', attrs: { name: 'fleet-web-version', content: version } },
+    ],
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'fleet-web-version.json',
+        source: JSON.stringify({ version }),
+      });
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), webVersion()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

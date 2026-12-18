@@ -1,3 +1,5 @@
+import { delegatedAdministration } from '../../permissions/permission-catalog';
+import { AUDIT_VISIT_PATH } from '../../audit/audit-activity';
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Role } from '@prisma/client';
@@ -11,6 +13,7 @@ export class ApplicationGuard implements CanActivate {
   canActivate(context: ExecutionContext) {
     const req = context.switchToHttp().getRequest();
     const path = String(req.originalUrl || req.url || '').split('?')[0].replace(/^\/api\/?/, '/');
+    if (path === AUDIT_VISIT_PATH && req.method === 'POST' && req.user?.application === 'FLEET') return true;
     const read = ['GET', 'HEAD'].includes(req.method);
     const reportRead = read && path === '/unit-dispatch/sheet-import/report';
     const reportExport = req.method === 'POST' && path === '/dashboard/dispatch-report/exports'
@@ -22,17 +25,33 @@ export class ApplicationGuard implements CanActivate {
       }
       const createDriverAccount = req.method === 'POST'
         && (path === '/users' || path === '/permission-groups/accounts')
-        && req.user?.role === Role.SUPER_ADMIN;
+        && (req.user?.role === Role.SUPER_ADMIN || path === '/permission-groups/accounts' && delegatedAdministration(req.user, 'menuAdminUsers', 'create'));
       if (!read && (/^\/(vehicle-driver-assignments|driver-management\/assignments)(\/|$)/.test(path) || req.body?.role === Role.DRIVER && !createDriverAccount || /^\/vehicles(?:\/\d+)?$/.test(path) && req.body?.defaultDriverId !== undefined)) {
         throw new ForbiddenException('Thông tin và phân công tài xế được quản lý tại phần mềm Điều xe.');
       }
       if (req.user?.role === Role.DRIVER) {
         const driverRoute = read
-          ? path === '/alerts' || /^\/auth\/profile$/.test(path) || /^\/daily-reports(?:$|\/assignments(?:\/\d+\/inputs)?$|\/\d+(?:\/history)?|\/(activity\/context|windows\/list|meters\/list))$/.test(path)
-          : req.method === 'PATCH' && /^\/alerts\/\d+\/read$/.test(path) || req.method === 'POST' && (/^\/auth\/(heartbeat|logout)$/.test(path) || path === '/daily-reports' || path === '/daily-reports/activity' || /^\/daily-reports\/\d+\/submit$/.test(path) || /^\/daily-reports\/activity\/\d+\/transition$/.test(path) && req.body?.action === 'submit')
-            || req.method === 'PUT' && /^\/daily-reports\/(?:\d+|activity\/\d+)$/.test(path);
-        if (!driverRoute) throw new ForbiddenException('Tài xế chỉ được xem công việc và nhật ký của mình, không được xác nhận hoặc truy cập quản trị.');
+          ? ['/auth/profile', '/fleet-work/mine'].includes(path)
+          : req.method === 'POST' && (/^\/auth\/(heartbeat|logout)$/.test(path) || /^\/fleet-work\/\d+\/acknowledge$/.test(path));
+        if (!driverRoute) throw new ForbiddenException('Tài xế chỉ được xem và xác nhận đã nhận công việc được giao.');
         return true;
+      }
+    }
+    if (backendApplication() !== 'UNIT_DISPATCH' && req.user && !isUnitDispatch(req.user)) {
+      const groupCode = req.user.permissionGroup?.code;
+      const diaryPath = path.replace(/\/+$/, '').toLowerCase();
+      const diaryEntry = req.method === 'PUT' && /^\/daily-reports\/(?:\d+(?:\/correction)?|activity\/\d+)$/.test(diaryPath)
+        || req.method === 'POST' && (/^\/daily-reports(?:\/(?:batch|unplanned(?:\/batch)?|activity|\d+\/submit))?$/.test(diaryPath)
+          || /^\/daily-reports\/activity\/\d+\/transition$/.test(diaryPath) && req.body?.action === 'submit');
+      if (diaryEntry && req.user.role !== Role.SUPER_ADMIN && (!['A01','A02','A03','A04','A05'].includes(groupCode || '') || req.user.role !== Role.FARM_MANAGER)) {
+        throw new ForbiddenException('Chỉ Admin, Trưởng Cơ giới hoặc Kế hoạch XN được nhập và sửa nhật ký.');
+      }
+      if (groupCode === 'A05' && /^\/daily-reports(?:\/|$)/.test(diaryPath)) {
+        const draftEntry = req.method === 'POST' && /^\/daily-reports(?:\/(?:batch|scheduled-batch|activity))?$/.test(diaryPath)
+          || req.method === 'PUT' && /^\/daily-reports\/(?:\d+|activity\/\d+)$/.test(diaryPath);
+        if (diaryPath === '/daily-reports/export' || !read && !draftEntry) {
+          throw new ForbiddenException('Kế hoạch XN chỉ được xem, nhập và sửa nháp nhật ký.');
+        }
       }
     }
     if (backendApplication() !== 'UNIT_DISPATCH' && !isUnitDispatch(req.user)) {

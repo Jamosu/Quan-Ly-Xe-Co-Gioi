@@ -4,152 +4,109 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0d4939">
-  <title>Nhật ký tài xế · THACO AGRI</title>
-  <link rel="stylesheet" href="./driver-diary.css">
+  <title>Công việc của tài xế · THACO AGRI</title>
+  <link rel="stylesheet" href="./driver-diary.css?login">
   <link rel="stylesheet" href="./field-controls.css">
 </head>
 <body>
   <main>
-    <section id="login" class="login card">
+    <section id="login" class="login">
       <img src="./logo-white-fix.png" class="login-brand" alt="THACO AGRI">
-      <h1 data-i18n="driverDiary">Nhật ký tài xế</h1>
-      <form id="login-form">
-        <label for="country"><span data-i18n="country">Quốc gia</span>
-          <select id="country" autocomplete="country" required>
-            <option value="" data-i18n="chooseCountry">Chọn quốc gia</option>
-            <option value="VN">Việt Nam · Tiếng Việt</option>
-            <option value="KH">កម្ពុជា · ភាសាខ្មែរ</option>
-            <option value="US">United States · English</option>
-          </select>
-        </label>
-        <fieldset id="credentials" disabled>
-          <label for="username"><span data-i18n="username">Tên đăng nhập</span><input id="username" autocomplete="username" required></label>
-          <label for="password"><span data-i18n="password">Mật khẩu</span><input id="password" type="password" autocomplete="current-password" required></label>
+      <div class="login-panel">
+        <h1 data-i18n="driverDiary">Công việc của tài xế</h1>
+        <form id="login-form">
+          <fieldset id="credentials" disabled>
+            <label for="username"><span data-i18n="username">Tên đăng nhập</span><input id="username" autocomplete="username" required></label>
+            <label for="password"><span data-i18n="password">Mật khẩu</span><input id="password" type="password" autocomplete="current-password" required></label>
+          </fieldset>
+          <p id="login-error" class="error" role="alert" hidden></p>
+          <button class="primary" id="login-button" data-i18n="signIn" disabled>Đăng nhập</button>
+        </form>
+        <button id="sample-driver" type="button" hidden>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 17H1V5h14v12H7m8-9h4l4 5v4h-2m-4 0h-2"/><circle cx="5" cy="17" r="2"/><circle cx="19" cy="17" r="2"/>
+          </svg>
+          <span><span data-i18n="sampleDriver">Tài xế mẫu DP1 (Koun Mom)</span><small id="sample-username"></small></span>
+        </button>
+        <fieldset id="country">
+          <legend data-i18n="chooseCountry">Chọn quốc gia</legend>
+          <label lang="vi">
+            <input class="sr-only" type="radio" name="country" value="VN" checked>
+            <svg viewBox="0 0 30 20" aria-hidden="true">
+              <path fill="#da251d" d="M0 0h30v20H0z"/>
+              <path fill="#ff0" d="M15 4l3.53 10.85L9.29 8.15h11.42l-9.24 6.7z"/>
+            </svg>
+            Tiếng Việt
+          </label>
+          <label lang="km">
+            <input class="sr-only" type="radio" name="country" value="KH">
+            <svg viewBox="0 0 30 20" aria-hidden="true">
+              <path fill="#032ea1" d="M0 0h30v20H0z"/>
+              <path fill="#e00025" d="M0 5h30v10H0z"/>
+              <path fill="white" stroke="#222" stroke-width=".23" d="M7 14v-1h1v-1h1v-2h1V9l1-2 1 2v1h1V9h1V7l1-2 1 2v2h1v1h1V9l1-2 1 2v1h1v2h1v1h1v1zM8 13h14M9 12h12M10 10h10M14 8h2M11 10v2m2-2v2m2-2v2m2-2v2m2-2v2"/>
+            </svg>
+            ភាសាខ្មែរ
+          </label>
+          <label lang="en">
+            <input class="sr-only" type="radio" name="country" value="US">
+            <svg viewBox="0 0 39 26" aria-hidden="true">
+              <path fill="white" d="M0 0h39v26H0z"/>
+              <path stroke="#b22234" stroke-width="2" d="M0 1h39M0 5h39M0 9h39M0 13h39M0 17h39M0 21h39M0 25h39"/>
+              <path fill="#3c3b6e" d="M0 0h18v14H0z"/>
+              <path stroke="white" stroke-linecap="round" stroke-dasharray=".1 2.9" stroke-width=".85" d="M1.5 1h16m-16 3h16m-16 3h16m-16 3h16m-16 3h16M3 2.5h13m-13 3h13m-13 3h13m-13 3h13"/>
+            </svg>
+            English
+          </label>
         </fieldset>
-        <p id="login-error" class="error" role="alert" hidden></p>
-        <button class="primary" id="login-button" data-i18n="signIn" disabled>Đăng nhập</button>
-      </form>
+      </div>
     </section>
 
     <section id="app" hidden>
       <header class="app-head">
-        <div class="identity">
-          <img src="./logo-white-fix.png" alt="THACO AGRI">
-          <span id="user-name"></span>
-        </div>
+        <img src="./logo-white-fix.png" alt="THACO AGRI">
         <div class="head-actions">
           <button id="refresh" type="button" data-i18n-label="refresh" aria-label="Làm mới">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 7M20 4v6h-6"/></svg>
           </button>
-          <button id="logout" type="button" data-i18n-label="signOut" aria-label="Đăng xuất">
-            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 4H5v16h7m-2-8h11m-4-4 4 4-4 4"/></svg>
-          </button>
         </div>
+        <button id="identity" type="button">
+          <span id="avatar"></span>
+          <span><small data-i18n="hello"></small><strong id="user-name"></strong><small id="unit"></small></span>
+          <span aria-hidden="true">›</span>
+        </button>
       </header>
-      <div class="workspace-head">
-        <h1 data-i18n="myWork">Công việc của tôi</h1>
-        <div class="date-control">
-          <button id="day-before" type="button" data-i18n-label="previousDay" aria-label="Ngày trước">‹</button>
-          <label class="sr-only" for="date" data-i18n="workDate">Ngày làm việc</label><input id="date" type="date" required>
-          <button id="day-after" type="button" data-i18n-label="nextDay" aria-label="Ngày sau">›</button>
-          <button id="today" type="button" data-i18n="today">Hôm nay</button>
-        </div>
-      </div>
-      <nav id="driver-tabs" role="tablist" data-i18n-label="myWork">
-        <button id="tab-work" type="button" role="tab" aria-selected="true" aria-controls="work-panel" data-i18n="workTab">Công việc</button>
-        <button id="tab-batch" type="button" role="tab" aria-selected="false" aria-controls="batch-panel" data-i18n="batchTab">Đợt &amp; lũy kế</button>
-        <button id="tab-diary" type="button" role="tab" aria-selected="false" aria-controls="diary-panel" data-i18n="diaryTab">Nhật ký</button>
-      </nav>
-      <p id="message" class="notice" role="status" hidden></p><p id="page-error" class="error" role="alert" hidden></p>
-      <section id="notifications-panel" class="card" hidden><details><summary data-i18n="notification">Thông báo từ Trưởng Cơ giới XN</summary><div id="notifications"></div></details></section>
-      <section id="work-panel" role="tabpanel" aria-labelledby="tab-work">
-        <div class="table-wrap"><table id="work-table" data-i18n-label="assignmentTitle"><thead id="work-table-head"></thead><tbody id="tasks"></tbody></table></div>
-      </section>
-      <section id="batch-panel" role="tabpanel" aria-labelledby="tab-batch" hidden><div id="batches"></div></section>
-      <section id="diary-panel" role="tabpanel" aria-labelledby="tab-diary" hidden>
-        <div class="diary-tools">
-          <label for="status"><span class="sr-only" data-i18n="status">Trạng thái</span><select id="status">
-            <option value="" data-i18n="all">Tất cả</option><option value="DRAFT" data-i18n="DRAFT">Nháp</option>
-            <option value="SUBMITTED_ON_TIME" data-i18n="SUBMITTED_ON_TIME">Chờ xác nhận</option><option value="ACCEPTED" data-i18n="ACCEPTED">Hoàn thành</option>
-            <option value="REVISION_REQUESTED" data-i18n="REVISION_REQUESTED">Cần sửa</option>
-          </select></label>
-          <div class="columns" role="group" data-i18n-label="columns">
-            <button id="columns-main" type="button" aria-pressed="true" data-i18n="core">Cột chính</button>
-            <button id="columns-all" type="button" aria-pressed="false" data-i18n="allCols">Hiện tất cả</button>
+      <section id="work">
+        <div class="workspace-head">
+          <h1 id="heading"></h1>
+          <p id="day-label"></p>
+          <div class="date-control">
+            <button id="day-before" type="button" data-i18n-label="previousDay" aria-label="Ngày trước">‹</button>
+            <label class="sr-only" for="date" data-i18n="workDate">Ngày làm việc</label><input id="date" type="date" required>
+            <button id="day-after" type="button" data-i18n-label="nextDay" aria-label="Ngày sau">›</button>
           </div>
         </div>
-        <div class="table-wrap"><table id="diary-table" data-i18n-label="driverDiary"><thead id="diary-table-head"></thead><tbody id="diary-table-body"></tbody></table></div>
-        <div id="pagination" class="pagination" hidden><button id="previous" type="button" data-i18n="previous">Trang trước</button><span id="page-label"></span><button id="next" type="button" data-i18n="next">Trang sau</button></div>
-        <details id="activity-panel" class="card"><summary data-i18n="activity">Báo xe không hoạt động</summary>
-          <form id="activity-form" class="grid">
-            <label><span data-i18n="asset">Xe/MMTB</span><select id="activity-asset" required></select></label>
-            <label><span data-i18n="activityKind">Tình trạng</span><select id="activity-kind">
-              <option value="READY_IDLE" data-i18n="READY_IDLE">Sẵn sàng, không hoạt động</option>
-              <option value="BROKEN_WAITING" data-i18n="BROKEN_WAITING">Hỏng, chờ xử lý</option>
-              <option value="IN_WORKSHOP" data-i18n="IN_WORKSHOP">Đang sửa chữa / bảo dưỡng</option>
-            </select></label>
-            <label><span data-i18n="receivedFuel">Nhiên liệu nhận (lít)</span><input id="activity-fuel" type="number" inputmode="decimal" min="0" step="any" required></label>
-            <label class="wide"><span data-i18n="reason">Lý do</span><textarea id="activity-reason" maxlength="2000" required></textarea></label>
-            <label class="wide"><span data-i18n="lateReason">Nguyên nhân nhập bù</span><textarea id="activity-late-reason" maxlength="2000"></textarea></label>
-            <button type="submit" id="activity-send" class="primary" data-i18n="sendActivity">Gửi tình trạng xe</button>
-            <button type="button" id="activity-cancel" data-i18n="cancel" hidden>Hủy</button>
-          </form>
-          <p id="activity-message" role="status" hidden></p><div id="activity-reports"></div>
-        </details>
+        <div id="stats" class="card" hidden>
+          <div><b id="total"></b><span data-i18n="assigned"></span></div>
+          <div><b id="received"></b><span data-i18n="acknowledged"></span></div>
+          <div><b id="waiting"></b><span data-i18n="waiting"></span></div>
+        </div>
+        <p id="message" class="notice" role="status" hidden></p>
+        <div id="work-list" class="work-list"></div>
       </section>
+      <section id="profile" hidden>
+        <h1 data-i18n="profile"></h1>
+        <div id="profile-info" class="card"></div>
+        <button id="logout" type="button" data-i18n="signOut"></button>
+      </section>
+      <p id="page-error" class="error" role="alert" hidden></p>
+      <nav>
+        <button id="today" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5H4v16h16V5h-2M8 3h8v4H8zM8 14l3 3 5-6"/></svg><span data-i18n="today"></span></button>
+        <button id="upcoming" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v16H3zM3 10h18M7 3v4m10-4v4m-5 7v4m-2-2h4"/></svg><span data-i18n="upcoming"></span></button>
+        <button id="history" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v6l4 2"/></svg><span data-i18n="history"></span></button>
+        <button id="personal" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 7 0 0 1 16 0Z"/></svg><span data-i18n="personal"></span></button>
+      </nav>
     </section>
   </main>
-
-  <dialog id="report-dialog" aria-labelledby="dialog-title">
-    <form id="report-form" novalidate>
-      <header class="dialog-head"><h2 id="dialog-title">Nhật ký công việc</h2><button id="close-dialog" type="button" data-i18n-label="close" aria-label="Đóng">×</button></header>
-      <div class="dialog-body">
-        <div id="work-summary" class="work-summary"></div>
-        <p id="form-error" class="error" role="alert" hidden></p>
-        <p id="return-reason" class="notice" hidden></p>
-        <p id="lock-notice" class="notice" data-i18n="locked" hidden></p>
-        <fieldset id="report-fields">
-          <section class="entry-section">
-            <h3 data-i18n="metrics">Số liệu thực tế</h3>
-            <table class="driver-entry-table" data-i18n-label="metrics">
-              <tbody>
-                <tr><th scope="row"><label for="actualOutput"><span data-i18n="actualOutput">Khối lượng thực tế</span> <span id="display-unit"></span></label></th><td><input id="actualOutput" type="number" inputmode="decimal" min="0" step="any" required></td></tr>
-                <tr><th scope="row"><label for="receivedFuel" data-i18n="receivedFuel">Nhiên liệu nhận (lít)</label></th><td><input id="receivedFuel" type="number" inputmode="decimal" min="0" step="any" required></td></tr>
-                <tr><th colspan="2" class="entry-subhead" scope="colgroup" data-i18n="meterAndNotes">Đồng hồ và ghi chú</th></tr>
-                <tr><th scope="row"><label for="meterStart" data-i18n="meterStart">Đồng hồ đầu</label></th><td><input id="meterStart" type="number" inputmode="decimal" min="0" step="any" required></td></tr>
-                <tr><th scope="row"><label for="meterEnd" data-i18n="meterEnd">Đồng hồ cuối</label></th><td><input id="meterEnd" type="number" inputmode="decimal" min="0" step="any" required></td></tr>
-                <tr><th scope="row"><label for="actualHours" data-i18n="actualHours">Giờ làm thực tế</label></th><td><input id="actualHours" type="number" inputmode="decimal" min="0" max="24" step="any"></td></tr>
-                <tr><th scope="row"><label for="idleHours" data-i18n="idleHours">Giờ ngừng</label></th><td><input id="idleHours" type="number" inputmode="decimal" min="0" max="24" step="any" required></td></tr>
-              </tbody>
-            </table>
-            <p id="meter-total" class="muted"></p>
-            <label for="notes"><span data-i18n="notes">Ghi chú</span><textarea id="notes" rows="2" maxlength="2000"></textarea></label>
-          </section>
-          <details id="extras">
-            <summary data-i18n="extras">Thông tin bổ sung</summary>
-            <div class="grid">
-              <label id="asset-label" for="report-asset" hidden><span data-i18n="asset">Xe/MMTB</span><select id="report-asset" required></select></label>
-              <label for="team-leader"><span data-i18n="teamLeaderName">Đội trưởng quản lý</span><select id="team-leader" required></select></label>
-              <label for="supplemental-asset"><span data-i18n="supplemental">Thiết bị bổ sung</span><select id="supplemental-asset"></select></label>
-              <label for="meter-type"><span data-i18n="meterType">Loại đồng hồ</span><select id="meter-type"><option value="HOURS" data-i18n="HOURS">Giờ máy (h)</option><option value="KM" data-i18n="KM">Quãng đường (km)</option></select></label>
-              <label id="meter-epoch-label" for="meter-epoch" hidden><span data-i18n="meterEpoch">Lần thay đồng hồ</span><select id="meter-epoch"></select></label>
-              <label for="output-unit"><span data-i18n="outputUnit">ĐVT</span><input id="output-unit" maxlength="50"></label>
-              <label for="fuelRate"><span data-i18n="fuelRate">Định mức nhiên liệu</span> <span id="fuel-unit">(l/h)</span><input id="fuelRate" type="number" inputmode="decimal" min="0" step="any" required></label>
-              <label for="standard-fuel" hidden><span data-i18n="standardFuel">Tiêu hao theo định mức (lít)</span><input id="standard-fuel" readonly></label>
-              <label id="late-entry-field" for="late-entry-reason" class="wide"><span data-i18n="lateReason">Nguyên nhân nhập bù</span><textarea id="late-entry-reason" rows="2" maxlength="2000"></textarea></label>
-              <label id="revision-label" for="revision-reason" class="wide" hidden><span data-i18n="revisionReason">Lý do sửa</span><textarea id="revision-reason" rows="2" maxlength="2000"></textarea></label>
-            </div>
-          </details>
-        </fieldset>
-        <details id="assignment-info"><summary data-i18n="assignmentInfo">Thông tin phân công</summary><dl id="assigned-fields" class="facts"></dl></details>
-        <details id="report-history" hidden><summary data-i18n="history">Lịch sử nhật ký</summary><div id="history"></div></details>
-      </div>
-      <footer id="dialog-foot" class="dialog-foot">
-        <button id="save-draft" type="button" data-i18n="draft">Lưu nháp</button>
-        <button id="send-report" class="primary" type="submit" data-i18n="send">Gửi duyệt</button>
-      </footer>
-    </form>
-  </dialog>
-  <script type="module" src="./driver-diary.js"></script>
+  <script type="module" src="./driver-diary.js?work-stop"></script>
 </body>
 </html>

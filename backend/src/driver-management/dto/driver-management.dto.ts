@@ -1,23 +1,36 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsDateString, IsEnum, IsInt, IsNotEmpty, IsOptional, IsString, Min, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Min, ValidateIf, MaxLength, ValidateNested } from 'class-validator';
 import { DriverManagementLevel, DriverManagementUnitStatus, DriverManagementUnitType, ManagementUnitManagerType } from '@prisma/client';
+
+// Archived rows may still hold DOI. Never offer it for new assignments.
+const unitTypes = Object.values(DriverManagementUnitType).filter(type => type !== 'DOI');
 
 export class DriverManagementUnitFilterDto {
   @ApiPropertyOptional() @IsOptional() @IsString() complexCode?: string;
   @ApiPropertyOptional({ enum: DriverManagementLevel }) @IsOptional() @IsEnum(DriverManagementLevel) level?: DriverManagementLevel;
-  @ApiPropertyOptional({ enum: DriverManagementUnitType }) @IsOptional() @IsEnum(DriverManagementUnitType) unitType?: DriverManagementUnitType;
+  @ApiPropertyOptional({ enum: unitTypes }) @IsOptional() @IsIn(unitTypes) unitType?: DriverManagementUnitType;
   @ApiPropertyOptional({ enum: DriverManagementUnitStatus }) @IsOptional() @IsEnum(DriverManagementUnitStatus) status?: DriverManagementUnitStatus;
   @ApiPropertyOptional() @IsOptional() @IsString() search?: string;
 }
 
+class EnterpriseRegionSnapshotDto {
+  @IsString() @IsNotEmpty() @MaxLength(191) enterpriseId: string;
+  @ValidateIf((_object, value) => value !== null) @IsString() @MaxLength(191) regionCatalogId: string | null;
+}
+export class AssignRegionEnterprisesDto {
+  @IsArray() @ArrayMaxSize(1000) @ArrayUnique() @IsString({ each: true }) @MaxLength(191, { each: true }) enterpriseIds: string[];
+  @IsArray() @ArrayMaxSize(1000) @ValidateNested({ each: true }) @Type(() => EnterpriseRegionSnapshotDto) expectedAssignments: EnterpriseRegionSnapshotDto[];
+}
+
 export class CreateDriverManagementUnitDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @IsNotEmpty() regionCatalogId?: string;
   @ApiPropertyOptional({ type: [Number] }) @IsOptional() @IsArray() @ArrayNotEmpty() @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) depotIds?: number[];
   @ApiProperty() @IsString() @IsNotEmpty() complexCode: string;
   @ApiProperty() @IsString() @IsNotEmpty() code: string;
   @ApiProperty() @IsString() @IsNotEmpty() name: string;
   @ApiProperty({ enum: DriverManagementLevel }) @IsEnum(DriverManagementLevel) level: DriverManagementLevel;
-  @ApiProperty({ enum: DriverManagementUnitType }) @IsEnum(DriverManagementUnitType) unitType: DriverManagementUnitType;
+  @ApiProperty({ enum: unitTypes }) @IsIn(unitTypes) unitType: DriverManagementUnitType;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) parentId?: number;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) mainDepotId?: number | null;
   @ApiPropertyOptional() @IsOptional() @IsString() managerName?: string;
@@ -26,6 +39,8 @@ export class CreateDriverManagementUnitDto {
 }
 
 export class UpdateDriverManagementUnitDto {
+  @ApiPropertyOptional() @ValidateIf((_, value) => value !== undefined) @IsString() @IsNotEmpty() @MaxLength(191) code?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @IsNotEmpty() regionCatalogId?: string;
   @ValidateIf((_, value) => value !== undefined) @IsArray() @ArrayMaxSize(200) @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) plannerEmployeeIds?: number[];
   @ValidateIf((_, value) => value !== undefined) @IsArray() @ArrayMaxSize(200) @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) expectedPlannerEmployeeIds?: number[];
   @ApiPropertyOptional({ type: [Number] }) @IsOptional() @IsArray() @ArrayNotEmpty() @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) depotIds?: number[];
@@ -34,12 +49,19 @@ export class UpdateDriverManagementUnitDto {
   @ApiPropertyOptional() @IsOptional() @IsString() reason?: string;
   @ApiPropertyOptional() @ValidateIf((_, value) => value !== undefined && value !== null) @Type(() => Number) @IsInt() @Min(1) expectedEmployeeId?: number | null;
   @ApiPropertyOptional() @IsOptional() @IsString() @IsNotEmpty() name?: string;
-  @ApiPropertyOptional({ enum: DriverManagementUnitType }) @IsOptional() @IsEnum(DriverManagementUnitType) unitType?: DriverManagementUnitType;
+  @ApiPropertyOptional({ enum: unitTypes }) @IsOptional() @IsIn(unitTypes) unitType?: DriverManagementUnitType;
   @ApiPropertyOptional({ enum: DriverManagementUnitStatus }) @IsOptional() @IsEnum(DriverManagementUnitStatus) status?: DriverManagementUnitStatus;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) mainDepotId?: number | null;
   @ApiPropertyOptional() @IsOptional() @IsString() managerName?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() managerPhone?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() description?: string;
+}
+
+export class ConfigureMechanicalUnitDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) managementUnitId?: number;
+  @IsOptional() @IsString() @IsNotEmpty() regionCatalogId?: string;
+  @IsArray() @ArrayNotEmpty() @ArrayUnique() @IsInt({ each: true }) @Min(1, { each: true }) depotIds: number[];
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) mainDepotId?: number;
 }
 
 export class AssignDriverManagementDto {

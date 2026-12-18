@@ -10,6 +10,10 @@ export class VehicleFilterDto extends PaginationDto {
   @IsOptional() @IsIn(['KLH', 'THUÊ'])
   ownership?: 'KLH' | 'THUÊ';
 
+  @ApiPropertyOptional({ description: 'Kèm loại sửa chữa hoặc bảo dưỡng đang thực hiện', enum: ['true'] })
+  @IsOptional() @IsIn(['true'])
+  workshopActivity?: 'true';
+
   @ApiPropertyOptional({ enum: ['ACTIVE', 'EXPIRED', 'MISSING_DATES', 'PAUSED'] })
   @IsOptional() @IsIn(['ACTIVE', 'EXPIRED', 'MISSING_DATES', 'PAUSED'])
   rentalStatus?: 'ACTIVE' | 'EXPIRED' | 'MISSING_DATES' | 'PAUSED';

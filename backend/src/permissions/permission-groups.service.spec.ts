@@ -10,10 +10,12 @@ describe("Permission group lifecycle", () => {
       delete: jest.fn(),
     },
     user: { findUnique: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
-    employeeRecord: { findUnique: jest.fn() },
+    employeeRecord: { findUnique: jest.fn(), update: jest.fn() },
     driverManagementUnit: { findMany: jest.fn() },
     driverManagementAccessScope: { deleteMany: jest.fn(), createMany: jest.fn() },
     operationalAuditLog: { create: jest.fn() },
+    unitPersonnelAssignment: { findFirst: jest.fn() },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
   const service = new PermissionGroupsService(db as never);
@@ -21,6 +23,39 @@ describe("Permission group lifecycle", () => {
     jest.resetAllMocks();
     db.catalogItem.count.mockImplementation(({ where }) => where.code.in.length);
     db.$transaction.mockImplementation((fn) => fn(db));
+  });
+  it.each(['DRIVER', 'A04', 'A05', 'A06', 'REPAIR_STAFF'])('lets Fleet Admin switch any valid action on and off for %s', async code => {
+    const permissions = { fleet: ['view', 'edit'], workPlans: ['view'], dailyReports: ['view', 'confirm'], menuAdminAudit: ['view', 'export'] };
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 4, code, permissions: {} });
+    await service.update(4, { permissions }, 'editor', true);
+    await service.update(4, { permissions: { workPlans: [] } }, 'editor', true);
+    expect(db.fleetPermissionGroup.update).toHaveBeenCalledTimes(2);
+    await expect(service.update(4, { permissions }, 'editor')).rejects.toThrow();
+    await expect(service.update(4, { permissions: { workPlans: ['invalid'] } }, 'editor', true)).rejects.toThrow();
+    await expect(service.update(4, { permissions: { menuCatalogJobs: ['view'] } }, 'editor', true)).rejects.toThrow();
+  });
+  it('stores vehicle type import on its own menu and requires the parent view', async () => {
+    const dto = {
+      code: 'ENTRY_FLEET', name: 'Nhập liệu thử', isActive: true,
+      permissions: { catalogs: ['view', 'create', 'edit'], menuCatalogVehicles: ['view', 'import'] },
+    };
+    await service.create(dto, 'admin');
+    expect(db.fleetPermissionGroup.create).toHaveBeenCalledWith({ data: expect.objectContaining({ permissions: dto.permissions }) });
+    await expect(service.create({ ...dto, permissions: { menuCatalogVehicles: ['view', 'import'] } }, 'admin'))
+      .rejects.toThrow('Quyền menu con cần kèm quyền Hiển thị');
+  });
+  it('saves driver work changes without regranting stored alert permissions', async () => {
+    const alerts = { alerts: ['view'], menuAlertsOpen: ['view'] };
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({
+      id: 28, code: 'DRIVER', permissions: { ...alerts, driverDailyReports: ['view'] },
+    });
+    const permissions = { ...alerts, driverDailyReports: ['view', 'confirm'] };
+    await service.update(28, { permissions }, 'admin');
+    expect(db.fleetPermissionGroup.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ permissions }),
+    }));
+    await expect(service.update(28, { permissions: { ...permissions, alerts: ['view', 'edit'] } }, 'admin'))
+      .rejects.toThrow('Nhóm Tài xế chỉ xem');
   });
   it('lets Admin grant a concrete regional scope to a TCG account while keeping operational privileges separate', async () => {
     db.user.findUnique.mockResolvedValue({ id: 7, role: 'FARM_MANAGER', application: 'FLEET', unit: 'KOUN_MOM', permissionGroupId: 4, permissionGroup: { code: 'A04' }, driverManagementScopes: [] });
@@ -128,15 +163,48 @@ describe("Permission group lifecycle", () => {
     await expect(service.assign(227, 17, 'BE01', [138], 1)).rejects.toThrow('đang hoạt động');
     expect(db.driverManagementAccessScope.deleteMany).not.toHaveBeenCalled();
   });
+  it('keeps the existing scope when an A05 employee is still assigned to a different unit', async () => {
+    setupA05();
+    db.user.findUnique.mockResolvedValue({ id: 227, role: 'FARM_MANAGER', unit: 'KOUN_MOM', application: 'FLEET', employeeRecordId: 284, enterpriseId: 'BE01', permissionGroup: { code: 'A05' }, driverManagementScopes: [{ managementUnitId: 138, complexCode: 'KOUN_MOM' }] });
+    db.driverManagementUnit.findMany.mockResolvedValue([{ id: 139, complexCode: 'KOUN_MOM', level: 'TEAM' }]);
+    db.unitPersonnelAssignment.findFirst.mockResolvedValue({ employeeName: 'Kế hoạch', managementUnit: { name: 'XN Chuối DP1' } });
+    await expect(service.assign(227, 17, undefined, [139], 1)).rejects.toThrow('XN Chuối DP1');
+    expect(db.driverManagementAccessScope.deleteMany).not.toHaveBeenCalled();
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
   it('does not create a new A05 account without an explicit XN vehicle scope', async () => {
     setupA05(); db.user.findUnique.mockResolvedValue(null); db.driverManagementUnit.findMany.mockResolvedValue([]);
     db.catalogItem.findFirst.mockResolvedValue({ code: 'KOUN_MOM' });
     await expect(service.createAccount({ employeeRecordId: 284, username: 'a05.new', fullName: 'Kế hoạch', password: 'sample', groupId: 17, complexes: ['KOUN_MOM'], enterpriseId: 'BE01' }, 1)).rejects.toThrow('một đơn vị');
     expect(db.$transaction).not.toHaveBeenCalled();
   });
-  it('keeps the driver group limited to personal diaries and notifications', async () => {
+  it.each([['a05.new', 'plan@fleet.test'], ['nv-284', 'NV-284']])('supports %s for a new A05 account while limiting it to the assigned unit', async (username, expectedUsername) => {
+    setupA05();
+    db.user.findUnique.mockResolvedValue(null);
+    db.catalogItem.findFirst.mockResolvedValue({ code: 'KOUN_MOM' });
+    db.employeeRecord.findUnique.mockResolvedValue({ id: 284, empCode: 'NV-284', email: ' Plan@Fleet.Test ', fullName: 'Kế hoạch', status: 'Đang làm việc', complex: 'KOUN_MOM', softwareRole: 'A05' });
+    db.user.create.mockResolvedValue({ id: 227 });
+    const dto = { employeeRecordId: 284, username, fullName: 'Kế hoạch', password: 'Example-Password-42', groupId: 17, complexes: ['KOUN_MOM'], managementUnitIds: [138], enterpriseId: 'BE01' };
+    db.unitPersonnelAssignment.findFirst.mockResolvedValueOnce({ employeeName: 'Kế hoạch', managementUnit: { name: 'XN hiện tại' } });
+    await expect(service.createAccount(dto, 1)).rejects.toThrow('đã được phân công tại XN hiện tại');
+    expect(db.user.create).not.toHaveBeenCalled();
+    await service.createAccount(dto, 1);
+    expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ username: expectedUsername, employeeRecordId: 284, enterpriseId: 'BE01' }) }));
+    expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { application: 'FLEET', employeeRecord: { email: 'plan@fleet.test' } } }));
+    expect(db.driverManagementAccessScope.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ managementUnitId: 138 })] });
+  });
+  it('keeps the driver group limited to viewing and acknowledging assignments', async () => {
     await expect(service.create({ code: 'DRIVER', name: 'Tài xế', permissions: { fleet: ['view'] } }, 'admin')).rejects.toThrow('Nhóm Tài xế');
-    await service.create({ code: 'DRIVER', name: 'Tài xế', permissions: { driverDailyReports: ['view', 'create', 'edit'], alerts: ['view'], menuAlertsOpen: ['view'] } }, 'admin');
+    await service.create({ code: 'DRIVER', name: 'Tài xế', permissions: { driverDailyReports: ['view', 'confirm'] } }, 'admin');
+    expect(db.fleetPermissionGroup.create).toHaveBeenCalled();
+  });
+  it('allows A05 to assign work and configure diary entry without approval', async () => {
+    await expect(service.create({
+      code: 'A05', name: 'Kế hoạch XN', permissions: { dailyReports: ['view', 'confirm'] },
+    }, 'admin')).rejects.toThrow('Kế hoạch XN chỉ được xem, nhập và sửa nháp nhật ký.');
+    await service.create({
+      code: 'A05', name: 'Kế hoạch XN', permissions: { workAssignments: ['view', 'create'], dailyReports: ['view', 'create', 'edit'], vehicleDayReports: ['view', 'create', 'edit'] },
+    }, 'admin');
     expect(db.fleetPermissionGroup.create).toHaveBeenCalled();
   });
   it('creates a driver through the group endpoint using a real driver employee, without management scopes', async () => {
@@ -147,6 +215,14 @@ describe("Permission group lifecycle", () => {
     await service.createAccount({ employeeRecordId: 90, username: 'driver.ui', fullName: 'Tài xế thử', password: 'sample', groupId: 20, complexes: ['KLH_MOI'] }, 1);
     expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ role: 'DRIVER', permissionGroupId: 20, employeeRecordId: 90, unit: 'KLH_MOI' }) }));
     expect(db.driverManagementAccessScope.createMany).not.toHaveBeenCalled();
+  });
+  it('rejects an ordinary HRM employee before creating an account through the group endpoint', async () => {
+    db.catalogItem.findFirst.mockResolvedValue({ code: 'KLH_MOI' });
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 20, code: 'ENTRY', isActive: true });
+    db.employeeRecord.findUnique.mockResolvedValue({ id: 90, fullName: 'Nhân viên HRM', softwareRole: 'EMPLOYEE', complex: 'KLH_MOI', status: 'Đang làm việc', email: 'employee@fleet.test' });
+    db.user.findUnique.mockResolvedValue(null);
+    await expect(service.createAccount({ employeeRecordId: 90, username: 'ordinary.ui', fullName: 'Nhân viên HRM', password: 'sample', groupId: 20, complexes: ['KLH_MOI'] }, 1)).rejects.toThrow('Phân vai trò phần mềm');
+    expect(db.user.create).not.toHaveBeenCalled();
   });
   it("stores the author with a new validated group", async () => {
     await service.create(

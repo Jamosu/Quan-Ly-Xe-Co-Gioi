@@ -43,6 +43,10 @@ export function receptionAgeError(attributes: FleetCatalogAttributes, condition 
   return '';
 }
 
+export function receiptYearsUnchanged(value: FleetCatalogAttributes, current?: FleetCatalogAttributes) {
+  return !!current?.receiptSource && (['firstUseYear', 'receivedYear', 'usedYearsAtReception'] as const).every(key => value[key] === current[key]);
+}
+
 export function vehicleCondition(condition = '', attributes: FleetCatalogAttributes = {}, reference = new Date()) {
   const kind = receptionConditionKind(condition);
   if (!kind) return 'Chưa xác định';

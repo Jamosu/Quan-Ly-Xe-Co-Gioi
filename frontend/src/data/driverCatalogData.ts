@@ -1,4 +1,11 @@
 import { getStoredData, setStoredData } from '../utils/storage';
+import type { DriverManagementUnitType } from '../api/driverManagementApi';
+
+export const unitTypeLabels: Record<Exclude<DriverManagementUnitType, 'DOI'>, string> = {
+  BAN: 'Ban', PHONG: 'Phòng', TRUNG_TAM: 'Trung tâm', XI_NGHIEP: 'Xí nghiệp',
+  NONG_TRUONG: 'Nông trường', TO: 'Tổ', KHAC: 'Khác',
+};
+export const unitTypeLabel = (type: DriverManagementUnitType) => type === 'DOI' ? 'Loại đã ngừng sử dụng' : unitTypeLabels[type];
 
 export interface DriverLicenseClassItem {
   id: string;
@@ -307,15 +314,6 @@ export const DEFAULT_UNIT_TYPES: DriverUnitTypeItem[] = [
     status: 'ACTIVE',
   },
   {
-    id: 'ut-doi',
-    code: 'DOI',
-    name: 'Đội cơ giới / Đội xe',
-    level: 'TEAM',
-    levelLabel: 'Cấp 3 - Đội/Tổ trực thuộc',
-    description: 'Đội máy kéo, Đội xe ben vận chuyển, Đội cơ điện công trình...',
-    status: 'ACTIVE',
-  },
-  {
     id: 'ut-to',
     code: 'TO',
     name: 'Tổ vận hành / Tổ máy',
@@ -365,7 +363,7 @@ export const setDriverEmploymentStatuses = (items: DriverEmploymentStatusItem[])
 };
 
 export const getDriverUnitTypes = (): DriverUnitTypeItem[] => {
-  return getStoredData(STORAGE_KEY_UNIT_TYPES, DEFAULT_UNIT_TYPES);
+  return getStoredData(STORAGE_KEY_UNIT_TYPES, DEFAULT_UNIT_TYPES).filter(item => item.code !== 'DOI');
 };
 
 export const setDriverUnitTypes = (items: DriverUnitTypeItem[]): void => {

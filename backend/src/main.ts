@@ -5,7 +5,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import * as cookieParser from 'cookie-parser';
-import { json, urlencoded } from 'express';
+import { browserPolicy, parseRequestBody } from './common/middleware/http-policy';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
@@ -17,27 +17,23 @@ import { jsonCompression } from './common/middleware/json-compression';
 
 async function bootstrap() {
   const application = backendApplication();
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { bodyParser: false });
   app.use(jsonCompression);
 
-  // Increase payload size limit for large catalog bulk-sync and Excel imports (>500MB)
-  app.use(json({ limit: '1000mb' }));
-  app.use(urlencoded({ extended: true, limit: '1000mb' }));
-
-  // Cookie Parser
-  app.use(cookieParser());
-
-  // CORS Configuration
+  const origins = (process.env.CORS_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173')
+    .split(',').map(value => value.trim()).filter(value => value && value !== '*' && value !== 'null');
+  app.getHttpAdapter().getInstance().disable('x-powered-by');
+  app.use(browserPolicy(origins));
   app.enableCors({
-    origin: (origin, callback) => {
-      const allowed = (process.env.CORS_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173').split(',').map(value => value.trim());
-      callback(null, !origin || allowed.includes('*') || allowed.includes(origin));
-    },
+    origin: origins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     exposedHeaders: ['Content-Disposition', 'X-Drive-File-Type'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With', 'X-Fleet-Complex', 'X-Fleet-Region', 'X-Fleet-Unit'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With', 'X-Fleet-Complex', 'X-Fleet-Region', 'X-Fleet-Unit', 'X-Fleet-Screen'],
   });
+
+  app.use(parseRequestBody);
+  app.use(cookieParser());
 
   // Global Prefix
   app.setGlobalPrefix('api');
@@ -55,9 +51,23 @@ async function bootstrap() {
   );
 
   // Global Filters & Interceptors
-  app.useGlobalFilters(new HttpExceptionFilter());
-  app.useGlobalInterceptors(new HeaderViewScopeInterceptor(app.get(PrismaService)), new LoggingInterceptor(app.get(PrismaService)), new TransformInterceptor());
+  const audit = new LoggingInterceptor(app.get(PrismaService));
+  app.useGlobalFilters(new HttpExceptionFilter(audit));
+  app.useGlobalInterceptors(new HeaderViewScopeInterceptor(app.get(PrismaService)), audit, new TransformInterceptor());
 
+  const showDocs = process.env.NODE_ENV !== 'production' || process.env.ENABLE_SWAGGER === 'true';
+  if (showDocs) configureDocs(app);
+
+  const port = process.env.PORT || 3001;
+  await app.listen(port, '0.0.0.0');
+
+  console.log(`=======================================================`);
+  console.log(`🚀 THACO AGRI ${application || ''} Backend API Server: http://localhost:${port}/api`);
+  if (showDocs) console.log(`📚 Swagger OpenAPI Documentation: http://localhost:${port}/api/docs`);
+  console.log(`=======================================================`);
+}
+
+function configureDocs(app: import('@nestjs/common').INestApplication) {
   // Swagger Documentation Setup
   const config = new DocumentBuilder()
     .setTitle('THACO AGRI - Hệ Thống Số Hóa Quản Lý Xe Cơ Giới & PTVC')
@@ -92,20 +102,11 @@ async function bootstrap() {
     customSiteTitle: 'THACO AGRI - API Swagger Docs',
     customCss: '.swagger-ui .topbar { background-color: #14532d; }',
     swaggerOptions: {
-      persistAuthorization: true,
+      persistAuthorization: false,
       docExpansion: 'none',
       filter: true,
     },
   });
-
-  const port = process.env.PORT || 3001;
-  await app.listen(port, '0.0.0.0');
-
-  console.log(`=======================================================`);
-  console.log(`🚀 THACO AGRI ${application || ''} Backend API Server: http://localhost:${port}/api`);
-  console.log(`📚 Swagger OpenAPI Documentation: http://localhost:${port}/api/docs`);
-  console.log(`=======================================================`);
 }
 
-// Trigger watcher reload
 bootstrap();

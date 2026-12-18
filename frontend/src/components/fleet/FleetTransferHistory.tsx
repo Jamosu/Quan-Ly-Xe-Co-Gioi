@@ -129,7 +129,7 @@ export const FleetTransferHistory: React.FC<Props> = ({ vehicleId, implementId, 
       title={`GN-${record.id} · ${record.kind === 'INITIAL_ALLOCATION' ? 'Phân bổ' : record.kind === 'RECALL' ? 'Thu hồi' : record.kind === 'ADMIN_BASELINE' ? 'Biên bản mặc định do Admin cấp' : 'Điều chuyển'}`}
       from={record.fromUnitName || 'Chưa phân bổ'} to={record.toUnitName}
       period={`${record.kind === 'ADMIN_BASELINE' ? 'Căn cứ tạm từ ngày' : record.stage === 'COMPLETED' ? 'Ngày hiệu lực' : 'Ngày trên hồ sơ'}: ${dateText(record.requestedDate)}`} createdAt={record.createdAt}
-      documentAuthor={record.kind === 'ADMIN_BASELINE' || record.events.some(event => event.action === 'prepare_handover') ? {
+      documentAuthor={record.kind === 'ADMIN_BASELINE' || record.events.some(event => ['prepare_handover', 'complete_signed'].includes(event.action)) ? {
         label: record.kind === 'ADMIN_BASELINE' ? 'Người cấp biên bản mặc định' : 'Người lập biên bản',
         name: allocationDocumentAuthor(record),
       } : undefined}

@@ -1,27 +1,62 @@
+import { canUsePath } from './store/usePermissions';
+import { WorkLocationProposalsPage } from './pages/master-data/WorkLocationProposalsPage';
 import React, { lazy, Suspense, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { MainLayout } from './layouts/MainLayout';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { apiClient, getSessionToken } from './api/client';
 import { connectOperationalRealtime } from './realtime/operationalRealtime';
 import { WORKSHOP_ROUTES } from './config/workshopRoutes';
+import { FLEET_MAINTENANCE_STANDARDS_ENABLED } from '../../backend/src/permissions/permission-catalog';
 import { useAppStore } from './store/useAppStore';
 
-function LegacyWorkDiaryRedirect() { const location = useLocation(); const params = new URLSearchParams(location.search); params.set('view', 'assignments'); return <Navigate replace to={`/nhap-bao-cao-ngay?${params}`} />; }
+function LegacyAllocationDecisionsRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={{ pathname: new URLSearchParams(search).has('transferId') ? '/doi-xe/lich-su' : '/doi-xe/phan-xe', search }} replace />;
+}
+
+function LegacyWorkDiaryRedirect() {
+  const { search } = useLocation();
+  const params = new URLSearchParams(search);
+  if (params.has('assignmentId')) {
+    const date = params.get('date');
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) params.set('month', date.slice(0, 7));
+    params.delete('view');
+    params.delete('assignmentId');
+    params.delete('date');
+    params.delete('reportId');
+    return <Navigate replace to={`/nhap-bao-cao-ngay/nhap-hang-loat?${params}`} />;
+  } else if (params.get('edit') === '1') params.set('view', 'assignments');
+  if (params.get('edit') !== '1') params.delete('reportId');
+  params.delete('assignmentId');
+  params.delete('date');
+  return <Navigate replace to={`/nhap-bao-cao-ngay?${params}`} />;
+}
+
+function LegacyUnplannedWorkRedirect() { const { search } = useLocation(); return <Navigate replace to={{ pathname: '/giao-cong-viec/ngoai-ke-hoach', search }} />; }
+
+function LegacyPlanAssignmentsRedirect() {
+  const { planId } = useParams();
+  const { search, state } = useLocation();
+  const params = new URLSearchParams(search);
+  const assigning = params.get('mode') === 'assign' || params.has('batchId');
+  params.delete('mode');
+  if (assigning && planId) params.set('planId', planId);
+  return <Navigate replace to={{ pathname: assigning ? '/giao-cong-viec/them-trong-ngay' : '/giao-cong-viec', search: params.toString() }}
+    state={{ assignmentBack: state?.pendingWorkBack }} />;
+}
 
 const LoginPage = lazy(() => import('./pages/auth/LoginPage').then(m => ({ default: m.LoginPage })));
 const DiaryCompliancePage = lazy(() => import('./pages/reports/DiaryCompliancePage').then(m => ({ default: m.DiaryCompliancePage })));
 const VehicleDayPage = lazy(() => import('./pages/reports/VehicleDayPage').then(m => ({ default: m.VehicleDayPage })));
 const WorkplacePage = lazy(() => import('./pages/dashboard/WorkplacePage').then(m => ({ default: m.WorkplacePage })));
 const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage').then(m => ({ default: m.DashboardPage })));
-const PlanAssignmentsPage = lazy(() => import('./pages/reports/OperationalRecordPages').then(m => ({ default: m.PlanAssignmentsPage })));
 const WorkRecordPage = lazy(() => import('./pages/reports/OperationalRecordPages').then(m => ({ default: m.WorkRecordPage })));
 const DiaryRecordPage = lazy(() => import('./pages/reports/OperationalRecordPages').then(m => ({ default: m.DiaryRecordPage })));
 const UnplannedDiaryPage = lazy(() => import('./pages/reports/UnplannedDiaryPage').then(m => ({ default: m.UnplannedDiaryPage })));
 const WorkPlansPage = lazy(() => import('./pages/reports/WorkPlansPage').then(m => ({ default: m.WorkPlansPage })));
 const WorkExceptionsPage = lazy(() => import('./pages/reports/WorkExceptionsPage').then(m => ({ default: m.WorkExceptionsPage })));
 const ExceptionExplanationsPage = lazy(() => import('./pages/reports/ExceptionExplanationsPage').then(m => ({ default: m.ExceptionExplanationsPage })));
-const DiaryControlsPage = lazy(() => import('./pages/reports/DiaryControlsPage').then(m => ({ default: m.DiaryControlsPage })));
 const OperationalInsightsPage = lazy(() => import('./pages/reports/OperationalInsightsPage').then(m => ({ default: m.OperationalInsightsPage })));
 const GPSRealtimePage = lazy(() => import('./pages/gps/GPSRealtimePage').then(m => ({ default: m.GPSRealtimePage })));
 const GPSPlaybackPage = lazy(() => import('./pages/gps/GPSPlaybackPage').then(m => ({ default: m.GPSPlaybackPage })));
@@ -31,7 +66,6 @@ const OfflineLogsPage = lazy(() => import('./pages/gps/OfflineLogsPage').then(m 
 const FleetAssetsPage = lazy(() => import('./pages/fleet/FleetAssetsPage').then(m => ({ default: m.FleetAssetsPage })));
 const VehicleRequestsPage = lazy(() => import('./pages/fleet/VehicleRequestsPage').then(m => ({ default: m.VehicleRequestsPage })));
 const AllocationHistoryPage = lazy(() => import('./pages/fleet/AllocationHistoryPage').then(m => ({ default: m.AllocationHistoryPage })));
-const AllocationDecisionsPage = lazy(() => import('./pages/fleet/AllocationDecisionsPage').then(m => ({ default: m.AllocationDecisionsPage })));
 const UnitAssignmentPage = lazy(() => import('./pages/fleet/UnitAssignmentPage').then(m => ({ default: m.UnitAssignmentPage })));
 const FleetBorrowingPage = lazy(() => import('./pages/fleet/FleetBorrowingPage').then(m => ({ default: m.FleetBorrowingPage })));
 const GPSSensorsPage = lazy(() => import('./pages/fleet/GPSSensorsPage').then(m => ({ default: m.GPSSensorsPage })));
@@ -40,17 +74,21 @@ const InspectionInsurancePage = lazy(() => import('./pages/workshop/InspectionIn
 const WorkshopRequestsPage = lazy(() => import('./pages/workshop/WorkshopRequestsPage'));
 const DamagedAssetsPage = lazy(() => import('./pages/workshop/DamagedAssetsPage').then(m => ({ default: m.DamagedAssetsPage })));
 const MaintenancePlanPage = lazy(() => import('./pages/workshop/MaintenancePlanPage').then(m => ({ default: m.MaintenancePlanPage })));
-const UnresolvedAlertsPage = lazy(() => import('./pages/alerts/UnresolvedAlertsPage').then(m => ({ default: m.UnresolvedAlertsPage })));
+function LegacyAlertsRedirect() {
+  const home = ['/workplace','/dashboard','/doi-xe/ho-so-xe','/nhap-bao-cao-ngay','/doi-xe/lich-su','/canh-bao/lich-su'].find(path => canUsePath(path));
+  return <Navigate replace to={home || '/dashboard'} />;
+}
 const AlertHistoryPage = lazy(() => import('./pages/alerts/AlertHistoryPage').then(m => ({ default: m.AlertHistoryPage })));
 const AlertThresholdsPage = lazy(() => import('./pages/alerts/AlertThresholdsPage').then(m => ({ default: m.AlertThresholdsPage })));
 const ViolationStatsPage = lazy(() => import('./pages/alerts/ViolationStatsPage').then(m => ({ default: m.ViolationStatsPage })));
 const CrossKLHReportPage = lazy(() => import('./pages/reports/CrossKLHReportPage').then(m => ({ default: m.CrossKLHReportPage })));
 const DispatchOrderReportPage = lazy(() => import('./pages/reports/DispatchOrderReportPage').then(m => ({ default: m.DispatchOrderReportPage })));
 const DailyReportEntryPage = lazy(() => import('./pages/reports/DailyReportEntryPage').then(m => ({ default: m.DailyReportEntryPage })));
-const WorkDailyReportsPage = lazy(() => import('./pages/reports/WorkDailyReportsPage').then(m => ({ default: m.WorkDailyReportsPage })));
 const FleetWorkAssignmentPage = lazy(() => import('./pages/reports/FleetWorkAssignmentPage').then(m => ({ default: m.FleetWorkAssignmentPage })));
 const FleetWorkBatchesPage = lazy(() => import('./pages/reports/FleetWorkBatchesPage').then(m => ({ default: m.FleetWorkBatchesPage })));
 const DailyReportCreatePage = lazy(() => import('./pages/reports/DailyReportCreatePage').then(m => ({ default: m.DailyReportCreatePage })));
+const DailyReportBatchPage = lazy(() => import('./pages/reports/DailyReportBatchPage').then(m => ({ default: m.DailyReportBatchPage })));
+const DailyReportReopenPage = lazy(() => import('./pages/reports/DailyReportReopenPage').then(m => ({ default: m.DailyReportReopenPage })));
 const FleetWorkCatalogPage = lazy(() => import('./pages/master-data/FleetWorkCatalogPage').then(m => ({ default: m.FleetWorkCatalogPage })));
 const FleetCatalogsPage = lazy(() => import('./pages/master-data/FleetCatalogsPage').then(m => ({ default: m.FleetCatalogsPage })));
 const GpsSettingsPage = lazy(() => import('./pages/master-data/GpsSettingsPage').then(m => ({ default: m.GpsSettingsPage })));
@@ -66,6 +104,12 @@ const AuditLogsPage = lazy(() => import('./pages/permissions/AuditLogsPage').the
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then(m => ({ default: m.NotFoundPage })));
 
 const FieldInspectionsPage = lazy(() => import('./pages/fleet/FieldInspectionsPage').then(m => ({ default: m.FieldInspectionsPage })));
+
+function DriverWorkRedirect() {
+  const driverPage = '/nhat-ky-tai-xe.html';
+  useEffect(() => { window.location.replace(driverPage); }, []);
+  return <a className="m-4 inline-block font-semibold text-primary underline" href={driverPage}>Mở trang công việc tài xế</a>;
+}
 
 export const App: React.FC = () => {
   useEffect(() => {
@@ -102,9 +146,10 @@ export const App: React.FC = () => {
         {/* Public Login Route */}
         <Route path="/login" element={<LoginPage />} />
 
-        <Route path="/mobile/driver" element={<ProtectedRoute><WorkDailyReportsPage /></ProtectedRoute>} />
-        <Route path="/mobile/driver/tinh-trang-xe" element={<ProtectedRoute><DiaryControlsPage /></ProtectedRoute>} />
+        <Route path="/mobile/driver/*" element={<DriverWorkRedirect />} />
+        <Route path="/doi-xe/quyet-dinh-tgd" element={<ProtectedRoute><LegacyAllocationDecisionsRedirect /></ProtectedRoute>} />
 
+        <Route path="/gps/lop-phu-kmz" element={<Navigate replace to="/gps/geofence" />} />
         {/* Protected Application Routes */}
         <Route
           path="/"
@@ -142,8 +187,8 @@ export const App: React.FC = () => {
           <Route path="gps/offline-logs" element={<OfflineLogsPage />} />
 
           {/* Module C: Fleet */}
-          <Route path="doi-xe" element={<FleetAssetsPage />} />
-          <Route path="doi-xe/xe-thue" element={<FleetAssetsPage />} />
+          <Route path="doi-xe" element={<FleetAssetsPage key="doi-xe" defaultCollapsed />} />
+          <Route path="doi-xe/xe-thue" element={<FleetAssetsPage key="doi-xe/xe-thue" defaultCollapsed />} />
           <Route path="doi-xe/mau" element={<Navigate to="/doi-xe/ho-so-xe" replace />} />
           <Route path="doi-xe/ho-so-xe" element={<FleetAssetsPage />} />
           <Route path="doi-xe/mmtb" element={<FleetAssetsPage />} />
@@ -152,8 +197,7 @@ export const App: React.FC = () => {
           <Route path="doi-xe/thiet-bi" element={<FleetAssetsPage />} />
           <Route path="doi-xe/nhu-cau-bo-sung" element={<VehicleRequestsPage />} />
           <Route path="doi-xe/lich-su-phan-xe" element={<AllocationHistoryPage />} />
-          <Route path="doi-xe/quyet-dinh-tgd" element={<AllocationDecisionsPage />} />
-          <Route path="doi-xe/phan-xe" element={<UnitAssignmentPage />} />
+          <Route path="doi-xe/phan-xe" element={<UnitAssignmentPage defaultCollapsed />} />
           <Route path="doi-xe/gps-cam-bien" element={<GPSSensorsPage />} />
           <Route path="doi-xe/lich-su" element={<AllocationHistoryPage />} />
           <Route path="doi-xe/ho-so-xe/bien-dong" element={<FleetHistoryPage />} />
@@ -178,8 +222,9 @@ export const App: React.FC = () => {
           <Route path="nhien-lieu/*" element={<Navigate to="/doi-xe" replace />} />
 
           {/* Module K: Alerts & SOS */}
-          <Route path="canh-bao" element={<Navigate to="/canh-bao/chua-xu-ly" replace />} />
-          <Route path="canh-bao/chua-xu-ly" element={<UnresolvedAlertsPage />} />
+          <Route path="canh-bao" element={<LegacyAlertsRedirect />} />
+          <Route path="canh-bao/chua-xu-ly" element={<LegacyAlertsRedirect />} />
+          <Route path="thong-bao" element={<LegacyAlertsRedirect />} />
           <Route path="canh-bao/lich-su" element={<AlertHistoryPage />} />
           <Route path="canh-bao/cau-hinh" element={<AlertThresholdsPage />} />
           <Route path="canh-bao/thong-ke" element={<ViolationStatsPage />} />
@@ -187,17 +232,19 @@ export const App: React.FC = () => {
           {/* Module F: Reports */}
           <Route path="bao-cao" element={<Navigate to="/bao-cao/so-sanh-klh" replace />} />
           <Route path="nhap-bao-cao-ngay" element={<DailyReportEntryPage />} />
-          <Route path="nhap-bao-cao-ngay/phat-sinh" element={<UnplannedDiaryPage />} />
+          <Route path="nhap-bao-cao-ngay/nhap-hang-loat" element={<DailyReportBatchPage />} />
+          <Route path="nhap-bao-cao-ngay/mo-so" element={<DailyReportReopenPage />} />
+          <Route path="nhap-bao-cao-ngay/phat-sinh" element={<LegacyUnplannedWorkRedirect />} />
           <Route path="nhap-bao-cao-ngay/nhat-ky/:id" element={<DiaryRecordPage />} />
           <Route path="nhap-bao-cao-ngay/so-ke-hoach/:planId" element={<Navigate to="/nhap-bao-cao-ngay" replace />} />
           <Route path="nhap-bao-cao-ngay/theo-cong-viec" element={<LegacyWorkDiaryRedirect />} />
           <Route path="giao-cong-viec" element={<FleetWorkAssignmentPage />} />
-          <Route path="giao-cong-viec/tu-ke-hoach/:planId" element={<PlanAssignmentsPage />} />
+          <Route path="giao-cong-viec/tu-ke-hoach/:planId" element={<LegacyPlanAssignmentsRedirect />} />
           <Route path="giao-cong-viec/ngoai-ke-hoach" element={<UnplannedDiaryPage assignOnly />} />
           <Route path="giao-cong-viec/them-trong-ngay" element={<FleetWorkAssignmentPage key="work-day" screen="day" />} />
           <Route path="giao-cong-viec/:id/chinh-sua" element={<FleetWorkAssignmentPage key="work-edit" screen="edit" />} />
           <Route path="giao-cong-viec/:id/tiep-tuc" element={<FleetWorkAssignmentPage key="work-continue" screen="continue" />} />
-          <Route path="giao-cong-viec/:id/dieu-chinh-lich" element={<FleetWorkAssignmentPage key="work-schedule" screen="schedule" />} />
+          <Route path="giao-cong-viec/:id/dieu-chinh-lich" element={<FleetWorkAssignmentPage key="work-edit" screen="edit" />} />
           <Route path="giao-cong-viec/:id" element={<WorkRecordPage />} />
           <Route path="giao-cong-viec/dot-cong-viec" element={<FleetWorkBatchesPage />} />
           <Route path="nhap-bao-cao-ngay/tao-moi" element={<DailyReportCreatePage />} />
@@ -212,12 +259,13 @@ export const App: React.FC = () => {
           {/* Shared mechanical-fleet catalogs */}
           <Route path="phan-quyen/nhom-quyen" element={<PermissionGroupsPage />} />
           <Route path="phan-quyen/dau-moi-nhap-lieu" element={<Navigate to="/phan-quyen/nguoi-dung" replace />} />
+          <Route path="danh-muc/de-xuat-vi-tri" element={<WorkLocationProposalsPage />} />
           <Route path="danh-muc/cong-viec" element={<FleetWorkCatalogPage />} />
           <Route path="danh-muc" element={<FleetCatalogsPage />} />
           <Route path="danh-muc/nhom-xe" element={<Navigate to="/danh-muc/loai-xe?view=groups" replace />} />
           <Route path="danh-muc/trang-thai" element={<FleetReferenceCatalogPage key="statuses" type="ASSET_STATUS" />} />
           <Route path="danh-muc/loai-dang-kiem" element={<FleetReferenceCatalogPage key="inspection-types" type="INSPECTION_TYPE" />} />
-          <Route path="danh-muc/dinh-muc-bao-duong" element={<MaintenanceStandardsCatalogPage />} />
+          <Route path="danh-muc/dinh-muc-bao-duong" element={FLEET_MAINTENANCE_STANDARDS_ENABLED ? <MaintenanceStandardsCatalogPage /> : <Navigate to="/danh-muc" replace />} />
           <Route path="danh-muc/cau-hinh-gps" element={<GpsSettingsPage />} />
           <Route path="danh-muc/bieu-tuong-gps" element={<Navigate to="/danh-muc/cau-hinh-gps?tab=icons" replace />} />
           <Route path="danh-muc/ban-do-gps" element={<Navigate to="/danh-muc/cau-hinh-gps?tab=map" replace />} />

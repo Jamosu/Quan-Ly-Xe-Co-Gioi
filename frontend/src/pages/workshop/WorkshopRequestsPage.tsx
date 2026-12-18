@@ -47,6 +47,7 @@ const displayTime = (value?: string) => value ? new Date(value).toLocaleString('
 const localInput = (value?: string) => { if (!value) return ''; const date = new Date(value); return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19); };
 const input = 'mt-1 w-full rounded-xl border border-slate-200 bg-white p-2 text-sm';
 
+import { REPAIR_STAFF_GROUP } from '../../../../backend/src/permissions/permission-catalog';
 import { canUseScreen, usePermissions } from '../../store/usePermissions';
 export function WorkshopRequestsPage({ domain }: { domain?: RequestType }) {
   const location = useLocation();
@@ -54,7 +55,7 @@ export function WorkshopRequestsPage({ domain }: { domain?: RequestType }) {
   const type = domain || (location.pathname.endsWith('/sua-chua') || location.pathname.endsWith('/phieu-sua-chua') || params.get('tab') === 'repair' ? 'REPAIR' : 'MAINTENANCE');
   const view = params.get('view') === 'kanban' ? 'kanban' : 'table';
   const user = useAppStore(state => state.currentUser);
-  usePermissions();
+  const repairStaff = usePermissions().access?.groupCode === REPAIR_STAFF_GROUP;
   const permissionScreen = type==='REPAIR'?'repairs':type==='INSPECTION'?'inspection':'maintenance';
   const canWrite = ['SUPER_ADMIN', 'WORKSHOP_MANAGER'].includes(user?.role || '');
   const canEdit = canWrite && canUseScreen(permissionScreen,'edit');
@@ -102,7 +103,11 @@ export function WorkshopRequestsPage({ domain }: { domain?: RequestType }) {
     apiClient.get(`/workshop/requests/${requestId}`).then(response => { const data = unwrap(response); if (current === detailSequence.current && data.type === type) populate(data); }).catch(() => { if (current === detailSequence.current) setError('Không tải được chi tiết phiếu.'); });
     return () => { ++detailSequence.current; };
   }, [requestId, type]);
-  useEffect(() => { if (params.get('assetId') || (domain === 'INSPECTION' && params.get('section') === 'intake')) setCreate(true); }, [params.get('section')]);
+  const requestedAsset = params.get('assetId');
+  const requestedSection = params.get('section');
+  useEffect(() => {
+    if (canCreate && (requestedAsset || domain === 'INSPECTION' && requestedSection === 'intake')) setCreate(true);
+  }, [canCreate, domain, requestedAsset, requestedSection]);
   useEffect(() => {
     if (!create) return;
     const controller = new AbortController(); setAssetLoading(true);
@@ -119,7 +124,7 @@ export function WorkshopRequestsPage({ domain }: { domain?: RequestType }) {
   const close = () => { if (saving) return; setSelected(null); setDocument(null); changeParams({ requestId: null }); };
   const saveRequest = async (event: React.FormEvent) => {
     event.preventDefault(); if (!canEdit || !selected || saving) return;
-    if(!canUseScreen(permissionScreen,target==='CANCELLED'?'cancel':['COMPLETED','HANDED_OVER'].includes(target)?'confirm':'edit')) {setFormError('Chưa được cấp quyền thực hiện bước này.');return;}
+    if (!canUseStep(target)) {setFormError('Chưa được cấp quyền thực hiện bước này.');return;}
     setSaving(true); setFormError('');
     try {
       const payload = { ...edit, status: target, explanationReason: note.trim(), processedAt: new Date(processedAt).toISOString() };
@@ -130,7 +135,7 @@ export function WorkshopRequestsPage({ domain }: { domain?: RequestType }) {
     finally { setSaving(false); }
   };
   const saveDocument = async (event: React.FormEvent) => {
-    event.preventDefault(); if (!canEdit || !selected || !document || saving) return;
+    event.preventDefault(); if (!canEditDocument || !selected || !document || saving) return;
     setSaving(true); setFormError('');
     try {
       await apiClient.patch(`/workshop/requests/${selected.id}/documents/${document.type}`, { ...docForm, notes: docForm.notes.trim(), processedAt: new Date(docForm.processedAt).toISOString() });
@@ -148,11 +153,18 @@ export function WorkshopRequestsPage({ domain }: { domain?: RequestType }) {
     } catch (err: any) { setFormError(err?.response?.data?.message || 'Không lập được phiếu.'); }
     finally { setSaving(false); }
   };
-  const available = selected ? nextSteps[selected.status].filter(status => type !== 'INSPECTION' || !['WAITING_PARTS', 'WAITING_VENDOR'].includes(status)) : [];
+  const canUseStep = (step: Status) => canUseScreen(permissionScreen,
+    step === 'CANCELLED' ? 'cancel' : ['COMPLETED', 'HANDED_OVER'].includes(step) ? 'confirm' : 'edit');
+  const available = selected ? nextSteps[selected.status].filter(status =>
+    (!repairStaff || canUseStep(status)) && (type !== 'INSPECTION' || !['WAITING_PARTS', 'WAITING_VENDOR'].includes(status))) : [];
+  const canEditProgress = canEdit && !!selected && !terminal(selected.status)
+    && (!repairStaff || !['HANDED_OVER', 'CANCELLED'].includes(selected.status));
+  const canEditDocument = canEdit && !!selected && !terminal(selected.status)
+    && (!repairStaff || document?.type !== 'BM12_ACCEPTANCE');
   const card = (item: RequestItem) => <button key={item.id} onClick={() => open(item)} className="w-full rounded-xl border border-slate-200 bg-white p-3 text-left shadow-sm hover:border-primary"><b className="text-xs text-primary">{item.code}</b><div className="mt-2"><Badge size="sm" variant={item.status === 'CANCELLED' ? 'red' : item.status === 'COMPLETED' ? 'green' : 'blue'}>{statusLabels[item.status]}</Badge></div><p className="mt-2 line-clamp-2 text-xs font-semibold">{item.issueDescription}</p><p className="mt-2 truncate text-xs text-slate-500">{assetName(item)}</p><p className="mt-2 text-[11px] text-slate-500">Lập: {displayTime(item.createdAt)}</p><p className="text-[11px] text-slate-500">Xử lý: {displayTime(item.lastProcessedAt)}</p></button>;
-  const field = (key: string, label: string, fieldType = 'text') => <label className="block text-xs font-semibold text-slate-600">{label}<input type={fieldType} step={fieldType === 'datetime-local' ? 1 : undefined} min={fieldType === 'number' ? 0 : undefined} disabled={!canEdit || saving || terminal(selected?.status || 'RECEIVED')} value={edit[key] || (fieldType === 'number' ? 0 : '')} onChange={event => setEdit({ ...edit, [key]: fieldType === 'number' ? Number(event.target.value) : event.target.value })} className={input} /></label>;
+  const field = (key: string, label: string, fieldType = 'text') => <label className="block text-xs font-semibold text-slate-600">{label}<input type={fieldType} step={fieldType === 'datetime-local' ? 1 : undefined} min={fieldType === 'number' ? 0 : undefined} disabled={!canEditProgress || saving} value={edit[key] || (fieldType === 'number' ? 0 : '')} onChange={event => setEdit({ ...edit, [key]: fieldType === 'number' ? Number(event.target.value) : event.target.value })} className={input} /></label>;
   return <div className="space-y-5">
-    <WorkshopNavigation section={params.get('section') === 'intake' ? 'intake' : 'tracking'} domain={type === 'REPAIR' ? 'repair' : type === 'INSPECTION' ? 'inspection' : 'maintenance'} />
+    {!repairStaff && <WorkshopNavigation section={params.get('section') === 'intake' ? 'intake' : 'tracking'} domain={type === 'REPAIR' ? 'repair' : type === 'INSPECTION' ? 'inspection' : 'maintenance'} />}
     <div className="grid grid-cols-3 auto-rows-fr gap-2.5">{[
       { label: 'Đang xử lý', count: items.filter(item => !terminal(item.status)).length, border: 'border-sky-400', valueColor: 'text-sky-800', dot: 'bg-sky-500' },
       { label: 'Hoàn tất', count: items.filter(item => item.status === 'COMPLETED').length, border: 'border-emerald-500', valueColor: 'text-emerald-800', dot: 'bg-emerald-500' },
@@ -176,30 +188,30 @@ export function WorkshopRequestsPage({ domain }: { domain?: RequestType }) {
     {selected && <Modal isOpen onClose={() => { if (!document) close(); }} title={selected.code} subtitle={`${types[type]} · ${assetName(selected)}`} size="3xl" hideFooter><div className="space-y-5">
       <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 text-sm space-y-2"><div className="flex flex-wrap items-center justify-between gap-2"><span className="inline-flex items-center rounded-full bg-white px-2.5 py-0.5 text-xs font-bold text-slate-800 ring-1 ring-slate-200">{statusLabels[selected.status]}</span><span className="text-xs text-slate-500">Xử lý gần nhất: {displayTime(selected.lastProcessedAt)}</span></div><p className="text-xs text-slate-600">Lập phiếu: {displayTime(selected.createdAt)} · {selected.reportedBy?.fullName || 'Chưa ghi nhận người lập'}</p><p className="pt-1 font-medium text-slate-800">{selected.issueDescription}</p>{selected.status === 'CANCELLED' && <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-red-700">Lý do hủy: {selected.cancellationReason}. Cần tiếp nhận lại; tài sản chưa hoàn thành xử lý.</p>}</div>
       <div className="grid gap-5 lg:grid-cols-2"><form onSubmit={saveRequest} className="space-y-3">
-        {!terminal(selected.status) && canEdit && <><label className="block text-xs font-semibold">Bước cần ghi nhận<SelectText aria-label="Bước cần ghi nhận" disabled={saving} className={input} value={target} onChange={value => setTarget(value as Status)}><option value={selected.status}>Ghi nhận thêm tại bước hiện tại</option>{available.map(step => <option key={step} value={step}>{statusLabels[step]}</option>)}{target === 'CANCELLED' && <option value="CANCELLED">Hủy xử lý · về tiếp nhận</option>}</SelectText></label>
+        {canEditProgress && <><label className="block text-xs font-semibold">Bước cần ghi nhận<SelectText aria-label="Bước cần ghi nhận" disabled={saving} className={input} value={target} onChange={value => setTarget(value as Status)}><option value={selected.status}>Ghi nhận thêm tại bước hiện tại</option>{available.map(step => <option key={step} value={step}>{statusLabels[step]}</option>)}{target === 'CANCELLED' && <option value="CANCELLED">Hủy xử lý · về tiếp nhận</option>}</SelectText></label>
         <label className="block text-xs font-semibold">Ngày giờ xử lý *<input aria-label="Ngày giờ xử lý" required type="datetime-local" step="1" min={localInput(selected.lastProcessedAt || selected.createdAt)} value={processedAt} onChange={event => setProcessedAt(event.target.value)} disabled={saving} className={input} /></label>
         <label className="block text-xs font-semibold">Nội dung xử lý / kết quả *<textarea aria-label="Nội dung xử lý / kết quả" required value={note} onChange={event => setNote(event.target.value)} disabled={saving} className={`${input} h-24`} placeholder="Nhập thông tin thực tế của lần xử lý này..." /></label></>}
         {target === 'CANCELLED' ? <><p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">Phiếu sẽ về Chờ tiếp nhận. Biểu mẫu được đặt lại và bản cũ lưu trong lịch sử.</p><label className="block text-xs font-semibold text-red-700">Lý do hủy xử lý *<textarea required value={edit.cancellationReason} onChange={event => setEdit({ ...edit, cancellationReason: event.target.value })} className={`${input} h-20`} /></label></> : <>
           {field('rootCause', type === 'INSPECTION' ? 'Nội dung đánh giá kiểm định' : 'Đánh giá / nguyên nhân')}
-          <label className="block text-xs font-semibold text-slate-600">Phương án / kết quả thực hiện<textarea disabled={!canEdit || saving || terminal(selected.status)} value={edit.resolution} onChange={event => setEdit({ ...edit, resolution: event.target.value })} className={`${input} h-20`} /></label>
+          <label className="block text-xs font-semibold text-slate-600">Phương án / kết quả thực hiện<textarea disabled={!canEditProgress || saving} value={edit.resolution} onChange={event => setEdit({ ...edit, resolution: event.target.value })} className={`${input} h-20`} /></label>
           <div className="grid grid-cols-2 gap-3">{field('plannedStartAt', 'Bắt đầu dự kiến', 'datetime-local')}{field('plannedEndAt', 'Kết thúc dự kiến', 'datetime-local')}</div>
           {type === 'INSPECTION' ? <div className="grid grid-cols-2 gap-3">{field('inspectionDate', 'Ngày kiểm định đạt', 'date')}{field('inspectionExpiryDate', 'Hạn kiểm định mới', 'date')}</div> : <>
-            <label className="block text-xs font-semibold">Phân luồng<SelectText disabled={!canEdit || saving || terminal(selected.status)} value={edit.repairRoute} onChange={value => setEdit({ ...edit, repairRoute: value })} className={input}>{Object.entries(routes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</SelectText></label>
+            <label className="block text-xs font-semibold">Phân luồng<SelectText disabled={!canEditProgress || saving} value={edit.repairRoute} onChange={value => setEdit({ ...edit, repairRoute: value })} className={input}>{Object.entries(routes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</SelectText></label>
             <div className="grid grid-cols-2 gap-3">{field('estimatedCostVnd', 'Chi phí dự kiến', 'number')}{field('actualCostVnd', 'Chi phí thực tế', 'number')}</div>
             {edit.repairRoute !== 'INTERNAL' && <div className="rounded-xl border border-violet-200 p-3 space-y-3">{field('vendorName', 'Nhà cung cấp *')}{field('vendorContact', 'Người liên hệ')}{field('vendorSentAt', 'Ngày gửi *', 'datetime-local')}{field('vendorExpectedReturnAt', 'Hẹn trả *', 'datetime-local')}{field('vendorReturnedAt', 'Ngày nhận lại', 'datetime-local')}</div>}
           </>}
         </>}
         {formError && !document && <p role="alert" className="text-sm text-red-600">{formError}</p>}
-        {!terminal(selected.status) && canEdit && <div className="flex flex-wrap gap-2"><Button type="submit" disabled={saving}>{saving ? 'Đang lưu...' : target === 'CANCELLED' ? 'Xác nhận hủy xử lý · về tiếp nhận' : target === selected.status ? 'Lưu ghi nhận' : `Ghi nhận: ${statusLabels[target]}`}</Button><Button type="button" variant="danger" disabled={saving || !canUseScreen(permissionScreen,'cancel')} onClick={() => { setTarget('CANCELLED'); setFormError(''); }}>Hủy xử lý · về tiếp nhận</Button></div>}
+        {canEditProgress && <div className="flex flex-wrap gap-2"><Button type="submit" disabled={saving}>{saving ? 'Đang lưu...' : target === 'CANCELLED' ? 'Xác nhận hủy xử lý · về tiếp nhận' : target === selected.status ? 'Lưu ghi nhận' : `Ghi nhận: ${statusLabels[target]}`}</Button>{!repairStaff && <Button type="button" variant="danger" disabled={saving || !canUseScreen(permissionScreen,'cancel')} onClick={() => { setTarget('CANCELLED'); setFormError(''); }}>Hủy xử lý · về tiếp nhận</Button>}</div>}
       </form><div className="space-y-4"><h3 className="text-sm font-bold">Hồ sơ biểu mẫu</h3><p className="text-xs text-slate-500">Hoàn tất biểu mẫu phù hợp trước khi chuyển bước.</p><div className="space-y-2">{selected.documents.filter(doc => selected.repairRoute !== 'INTERNAL' || doc.type !== 'BM03_VENDOR_FEEDBACK').map(doc => <button type="button" key={doc.type} disabled={saving} onClick={() => { setDocument(doc); setFormError(''); setDocForm({ status: doc.status === 'COMPLETED' ? 'COMPLETED' : 'IN_PROGRESS', notes: doc.notes || '', documentNo: doc.documentNo || '', processedAt: '' }); }} className="w-full rounded-xl border p-3 text-left hover:border-primary"><b className="text-xs">{documents[doc.type] || doc.type}</b><span className={`mt-1 block text-xs ${doc.status === 'COMPLETED' ? 'text-emerald-700' : 'text-slate-500'}`}>{doc.status === 'COMPLETED' ? 'Đã hoàn tất' : doc.status === 'NOT_STARTED' ? 'Chưa nhập thông tin' : 'Đang ghi nhận'}</span></button>)}</div>
         <h3 className="text-sm font-bold">Lịch sử xử lý</h3>{selected.history?.length ? <div className="max-h-80 overflow-y-auto space-y-2">{selected.history.map(event => <div key={event.id} className="rounded-xl border bg-slate-50 p-3 text-xs"><b>{event.action === 'DOCUMENT' ? documents[event.newValue?.type || ''] || 'Biểu mẫu' : event.action === 'RESET_TO_RECEIVED' ? 'Hủy xử lý · về tiếp nhận' : statusLabels[event.action as Status] || event.action}</b><p className="mt-1">{event.reason}</p>{event.newValue?.notes && <p className="mt-1 whitespace-pre-wrap">{event.newValue.notes}</p>}{event.action === 'RESET_TO_RECEIVED' && <details className="mt-2"><summary className="cursor-pointer font-semibold">Thông tin trước khi làm lại</summary><p>{event.oldValue?.rootCause}</p><p>{event.oldValue?.resolution}</p>{event.oldValue?.documents?.map(doc => <p key={doc.type} className="mt-1 whitespace-pre-wrap">{documents[doc.type]}: {doc.notes || 'Chưa ghi nội dung'}</p>)}</details>}<p className="mt-2 text-slate-500">Xử lý: {displayTime(event.newValue?.processedAt)} · {event.actor.fullName} ({event.actor.username})</p><p className="text-slate-400">Lưu trên hệ thống: {displayTime(event.createdAt)}</p></div>)}</div> : <p className="text-xs text-slate-500">Chưa ghi nhận lần xử lý nào.</p>}
       </div></div><div className="flex justify-end border-t border-slate-200/80 pt-3"><Button variant="outline" onClick={close} disabled={saving}>Đóng</Button></div>
     </div></Modal>}
     {document && selected && <Modal isOpen onClose={() => { if (!saving) setDocument(null); }} title={documents[document.type] || document.type} size="lg" hideFooter><form onSubmit={saveDocument} className="space-y-4">
-      <label className="block text-xs font-semibold">Số biểu mẫu / số chứng nhận<input aria-label="Số biểu mẫu / số chứng nhận" readOnly={!canEdit || terminal(selected.status)} value={docForm.documentNo} onChange={event => setDocForm({ ...docForm, documentNo: event.target.value })} className={input} /></label>
-      <label className="block text-xs font-semibold">Nội dung biểu mẫu *<textarea aria-label="Nội dung biểu mẫu" required readOnly={!canEdit || terminal(selected.status)} value={docForm.notes} onChange={event => setDocForm({ ...docForm, notes: event.target.value })} className={`${input} h-36`} placeholder="Nội dung, kết quả thực tế và người liên quan..." /></label>
-      {!terminal(selected.status) && canEdit && <><label className="block text-xs font-semibold">Ngày giờ ghi nhận biểu mẫu *<input aria-label="Ngày giờ ghi nhận biểu mẫu" required type="datetime-local" step="1" min={localInput(selected.lastProcessedAt || selected.createdAt)} value={docForm.processedAt} onChange={event => setDocForm({ ...docForm, processedAt: event.target.value })} className={input} /></label><label className="block text-xs font-semibold">Mức hoàn thành<SelectText aria-label="Mức hoàn thành" className={input} value={docForm.status} onChange={value => setDocForm({ ...docForm, status: value })}><option value="IN_PROGRESS">Đang ghi nhận</option><option value="COMPLETED">Hoàn tất biểu mẫu</option></SelectText></label></>}
-      {formError && <p role="alert" className="text-sm text-red-600">{formError}</p>}<div className="flex flex-wrap justify-end gap-2 border-t border-slate-200/80 pt-3"><Button variant="outline" disabled={saving} onClick={() => setDocument(null)}>Đóng biểu mẫu</Button>{canEdit && !terminal(selected.status) && <Button type="submit" disabled={saving}>Lưu biểu mẫu</Button>}</div>
+      <label className="block text-xs font-semibold">Số biểu mẫu / số chứng nhận<input aria-label="Số biểu mẫu / số chứng nhận" readOnly={!canEditDocument} value={docForm.documentNo} onChange={event => setDocForm({ ...docForm, documentNo: event.target.value })} className={input} /></label>
+      <label className="block text-xs font-semibold">Nội dung biểu mẫu *<textarea aria-label="Nội dung biểu mẫu" required readOnly={!canEditDocument} value={docForm.notes} onChange={event => setDocForm({ ...docForm, notes: event.target.value })} className={`${input} h-36`} placeholder="Nội dung, kết quả thực tế và người liên quan..." /></label>
+      {canEditDocument && <><label className="block text-xs font-semibold">Ngày giờ ghi nhận biểu mẫu *<input aria-label="Ngày giờ ghi nhận biểu mẫu" required type="datetime-local" step="1" min={localInput(selected.lastProcessedAt || selected.createdAt)} value={docForm.processedAt} onChange={event => setDocForm({ ...docForm, processedAt: event.target.value })} className={input} /></label><label className="block text-xs font-semibold">Mức hoàn thành<SelectText aria-label="Mức hoàn thành" className={input} value={docForm.status} onChange={value => setDocForm({ ...docForm, status: value })}><option value="IN_PROGRESS">Đang ghi nhận</option><option value="COMPLETED">Hoàn tất biểu mẫu</option></SelectText></label></>}
+      {formError && <p role="alert" className="text-sm text-red-600">{formError}</p>}<div className="flex flex-wrap justify-end gap-2 border-t border-slate-200/80 pt-3"><Button variant="outline" disabled={saving} onClick={() => setDocument(null)}>Đóng biểu mẫu</Button>{canEditDocument && <Button type="submit" disabled={saving}>Lưu biểu mẫu</Button>}</div>
     </form></Modal>}
     {create && canCreate && <Modal isOpen onClose={() => { if (!saving) setCreate(false); }} title={`Lập phiếu ${types[type].toLowerCase()}`} hideFooter><form onSubmit={createRequest} className="space-y-4">
       <p className="text-xs text-slate-500">Phiếu mới bắt đầu ở bước tiếp nhận. Tìm và chọn tài sản cần xử lý.</p>

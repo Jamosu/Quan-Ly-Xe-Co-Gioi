@@ -9,6 +9,7 @@ import { Sidebar } from '../../layouts/Sidebar';
 import { useAppStore } from '../../store/useAppStore';
 import { apiClient, apiService } from '../../api/client';
 import { FLEET_CATALOGS } from '../../config/fleetCatalogs';
+import { PERMISSION_SCREENS } from '../../../../backend/src/permissions/permission-catalog';
 import { FleetReferenceCatalogPage } from './FleetReferenceCatalogPage';
 import { MaintenanceStandardsCatalogPage } from './MaintenanceStandardsCatalogPage';
 import { VehicleTypesPage } from './VehicleTypesPage';
@@ -33,6 +34,19 @@ describe('Mechanical fleet catalog scope', () => {
     act(() => usePermissions.setState({ access: { groupId: null, isActive: true, permissions: null, screens: [], actions: {} } }));
     expect(await screen.findByRole('link', { name: 'Cơ cấu công ty' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Cơ cấu tổ chức cơ giới' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Vị trí làm việc' })).not.toBeInTheDocument();
+  });
+  it('opens the worksite tab from the organization menu when only worksite access was granted', () => {
+    useAppStore.setState({ currentUser: { ...admin, role: 'FARM_MANAGER' }, isSidebarCollapsed: false });
+    usePermissions.setState({ userId: '1', access: {
+      groupId: 44, isActive: true, permissions: { worksites: ['view'] }, actions: {},
+      screens: PERMISSION_SCREENS.map(screen => ({ ...screen, paths: [...screen.paths], actions: [...screen.actions] })),
+    } });
+    render(<MemoryRouter initialEntries={['/danh-muc']}><Sidebar /><FleetCatalogsPage /></MemoryRouter>);
+    const links = screen.getAllByRole('link', { name: /^Cơ cấu tổ chức cơ giới/ });
+    expect(links).toHaveLength(2);
+    links.forEach(link => expect(link).toHaveAttribute('href', '/danh-muc/co-cau-don-vi?tab=worksites'));
+    expect(screen.queryByRole('link', { name: /^Vị trí làm việc/ })).not.toBeInTheDocument();
   });
   it('keeps manager references and removes operational menus for administrators', () => {
     useAppStore.setState({ currentUser: admin, isSidebarCollapsed: false });
@@ -40,6 +54,7 @@ describe('Mechanical fleet catalog scope', () => {
     expect(screen.queryByText('Quản lý lái xe')).toBeNull();
     expect(screen.queryByText('Lệnh điều xe & Vận hành')).toBeNull();
     expect(screen.queryByText('Vật tư & Phụ tùng BTSC')).toBeNull();
+    expect(screen.queryByRole('link', { name: /^Vị trí làm việc/ })).not.toBeInTheDocument();
     expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(FLEET_CATALOGS.map((item) => item.title));
     for (const item of FLEET_CATALOGS) expect(screen.getAllByRole('link').filter((link) => link.getAttribute('href') === item.path).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByLabelText('Tìm danh mục'), { target: { value: 'đăng kiểm' } });
@@ -81,7 +96,8 @@ describe('Mechanical fleet catalog scope', () => {
     useAppStore.setState({ currentUser: { ...admin, role: 'FARM_MANAGER' } });
     vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [] } });
     render(<MemoryRouter><OrganizationCatalogPage /></MemoryRouter>);
-    await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(6));
+    await screen.findByText('Không có bản ghi phù hợp');
+    expect(apiClient.get).not.toHaveBeenCalledWith('/catalogs/companies/list');
     expect(screen.queryByRole('button', { name: 'Thêm khu liên hợp' })).toBeNull();
   });
 

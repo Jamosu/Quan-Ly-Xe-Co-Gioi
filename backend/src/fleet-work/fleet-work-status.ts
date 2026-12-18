@@ -12,7 +12,16 @@ type Approval = Pick<WorkStatusInput['dailyReports'][number], 'status' | 'confir
 export const approvedWorkDiary = (report: Approval) => report.status === 'ACCEPTED' && report.confirmedById != null;
 export const workStillCounts = (work: WorkStatusInput) => work.dailyReports.length > 0 || work.schedules.some(slot => slot.reportable);
 
-export function workDisplayStatus(work: WorkStatusInput): 'ASSIGNED' | 'COMPLETED' {
+export function workDisplayStatus(work: WorkStatusInput, date?: string): 'ASSIGNED' | 'COMPLETED' {
+  if (date) {
+    const start = new Date(`${date}T00:00:00+07:00`), end = new Date(+start + 86400000);
+    work = {
+      dailyReports: work.dailyReports.filter(report => report.reportDate.toISOString().slice(0, 10) === date),
+      schedules: work.schedules.filter(slot => slot.startAt < end && slot.endAt > start).map(slot => ({
+        ...slot, startAt: slot.startAt < start ? start : slot.startAt, endAt: slot.endAt > end ? end : slot.endAt,
+      })),
+    };
+  }
   if (!work.dailyReports.length || !work.dailyReports.every(approvedWorkDiary)) return 'ASSIGNED';
   const dates = new Set(work.dailyReports.map(row => row.reportDate.toISOString().slice(0, 10)));
   for (const slot of work.schedules) {
@@ -23,6 +32,23 @@ export function workDisplayStatus(work: WorkStatusInput): 'ASSIGNED' | 'COMPLETE
     }
   }
   return 'COMPLETED';
+}
+
+export function assignmentDisplayStatus(work: WorkStatusInput, acknowledged: boolean, date?: string): 'ASSIGNED' | 'IN_PROGRESS' | 'COMPLETED' {
+  if (workDisplayStatus(work, date) === 'COMPLETED') return 'COMPLETED';
+  return acknowledged || work.dailyReports.length > 0 ? 'IN_PROGRESS' : 'ASSIGNED';
+}
+
+export function workBatchDisplayStatus(
+  assignments: WorkStatusInput[],
+  targetQuantity: number,
+  acceptedQuantity: number,
+): 'PENDING_ASSIGNMENT' | 'ASSIGNED' | 'COMPLETED' {
+  const work = assignments.filter(workStillCounts);
+  if (!work.length) return 'PENDING_ASSIGNMENT';
+  const reachedTarget = acceptedQuantity >= targetQuantity
+    || acceptedQuantity > 0 && targetQuantity - acceptedQuantity <= Number.EPSILON * Math.max(1, targetQuantity) * 8;
+  return reachedTarget && work.every(row => workDisplayStatus(row) === 'COMPLETED') ? 'COMPLETED' : 'ASSIGNED';
 }
 
 export function workBatchProgress(targetQuantity: number, acceptedQuantity: number) {

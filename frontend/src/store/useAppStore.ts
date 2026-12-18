@@ -21,6 +21,8 @@ export interface AlertItem {
   handledBy?: { id: number; fullName: string };
   handlingReason?: string;
   targetUrl?: string;
+  overdueDiary?: { unitName: string; count: number; canExplain: boolean };
+  pendingDiary?: { count: number };
   metadataJson?: {
     expiryDate?: string;
     remainingDays?: number;

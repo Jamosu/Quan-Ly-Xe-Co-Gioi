@@ -1,7 +1,7 @@
 import { setUnitDepots, setUnitPersonnel, syncEmployeePersonnel } from './unit-personnel';
 import { CatalogsService } from '../../catalogs/catalogs.service';
 
-const employee = (id: number) => ({ id, empCode: `NV-${id}`, fullName: `Nhân viên ${id}`, phone: `090000000${id}`, complex: 'KOUN_MOM', position: 'Trưởng cơ giới XN', status: 'Đang làm việc' });
+const employee = (id: number) => ({ id, empCode: `NV-${id}`, fullName: `Nhân viên ${id}`, phone: `090000000${id}`, complex: 'KOUN_MOM', position: 'Trưởng cơ giới XN', softwareRole: 'A04', status: 'Đang làm việc' });
 const fixture = () => {
   const depots = [3, 4].map(id => ({ id, type: 'DEPOT', complexCode: 'KOUN_MOM', active: true }));
   const unit: any = { id: 10, name: 'XN Chuối LP1', complexCode: 'KOUN_MOM', status: 'ACTIVE', responsibleEmployeeId: null, mainDepotId: 3, managerName: null, depots: depots.map(depot => ({ depotId: depot.id, depot })) };
@@ -14,11 +14,12 @@ const fixture = () => {
       update: jest.fn(async ({ data }) => { Object.assign(unit, data); return unit; }), updateMany: jest.fn(),
     },
     employeeRecord: { findUnique: jest.fn(async ({ where }) => employee(where.id)), create: jest.fn(async ({ data }) => ({ ...data, id: 1 })), update: jest.fn() },
+    employeeHrmLink: { findUnique: jest.fn().mockResolvedValue(null) },
     operationalLocation: { findMany: jest.fn(async ({ where }) => depots.filter(depot => where.id.in.includes(depot.id))) },
     managementUnitDepot: { deleteMany: jest.fn(), createMany: jest.fn() },
     unitPersonnelAssignment: {
-      create: jest.fn(async ({ data }) => { history.push({ ...data, endedAt: null }); }),
-      updateMany: jest.fn(async ({ data }) => { history.filter(row => !row.endedAt).forEach(row => Object.assign(row, data)); }),
+      create: jest.fn(async ({ data }) => { history.push({ kind: 'MECHANICAL_HEAD', ...data, endedAt: null }); }),
+      updateMany: jest.fn(async ({ where, data }) => { history.filter(row => !row.endedAt && (!where.kind || row.kind === where.kind) && (!where.employeeId || row.employeeId === where.employeeId)).forEach(row => Object.assign(row, data)); }),
     },
   };
   db.$transaction = jest.fn(async body => {
@@ -55,29 +56,32 @@ it('rejects missing/inactive depots, cross-complex depots and an invalid primary
   expect(db.unitPersonnelAssignment.create).not.toHaveBeenCalled();
   await expect(setUnitDepots(db, 10, 'KOUN_MOM', [])).rejects.toThrow('ít nhất một bãi');
   await expect(setUnitDepots(db, 10, 'SNOUL', [3])).rejects.toThrow('cùng Khu liên hợp');
+  await expect(setUnitDepots(db, 10, 'KOUN_MOM', [3, 4])).rejects.toThrow('Chọn một bãi chính');
   await expect(setUnitDepots(db, 10, 'KOUN_MOM', [3, 4], 99)).rejects.toThrow('Bãi chính');
   expect(db.managementUnitDepot.deleteMany).not.toHaveBeenCalled();
   await setUnitDepots(db, 10, 'KOUN_MOM', [3, 4], 4);
   expect(db.managementUnitDepot.createMany).toHaveBeenCalledWith({ data: [{ managementUnitId: 10, depotId: 3 }, { managementUnitId: 10, depotId: 4 }], skipDuplicates: true });
   expect(unit.mainDepotId).toBe(4);
+  await setUnitDepots(db, 10, 'KOUN_MOM', [3]);
+  expect(unit.mainDepotId).toBe(3);
 });
 
-it('automatically assigns a newly created A04 employee inside the same transaction and never touches account models', async () => {
+it('saves a new A04 profile without assigning a scope or touching accounts', async () => {
   const { db, unit, history } = fixture();
   const service = new CatalogsService(db);
   const saved = await service.createEmployee({ ...employee(1), managementUnitId: 10 });
   expect(db.$transaction).toHaveBeenCalled();
   expect(saved.id).toBe(1);
-  expect(unit.responsibleEmployeeId).toBe(1);
-  expect(history[0].employeeId).toBe(1);
+  expect(unit.responsibleEmployeeId).toBeNull();
+  expect(history).toHaveLength(0);
   expect(db.employeeRecord.create.mock.calls[0][0].data).not.toHaveProperty('managementUnitId');
   expect(Object.keys(db)).not.toContain('user');
 });
 
-it('rolls back an employee creation if the scope is occupied, without closing the previous assignment', async () => {
+it('keeps the current assignment when creating another employee profile', async () => {
   const { db, unit, history } = fixture();
   await setUnitPersonnel(db, 10, 2);
-  await expect(new CatalogsService(db).createEmployee({ ...employee(1), managementUnitId: 10 })).rejects.toThrow('đã có người');
+  await new CatalogsService(db).createEmployee({ ...employee(1), managementUnitId: 10 });
   expect(unit.responsibleEmployeeId).toBe(2);
   expect(history).toHaveLength(1);
   expect(history[0].endedAt).toBeNull();
@@ -94,36 +98,36 @@ it('ends responsibility when employment/title changes, preserving the employee s
   expect(unit.mainDepotId).toBe(3);
 });
 
-it('rejects moving an active A04 employee to another complex without a new responsibility scope', async () => {
-  const { db } = fixture();
-  db.employeeRecord.findUnique.mockResolvedValue(employee(1));
+it('ends old responsibility when an A04 profile moves complex without assigning a new scope', async () => {
+  const { db, unit, history } = fixture();
+  await setUnitPersonnel(db, 10, 1);
   db.employeeRecord.update.mockResolvedValue({ ...employee(1), complex: 'SNOUL' });
-  await expect(new CatalogsService(db).updateEmployee(1, { complex: 'SNOUL' })).rejects.toThrow('Chọn phạm vi mới');
-  expect(db.driverManagementUnit.updateMany).not.toHaveBeenCalled();
+  await new CatalogsService(db).updateEmployee(1, { complex: 'SNOUL' });
+  expect(unit.responsibleEmployeeId).toBeNull();
+  expect(history[0].endedAt).toBeInstanceOf(Date);
 });
 
 it('keeps checked drivers independent from enterprise mechanical responsibility', async () => {
   const { db, unit, history } = fixture();
-  const driver = { ...employee(1), position: 'Tài xế', isTeamLeader: true };
+  const driver = { ...employee(1), position: 'Tài xế', softwareRole: 'EMPLOYEE', isFleetDriver: true, isTeamLeader: true };
   db.employeeRecord.findUnique.mockResolvedValue(driver);
   await expect(setUnitPersonnel(db, 10, 1)).rejects.toThrow('Trưởng cơ giới XN');
   const saved = await new CatalogsService(db).createEmployee(driver);
-  expect(saved).toMatchObject({position:'Tài xế',isTeamLeader:true});
+  expect(saved).toMatchObject({position: 'Tài xế', softwareRole: 'EMPLOYEE', isFleetDriver: true, isTeamLeader:true});
   expect(unit.responsibleEmployeeId).toBeNull(); expect(history).toHaveLength(0);
   expect(unit.depots).toHaveLength(2); expect(unit.mainDepotId).toBe(3);
   expect(db).not.toHaveProperty('user');
 });
-it('validates the report leader flag and accepts it independently of job title', async () => {
+it('validates the report leader flag and rejects it for non-drivers', async () => {
   const { db } = fixture(); const service = new CatalogsService(db);
   await expect(service.createEmployee({...employee(1), position:'Tài xế', isTeamLeader:'true'})).rejects.toThrow('có/không');
   expect(db.employeeRecord.create).not.toHaveBeenCalled();
-  const saved = await service.createEmployee({ ...employee(1), position: 'Kế hoạch XN', isTeamLeader: true });
-  expect(saved).toMatchObject({ position: 'Kế hoạch XN', isTeamLeader: true });
+  await expect(service.createEmployee({ ...employee(1), position: 'Đội trưởng', softwareRole: 'A05', isTeamLeader: true })).rejects.toThrow('Chỉ gán Đội trưởng');
   expect(db.unitPersonnelAssignment.create).not.toHaveBeenCalled();
 });
 it('does not replace the enterprise manager or touch depots when adding a checked driver in the same unit', async () => {
   const { db, unit, history } = fixture(); await setUnitPersonnel(db,10,2);
-  const driver = {...employee(1), position:'Tài xế',isTeamLeader:true}; db.employeeRecord.findUnique.mockResolvedValue(driver);
+  const driver = {...employee(1), position: 'Tài xế', softwareRole: 'EMPLOYEE', isFleetDriver: true, isTeamLeader:true}; db.employeeRecord.findUnique.mockResolvedValue(driver);
   await new CatalogsService(db).createEmployee(driver);
   expect(unit.responsibleEmployeeId).toBe(2);expect(history).toHaveLength(1);expect(history[0].endedAt).toBeNull();
   expect(db.managementUnitDepot.deleteMany).not.toHaveBeenCalled();

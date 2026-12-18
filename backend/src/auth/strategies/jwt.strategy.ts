@@ -1,3 +1,6 @@
+import { assertEmployeeSoftwareAccess } from '../../common/utils/employee-software-role';
+import { effectivePermissions } from '../../permissions/account-permissions';
+import { isFleetAdmin } from '../../permissions/permission-catalog';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
@@ -40,13 +43,14 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         role: true,
         employeeRecordId: true,
         enterpriseId: true,
-        employeeRecord: { select: { id: true, position: true, status: true } },
+        employeeRecord: { select: { id: true, position: true, softwareRole: true, isFleetDriver: true, status: true } },
         application: true,
         unit: true,
         avatarUrl: true,
         isActive: true,
         permissionGroupId: true,
         permissionGroup: true,
+        personalAccess: true,
       },
     });
 
@@ -55,7 +59,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     assertBackendApplication(user.application, user.role);
+    assertEmployeeSoftwareAccess(user, user.employeeRecord);
     if (backendApplication() !== 'UNIT_DISPATCH' && user.application === 'FLEET' && user.role === 'DRIVER') assertFleetDriverEmployee(user.employeeRecordId, user.employeeRecord);
-    return user;
+    const { personalAccess, ...actor } = user;
+    if (isFleetAdmin(actor)) return { ...actor, permissionGroupId: null, permissionGroup: null };
+    if (actor.application === 'FLEET' && actor.permissionGroup) {
+      actor.permissionGroup.permissions = effectivePermissions(actor.permissionGroup, personalAccess);
+    }
+    return actor;
   }
 }

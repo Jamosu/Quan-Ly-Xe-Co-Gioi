@@ -129,6 +129,7 @@ const EMPTY_MODEL_FORM = {
 };
 
 const EMPTY_SIMPLE_FORM = {
+  code: '',
   name: '',
   description: '',
   status: 'HOAT_DONG' as 'HOAT_DONG' | 'TAM_DUNG',
@@ -164,8 +165,11 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
   const attributeCatalog = activeTab === 'mmtbCodes' ? { type: 'MMTB_CODE' as const } : activeTab === 'rentalContractors' ? { type: 'RENTAL_CONTRACTOR' as const } : FLEET_ATTRIBUTE_CATALOGS.find((field) => field.key !== 'work' && field.key === activeTab);
   const user = useAppStore((state) => state.currentUser);
   usePermissions();
-  const canEdit = canEditCatalog(user, activeTab === 'types') && canUseScreen('catalogs', 'edit');
-  const canCreate = canEditCatalog(user, activeTab === 'types') && canUseScreen('catalogs', 'create');
+  const canEdit = ((user?.role === 'FARM_MANAGER' && !!user.permissionGroupId && canUseScreen('menuCatalogVehicles', 'edit')) || canEditCatalog(user, activeTab === 'types') && canUseScreen('catalogs', 'edit'));
+  const canCreate = ((user?.role === 'FARM_MANAGER' && !!user.permissionGroupId && canUseScreen('menuCatalogVehicles', 'create')) || canEditCatalog(user, activeTab === 'types') && canUseScreen('catalogs', 'create'));
+  const canDeleteReference = isCatalogAdmin(user) || (user?.role === 'FARM_MANAGER' && !!user.permissionGroupId && canUseScreen('menuCatalogVehicles', 'delete'));
+  const canImport = canEdit && canCreate && canUseScreen('menuCatalogVehicles', 'import');
+  const viewTypesOnly = reportCatalog && activeTab === 'types' && !canEdit && !canCreate;
   const [readOnly, setReadOnly] = useState(false);
   const [referenceItems, setReferenceItems] = useState<CatalogItem[]>([]);
   useEffect(() => { setActiveTab(initialTab); }, [initialTab]);
@@ -193,13 +197,14 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
   const [typeForm, setTypeForm] = useState(EMPTY_TYPE_FORM);
   const [workItems, setWorkItems] = useState<CatalogItem[]>([]);
   useEffect(() => {
+    if (viewTypesOnly) return;
     let alive = true;
     apiClient.get('/catalogs/work').then(response => {
       const data = response.data?.data || response.data;
       if (alive) setWorkItems((data.jobs || []).filter((job: CatalogItem) => job.status === 'HOAT_DONG'));
     }).catch(() => { if (alive) setFormError('Không tải được danh mục công việc theo công năng.'); });
     return () => { alive = false; };
-  }, []);
+  }, [viewTypesOnly]);
   const [typeReferenceId, setTypeReferenceId] = useState('');
   useEffect(() => { if (showAddTypeModal && !editingType) setTypeReferenceId(''); }, [showAddTypeModal, editingType]);
   const [movingType, setMovingType] = useState<VehicleTypeMaster | null>(null);
@@ -254,6 +259,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
   const [locations, setLocations] = useState<string[]>(() => masterLocations.map((l) => l.name));
 
   useEffect(() => {
+    if (activeTab !== 'locations') return;
     let active = true;
     schedulingApi.locations({ active: true }).then((items) => {
       if (!active || !items.length) return;
@@ -267,7 +273,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
       setLocations(mapped.map((item) => item.name));
     }).catch(() => undefined);
     return () => { active = false; };
-  }, []);
+  }, [activeTab]);
 
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [editingLocation, setEditingLocation] = useState<MasterLocationItem | null>(null);
@@ -551,13 +557,14 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
   };
 
   useEffect(() => {
+    if (activeTab !== 'cgManagers') return;
     void loadCgManagers();
     Promise.all([driverManagementApi.getUnits({ level: 'OWNER', status: 'ACTIVE' }), Promise.resolve([])])
       .then(([unitsData, usersData]: [any[], any[]]) => {
         setCgManagementUnits(unitsData.map((item) => ({ id: item.id, code: item.code, name: item.name })));
         setFarmManagerUsers(usersData.map((item) => ({ id: item.id, code: item.code, fullName: item.fullName })));
       }).catch(() => undefined);
-  }, []);
+  }, [activeTab]);
   const [showCgManagerModal, setShowCgManagerModal] = useState(false);
   const [editingCgManager, setEditingCgManager] = useState<CGManagerItem | null>(null);
   const [cgManagerForm, setCgManagerForm] = useState({
@@ -827,7 +834,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
   };
 
   const deleteReference = async (target: CatalogTab, name: string) => {
-    if (!isCatalogAdmin(user)) return;
+    if (!canDeleteReference) return;
     const item = referenceItems.find((row) => row.type === REFERENCE_TYPES[target] && row.name === name);
     if (!item || !window.confirm(`Xóa "${name}"?`)) return;
     try {
@@ -836,12 +843,14 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
     } catch (error: any) { setFormError(error.response?.data?.message || 'Không cập nhật được danh mục.'); }
   };
 
-  useEffect(() => {
+  const loadCatalog = () => {
     void loadTypes();
+    if (viewTypesOnly) return;
     void loadManufacturers();
     void loadModels();
     void loadFilterOptions();
-  }, []);
+  };
+  useEffect(loadCatalog, [viewTypesOnly]);
 
   // --------------------------------------------------------------------------
   // ACTIONS: MERGE CATALOG ITEMS
@@ -934,12 +943,13 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
 
   useEffect(() => {
     const refresh = () => {
-      void loadTypes(); void loadManufacturers(); void loadModels(); void loadFilterOptions(); setSelectedItems([]);
+      loadCatalog();
+      setSelectedItems([]);
       void apiClient.get('/catalogs', { params: { type: 'VEHICLE_GROUP' } }).then(response => setGroupCatalog(response.data?.data || response.data)).catch(() => setFormError('Không tải được danh mục nhóm xe.'));
     };
     window.addEventListener('thaco_refresh_current_page', refresh);
     return () => window.removeEventListener('thaco_refresh_current_page', refresh);
-  }, []);
+  }, [viewTypesOnly]);
 
   // --------------------------------------------------------------------------
   // ACTIONS: TYPE
@@ -1118,7 +1128,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
     setSimpleModalTitle(title);
     setEditingSimpleItem({ target, name: oldName });
     const existing = referenceItems.find((item) => item.type === REFERENCE_TYPES[target] && item.name === oldName);
-    setSimpleForm({ name: oldName, description: existing?.description || '', status: existing?.status || 'HOAT_DONG' });
+    setSimpleForm({ code: existing ? catalogDisplayCode(existing) : '', name: oldName, description: existing?.description || '', status: existing?.status || 'HOAT_DONG' });
     setFormError('');
     setShowSimpleAddModal(true);
   };
@@ -1132,10 +1142,13 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
     setSaving(true); setFormError('');
     try {
       const id = existing?.id || crypto.randomUUID();
-      await apiClient.post('/catalogs', {
-        ...existing, id, type, code: existing?.code || `REF_${id}`, name,
-        description: simpleForm.description, status: simpleForm.status,
-      });
+      const code = simpleForm.code.trim();
+      if (!code) { setFormError('Vui lòng nhập mã danh mục.'); return; }
+      const payload = { ...existing, id, type, code: existing?.code ?? code, name,
+        description: simpleForm.description, status: simpleForm.status };
+      if (existing) {
+        await apiClient.put('/catalogs/' + id, { ...payload, metadataJson: { ...existing.metadataJson, displayCode: code } });
+      } else await apiClient.post('/catalogs', payload);
       await loadFilterOptions();
       setShowSimpleAddModal(false); setEditingSimpleItem(null); setSimpleForm(EMPTY_SIMPLE_FORM);
     } catch (error: any) { setFormError(error.response?.data?.message || 'Không lưu được danh mục.'); }
@@ -1150,7 +1163,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
   const filteredTypes = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allTypes.filter((item) => {
-      const matchSearch = !q || catalogDisplayCode(item,'VEHICLE_TYPE').toLowerCase().includes(q) || item.code.toLowerCase().includes(q) || item.name.toLowerCase().includes(q);
+      const matchSearch = !q || catalogDisplayCode(item.catalog ?? item,'VEHICLE_TYPE').toLowerCase().includes(q) || item.code.toLowerCase().includes(q) || item.name.toLowerCase().includes(q);
       const matchGroup = assetGroupFilter === 'ALL' || item.assetGroup === assetGroupFilter;
       const matchStatus = typeStatusFilter === 'ALL' || (typeStatusFilter === 'ACTIVE' ? item.active : !item.active);
       return matchSearch && matchGroup && matchStatus;
@@ -1192,6 +1205,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
       ...referenceItems.find((item) => item.type === 'VEHICLE_ORIGIN' && item.name === name),
       name,
       code: stat.code,
+      displayCode: catalogDisplayCode(referenceItems.find(item => item.type === 'VEHICLE_ORIGIN' && item.name === name) ?? {}) || stat.code,
       mfCount: stat.mfCount,
       vehicleCount: stat.vehicleCount,
     })).sort((a, b) => b.vehicleCount - a.vehicleCount);
@@ -1228,22 +1242,22 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
   const conditionRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return purchaseConditions
-      .filter((c) => !q || c.toLowerCase().includes(q))
-      .map((c) => ({ ...referenceItems.find((item) => item.type === REFERENCE_TYPES.purchaseConditions && item.name === c), name: c }));
+      .map((c) => ({ ...referenceItems.find((item) => item.type === REFERENCE_TYPES.purchaseConditions && item.name === c), name: c }))
+      .filter(row => !q || row.name.toLowerCase().includes(q) || catalogDisplayCode(row).toLowerCase().includes(q));
   }, [purchaseConditions, search, referenceItems]);
 
   const supplierRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return suppliers
-      .filter((s) => !q || s.toLowerCase().includes(q))
-      .map((s) => ({ ...referenceItems.find((item) => item.type === REFERENCE_TYPES.suppliers && item.name === s), name: s }));
+      .map((s) => ({ ...referenceItems.find((item) => item.type === REFERENCE_TYPES.suppliers && item.name === s), name: s }))
+      .filter(row => !q || row.name.toLowerCase().includes(q) || catalogDisplayCode(row).toLowerCase().includes(q));
   }, [suppliers, search, referenceItems]);
 
   const companyOwnerRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return companyOwners
-      .filter((o) => !q || o.toLowerCase().includes(q))
-      .map((o) => ({ ...referenceItems.find((item) => item.type === REFERENCE_TYPES.companyOwners && item.name === o), name: o }));
+      .map((o) => ({ ...referenceItems.find((item) => item.type === REFERENCE_TYPES.companyOwners && item.name === o), name: o }))
+      .filter(row => !q || row.name.toLowerCase().includes(q) || catalogDisplayCode(row).toLowerCase().includes(q));
   }, [companyOwners, search, referenceItems]);
 
   // --------------------------------------------------------------------------
@@ -1424,7 +1438,8 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
           viewTitle="Xem chi tiết chủng loại"
           editTitle="Sửa thông tin chủng loại"
           deleteTitle="Xóa chủng loại"
-          requireAdminToDelete={true}
+          requireAdminToDelete={false}
+          disabledDelete={!canDeleteReference}
         />
       ),
     },
@@ -1440,11 +1455,12 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
       const item = row.catalog!;
       switch (column.key) {
         case 'select': return '—';
+        case 'code': return catalogDisplayCode(item);
         case 'assetGroup': return <div className="space-y-1"><span>{GROUP_LABELS[row.assetGroup || ''] || 'Chưa phân nhóm'}</span>{canEdit && <button type="button" className="block text-[10px] font-semibold text-blue-700" onClick={() => setEquipmentEditor({ item, readOnly: false })}>Điều chuyển nhóm</button>}</div>;
         case 'defaultMaintenanceHours': return 'Theo hồ sơ và định mức áp dụng';
         case 'status': return renderMasterDataStatusBadge(row.active);
         case 'user': return <AuditUserPopover createdDate={item.createdDate || item.createdAt || '—'} createdUser={item.createdUser || '—'} updatedDate={item.updatedDate || '—'} updatedUser={item.updatedUser || '—'} />;
-        case 'actions': return <TableRowActions disabledEdit={!canEdit} onView={() => setEquipmentEditor({ item, readOnly: true })} onEdit={() => setEquipmentEditor({ item, readOnly: false })} onDelete={() => { if (window.confirm(`Xóa chủng loại “${item.name}”?`)) void apiClient.delete(`/catalogs/${item.id}`).then(loadTypes).catch(error => setFormError(error.response?.data?.message || 'Không thể xóa chủng loại đang sử dụng.')); }} />;
+        case 'actions': return <TableRowActions requireAdminToDelete={false} disabledDelete={!canDeleteReference} disabledEdit={!canEdit} onView={() => setEquipmentEditor({ item, readOnly: true })} onEdit={() => setEquipmentEditor({ item, readOnly: false })} onDelete={() => { if (window.confirm(`Xóa chủng loại “${item.name}”?`)) void apiClient.delete(`/catalogs/${item.id}`).then(loadTypes).catch(error => setFormError(error.response?.data?.message || 'Không thể xóa chủng loại đang sử dụng.')); }} />;
         default: return row[column.key] ?? '—';
       }
     },
@@ -1694,6 +1710,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
             });
             setShowAddMfModal(true);
           }}
+          requireAdminToDelete={false} disabledDelete={!canDeleteReference}
           onDelete={() => void handleDeleteManufacturer(item.id, item.name)}
           viewTitle="Xem chi tiết hãng"
           editTitle="Sửa hãng"
@@ -1824,6 +1841,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
             });
             setShowAddModelModal(true);
           }}
+          requireAdminToDelete={false} disabledDelete={!canDeleteReference}
           onDelete={() => void handleDeleteModel(item.id, item.name)}
           viewTitle="Xem chi tiết model"
           editTitle="Sửa model"
@@ -1841,7 +1859,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
       render: (item) => (
         <div className="text-xs">
           <span className="font-bold text-slate-900">{item.name}</span>
-          <span className="font-mono text-[11px] text-slate-500 ml-1.5">({item.code})</span>
+          <span className="font-mono text-[11px] text-slate-500 ml-1.5">({item.displayCode})</span>
         </div>
       ),
     },
@@ -1917,7 +1935,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
       title: 'Giá trị hiển thị trong danh mục',
       sortable: true,
       render: (item) => (
-        <div><span className="font-bold text-xs text-slate-900">{item.name}</span><p className="mt-1 text-xs text-slate-500">{(item as CatalogItem).description || ''}</p></div>
+        <div><span className="font-bold text-xs text-slate-900">{item.name}</span>{item.id && REFERENCE_TYPES[target] && <small className="ml-2 font-mono">{catalogDisplayCode(item)}</small>}<p className="mt-1 text-xs text-slate-500">{(item as CatalogItem).description || ''}</p></div>
       ),
     },
     {
@@ -1980,6 +1998,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
             };
             openSimpleEditModal(target, titles[target] || 'Chỉnh sửa danh mục', item.name);
           }}
+          requireAdminToDelete={false} disabledDelete={!canDeleteReference}
           onDelete={item.id ? () => handleDeleteSimpleItem(target, item.name) : undefined}
           viewTitle="Xem chi tiết"
           editTitle="Chỉnh sửa"
@@ -2542,7 +2561,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
   return (
     <div className="space-y-3.5">
 
-      <div className="flex flex-wrap items-center justify-between gap-2">{!hideTitle && <h1 className="text-base sm:text-lg font-bold text-slate-900">Danh mục Loại Xe/MMTB</h1>}{!reportCatalog && <VehicleTypeExcelTools types={types} groups={groupCatalog} canEdit={canEdit} onSaved={loadTypes} />}</div>
+      <div className="flex flex-wrap items-center justify-between gap-2">{!hideTitle && <h1 className="text-base sm:text-lg font-bold text-slate-900">Danh mục Loại Xe/MMTB</h1>}{!reportCatalog && <VehicleTypeExcelTools types={types} groups={groupCatalog} canImport={canImport} onSaved={loadTypes} />}</div>
       <div className="mobile-summary-grid grid auto-rows-fr gap-2 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5" aria-label="Phân cấp theo loại xe">
         {GROUP_CARDS.map((group, index) => {
           const Icon = group.icon;
@@ -2717,9 +2736,9 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
           <div className="overflow-x-auto">
             <h2 className="mb-3 text-sm font-bold text-slate-800">Danh mục Loại Xe/MMTB</h2>
             <DataTable
-              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              filterSearch={listSearch} filterSearchTerm={search} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
               key={`types-${assetGroupFilter}`}
-              catalogFields={[{ key: 'code', label: 'Mã chủng loại', text: true }, { key: 'name', label: 'Tên chủng loại' }, { key: 'assetGroup', label: 'Nhóm xe', filter: false, value: (row) => GROUP_LABELS[row.assetGroup || ''] || row.assetGroup }, { key: 'description', label: 'Mô tả / Ghi chú', text: true }, { key: 'defaultMaintenanceHours', label: 'Chu kỳ bảo dưỡng' }, { key: 'defaultFuelQuotaRate', label: 'Định mức nhiên liệu' }, { key: 'assetCount', label: 'Số hồ sơ', value: row => row.assetCount ?? row.equipmentCount ?? 0 }, { key: 'active', label: 'Trạng thái', filter: false, value: (row) => row.active ? 'Còn hoạt động' : 'Ngưng hoạt động' }]}
+              catalogFields={[{ key: 'code', label: 'Mã chủng loại', text: true, value: row => catalogDisplayCode(row.catalog ?? row, 'VEHICLE_TYPE') }, { key: 'name', label: 'Tên chủng loại' }, { key: 'assetGroup', label: 'Nhóm xe', filter: false, value: (row) => GROUP_LABELS[row.assetGroup || ''] || row.assetGroup }, { key: 'description', label: 'Mô tả / Ghi chú', text: true }, { key: 'defaultMaintenanceHours', label: 'Chu kỳ bảo dưỡng' }, { key: 'defaultFuelQuotaRate', label: 'Định mức nhiên liệu' }, { key: 'assetCount', label: 'Số hồ sơ', value: row => row.assetCount ?? row.equipmentCount ?? 0 }, { key: 'active', label: 'Trạng thái', filter: false, value: (row) => row.active ? 'Còn hoạt động' : 'Ngưng hoạt động' }]}
               data={filteredTypes}
               columns={unifiedTypeColumns}
               primaryColumns={reportCatalog ? ['code', 'name', 'assetGroup'] : undefined}
@@ -2735,7 +2754,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
         {activeTab === 'manufacturers' && (
           <div className="overflow-x-auto">
             <DataTable
-              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              filterSearch={listSearch} filterSearchTerm={search} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
               catalogFields={[{ key: 'name', label: 'Hãng sản xuất' }, { key: 'countryName', label: 'Xuất xứ' }, { key: 'modelCount', label: 'Số model' }, { key: 'vehicleCount', label: 'Số xe' }, { key: 'active', label: 'Trạng thái', value: (row) => row.active ? 'Còn hoạt động' : 'Ngưng hoạt động' }]}
               data={filteredManufacturers}
               columns={mfColumns}
@@ -2751,7 +2770,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
         {activeTab === 'models' && (
           <div className="overflow-x-auto">
             <DataTable
-              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              filterSearch={listSearch} filterSearchTerm={search} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
               catalogFields={[{ key: 'name', label: 'Model' }, { key: 'manufacturerName', label: 'Hãng sản xuất' }, { key: 'countryName', label: 'Xuất xứ' }, { key: 'categoryHint', label: 'Chủng loại' }, { key: 'vehicleCount', label: 'Số xe' }, { key: 'active', label: 'Trạng thái', value: (row) => row.active ? 'Còn hoạt động' : 'Ngưng hoạt động' }]}
               data={filteredModels}
               columns={modelColumns}
@@ -2767,9 +2786,9 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
         {activeTab === 'origins' && (
           <div className="overflow-x-auto">
             <DataTable
-              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
-              catalogFields={[{ key: 'code', label: 'Mã quốc gia', text: true }, { key: 'name', label: 'Xuất xứ' }, { key: 'mfCount', label: 'Số hãng sản xuất' }, { key: 'vehicleCount', label: 'Số MMTB' }, { key: 'status', label: 'Trạng thái', value: (row) => !row.id ? 'Chưa khai báo' : row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
-              data={countryStats.filter((item) => !search.trim() || `${item.name} ${item.code}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')))}
+              filterSearch={listSearch} filterSearchTerm={search} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              catalogFields={[{ key: 'code', label: 'Mã quốc gia', text: true, value: row => row.displayCode }, { key: 'name', label: 'Xuất xứ' }, { key: 'mfCount', label: 'Số hãng sản xuất' }, { key: 'vehicleCount', label: 'Số MMTB' }, { key: 'status', label: 'Trạng thái', value: (row) => !row.id ? 'Chưa khai báo' : row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
+              data={countryStats.filter((item) => !search.trim() || `${item.name} ${item.displayCode}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')))}
               columns={[...countryColumns, ...simpleColumns('origins', countryStats).slice(-3)]}
               showSearch={false}
               showExport={true}
@@ -2782,7 +2801,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
         {activeTab === 'units' && (
           <div className="overflow-x-auto">
             <DataTable
-              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              filterSearch={listSearch} filterSearchTerm={search} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
               data={unitRows}
               columns={simpleColumns('units', unitRows)}
               showSearch={false}
@@ -2848,7 +2867,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
 
             <div className="overflow-x-auto">
               <DataTable
-              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              filterSearch={listSearch} filterSearchTerm={search} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
                 data={filteredManagementAreas}
                 columns={managementAreaColumns}
                 showSearch={false}
@@ -2891,7 +2910,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
 
             <div className="overflow-x-auto">
               <DataTable
-              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              filterSearch={listSearch} filterSearchTerm={search} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
                 data={filteredLocationItems}
                 columns={locationColumns}
                 showSearch={false}
@@ -2928,7 +2947,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
 
             <div className="overflow-x-auto">
               <DataTable
-              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              filterSearch={listSearch} filterSearchTerm={search} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
                 data={filteredCgManagers}
                 columns={cgManagerColumns}
                 isLoading={cgManagersLoading}
@@ -2944,8 +2963,8 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
         {activeTab === 'purchaseConditions' && (
           <div className="overflow-x-auto">
             <DataTable
-              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
-              catalogFields={[{ key: 'name', label: 'Tên danh mục' }, { key: 'description', label: 'Mô tả', text: true }, { key: 'status', label: 'Trạng thái', value: (row) => row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
+              filterSearch={listSearch} filterSearchTerm={search} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              catalogFields={[{ key: 'code', label: 'Mã', text: true, value: row => catalogDisplayCode(row) }, { key: 'name', label: 'Tên danh mục' }, { key: 'description', label: 'Mô tả', text: true }, { key: 'status', label: 'Trạng thái', value: (row) => row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
               data={conditionRows}
               columns={simpleColumns('purchaseConditions', conditionRows)}
               showSearch={false}
@@ -2959,8 +2978,8 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
         {activeTab === 'suppliers' && (
           <div className="overflow-x-auto">
             <DataTable
-              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
-              catalogFields={[{ key: 'name', label: 'Tên danh mục' }, { key: 'description', label: 'Mô tả', text: true }, { key: 'status', label: 'Trạng thái', value: (row) => row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
+              filterSearch={listSearch} filterSearchTerm={search} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              catalogFields={[{ key: 'code', label: 'Mã', text: true, value: row => catalogDisplayCode(row) }, { key: 'name', label: 'Tên danh mục' }, { key: 'description', label: 'Mô tả', text: true }, { key: 'status', label: 'Trạng thái', value: (row) => row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
               data={supplierRows}
               columns={simpleColumns('suppliers', supplierRows)}
               showSearch={false}
@@ -2974,8 +2993,8 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
         {activeTab === 'companyOwners' && (
           <div className="overflow-x-auto">
             <DataTable
-              filterSearch={listSearch} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
-              catalogFields={[{ key: 'name', label: 'Tên danh mục' }, { key: 'description', label: 'Mô tả', text: true }, { key: 'status', label: 'Trạng thái', value: (row) => row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
+              filterSearch={listSearch} filterSearchTerm={search} filterControls={listFilters} filterCount={activeFilterCount} onResetFilters={resetFilters} actions={listActions}
+              catalogFields={[{ key: 'code', label: 'Mã', text: true, value: row => catalogDisplayCode(row) }, { key: 'name', label: 'Tên danh mục' }, { key: 'description', label: 'Mô tả', text: true }, { key: 'status', label: 'Trạng thái', value: (row) => row.status === 'TAM_DUNG' ? 'Ngưng hoạt động' : 'Còn hoạt động' }]}
               data={companyOwnerRows}
               columns={simpleColumns('companyOwners', companyOwnerRows)}
               showSearch={false}
@@ -3345,6 +3364,7 @@ export const VehicleTypesPage: React.FC<{ hideTitle?: boolean; reportCatalog?: b
         <fieldset disabled={readOnly || !canEdit || saving} className="space-y-4">
           {formError && <div className="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">{formError}</div>}
           <div>
+            <label className="mb-2 block text-xs font-bold text-slate-700">Mã *<input className={inputClassName} required maxLength={8} value={simpleForm.code} onChange={event => setSimpleForm({ ...simpleForm, code: event.target.value })} /></label>
             <label className="mb-1 block text-xs font-bold text-slate-700">Tên / Giá trị mục danh mục *</label>
             <input
               className={inputClassName}

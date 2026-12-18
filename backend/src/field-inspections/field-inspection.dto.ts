@@ -1,4 +1,4 @@
-import { IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { ArrayUnique, IsArray, Matches, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { FleetDocumentLinksDto } from '../common/utils/document-url';
 
 export class FieldInspectionDto extends FleetDocumentLinksDto {
@@ -6,6 +6,7 @@ export class FieldInspectionDto extends FleetDocumentLinksDto {
   @IsOptional() @IsBoolean() requiresExplanation?: boolean;
   @IsIn(['VEHICLE', 'IMPLEMENT']) assetType: 'VEHICLE' | 'IMPLEMENT';
   @IsInt() @Min(1) assetId: number;
+  @IsOptional() @IsArray() @ArrayUnique() @Matches(/^(VEHICLE|IMPLEMENT):[1-9]\d{0,9}$/, { each: true }) additionalAssetKeys?: string[];
   @IsDateString() inspectedAt: string;
   @IsOptional() @IsString() @MaxLength(191) location?: string;
   @IsOptional() @IsString() @MaxLength(191) inspector?: string;

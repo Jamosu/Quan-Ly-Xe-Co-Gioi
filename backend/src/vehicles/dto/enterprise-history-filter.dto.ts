@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import { IsDateString, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 
-export const ENTERPRISE_HISTORY_KINDS = ['ALLOCATION', 'TRANSFER', 'BORROWING', 'ADMIN_BASELINE'] as const;
+export const ENTERPRISE_HISTORY_KINDS = ['ALLOCATION', 'TRANSFER', 'RECALL', 'BORROWING'] as const;
 export type EnterpriseHistoryKind = typeof ENTERPRISE_HISTORY_KINDS[number];
 
 export class EnterpriseHistoryFilterDto {

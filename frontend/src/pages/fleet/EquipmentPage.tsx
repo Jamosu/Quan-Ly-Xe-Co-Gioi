@@ -1,6 +1,7 @@
 import { FleetAssetImportButton } from '../../components/fleet/FleetAssetImportButton';
 import { DetailField, DetailSection } from '../../components/fleet/FleetDetailLayout';
 import { useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
+import { fleetProfileOperatingLabel } from '../../utils/fleetAssets';
 import { canUseScreen, usePermissions } from '../../store/usePermissions';
 import { assetOperatingState, fleetOperatingLabels, isEquipmentAttached } from '../../utils/fleetSummary';
 import { isLiquidatedAssignedUnit } from '../../utils/vehicleLifecycle';
@@ -187,7 +188,7 @@ const statusMeta = (item: ImplementItem) => {
   const variant = state === 'REPAIR' ? 'rose' : state === 'MAINTENANCE' ? 'amber' : state === 'WORKSHOP' ? 'purple'
     : state === 'READY' || state === 'ACTIVE' ? 'emerald' : 'slate';
   return {
-    label: isLiquidatedAssignedUnit(item.assignedUnitCode) ? 'Đã loại biên / Thanh lý' : fleetOperatingLabels[state],
+    label: isLiquidatedAssignedUnit(item.assignedUnitCode) ? 'Đã loại biên / Thanh lý' : fleetProfileOperatingLabel(state),
     badgeClass: {
       rose: 'bg-rose-50 text-rose-700 border-rose-200', amber: 'bg-amber-50 text-amber-700 border-amber-200',
       purple: 'bg-purple-50 text-purple-700 border-purple-200', emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',

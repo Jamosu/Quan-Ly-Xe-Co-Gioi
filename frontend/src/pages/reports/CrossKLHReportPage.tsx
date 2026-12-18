@@ -1,8 +1,11 @@
+import { fleetOperatingLabels } from '../../utils/fleetSummary';
+import { ArrowLeftRight, ClipboardCheck, Download, LayoutDashboard, Settings, Truck, Wrench } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
 import { SelectText } from '../../components/common/SelectText';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, CalendarRange, Download, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, CalendarRange, SlidersHorizontal } from 'lucide-react';
 import { DataTable, Column } from '../../components/data-display/DataTable';
 import { Button } from '../../components/common/Button';
 import { ExcelExportButton } from '../../components/common/ExcelExportButton';
@@ -21,10 +24,17 @@ import { FleetReportExceptions } from './FleetReportExceptions';
 import { periodFor } from '../../../../backend/src/fleet-operations/work-exceptions.rules';
 
 const categories = Object.keys(REPORT_LABELS) as ReportCategory[];
+const tabs = { overview: LayoutDashboard, vehicles: Truck, repairs: Wrench, maintenance: Settings, inspections: ClipboardCheck, transfers: ArrowLeftRight };
+const events = [
+  { key: 'repair', category: 'repairs', label: 'Hư hỏng / Sửa chữa', unit: 'phiếu', color: '#e05265' },
+  { key: 'maintenance', category: 'maintenance', label: 'Bảo dưỡng', unit: 'phiếu', color: '#e79a18' },
+  { key: 'inspection', category: 'inspections', label: 'Kiểm định', unit: 'xe', color: '#0284c7' },
+  { key: 'transfer', category: 'transfers', label: 'Điều chuyển', unit: 'lượt', color: '#8561ce' },
+] as const;
 const periodNames = { day: 'Ngày', week: 'Tuần', month: 'Tháng', year: 'Năm', custom: 'Tùy chọn' };
 const uniqueVehicles = (rows: FleetReportRow[]) => new Set(rows.map(r => r.vehicleId)).size;
 const today = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
-const dateInput = 'mt-1 block min-h-11 w-full min-w-0 rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm';
+
 
 export const CrossKLHReportPage: React.FC = () => {
   useFleetStatusCatalog(state => state.names);
@@ -121,14 +131,44 @@ export const CrossKLHReportPage: React.FC = () => {
   const exportFullReport = (reportCategory: ReportCategory) => {
     if (report) exportFleetReport(report, reportCategory, report[reportCategory], 'all', { complexCode: klh, inspectionScope: reportCategory === 'inspections' ? 'all' : undefined });
   };
+  const bucket = report?.bucket ?? (period === 'year' ? 'month' : 'day');
+  const summary = report?.summary || [];
+  const statusSeries = [
+    { key: 'active', label: 'Sẵn sàng / Vận hành', color: '#13956f' }, { key: 'repair', label: 'Hư hỏng / Sửa chữa', color: '#e05265' },
+    { key: 'maintenance', label: 'Bảo dưỡng', color: '#e79a18' }, { key: 'workshop', label: fleetOperatingLabels.WORKSHOP, color: '#0369a1' }, { key: 'stopped', label: 'Tạm dừng', color: '#64748b' }, { key: 'liquidated', label: 'Loại biên', color: '#a78bfa' },
+  ] as const;
+  const distribution = statusSeries.map(s => ({ name: s.label, color: s.color, value: summary.reduce((n, r) => n + (r[s.key] ?? 0), 0) }));
+  const total = summary.reduce((sum, row) => sum + row.total, 0);
+  const periodStats = events.filter(event => category === 'vehicles' || category === event.category)
+    .map(event => ({ ...event, count: report?.trend.reduce((sum, row) => sum + row[event.key], 0) ?? 0 }));
+  const emptyMessage = loading ? 'Đang tổng hợp…' : error ? 'Không có dữ liệu để hiển thị.' : 'Không có dữ liệu trong phạm vi đã chọn.';
+  const periodLabel = report && [report.startDate, report.endDate].map(reportDate).join(' – ');
   const columns: Column<FleetReportRow>[] = [
     { key: 'code', title: 'Xe / MMTB', width: '26%', render: r => <div className="min-w-0 break-words"><button type="button" onClick={e => { e.stopPropagation(); setSelected(r); }} className="text-left font-bold text-emerald-800 underline underline-offset-2">{r.code}{r.plate ? ` · ${r.plate}` : ''}</button><p className="text-xs text-slate-600">{r.name}</p>{r.recordCode && <p className="text-[11px] text-slate-500">{r.recordCode} · {r.source || REPORT_LABELS[category]}</p>}</div> },
     { key: 'unitName', primaryRender: r => category === 'transfers' ? `${r.fromUnit} → ${r.toUnit}` : r.unitName, title: category === 'transfers' ? 'Khu vực / Đơn vị đi → đến' : 'Đơn vị sử dụng', width: '36%', render: r => category === 'transfers' ? <div className="text-xs break-words"><p className="font-semibold">{r.fromRegion} → {r.toRegion}</p><p>{r.fromUnit} → {r.toUnit}</p><p className="text-[11px] text-slate-500">{r.fromComplexName} → {r.toComplexName}</p></div> : <div className="text-xs break-words"><p className="font-semibold">{r.unitName}</p><p className="text-slate-500">{r.complexName} · {r.regionName}</p>{r.group && <p className="text-[11px] text-slate-500">{reportGroup(r.group, r.groupName)}</p>}</div> },
     { key: 'date', title: category === 'vehicles' || currentService ? 'Tình trạng kỹ thuật' : category === 'inspections' ? 'Kiểm định / Hạn' : 'Ngày lập / Hoàn tất', width: '20%', render: r => <div className="text-xs break-words">{category === 'vehicles' || currentService ? r.condition || 'Chưa cập nhật' : category === 'inspections' ? <><p>{reportDate(r.inspectionDate)}</p><p className="text-slate-500">Hạn: {reportDate(r.inspectionExpiryDate)}</p></> : <><p>{reportDate(category === 'transfers' ? r.requestedDate : r.date)}</p><p className="text-slate-500">{category === 'transfers' ? 'Tiếp nhận' : 'Hoàn tất'}: {reportDate(category === 'transfers' ? r.date : r.completedAt)}</p></>}</div> },
     { key: 'status', title: 'Trạng thái', width: '18%', render: r => <span className={`inline-block max-w-full break-words rounded-lg px-1 sm:px-2 py-1 text-[11px] font-semibold ${['EXPIRED', 'SUA_CHUA', 'WAITING_PARTS', 'IN_REPAIR'].includes(r.status) ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-800'}`}>{reportStatus(r)}</span> },
   ];
-  return <div className="min-w-0 space-y-4">
-    <h1 className="sr-only">Báo cáo tổng hợp xe theo KLH</h1>
+  return <div className="min-w-0 space-y-4 text-slate-800">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">Tổng hợp</h1>
+        <p className="mt-1 text-sm text-slate-600">Xe và máy móc thiết bị theo khu liên hợp · Không gồm nông cụ rời</p>
+      </div>
+      {report && <span className="text-xs text-slate-500">Cập nhật lúc {new Date(report.generatedAt).toLocaleString('vi-VN', { timeZone: report.timezone })}</span>}
+    </header>
+    <div className="rounded-2xl border border-slate-200 bg-white">
+      <div className="grid grid-cols-2 gap-1 border-b border-slate-100 p-2 sm:grid-cols-3 xl:flex xl:flex-wrap" role="tablist" aria-label="Loại báo cáo">
+        {(['overview', ...categories] as const).map(key => {
+          const Icon = tabs[key];
+          return <button type="button" role="tab" key={key} aria-selected={reportTab === key}
+            onClick={() => { selectTab(key); }}
+            className="flex flex-1 items-center justify-center gap-2 rounded-lg px-2 py-2.5 text-xs font-semibold text-slate-600 hover:bg-emerald-50 aria-selected:bg-emerald-800 aria-selected:text-white sm:text-sm xl:whitespace-nowrap">
+            <Icon aria-hidden className="h-4 w-4 shrink-0" />{key === 'overview' ? 'Tổng quan' : REPORT_LABELS[key]}
+          </button>;
+        })}
+      </div>
+    </div>
     <section aria-label="Kỳ và thao tác báo cáo" className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
       {!overview && <Button type="button" size="sm" variant="ghost" className="-ml-2 mb-1 min-h-11 px-2 text-emerald-800" icon={<ArrowLeft size={14} aria-hidden="true" />} onClick={() => selectTab('overview')}>Về tổng quan</Button>}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -152,25 +192,93 @@ export const CrossKLHReportPage: React.FC = () => {
         </div>
       </div>
       <div id="fleet-report-period" hidden={!showFilters} className="mt-3 border-t border-slate-100 pt-3">
-        <fieldset className="min-w-0">
-          <legend className="text-xs font-semibold text-slate-600">Kỳ báo cáo</legend>
-          <div className="mt-1 flex flex-wrap gap-1">{(Object.keys(periodNames) as ReportPeriod[]).map(p => <button type="button" key={p} aria-pressed={period === p} onClick={() => setPeriod(p)} className={`min-h-11 rounded-lg px-3 py-2 text-sm font-semibold focus-visible:outline-emerald-700 ${period === p ? 'bg-emerald-800 text-white' : 'bg-slate-100 text-slate-700'}`}>{periodNames[p]}</button>)}</div>
-          <div className="mt-3 grid max-w-lg gap-2 sm:grid-cols-2">
-            {period === 'custom' ? <>
-              <label className="min-w-0 text-xs font-semibold text-slate-600">Từ ngày<input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className={dateInput} /></label>
-              <label className="min-w-0 text-xs font-semibold text-slate-600">Đến ngày<input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className={dateInput} /></label>
-            </> : <label className="min-w-0 text-xs font-semibold text-slate-600">{period === 'day' ? 'Ngày báo cáo' : `Ngày trong ${periodNames[period].toLowerCase()}`}<input type="date" aria-label="Ngày trong kỳ báo cáo" value={anchor} onChange={e => { if (e.target.value) setAnchor(e.target.value); }} className={dateInput} /></label>}
-          </div>
+        <div className="flex flex-wrap items-center gap-3">
+        <span className="text-sm font-semibold">Kỳ báo cáo</span>
+        <div className="flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1">
+          {(Object.keys(periodNames) as ReportPeriod[]).map(p => <button type="button" key={p} aria-pressed={period === p}
+            onClick={() => setPeriod(p)} className="rounded-md px-2 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-900 sm:px-3 sm:text-sm">{periodNames[p]}</button>)}
+        </div>
+      {period === 'custom' ? <>
+        <label className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600">Từ ngày<input type="date" aria-label="Từ ngày" value={startDate} onChange={e => setStartDate(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm" /></label>
+        <label className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600">Đến ngày<input type="date" aria-label="Đến ngày" value={endDate} onChange={e => setEndDate(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm" /></label>
+      </> : <label className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600">{period === 'day' ? 'Ngày báo cáo' : 'Ngày trong ' + periodNames[period].toLowerCase()}<input type="date" aria-label="Ngày trong kỳ báo cáo" value={anchor} onChange={e => { if (e.target.value) setAnchor(e.target.value); }} className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm" /></label>}
+        </div>
           <p className="mt-2 text-xs text-slate-600">Tuần bắt đầu thứ Hai · Giờ Việt Nam</p>
-        </fieldset>
       </div>
     </section>
     {error && <div role="alert" className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error} Dùng nút Làm mới trên header để tải lại dữ liệu.</div>}
     {overview && unitError && <p role="alert" className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">Không tải được danh sách đơn vị. Dùng nút Làm mới trên header để tải lại.</p>}
     {overview && (loading || !units && !unitError) && <p role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Đang tải số liệu báo cáo…</p>}
+    {report && category === 'vehicles' && <div className={overview ? 'grid gap-4 xl:grid-cols-2' : ''}>
+      <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
+        <h2 className="font-bold">Tình trạng xe hiện tại theo KLH</h2>
+        <p className="mt-1 text-xs text-slate-500">{total.toLocaleString('vi-VN')} hồ sơ xe · Không thay đổi theo kỳ báo cáo</p>
+        <div className="mt-3 h-60">
+          {total ? <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={summary} maxBarSize={64}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+              <XAxis dataKey="complexName" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} />
+              <YAxis width={42} allowDecimals={false} tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+              <Tooltip cursor={{ fill: '#f1f5f9' }} />
+              {!overview && <Legend wrapperStyle={{ fontSize: 12 }} />}
+              {statusSeries.map(s => <Bar isAnimationActive={false} key={s.key} dataKey={s.key} name={s.label} fill={s.color} stackId="status" />)}
+            </BarChart>
+          </ResponsiveContainer> : <p className="pt-20 text-center text-sm text-slate-500">{emptyMessage}</p>}
+        </div>
+      </section>
+      {overview && <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
+        <h2 className="font-bold">Cơ cấu tình trạng xe hiện tại</h2>
+        <p className="mt-1 text-xs text-slate-500">Số lượng và tỷ lệ trên tổng số hồ sơ xe</p>
+        {total ? <div className="mt-3 flex min-h-60 flex-wrap items-center justify-center gap-4">
+          <div className="relative h-44 w-44">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie isAnimationActive={false} data={distribution.filter(r => r.value)} dataKey="value" nameKey="name" innerRadius={60} outerRadius={84}>
+                  {distribution.filter(r => r.value).map(r => <Cell key={r.name} fill={r.color} />)}
+                </Pie>
+              </PieChart>
+            </ResponsiveContainer>
+            <div className="absolute inset-0 flex flex-col items-center justify-center">
+              <strong className="text-2xl">{total.toLocaleString('vi-VN')}</strong><span className="text-xs text-slate-500">Tổng số xe</span>
+            </div>
+          </div>
+          <ul className="flex-1 basis-60 divide-y divide-slate-100 text-xs tabular-nums">
+            {distribution.map(r => <li key={r.name} className="flex items-center gap-2 py-3">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: r.color }} />{r.name}
+              <strong className="ml-auto text-sm">{r.value.toLocaleString('vi-VN')}</strong>
+              <span className="w-14 text-right text-slate-500">{(r.value / total).toLocaleString('vi-VN', { style: 'percent', maximumFractionDigits: 1 })}</span>
+            </li>)}
+          </ul>
+        </div> : <p className="py-20 text-center text-sm text-slate-500">{emptyMessage}</p>}
+      </section>}
+    </div>}
+    {report && <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-bold">Phát sinh trong kỳ</h2>
+        <span className="text-xs text-slate-500">{periodLabel} · Giờ Việt Nam</span>
+      </div>
+      <div className="my-3 flex flex-wrap gap-2">
+        {periodStats.map(event => <div key={event.key} className="flex flex-auto flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+          <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: event.color }} />{event.label}
+          <span className="ml-auto"><strong className="text-base">{event.count.toLocaleString('vi-VN')}</strong> {event.unit}</span>
+        </div>)}
+      </div>
+      <div className="h-52">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={report.trend} maxBarSize={48}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+            <XAxis dataKey="label" tick={{ fontSize: 11 }} tickLine={false} minTickGap={16} tickFormatter={v => bucket === 'year' ? v : bucket === 'month' ? v.split('-').reverse().join('/') : v.slice(5).split('-').reverse().join('/')} />
+            <YAxis width={36} allowDecimals={false} tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+            <Tooltip cursor={{ fill: '#f1f5f9' }} />
+            {periodStats.map(event => <Bar key={event.key} isAnimationActive={false} dataKey={event.key} name={event.label} fill={event.color} radius={[3, 3, 0, 0]} />)}
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <p className="mt-2 text-xs text-slate-500">Tính theo phiếu lập hoặc tiếp nhận, lần kiểm định mới nhất của xe và lượt điều chuyển đã hoàn tất.</p>
+    </section>}
     {overview && !rangeError && units && <FleetReportExceptions key={`${klh}-${region}-${unit}-${userId}-${groupId}-${range.from}-${range.to}-${refresh}`} from={range.from} to={range.to} units={units} />}
     {overview && report && units && <FleetComparisonCharts report={report} units={units} onDetails={openDetails} />}
-    {overview && report && <FleetTimeCharts trend={report.trend} bucket={report.bucket ?? (period === 'year' ? 'month' : 'day')} />}
+    {overview && report && <FleetTimeCharts trend={report.trend} bucket={bucket} />}
     {!overview && <>
     {canExport && report && <div className="flex justify-end"><FleetReportComparisonButton key={`${category}-${klh}-${region}-${unit}-${period}-${anchor}-${startDate}-${endDate}-${viewScope}-${inspectionScope}-${report.generatedAt}`} report={report} category={category} scope={viewScope} getSnapshot={getComparisonSnapshot} disabled={loading} /></div>}
     {isService && <div className="flex flex-wrap gap-2"><Button variant={serviceScope === 'current' ? 'primary' : 'outline'} size="sm" onClick={() => setServiceScope('current')}>Tình trạng hiện tại ({report ? currentServiceVehicles(report, category).length : '—'} xe)</Button><Button variant={serviceScope === 'period' ? 'primary' : 'outline'} size="sm" onClick={() => setServiceScope('period')}>Phiếu trong kỳ ({report?.[category].length ?? '—'})</Button><span className="self-center text-xs text-slate-500">Excel toàn bộ gồm hai phần: phiếu trong kỳ và xe hiện tại.</span></div>}

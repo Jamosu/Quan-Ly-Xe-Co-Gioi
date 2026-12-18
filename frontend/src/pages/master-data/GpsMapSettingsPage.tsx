@@ -1,3 +1,5 @@
+import { canUseScreen, usePermissions } from '../../store/usePermissions';
+import { isCatalogAdmin } from '../../config/fleetCatalogs';
 import { SelectText } from '../../components/common/SelectText';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -15,7 +17,10 @@ import { writeExcelRows } from '../../utils/excelFile';
 
 export const GpsMapSettingsPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const Heading = embedded ? 'h2' : 'h1';
-  const canEdit = useAppStore(state => state.currentUser?.role === 'SUPER_ADMIN');
+  const admin = useAppStore(state => isCatalogAdmin(state.currentUser));
+  const access = usePermissions(state => state.access);
+  const allowed = !!access?.groupId && access.isActive;
+  const canEdit = admin || allowed && canUseScreen('gpsMapAdministration', 'edit');
   const [settings, setSettings] = useState<GpsMapSettings | null>(null), [loading, setLoading] = useState(true), [saving, setSaving] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [layers, setLayers] = useState<GpsMapLayer[]>([]), [defaultLayer, setDefaultLayer] = useState<GpsMapLayerId>('ARCGIS_SATELLITE');
   const [keyDraft, setKeyDraft] = useState(''), [clearKey, setClearKey] = useState(false), [dirty, setDirty] = useState(false);

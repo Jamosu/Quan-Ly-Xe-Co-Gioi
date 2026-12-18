@@ -44,20 +44,20 @@ vi.mock('../../api/client', () => ({
 vi.mock('../../api/driverManagementApi', () => ({ driverManagementApi: { getUnits: vi.fn().mockResolvedValue([{ id: 1, code: 'DV1', name: 'Đơn vị 1', complexCode: 'KOUN_MOM' }, { id: 2, code: 'DV2', name: 'Đơn vị nhận', complexCode: 'KOUN_MOM' }]) } }));
 vi.mock('../../api/scheduling', () => ({ schedulingApi: { locations: vi.fn().mockResolvedValue([]) } }));
 vi.mock('../../api/fleetTransfersApi', async (original) => ({ ...await original<any>(), fleetTransfersApi: { assets: vi.fn().mockResolvedValue(fixtures.assets), list: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({ kind: 'TRANSFER' }) } }));
-vi.mock('../../api/fleetBorrowingsApi', async original => ({ ...await original<typeof import('../../api/fleetBorrowingsApi')>(), fleetBorrowingsApi: { list: vi.fn().mockResolvedValue([]), context: vi.fn(async (complexCode?: string) => ({ assets: await fleetTransfersApi.assets(complexCode), units: await driverManagementApi.getUnits({}), manageableUnitIds: null, canApproveCg: true })) } }));
+vi.mock('../../api/fleetBorrowingsApi', async original => ({ ...await original<typeof import('../../api/fleetBorrowingsApi')>(), fleetBorrowingsApi: { list: vi.fn().mockResolvedValue([]), repeatCheck: vi.fn().mockResolvedValue({ assetKeys: [] }), context: vi.fn(async (complexCode?: string) => ({ assets: await fleetTransfersApi.assets(complexCode), units: await driverManagementApi.getUnits({}), manageableUnitIds: null, canApproveCg: true })) } }));
 const LocationProbe = () => { const location = useLocation(); return <output data-testid="allocation-location">{location.pathname}{location.search}</output>; };
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockRestore?.(); });
 
-const openPage = async (role = 'SUPER_ADMIN') => {
-  useAppStore.setState({ currentUser: { id: 1, username: 'operator', code: 'QLTH-01', fullName: 'Operator', role }, selectedKLH: 'ALL' });
+const openPage = async (role = 'SUPER_ADMIN', fleetAdmin = false) => {
+  useAppStore.setState({ currentUser: { id: 1, username: 'operator', code: fleetAdmin ? 'ADMIN-01' : 'QLTH-01', application: fleetAdmin ? 'FLEET' : undefined, fullName: 'Operator', role }, selectedKLH: 'ALL' });
   render(<MemoryRouter><UnitAssignmentPage /><LocationProbe /></MemoryRouter>);
   await screen.findByText('XE-07');
 };
 const auxiliary = () => screen.getByRole('button', { name: /Nông cụ, Rơ-moóc & Cơ điện nước 3/ });
 const rowFor = (code: string) => within(screen.getByText(code).closest('tr')!);
 
-it.each(['Mượn xe', 'Điều chuyển'])('chooses %s after clicking the generic create button', async choice => {
-  await openPage();
+it.each([['Mượn xe', null], ['Điều chuyển', 'TRANSFER'], ['Thu hồi', 'RECALL'], ['Phân xe', 'INITIAL_ALLOCATION']])('chooses %s after clicking the generic create button', async (choice, kind) => {
+  await openPage('SUPER_ADMIN', true);
   fireEvent.click(screen.getByRole('button', { name: 'Lập phiếu' }));
   const chooser = screen.getByRole('dialog', { name: 'Chọn nghiệp vụ Xe/MMTB' });
   expect(within(chooser).getByRole('button', { name: 'Mượn xe' })).toBeEnabled();
@@ -65,7 +65,14 @@ it.each(['Mượn xe', 'Điều chuyển'])('chooses %s after clicking the gener
   expect(screen.queryByRole('dialog', { name: 'Lập phiếu mượn Xe/MMTB' })).not.toBeInTheDocument();
   fireEvent.click(within(chooser).getByRole('button', { name: choice }));
   if (choice === 'Mượn xe') expect(screen.getByRole('dialog', { name: 'Lập phiếu mượn Xe/MMTB' })).toBeVisible();
-  else expect(vi.mocked(AllocationWorkspace).mock.calls.at(-1)?.[0].selection).toEqual({ kind: 'TRANSFER', assetKeys: [] });
+  else expect(vi.mocked(AllocationWorkspace).mock.calls.at(-1)?.[0].selection).toEqual({ kind, assetKeys: [] });
+});
+
+it('keeps direct recall out of the chooser for a non-Fleet administrator', async () => {
+  await openPage();
+  fireEvent.click(screen.getByRole('button', { name: 'Lập phiếu' }));
+  const dialog = screen.getByRole('dialog', { name: 'Chọn nghiệp vụ Xe/MMTB' });
+  expect(within(dialog).queryByRole('button', { name: 'Thu hồi' })).toBeNull();
 });
 
 it('places select-all in the selection header and limits it to the active page size', async () => {
@@ -116,8 +123,9 @@ it('selects multiple assets without opening details and keeps both types in a bo
   fireEvent.click(rowFor('MAY-08').getByRole('button', { name: 'Chọn nghiệp vụ phương tiện này' }));
   fireEvent.click(screen.getByRole('button', { name: 'Mượn xe' }));
   const dialog = screen.getByRole('dialog', { name: 'Lập phiếu mượn Xe/MMTB' });
-  expect(dialog).toHaveTextContent('MAY-08');
-  expect(dialog).toHaveTextContent('NC-08');
+  const selected = within(within(dialog).getByRole('table', { name: 'Xe/MMTB đã chọn' }));
+  expect(selected.getByRole('cell', { name: 'MAY-08' })).toBeVisible();
+  expect(selected.getByRole('cell', { name: 'NC-08' })).toBeVisible();
 });
 
 it('keeps selection in both table views and passes all selected assets to transfer', async () => {
@@ -263,9 +271,6 @@ it('groups all sources by the four catalog groups and keeps active missing group
   expect(screen.getByText('NC-08')).toBeTruthy();
   expect(screen.getByText('NC-09')).toBeTruthy();
   expect(rowFor('NC-08').queryByText('Chưa phân bổ')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /Hư hỏng \/ Cần sửa chữa 2/ }));
-  expect(screen.queryByText('MAY-08')).toBeNull();
-  expect(screen.getByText('NC-09')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /Chưa phân bổ 1/ }));
   expect(screen.queryByText('NC-08')).toBeNull();
   expect(screen.getByText('NC-09')).toBeTruthy();
@@ -282,7 +287,7 @@ it('exports only the filtered result with its catalog group and current technica
   const workbook = vi.mocked(XLSX.writeFile).mock.calls[0][0];
   const rows = XLSX.utils.sheet_to_json(workbook.Sheets.Phan_xe);
   expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({ 'Mã xe / MMTB': 'NC-09', 'Nhóm Xe/MMTB': fixtures.groups[3].name, 'Trạng thái': 'Hư hỏng / Cần sửa chữa · Chưa phân bổ' });
+  expect(rows[0]).toMatchObject({ 'Mã xe / MMTB': 'NC-09', 'Nhóm Xe/MMTB': fixtures.groups[3].name, 'Trạng thái': 'Sửa chữa · Chưa phân bổ' });
 });
 
 it('uses the same search scope for the cards and the rows they open', async () => {
@@ -294,15 +299,16 @@ it('uses the same search scope for the cards and the rows they open', async () =
   fireEvent.click(summary.getByRole('button', { name: 'Chưa phân bổ 1' }));
   expect(rowFor('NC-09').getByText('Chưa phân bổ')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Xuất Excel (1 hồ sơ)' })).toBeVisible();
-  fireEvent.click(within(screen.getByLabelText('Chỉ số vận hành')).getByRole('button', { name: 'Đang sửa chữa / Bảo dưỡng 0' }));
+  fireEvent.click(within(screen.getByRole('region', { name: 'Sửa chữa / bảo dưỡng' })).getByRole('button', { name: 'Đang sửa chữa / bảo dưỡng 0' }));
   expect(screen.queryByText('NC-09')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Xuất Excel (0 hồ sơ)' })).toBeVisible();
 });
 
-it('shows eight operating cards and filters working and waiting assets separately', async () => {
+it('shows five operating cards and filters working and waiting assets separately', async () => {
   await openPage();
   const operating = within(screen.getByLabelText('Chỉ số vận hành'));
-  expect(operating.getAllByRole('button')).toHaveLength(8);
+  expect(operating.getAllByRole('button')).toHaveLength(5);
+  expect(operating.queryByRole('button', { name: /^(Bảo dưỡng|Hư hỏng|Đang sửa chữa)/i })).not.toBeInTheDocument();
   const working = operating.getByRole('button', { name: 'Đang làm việc 3' });
   const waiting = operating.getByRole('button', { name: 'Đang chờ vận hành 1' });
   expect(working).toHaveTextContent('1 xe · 1 nông cụ & MMTB · 1 ngoài năm nhóm chuẩn');
@@ -315,6 +321,42 @@ it('shows eight operating cards and filters working and waiting assets separatel
   expect(waiting).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByText('XE-11')).toBeVisible();
   expect(screen.queryByText('XE-07')).toBeNull();
+});
+
+it('uses only the three profile technical statuses for the workshop cards and their filters', async () => {
+  vi.mocked(fleetTransfersApi.assets).mockResolvedValueOnce([
+    ...fixtures.assets,
+    { ...fixtures.assets[0], id: 30, key: 'VEHICLE:30', code: 'XE-XUONG', status: 'DANG_XU_LY_XUONG',
+      workshop: { activeWorkshopTypes: ['REPAIR', 'MAINTENANCE'], maintenanceHourStandardId: 1, maintenanceAlertTier: 'AMBER' } },
+    { ...fixtures.assets[0], id: 31, key: 'VEHICLE:31', code: 'XE-HONG', status: 'SUA_CHUA',
+      workshop: { activeWorkshopTypes: ['REPAIR'], maintenanceKmStandardId: 2, maintenanceAlertTier: 'RED' } },
+    { ...fixtures.assets[0], id: 32, key: 'VEHICLE:32', code: 'XE-BAO-DUONG', status: 'BAO_DUONG' },
+  ] as any);
+  await openPage();
+  expect(fleetBorrowingsApi.context).toHaveBeenCalledWith(undefined);
+  const panel = within(screen.getByRole('region', { name: 'Sửa chữa / bảo dưỡng' }));
+  const cards = within(panel.getByLabelText('Thống kê sửa chữa và bảo dưỡng'));
+  expect(cards.getAllByRole('button')).toHaveLength(3);
+  const ongoing = cards.getByRole('button', { name: 'Đang sửa chữa / bảo dưỡng 1' });
+  const repair = cards.getByRole('button', { name: 'Sửa chữa 3' });
+  const maintenance = cards.getByRole('button', { name: 'Bảo dưỡng 1' });
+  fireEvent.click(ongoing);
+  expect(rowFor('XE-XUONG').getByText('Đang sửa chữa / bảo dưỡng')).toBeVisible();
+  expect(screen.queryByText('XE-HONG')).not.toBeInTheDocument();
+  const collapse = panel.getByRole('button', { name: 'Ẩn Sửa chữa / bảo dưỡng' });
+  fireEvent.click(collapse);
+  expect(ongoing).not.toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: 'Hiện Sửa chữa / bảo dưỡng' }));
+  expect(ongoing).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(repair);
+  expect(screen.getByText('XE-HONG')).toBeVisible();
+  expect(rowFor('NC-09').getByText('Sửa chữa')).toBeVisible();
+  expect(screen.queryByText('XE-XUONG')).not.toBeInTheDocument();
+  fireEvent.click(maintenance);
+  expect(rowFor('XE-BAO-DUONG').getByText('Bảo dưỡng')).toBeVisible();
+  expect(screen.queryByText('XE-HONG')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Bỏ lọc thống kê' }));
+  expect(screen.getByText('XE-XUONG')).toBeVisible();
 });
 
 it('filters dated vehicles from the inspection section without counting equipment', async () => {
@@ -348,14 +390,18 @@ it('composes a borrowing request with the correct asset type when numeric IDs co
   await openPage(); fireEvent.click(auxiliary());
   fireEvent.click(rowFor('MAY-08').getByRole('button', { name: 'Chọn nghiệp vụ phương tiện này' }));
   fireEvent.click(screen.getByRole('button', { name: 'Mượn xe' }));
-  await waitFor(() => expect(screen.getByLabelText('Xe mượn')).toHaveValue('MAY-08 · Tài sản kiểm tra'));
-  expect(screen.getByLabelText('Đơn vị cho mượn')).toHaveValue('Đơn vị 1');
+  await waitFor(() => expect(screen.getByRole('table', { name: 'Xe/MMTB đã chọn' })).toHaveTextContent('MAY-08'));
+  expect(screen.getByRole('table', { name: 'Xe/MMTB đã chọn' })).toHaveTextContent('Tài sản kiểm tra');
+  expect(screen.getByRole('button', { name: 'Xe mượn' }).textContent).toBe('');
+  expect(screen.getByRole('button', { name: 'Đơn vị cho mượn' })).toHaveTextContent('Đơn vị 1');
   expect(screen.getByTestId('allocation-location')).toHaveTextContent(/^\/$/);
   fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
   fireEvent.click(rowFor('NC-08').getByRole('button', { name: 'Chọn nghiệp vụ thiết bị này' }));
   fireEvent.click(screen.getByRole('button', { name: 'Mượn xe' }));
-  await waitFor(() => expect(screen.getByLabelText('Xe mượn')).toHaveValue('NC-08 · Dàn cày'));
-  expect(screen.getByLabelText('Đơn vị cho mượn')).toHaveValue('Đơn vị 1');
+  await waitFor(() => expect(screen.getByRole('table', { name: 'Xe/MMTB đã chọn' })).toHaveTextContent('NC-08'));
+  expect(screen.getByRole('table', { name: 'Xe/MMTB đã chọn' })).toHaveTextContent('Dàn cày');
+  expect(screen.getByRole('button', { name: 'Xe mượn' }).textContent).toBe('');
+  expect(screen.getByRole('button', { name: 'Đơn vị cho mượn' })).toHaveTextContent('Đơn vị 1');
   expect(fleetTransfersApi.create).not.toHaveBeenCalled();
 });
 
@@ -391,8 +437,31 @@ it('opens the row request with the vehicle, lender and own borrowing unit alread
   await openPage('FARM_MANAGER');
   fireEvent.click(rowFor('XE-07').getByRole('button', { name: 'Chọn nghiệp vụ phương tiện này' }));
   fireEvent.click(screen.getByRole('button', { name: 'Mượn xe' }));
-  expect(screen.getByLabelText('Xe mượn')).toHaveValue('XE-07 · Tài sản kiểm tra');
-  expect(screen.getByLabelText('Đơn vị cho mượn')).toHaveValue('Đơn vị 1');
+  await waitFor(() => expect(screen.getByRole('table', { name: 'Xe/MMTB đã chọn' })).toHaveTextContent('XE-07'));
+  expect(screen.getByRole('table', { name: 'Xe/MMTB đã chọn' })).toHaveTextContent('Tài sản kiểm tra');
+  expect(screen.getByRole('button', { name: 'Xe mượn' }).textContent).toBe('');
+  expect(screen.getByRole('button', { name: 'Đơn vị cho mượn' })).toHaveTextContent('Đơn vị 1');
   expect(screen.getByLabelText('Đơn vị mượn')).toHaveValue('Đơn vị nhận');
   expect(screen.getByLabelText('Đơn vị mượn')).toHaveAttribute('readonly');
+});
+
+it('keeps allocation filters and rows with collapsed panels', async () => {
+  useAppStore.setState({ currentUser: { id: 1, username: 'operator', fullName: 'Operator', role: 'SUPER_ADMIN' }, selectedKLH: 'ALL' });
+  render(<MemoryRouter initialEntries={['/doi-xe/phan-xe']}><UnitAssignmentPage defaultCollapsed /></MemoryRouter>);
+  await screen.findByText('XE-07');
+  expect(screen.getByRole('region', { name: 'Bộ lọc và thao tác phân bổ' })).toBeVisible();
+  const overview = within(screen.getByRole('region', { name: 'Tổng quan phân bổ' }));
+  const toggles = overview.getAllByRole('button', { name: /^Hiện / });
+  expect(toggles).toHaveLength(4);
+  for (const toggle of toggles) {
+    expect(toggle).toBeVisible();
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).not.toBeVisible();
+  }
+  const first = overview.getByRole('button', { name: 'Hiện Tình trạng phân bổ' });
+  const content = document.getElementById(first.getAttribute('aria-controls')!);
+  fireEvent.click(first);
+  expect(content).toBeVisible();
+  expect(overview.getAllByRole('button', { name: /^Ẩn / })).toHaveLength(1);
+  fireEvent.click(first);
+  expect(content).not.toBeVisible();
 });

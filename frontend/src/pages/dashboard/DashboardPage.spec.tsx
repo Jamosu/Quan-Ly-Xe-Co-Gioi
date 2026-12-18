@@ -34,7 +34,7 @@ it('uses the same database roster as the fleet list, with no simulated telemetry
   const stats = within(screen.getByLabelText('Thống kê quản lý xe'));
   expect(stats.getByRole('button', { name: 'Tổng Xe/MMTB 5' })).toBeTruthy();
   expect(stats.getByRole('button', { name: 'Hư hỏng / Cần sửa chữa 2' })).toBeTruthy();
-  expect(stats.getByRole('button', { name: 'Bảo dưỡng / Cần bảo dưỡng 1' })).toBeTruthy();
+  expect(stats.getByRole('button', { name: 'Cần bảo dưỡng 1' })).toBeTruthy();
   expect(stats.getByRole('button', { name: 'Xe có hạn kiểm định 2' })).toBeTruthy();
   expect(stats.getByRole('button', { name: 'Đã gắn GPS 0' })).toBeTruthy();
   expect(screen.queryByText(/Nguyễn Văn A|lái xe phụ trách|đồng bộ trực tuyến/i)).toBeNull();

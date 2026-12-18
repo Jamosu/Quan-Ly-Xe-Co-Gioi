@@ -1,62 +1,77 @@
-import { DriveFileButton } from '../common/DriveFileSource';
+import { ExcelFileButton } from '../common/ExcelFileButton';
 import React, { useEffect, useRef, useState } from 'react';
-import { Download } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
-import { DataTable, Column } from '../data-display/DataTable';
-import { AssetKind, assetFieldLabel } from '../../utils/fleetAssetExcel';
+import { AssetKind, assetFieldLabel, assetImportField, buildFleetAssetTemplate } from '../../utils/fleetAssetExcel';
 import { AssetImportRow, IMPORT_STATES, previewFleetAssetImport, previewUnifiedFleetAssetImport, saveFleetAssetRows } from '../../utils/fleetAssetPreview';
-import { writeExcelRows } from '../../utils/excelFile';
+import { ImportReviewTable } from '../common/ImportReview';
+import { copyImportReferenceSheets, type ImportReviewRow } from '../../utils/importFeedback';
+import { getOperationalTemplateDefinition } from '../../utils/operationalExcelTemplates';
+import { readExcelFile } from '../../utils/excelFile';
 import { CatalogItem } from '../../data/catalogData';
 import { VehicleTypeMaster } from '../../types';
 
-export const FleetAssetImportButton: React.FC<{ kind: AssetKind | 'ALL'; complex: string; types: VehicleTypeMaster[]; categories: CatalogItem[]; ownership?: 'KLH' | 'THUÊ'; disabled: boolean; onSaved: () => Promise<void> }> = ({ kind, complex, types, categories, ownership = 'KLH', disabled, onSaved }) => {
+export const FleetAssetImportButton: React.FC<{ kind: AssetKind | 'ALL'; complex: string; types: VehicleTypeMaster[]; categories: CatalogItem[]; ownership?: 'KLH' | 'THUÊ'; disabled: boolean; onSaved: () => Promise<void>; loadTemplate?: () => ReturnType<typeof buildFleetAssetTemplate> }> = ({ kind, complex, types, categories, ownership = 'KLH', disabled, onSaved, loadTemplate }) => {
   const alive = useRef(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [filename, setFilename] = useState('');
+  const [sourceFile, setSourceFile] = useState<File>();
   const [rows, setRows] = useState<AssetImportRow[] | null>(null);
-  const [selected, setSelected] = useState(new Set<number>());
+  const [notice, setNotice] = useState('');
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const eligible = (row: AssetImportRow) => ['ready', 'failed'].includes(row.state);
-  const selectedCount = rows?.filter(row => eligible(row) && selected.has(row.id)).length || 0;
   const openFile = async (file?: File) => {
     if (!file || disabled || busy) return;
-    setBusy(true); setError(''); setRows([]); setFilename(file.name); setSelected(new Set());
+    setBusy(true); setError(''); setNotice(''); setRows([]); setFilename(file.name); setSourceFile(file);
     try {
-      const preview = await (kind === 'ALL' ? previewUnifiedFleetAssetImport(file, complex, types, categories, ownership) : previewFleetAssetImport(file, kind, complex, types, categories, ownership));
+      const preview = await (kind === 'ALL' ? previewUnifiedFleetAssetImport(file, complex, types, categories, ownership, true) : previewFleetAssetImport(file, kind, complex, types, categories, ownership, false, true));
       if (!alive.current) return;
-      setRows(preview); setSelected(new Set(preview.filter(eligible).map(row => row.id)));
+      setRows(preview);
+      if (!preview.length) { setError('Tệp chưa có dòng Xe/MMTB.'); return; }
+      if (preview.some(row => row.state !== 'ready')) return;
+      const results = new Map(preview.map(row => [row.id, row]));
+      await saveFleetAssetRows(preview, new Set(results.keys()), row => results.set(row.id, row), () => alive.current);
+      if (!alive.current) return;
+      const completed = [...results.values()].map(row => row.state === 'ready' ? {
+        ...row, state: 'failed' as const, message: 'Chưa lưu dòng này. Kiểm tra kết nối và quyền truy cập.',
+      } : row);
+      setRows(completed);
+      const created = completed.filter(row => row.state === 'created' || row.state === 'unallocated').length;
+      if (created) {
+        setNotice(`Đã tạo ${created} hồ sơ Xe/MMTB.`);
+        await onSaved();
+      }
+      if (completed.every(row => row.state === 'created')) setRows(null);
+      else if (created) {
+        setError(`Đã tạo ${created} hồ sơ. Xem lỗi và bỏ các dòng đã tạo ra khỏi file trước khi nhập lại.`);
+      }
     } catch (err) { if (alive.current) setError((err as Error).message); }
     finally { if (alive.current) setBusy(false); }
   };
-  const save = async () => {
-    if (!rows || busy || disabled) return;
-    setBusy(true); setError('');
-    try { await saveFleetAssetRows(rows, selected, row => { if (alive.current) setRows(current => current?.map(item => item.id === row.id ? row : item) || []); }, () => alive.current); }
-    catch (err) { if (alive.current) setError(`Đợt nhập đã dừng. ${(err as Error).message}`); }
-    finally {
-      if (alive.current) {
-        try { await onSaved(); }
-        catch { if (alive.current) setError('Không tải lại được danh sách sau khi nhập. Kiểm tra kết quả từng dòng và dùng Làm mới trên header.'); }
-        finally { if (alive.current) setBusy(false); }
-      }
-    }
-  };
-  const columns: Column<AssetImportRow>[] = [
-    { key: 'id', title: 'Dòng Excel', width: '80px' },
-    { key: 'code', title: 'Xe/MMTB', minWidth: '170px', render: row => <div><b>{row.name}</b><p>{row.code || 'Thiếu mã'}</p>{row.codeHint && <p className="mt-1 text-xs text-slate-500">{row.codeHint}</p>}</div> },
-    { key: 'source', title: 'Thông tin trong file', minWidth: '240px', render: row => <dl className="space-y-1">{Object.entries(row.original || row.source).map(([field, value]) => <div key={field}><dt className="text-slate-500">{row.original ? field : assetFieldLabel(field, row.kind)}</dt><dd>{value === '' || value == null ? '—' : String(value)}</dd></div>)}</dl> },
-    { key: 'payload', title: 'Thông tin sẽ lưu', minWidth: '240px', render: row => <dl className="space-y-1">{Object.entries(row.payload).filter(([, value]) => value != null && value !== '').map(([field, value]) => <div key={field}><dt className="text-slate-500">{assetFieldLabel(field, row.kind)}</dt><dd>{field === 'catalogAttributes' ? [(value as { ownership?: string }).ownership || '', (value as { receivedYear?: string }).receivedYear ? `Năm nhập: ${(value as { receivedYear?: string }).receivedYear}` : '', (value as { usedYearsAtReception?: string }).usedYearsAtReception != null ? `Đã sử dụng khi nhập: ${(value as { usedYearsAtReception?: string }).usedYearsAtReception} năm` : ''].filter(Boolean).join(' · ') : String(value)}</dd></div>)}{eligible(row) && <div><dt className="text-slate-500">Đơn vị tiếp nhận</dt><dd>{row.allocation?.unitName || 'Chưa phân bổ'}</dd></div>}</dl> },
-    { key: 'state', title: 'Kết quả', minWidth: '200px', render: row => <div><b className={row.state === 'created' ? 'text-emerald-700' : row.state === 'unallocated' ? 'text-amber-700' : row.state === 'invalid' || row.state === 'failed' ? 'text-rose-700' : 'text-slate-700'}>{IMPORT_STATES[row.state]}</b><p className="mt-1">{row.message}</p></div> },
-    { key: 'actions', title: 'Chọn nhập', width: '100px', render: row => <input type="checkbox" aria-label={`Chọn dòng ${row.id}`} checked={eligible(row) && selected.has(row.id)} disabled={busy || !eligible(row)} onChange={event => setSelected(current => { const next = new Set(current); if (event.target.checked) next.add(row.id); else next.delete(row.id); return next; })} /> },
-  ];
+  const review = (row: AssetImportRow): ImportReviewRow => ({ line: row.id,
+    values: row.original || Object.fromEntries(Object.entries(row.source).map(([key, value]) => [assetFieldLabel(key, row.kind), value])),
+    fieldErrors: row.fieldErrors ? Object.fromEntries(Object.keys(row.original || row.source).map(header => [row.original ? header : assetFieldLabel(header, row.kind), row.fieldErrors![row.original ? assetImportField(header, row.kind).sourceKey : header] || []])) : undefined,
+    errors: ['invalid', 'failed', 'duplicate', 'unallocated', 'other'].includes(row.state) ? row.issues?.length ? row.issues : [row.message] : [], result: IMPORT_STATES[row.state],
+  });
+  const reviewRows = (rows || []).map(review);
+  const reviewFields = [...new Set(reviewRows.flatMap(row => Object.keys(row.values)))].map(header => assetImportField(header, kind === 'IMPLEMENT' ? 'IMPLEMENT' : 'VEHICLE'));
   return <>
-    <DriveFileButton label={kind === 'ALL' ? 'Nhập Xe/MMTB từ Drive' : kind === 'VEHICLE' ? 'Nhập xe/máy từ Drive' : 'Nhập MMTB từ Drive'} disabled={disabled || busy} onRead={files => openFile(files[0])} />
-    <Modal isOpen={rows !== null} size="3xl" title="Xem trước nhập Xe/MMTB" subtitle={filename} onClose={() => { if (!busy) setRows(null); }} footer={<div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={busy} onClick={() => setRows(null)}>Đóng</Button><Button disabled={busy || disabled || !selectedCount} onClick={() => void save()}>{busy ? 'Đang xử lý…' : `Lưu ${selectedCount} hồ sơ mới`}</Button></div>}>
-      <p className="mb-3 text-sm text-slate-600">Chỉ thêm mới, không ghi đè. Thuộc: {ownership === 'THUÊ' ? 'Xe thuê' : 'Xe mua (KLH)'}. Có thể chỉ tạo hồ sơ mới: để trống Đơn vị sử dụng, Nhân sự quản lý, SĐT và Ngày phân bổ để bỏ qua phân bổ và điều chuyển. Hồ sơ sẽ ở trạng thái chưa phân bổ. Nếu nhập đủ các thông tin này, hệ thống phân bổ theo từng dòng Excel. Lưu theo từng dòng; các dòng thành công được giữ nếu dòng khác lỗi.</p>
+    <ExcelFileButton label={kind === 'ALL' ? 'Nhập Xe/MMTB từ Excel' : kind === 'VEHICLE' ? 'Nhập xe/máy từ Excel' : 'Nhập MMTB từ Excel'} disabled={disabled || busy} onRead={files => openFile(files[0])} />
+    {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
+    {createPortal(<Modal isOpen={rows !== null} size="3xl" title="Nhập Xe/MMTB" subtitle={filename} onClose={() => { if (!busy) setRows(null); }} footer={<Button variant="outline" disabled={busy} onClick={() => setRows(null)}>Đóng</Button>}>
+      {busy && <p role="status">Đang xử lý tệp…</p>}
       {error && <p role="alert" className="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
-      {rows && <><div className="mb-3 flex flex-wrap gap-2 text-xs">{Object.entries(IMPORT_STATES).map(([state, label]) => <span key={state} className="rounded-lg bg-slate-100 px-2 py-1">{label}: {rows.filter(row => row.state === state).length}</span>)}</div><div className="mb-3 flex flex-wrap items-center justify-between gap-3"><label className="text-sm"><input aria-label="Chọn tất cả dòng hợp lệ" type="checkbox" className="mr-2" disabled={busy} checked={!!rows.filter(eligible).length && rows.filter(eligible).every(row => selected.has(row.id))} onChange={event => setSelected(event.target.checked ? new Set(rows.filter(eligible).map(row => row.id)) : new Set())} />Chọn tất cả dòng hợp lệ / thử lại dòng lỗi</label><Button size="sm" variant="outline" disabled={!rows.length || busy} icon={<Download className="h-4 w-4" />} onClick={() => writeExcelRows(rows.map(row => ({ 'Dòng Excel': row.id, 'Mã': row.code, 'Tên': row.name, 'Kết quả': IMPORT_STATES[row.state], 'Chi tiết': row.message, ...Object.fromEntries(Object.entries(row.original || row.source).map(([field, value]) => [`Nguồn: ${row.original ? field : assetFieldLabel(field, row.kind)}`, value])) })), 'Ket_qua_nhap_Xe_MMTB.xlsx')}>Tải kết quả nhập</Button></div><DataTable tableClassName="[&_td]:align-top" columns={columns} data={kind === 'ALL' ? rows : [...rows.filter(row => row.kind === kind), ...rows.filter(row => row.kind !== kind)]} useGlobalFilters={false} isLoading={busy && !rows.length} showExport={false} searchKeys={['code', 'name', 'message']} searchPlaceholder="Tìm mã hoặc lỗi nhập…" /></>}
-    </Modal>
+      <ImportReviewTable busy={busy} rows={reviewRows} fields={reviewFields} filename="Ket_qua_nhap_Xe_MMTB.xlsx"
+        loadSources={sourceFile ? async () => {
+          const { SheetNames } = await readExcelFile(sourceFile, { bookSheets: true });
+          const main = kind === 'ALL' ? 'Xe_MMTB' : getOperationalTemplateDefinition(kind).dataSheet;
+          const sheet = SheetNames.includes('Xe_MMTB') ? 'Xe_MMTB' : main;
+          return [{ file: sourceFile, sheet, completeWorkbook: async book => {
+            const { book: template } = await (loadTemplate?.() ?? buildFleetAssetTemplate(kind, types, categories, ownership));
+            await copyImportReferenceSheets(book, template, template.worksheets.map(sheet => sheet.name).filter(name => name !== main));
+          } }];
+        } : undefined} />
+    </Modal>, document.body)}
   </>;
 };

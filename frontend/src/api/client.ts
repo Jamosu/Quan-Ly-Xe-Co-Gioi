@@ -14,9 +14,20 @@ import {
   VehicleTypeMaster,
 } from '../types';
 import { useAppStore } from '../store/useAppStore';
+import type { ImplementItem } from '../pages/fleet/EquipmentPage';
 import { isLiquidatedAssignedUnit } from '../utils/vehicleLifecycle';
 import { gpsRateLimitDelay } from '../utils/errorCatalog';
-import { apiErrorMessage } from './apiError';
+import { apiFileErrorMessage } from './apiError';
+
+const auditVisitEndpoint = '/audit/screen';
+
+export function screenVisitPath(pathname: string, search: string) {
+  if (pathname !== '/danh-muc/co-cau-don-vi' && pathname !== '/danh-muc/quan-ly-co-gioi') return pathname;
+  const tab = new URLSearchParams(search).get('tab');
+  return tab && ['units', 'managers', 'areas', 'worksites', 'drivers', 'complexes', 'regions'].includes(tab) ? pathname + '?tab=' + tab : pathname;
+}
+
+export const reportScreenVisit = (path: string) => apiClient.post(auditVisitEndpoint, { path }, { timeout: 10000 });
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
@@ -24,7 +35,7 @@ export const API_BASE_URL =
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 600000, // 10 minutes for large file sync (>500MB)
+  timeout: 600000,
   maxBodyLength: Infinity,
   maxContentLength: Infinity,
   withCredentials: true,
@@ -82,6 +93,11 @@ apiClient.interceptors.request.use(async (config) => {
     config.headers.Authorization = `Bearer ${token}`;
   }
 
+  const writes = ['post', 'put', 'patch', 'delete'].includes(config.method || '');
+  const isExport = config.method === 'get' && /(?:^|\/)(?:export|download)(?:\/[^/]+)?$/.test(config.url || '');
+  if (typeof window !== 'undefined' && (writes || isExport) && config.url !== auditVisitEndpoint) {
+    config.headers.set('X-Fleet-Screen', screenVisitPath(window.location.pathname, window.location.search));
+  }
   const { selectedKLH, selectedRegion, selectedManagementUnit } = useAppStore.getState();
   const reference = config.params?.headerScope === 'reference';
   if (reference) { config.params = { ...config.params }; delete config.params.headerScope; }
@@ -98,6 +114,7 @@ apiClient.interceptors.request.use(async (config) => {
 // Response interceptor to handle token refresh, retry network glitches during server restarts, and display header alert on error
 apiClient.interceptors.response.use(
   (response) => {
+    if (response.config.url === auditVisitEndpoint) return response;
     if (['post', 'put', 'patch', 'delete'].includes(response.config.method?.toLowerCase() || '') && response.config.url !== '/auth/heartbeat') {
       clearApiGetCache();
     }
@@ -115,15 +132,18 @@ apiClient.interceptors.response.use(
     return response;
   },
   async (error) => {
-    if (axios.isCancel(error)) return Promise.reject(error);
+    if (axios.isCancel(error) || error.config?.url === auditVisitEndpoint || error.config?.url === '/auth/logout') return Promise.reject(error);
     const originalRequest = error.config as (typeof error.config & { _retryCount?: number }) | undefined;
 
-    // Tự động retry tối đa 2 lần khi gặp Network Error (do backend đang restart trong lúc sửa code)
+    // A timed-out write may already have succeeded. Retry reads only, in the same session.
     const isNetworkGlitch = !error.response && (error.message === 'Network Error' || error.code === 'ERR_NETWORK' || error.code === 'ECONNABORTED');
-    if (isNetworkGlitch && originalRequest && (originalRequest._retryCount || 0) < 2) {
+    if (isNetworkGlitch && originalRequest && ['get', 'head'].includes(originalRequest.method || '') && (originalRequest._retryCount || 0) < 2) {
+      const originalAuth = originalRequest.headers?.Authorization;
       originalRequest._retryCount = (originalRequest._retryCount || 0) + 1;
       const retryDelay = originalRequest._retryCount * 600;
       await new Promise((resolve) => setTimeout(resolve, retryDelay));
+      const token = getSessionToken();
+      if (originalRequest.signal?.aborted || originalAuth !== (token ? 'Bearer ' + token : undefined)) return Promise.reject(error);
       return apiClient(originalRequest);
     }
 
@@ -136,7 +156,7 @@ apiClient.interceptors.response.use(
 
     const status = error.response?.status;
     const gpsRateLimited = gpsRateLimitDelay(error) !== null;
-    const message = apiErrorMessage(error);
+    const message = await apiFileErrorMessage(error);
     if (axios.isAxiosError(error)) {
       error.message = message;
       const data = error.response?.data;
@@ -213,6 +233,7 @@ const mapVehicleResponse = (v: any): VehicleProfile => {
   currentOdoKm: v.odoKm || 0,
   currentEngineHours: v.totalMachineHours || 0,
   gpsImei: v.gpsImei || undefined,
+  hasGps: v.hasGps,
   fuelSensorImei: v.fuelSensorImei || undefined,
   inspectionExpiry: v.inspectionExpiryDate ? new Date(v.inspectionExpiryDate).toLocaleDateString('vi-VN') : undefined,
   inspectionExpiryDate: v.inspectionExpiryDate,
@@ -252,6 +273,9 @@ const mapVehicleResponse = (v: any): VehicleProfile => {
   regionCode: v.regionCode,
   categoryGroup: assetGroupLabels[v.assetGroup] || 'Chưa phân loại',
   maintenanceAlertTier: v.alertTier,
+  maintenanceHourStandardId: v.maintenanceHourStandardId,
+  maintenanceKmStandardId: v.maintenanceKmStandardId,
+  activeWorkshopTypes: v.activeWorkshopTypes,
   hoursSinceLastService: v.hoursSinceLastService,
   lastGpsUpdate: v.lastGpsUpdate,
   currentLat: v.currentLat,
@@ -280,6 +304,14 @@ export const apiService = {
   async getDashboardOverview() {
     const res = await apiClient.get('/dashboard/overview');
     return res.data?.data || res.data;
+  },
+
+  async getDashboardAssets(applyHeaderScope: boolean, signal?: AbortSignal) {
+    const response = await apiClient.get('/dashboard/assets', {
+      params: applyHeaderScope ? undefined : { headerScope: 'reference' }, signal,
+    });
+    const data = unwrapPayload(response);
+    return { vehicles: data.vehicles.map(mapVehicleResponse) as VehicleProfile[], implements: data.implements as ImplementItem[] };
   },
 
   // 2. Vehicles

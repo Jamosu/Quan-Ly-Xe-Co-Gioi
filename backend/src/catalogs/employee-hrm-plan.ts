@@ -1,6 +1,5 @@
 import { Prisma } from '@prisma/client';
 import { normalizeMasterDataKey } from '../common/utils/master-data-normalization';
-import { eligibleUnitPersonnel } from '../common/utils/unit-personnel';
 import { HrmDirectory, HrmEmployee, hrmKey } from './employee-hrm-source';
 
 export async function loadHrmState(db: Prisma.TransactionClient) {
@@ -12,8 +11,8 @@ export async function loadHrmState(db: Prisma.TransactionClient) {
     }),
     db.employeeRecord.findMany({
       select: {
-        id: true, empCode: true, fullName: true, position: true, status: true, phone: true,
-        email: true, joinedDate: true, hrmLink: { select: { sourceId: true, companyId: true, departmentId: true } },
+        id: true, updatedAt: true, empCode: true, fullName: true, position: true, softwareRole: true, complex: true, isFleetDriver: true, status: true, phone: true,
+        email: true, joinedDate: true, hrmLink: { select: { sourceId: true, companyId: true, departmentId: true, lastSyncedAt: true, sourceStatus: true } },
       }, orderBy: { id: 'asc' },
     }),
   ]);
@@ -43,7 +42,7 @@ export function jsonFields(value: Prisma.JsonValue | null) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
-export function buildHrmPlan(directory: HrmDirectory, rows: HrmEmployee[], state: HrmState) {
+export function buildHrmPlan(directory: HrmDirectory, rows: HrmEmployee[], state: HrmState, excludedSourceIds?: ReadonlySet<string>, resignationOnlyIds?: ReadonlySet<string>) {
   const counts = { companies: newCounts(), departments: newCounts(), employees: newCounts() };
   const reviews: Review[] = [];
   const review = (kind: Kind, code: string, reason: string) => {
@@ -52,7 +51,7 @@ export function buildHrmPlan(directory: HrmDirectory, rows: HrmEmployee[], state
   };
   const companies: { id?: number; code: string; name: string }[] = [];
   const departments: { id?: string; code: string; name: string; status: string; normalizedKey?: string; metadata: Prisma.InputJsonObject }[] = [];
-  const employees: { id?: number; code: string; fields: EmployeeFields; link?: { sourceId: string; companyCode?: string; departmentCode?: string } }[] = [];
+  const employees: { id?: number; code: string; fields: EmployeeFields; link?: { sourceId: string; companyCode?: string; departmentCode?: string | null; sourceStatus: string } }[] = [];
   const companyCodes = new Map<string, number | null>();
   const departmentCodes = new Map<string, { id: string | null; companyCode: string | null }>();
   const existingCompanies = groupByCode(state.companies, row => row.code);
@@ -116,44 +115,58 @@ export function buildHrmPlan(directory: HrmDirectory, rows: HrmEmployee[], state
   for (const source of [...rows].sort((a, b) => a.code.localeCompare(b.code) || a.sourceId.localeCompare(b.sourceId))) {
     const key = hrmKey(source.code), code = source.code || '—';
     const saved = savedByCode.get(key) || [];
-    const [current] = saved;
     const currentById = savedBySourceId.get(hrmKey(source.sourceId));
+    if (resignationOnlyIds?.has(hrmKey(source.sourceId))) {
+      if (!currentById || source.status !== 'Đã nghỉ việc') continue;
+      const fields = currentById.status === source.status ? {} : { status: source.status };
+      employees.push({ id: currentById.id, code: currentById.empCode, fields,
+        link: { sourceId: source.sourceId, sourceStatus: source.status } });
+      counts.employees[fields.status ? 'fill' : 'unchanged']++;
+      continue;
+    }
+    const current = currentById || saved[0];
     if (!key || !source.fullName || saved.length > 1 || sourceByCode.get(key)!.length > 1 || sourceIds.get(hrmKey(source.sourceId))!.length > 1 ||
-      currentById && currentById.id !== current?.id || current?.hrmLink && current.hrmLink.sourceId !== source.sourceId ||
-      current?.fullName.trim() && normalizeMasterDataKey(current.fullName) !== normalizeMasterDataKey(source.fullName)) {
+      saved.some(row => row.id !== current?.id) || current?.hrmLink && current.hrmLink.sourceId !== source.sourceId ||
+      !currentById && current?.fullName.trim() && normalizeMasterDataKey(current.fullName) !== normalizeMasterDataKey(source.fullName)) {
       review('employees', code, 'Thiếu mã/họ tên, mã bị trùng hoặc danh tính khác hồ sơ Fleet.');
       continue;
     }
-
-    const differences: string[] = [];
+    if (!source.status) {
+      review('employees', code, 'HRM chưa có trạng thái làm việc hợp lệ; giữ nguyên hồ sơ đã lưu.');
+      continue;
+    }
     const fields: EmployeeFields = {};
     for (const name of textFields) {
-      if (!source[name]) continue;
-      const old = current?.[name];
-      if (old?.trim()) {
-        if (hrmKey(old) !== hrmKey(source[name]) && !(name === 'status' && old === 'Hoạt động' && source.status === 'Đang làm việc')) differences.push(name);
-      } else if (name === 'position' && eligibleUnitPersonnel({ position: source.position })) {
-        differences.push('unitPersonnel');
-      } else fields[name] = source[name];
+      if (source[name] && source[name] !== current?.[name]) fields[name] = source[name];
     }
     const companyId = companyCodes.get(source.companyCode);
     const department = source.departmentCode ? departmentCodes.get(source.departmentCode) : undefined;
     const canLinkDepartment = !!department && (!department.companyCode || department.companyCode === source.companyCode);
-    const currentLink = current?.hrmLink;
-    const companyCode = currentLink?.companyId == null && companyId !== undefined ? source.companyCode : undefined;
-    const departmentCode = currentLink?.departmentId == null && canLinkDepartment ? source.departmentCode! : undefined;
-    if (companyId === undefined || currentLink?.companyId != null && currentLink.companyId !== companyId) differences.push('company');
-    if (!canLinkDepartment || currentLink?.departmentId != null && currentLink.departmentId !== department?.id) differences.push('department');
-    if (differences.length) {
-      const labels: Record<string, string> = { fullName: 'họ tên', position: 'chức danh', status: 'trạng thái', phone: 'điện thoại',
-        email: 'email', joinedDate: 'ngày vào làm', unitPersonnel: 'chức danh cần phân công vận hành', company: 'pháp nhân', department: 'phòng ban' };
-      review('employees', code, 'Cần đối chiếu ' + differences.map(field => labels[field]).join(', ') + '.');
+    if (companyId === undefined) {
+      review('employees', code, 'Pháp nhân HRM chưa đối chiếu được; giữ nguyên hồ sơ.');
+      continue;
     }
-    const link = !currentLink || companyCode || departmentCode ? { sourceId: source.sourceId, companyCode, departmentCode } : undefined;
-    if (!current || Object.keys(fields).length || link) {
-      employees.push({ id: current?.id, code: current?.empCode || source.code, fields, link });
-      counts.employees[current ? 'fill' : 'create']++;
-    } else counts.employees.unchanged++;
+    if ((source.departmentCode || source.sourceDepartmentId) && !canLinkDepartment) review('employees', code, 'Phòng ban HRM chưa đối chiếu được; giữ liên kết phòng ban cũ.');
+    const link = { sourceId: source.sourceId, companyCode: source.companyCode,
+      departmentCode: canLinkDepartment ? source.departmentCode! : source.departmentCode || source.sourceDepartmentId ? undefined : null,
+      sourceStatus: source.status };
+    const changed = !current || Object.keys(fields).length || current.empCode !== code || !current.hrmLink ||
+      current.hrmLink.companyId !== companyId || canLinkDepartment && current.hrmLink.departmentId !== department?.id ||
+      !source.departmentCode && !source.sourceDepartmentId && current.hrmLink?.departmentId != null;
+    employees.push({ id: current?.id, code, fields, link });
+    counts.employees[!current ? 'create' : changed ? 'fill' : 'unchanged']++;
   }
-  return { counts, reviews, companies, departments, employees };
+  const received = new Set(rows.map(row => hrmKey(row.sourceId)));
+  const scopedCompanyIds = new Set([...companyCodes.values()].filter(id => id != null));
+  for (const employee of state.employees) if (employee.hrmLink && scopedCompanyIds.has(employee.hrmLink.companyId) &&
+    !received.has(hrmKey(employee.hrmLink.sourceId)) && !excludedSourceIds?.has(hrmKey(employee.hrmLink.sourceId))) {
+    review('employees', employee.empCode, 'Chưa tìm thấy hồ sơ trong lượt HRM này; không tự kết luận nghỉ việc.');
+  }
+  for (const person of state.employees) if (!person.hrmLink && ['A04', 'A05'].includes(person.softwareRole) &&
+    !['LUU_TRU_MAU', 'HOP_NHAT_HRM'].includes(person.status) && !employees.some(row => row.id === person.id)) {
+    const matches = state.employees.filter(row => row.hrmLink && hrmKey(row.fullName) === hrmKey(person.fullName));
+    review('employees', person.empCode, person.fullName + (matches.length ? ': tên khớp nhiều/chưa xác minh hồ sơ HRM (' + matches.map(row => row.empCode).join(', ') + '); chờ Admin xét liên kết.' : ': chưa khớp tên HRM; giữ nguyên hồ sơ và vai trò.'));
+  }
+  const resigned = employees.filter(row => row.fields.status === 'Đã nghỉ việc').length;
+  return { counts, reviews, companies, departments, employees, resigned };
 }

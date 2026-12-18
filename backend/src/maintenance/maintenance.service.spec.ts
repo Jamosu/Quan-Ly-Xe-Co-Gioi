@@ -5,7 +5,7 @@ describe('MaintenanceService schedule', () => {
   it('reads the profile without updating occurrences or alerts when refresh is disabled', async () => {
     const empty = { findMany: jest.fn().mockResolvedValue([]) };
     const repairTicket = { findMany: jest.fn().mockResolvedValue([{ id: 12, code: 'SC-12', issueDescription: 'Thay lọc', status: 'COMPLETED', createdAt: new Date() }]) };
-    const db = { maintenanceOccurrence: empty, bdc1Log: empty, workshopRequest: empty, maintenanceRecord: empty, repairTicket, alertEvent: empty };
+    const db = { maintenanceOccurrence: empty, bdc1Log: empty, workshopRequest: empty, maintenanceRecord: empty, repairTicket, alertEvent: empty, operationalAuditLog: empty };
     const service = new MaintenanceService(db as never, {} as never, {} as never);
     const refresh = jest.spyOn(service, 'refreshVehicleOccurrences');
     jest.spyOn(service, 'assignedStandards').mockResolvedValue({ vehicle: { maintenanceHourStandardId: null, maintenanceKmStandardId: null, totalMachineHours: 10, odoKm: 20 }, standards: [] } as never);

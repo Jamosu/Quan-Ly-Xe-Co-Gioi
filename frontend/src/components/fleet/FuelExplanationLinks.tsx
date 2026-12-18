@@ -23,5 +23,5 @@ export function FuelExplanationLinks({ assetKey, month, managementUnitId }: { as
     return () => { active = false; };
   }, [assetKey, month, managementUnitId, allowed]);
   if (!allowed) return null;
-  return <section className="space-y-2"><h3 className="font-semibold">Giải trình ngoại lệ UC21</h3>{loading ? <p role="status" className="text-sm">Đang tìm ngoại lệ nguồn…</p> : error ? <p role="alert" className="text-sm text-red-700">{error}</p> : rows.length ? rows.map(row => <div key={row.id} className="flex flex-wrap items-center gap-2 text-sm"><span>{row.unitName} · Ngoại lệ #{row.id}</span><ExplanationSourceLink source="UC19" sourceId={row.id} /></div>) : <p className="text-sm text-slate-600">Chưa có ngoại lệ nguồn được ghi nhận cho xe và tháng này.</p>}</section>;
+  return <section className="space-y-2"><h3 className="font-semibold">Giải trình ngoại lệ</h3>{loading ? <p role="status" className="text-sm">Đang tìm ngoại lệ nguồn…</p> : error ? <p role="alert" className="text-sm text-red-700">{error}</p> : rows.length ? rows.map(row => <div key={row.id} className="flex flex-wrap items-center gap-2 text-sm"><span>{row.unitName} · Ngoại lệ #{row.id}</span><ExplanationSourceLink source="UC19" sourceId={row.id} /></div>) : <p className="text-sm text-slate-600">Chưa có ngoại lệ nguồn được ghi nhận cho xe và tháng này.</p>}</section>;
 }

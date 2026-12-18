@@ -9,7 +9,7 @@ it('does not invent audit users or dates for a record without audit data', () =>
   fireEvent.click(screen.getByTitle('Xem thông tin tạo/sửa'));
   expect(screen.queryByText('admin')).toBeNull();
   expect(screen.queryByText(/14-03-2026|01-08-2026/)).toBeNull();
-  expect(screen.getAllByDisplayValue('—').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('—')).toHaveLength(4);
 });
 
 it('uses stored fuel quotas including zero and never guesses a quota from a model name', () => {

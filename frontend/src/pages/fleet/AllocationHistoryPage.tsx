@@ -1,6 +1,6 @@
 import { ListToolbar } from '../../components/filters/ListToolbar';
 import { useDeferredValue, useEffect, useRef, useState } from 'react';
-import { ArrowRightLeft, ClipboardList, History, KeyRound, Search, Truck } from 'lucide-react';
+import { ArrowRightLeft, ClipboardList, History, KeyRound, Search, Truck, Undo2 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ALLOCATION_STAGES, type AllocationRecord } from '../../api/allocationWorkflowApi';
 import { BORROWING_STAGES, fleetBorrowingsApi, type FleetBorrowing } from '../../api/fleetBorrowingsApi';
@@ -26,12 +26,12 @@ const displayDate = (value?: string | null, withTime = false) =>
   value && Number.isFinite(Date.parse(value)) ? (withTime ? formatTime : formatDate).format(new Date(value)) : '—';
 const borrowEnd = (value?: string | null) => value && Number.isFinite(Date.parse(value))
   ? formatDate.format(new Date(Date.parse(value) - 1)) : '—';
-const labels = { ALLOCATION: 'Phân xe', TRANSFER: 'Điều chuyển', BORROWING: 'Mượn xe', ADMIN_BASELINE: 'Biên bản mặc định' };
+const labels = { ALLOCATION: 'Phân xe', TRANSFER: 'Điều chuyển', RECALL: 'Thu hồi', BORROWING: 'Mượn xe' };
 const filters = [
   { key: 'ALL', label: 'Tất cả', icon: ClipboardList, color: 'bg-slate-100 text-slate-700', border: 'border-slate-300', valueColor: 'text-slate-900' },
   { key: 'ALLOCATION', label: labels.ALLOCATION, icon: Truck, color: 'bg-emerald-50 text-emerald-700', border: 'border-emerald-500', valueColor: 'text-emerald-800' },
   { key: 'TRANSFER', label: labels.TRANSFER, icon: ArrowRightLeft, color: 'bg-sky-50 text-sky-700', border: 'border-sky-400', valueColor: 'text-sky-800' },
-  { key: 'ADMIN_BASELINE', label: labels.ADMIN_BASELINE, icon: History, color: 'bg-slate-100 text-slate-700', border: 'border-slate-300', valueColor: 'text-slate-900' },
+  { key: 'RECALL', label: labels.RECALL, icon: Undo2, color: 'bg-violet-50 text-violet-700', border: 'border-violet-400', valueColor: 'text-violet-800' },
   { key: 'BORROWING', label: labels.BORROWING, icon: KeyRound, color: 'bg-amber-50 text-amber-700', border: 'border-amber-400', valueColor: 'text-amber-800' },
 ] as const;
 const transferStages = { ...TRANSFER_STAGES, ...ALLOCATION_STAGES };
@@ -43,9 +43,9 @@ const stageOptions = Object.entries({
 const primaryColumns = ['createdAt', 'code', 'assetCode', 'fromUnitName', 'toUnitName', 'stage', 'actions'];
 const fieldStyle = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100';
 const emptyFields = { search: '', unit: '', stage: '', from: '', to: '' };
-const operationLabel = (row: EnterpriseHistoryRow) => row.operation === 'RECALL' ? 'Thu hồi' : labels[row.kind];
+const operationLabel = (row: EnterpriseHistoryRow) => labels[row.kind];
 const stageLabel = (row: EnterpriseHistoryRow) =>
-  row.operation === 'ADMIN_BASELINE' ? 'Nháp ban đầu' : (row.source === 'borrowing' ? BORROWING_STAGES : row.workflowVersion === 1 ? ALLOCATION_STAGES : TRANSFER_STAGES)[row.stage] || row.stage;
+  (row.source === 'borrowing' ? BORROWING_STAGES : row.workflowVersion === 1 ? ALLOCATION_STAGES : TRANSFER_STAGES)[row.stage] || row.stage;
 const sourceUnit = (row: EnterpriseHistoryRow) => row.fromUnitName || (row.kind === 'ALLOCATION' ? 'Chưa phân bổ' : '—');
 const targetUnit = (row: EnterpriseHistoryRow) => row.toUnitName || (row.operation === 'RECALL' ? 'Chưa phân bổ' : '—');
 const numericId = (value: string | null) => /^\d+$/.test(value || '') && Number(value) > 0 && Number(value) <= 2147483647 ? Number(value) : undefined;
@@ -127,7 +127,7 @@ export function AllocationHistoryPage() {
     setLoading(!dateError);
     setError('');
     if (dateError) {
-      setResult(previous => previous && { ...previous, items: [], total: 0, counts: { ALLOCATION: 0, TRANSFER: 0, BORROWING: 0, ADMIN_BASELINE: 0 } });
+      setResult(previous => previous && { ...previous, items: [], total: 0, counts: { ALLOCATION: 0, TRANSFER: 0, RECALL: 0, BORROWING: 0 } });
       return;
     }
     const filters: EnterpriseHistoryQuery = JSON.parse(queryKey);

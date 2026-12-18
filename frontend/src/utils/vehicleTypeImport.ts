@@ -4,23 +4,33 @@ import { CatalogItem } from '../data/catalogData';
 
 export const TYPE_IMPORT_HEADERS = ['Mã loại', 'Tên loại', 'Mã nhóm', 'Loại tham chiếu', 'Mô tả', 'Trạng thái'];
 export const typeCode = (value: unknown) => String(value ?? '').trim().toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
-export interface TypeImportRow { id: string; row: number; code: string; name: string; assetGroup: string; referenceTypeCode?: string; description?: string; active?: boolean; expectedUpdatedAt?: string; error: string }
+export interface TypeImportRow { id: string; row: number; code: string; name: string; assetGroup: string; referenceTypeCode?: string; description?: string; active?: boolean; expectedUpdatedAt?: string; error: string; fieldErrors?: Record<string, string[]>; originalValues?: Record<string, unknown> }
 
 export function previewTypeImport(book: XLSX.WorkBook, types: VehicleTypeMaster[], groups: CatalogItem[]): TypeImportRow[] {
   const sheet = book.Sheets['Danh mục loại'];
   if (!sheet) throw new Error('Chọn file mẫu Danh mục loại. Excel nguồn dùng trong Đối chiếu Excel.');
-  const data = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', blankrows: false });
+  const data = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', blankrows: true });
   if (!TYPE_IMPORT_HEADERS.every((header, index) => data[0]?.[index] === header)) throw new Error('Tiêu đề không khớp file mẫu danh mục loại.');
   const seen = new Set<string>();
-  const rows = data.slice(1).filter(row => row.some(value => String(value ?? '').trim())).map((row, index) => {
+  const rows = data.slice(1).map((row, index) => ({ row, line: index + 2 })).filter(({ row }) => row.some(value => String(value ?? '').trim())).map(({ row, line }) => {
     const [rawCode, rawName, rawGroup, rawReference, rawDescription, rawStatus] = row;
     const code = typeCode(rawCode), name = String(rawName ?? '').trim(), assetGroup = String(rawGroup ?? '').trim();
     const current = types.find(type => type.code === code), referenceTypeCode = typeCode(rawReference) || current?.code;
     const reference = types.find(type => type.code === referenceTypeCode);
     const status = String(rawStatus ?? '').trim().toUpperCase();
-    const error = !code || !name ? 'Thiếu mã/tên loại' : code.startsWith('KM_TH_') ? 'Mã dành cho bộ tham chiếu Excel' : seen.has(code) ? 'Trùng mã trong file' : !groups.some(group => group.code === assetGroup && group.status === 'HOAT_DONG') ? 'Nhóm không hợp lệ' : current && current.assetGroup !== assetGroup ? 'Dùng Điều chuyển nhóm cho loại đã có' : !reference || reference.assetGroup !== assetGroup || (!current && !reference.active) || (!reference.category && !reference.implementCategory) ? 'Chọn loại tham chiếu hợp lệ cùng nhóm' : status && !['HOAT_DONG','TAM_DUNG'].includes(status) ? 'Trạng thái phải là HOAT_DONG hoặc TAM_DUNG' : '';
+    const fieldErrors: Record<string, string[]> = {};
+    const invalid = (field: string, message: string) => { (fieldErrors[field] ||= []).push(message); };
+    if (!code) invalid('code', 'Thiếu mã loại.');
+    else if (code.startsWith('KM_TH_')) invalid('code', 'Mã dành cho bộ tham chiếu Excel.');
+    else if (seen.has(code)) invalid('code', 'Trùng mã trong file.');
+    if (!name) invalid('name', 'Thiếu tên loại.');
+    if (!groups.some(group => group.code === assetGroup && group.status === 'HOAT_DONG')) invalid('assetGroup', 'Nhóm không hợp lệ.');
+    else if (current && current.assetGroup !== assetGroup) invalid('assetGroup', 'Dùng Điều chuyển nhóm cho loại đã có.');
+    if (!reference || reference.assetGroup !== assetGroup || (!current && !reference.active) || (!reference.category && !reference.implementCategory)) invalid('referenceTypeCode', 'Chọn loại tham chiếu hợp lệ cùng nhóm.');
+    if (status && !['HOAT_DONG', 'TAM_DUNG'].includes(status)) invalid('active', 'Trạng thái phải là HOAT_DONG hoặc TAM_DUNG.');
+    const error = Object.values(fieldErrors).flat().join(' ');
     seen.add(code);
-    return { id: String(index + 2), row: index + 2, code, name, assetGroup, referenceTypeCode, ...(String(rawDescription ?? '').trim() ? { description: String(rawDescription).trim() } : {}), ...(status ? { active: status === 'HOAT_DONG' } : {}), ...(current?.updatedAt ? { expectedUpdatedAt: current.updatedAt } : {}), error };
+    return { id: String(line), row: line, code, name, assetGroup, referenceTypeCode, ...(String(rawDescription ?? '').trim() ? { description: String(rawDescription).trim() } : {}), ...(status ? { active: status === 'HOAT_DONG' } : {}), ...(current?.updatedAt ? { expectedUpdatedAt: current.updatedAt } : {}), error, fieldErrors, originalValues: { code: rawCode ?? '', name: rawName ?? '', assetGroup: rawGroup ?? '', referenceTypeCode: rawReference ?? '', description: rawDescription ?? '', active: rawStatus ?? '' } };
   });
   if (!rows.length || rows.length > 1000) throw new Error('File cần có từ 1 đến 1.000 dòng danh mục.');
   return rows;

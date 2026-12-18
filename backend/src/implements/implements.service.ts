@@ -1,3 +1,7 @@
+import { checkExcelSize } from '../common/utils/excel-import';
+import { requireAssignedAsset, requireAssetStatusAccess } from '../vehicles/asset-status';
+import { receiptCatalogs } from '../common/utils/receipt-catalogs';
+import { hasMultipleFuelQuotas } from '../common/utils/fuel-quota-meter';
 import { requireActiveComplex } from '../common/utils/active-complex';
 import { assertEntryCreate, entryComplexes } from '../permissions/entry-scope';
 import {
@@ -22,6 +26,7 @@ import { resolveAssetClassification, validateFleetGroup } from '../common/utils/
 import { changeRental, guardRentalEdit, rentalData, rentalFilterWhere, rentalOwnership, recordRentalAudit } from '../common/utils/rental';
 import { PauseRentalDto, RenewRentalDto } from '../common/dto/rental.dto';
 import { isLiquidatedAssignedUnit, LIQUIDATED_ASSIGNED_UNIT, operationalVehicleWhere } from '../common/utils/vehicle-lifecycle';
+import { WORKSHOP_TICKET_TRACKING_ENABLED } from '../permissions/permission-catalog';
 import { RESERVED_BORROWING_STAGES } from '../common/utils/fleet-borrowing';
 import { assertFleetIdentity } from '../common/utils/fleet-identity-guard';
 import { InitialFleetUnitDto } from '../common/dto/initial-fleet-unit.dto';
@@ -90,6 +95,8 @@ export class ImplementsService {
   }
 
   async create(dto: CreateImplementDto, actor?: OperationalActor, initial?:InitialFleetUnitDto) {
+    requireAssetStatusAccess(actor, dto.status);
+    if (hasMultipleFuelQuotas(dto)) throw new BadRequestException('Mỗi xe/MMTB chỉ được có một định mức: lít/giờ hoặc lít/km.');
     const unit = await requireActiveComplex(this.prisma, dto.unit);
     if (actor?.permissionGroupId && !hasGlobalOperationalAccess(actor) && !initial?.initialUnitId) await assertEntryCreate(this.prisma,actor,unit,rentalOwnership(dto.catalogAttributes));
     await validateFleetGroup(this.prisma, dto.assetGroup);
@@ -106,14 +113,16 @@ export class ImplementsService {
       throw new BadRequestException('Trạng thái này chỉ được cập nhật theo luồng vận hành hoặc phiếu xưởng.');
     }
     const { compatibleVehicleTypeIds = [], ...data } = dto;
-    const canonicalReferences = await this.canonicalImplementReferences(data);
+    const canonicalReferences = initial?.receiptSource ? { gatheringLocation: data.gatheringLocation, assignedUnitCode: undefined } : await this.canonicalImplementReferences(data);
     const { clearReview, ...classification } = await resolveAssetClassification(this.prisma, data);
     const rental = rentalData(dto, rentalOwnership(dto.catalogAttributes));
-    const save = async (db: Prisma.TransactionClient, assignment?:Awaited<ReturnType<typeof initialFleetUnit>>) => db.agriculturalImplement.create({
+    const save = async (db: Prisma.TransactionClient, assignment?:Awaited<ReturnType<typeof initialFleetUnit>>) => {
+      const receipt = initial?.receiptSource && actor ? await receiptCatalogs(db, initial.receiptSource, actor) : undefined;
+      return db.agriculturalImplement.create({
       data: {
         ...data,
         ...rental,
-        catalogAttributes: await canonicalFleetAttributes(this.prisma, dto.catalogAttributes, undefined, false, undefined, dto.standardPurpose),
+        catalogAttributes: receipt ? { ...dto.catalogAttributes, ...receipt.attributes, receiptSource: JSON.stringify(initial!.receiptSource) } : await canonicalFleetAttributes(this.prisma, dto.catalogAttributes, undefined, false, undefined, dto.standardPurpose),
         ...canonicalReferences,
         ...classification,
         unit,
@@ -123,13 +132,14 @@ export class ImplementsService {
           : undefined,
       },
       include: { vehicleType: true, compatibleVehicleTypes: { include: { vehicleType: true } } },
-    });
+    }); };
     return this.prisma.$transaction(async tx => {
       if(initial?.initialUnitId&&!actor)throw new BadRequestException('Import có đơn vị sử dụng cần người thực hiện.');
       const assignment=actor?await initialFleetUnit(tx,actor,unit,rentalOwnership(dto.catalogAttributes),initial):undefined;
-      await assertFleetIdentity(tx,'IMPLEMENT',data);
+      await assertFleetIdentity(tx,'IMPLEMENT',data,undefined,!!initial?.receiptSource);
       const result = await save(tx,assignment);
       if(actor)await auditInitialFleetUnit(tx,'IMPLEMENT',result.id,actor,assignment);
+      if (actor && initial?.receiptSource) await tx.operationalAuditLog.create({ data: { entityType: 'IMPLEMENT', entityId: result.id, actorId: actor.id, action: 'FLEET_RECEIPT_IMPORT', newValue: { code: result.code, receiptSource: initial.receiptSource as Prisma.InputJsonObject } } });
       if(actor&&rentalOwnership(dto.catalogAttributes)==='THUÊ')await recordRentalAudit(tx, 'IMPLEMENT', result.id, actor, {}, result, 'RENTAL_CREATE');
       return result;
     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable}).catch(error=>{if(['P2002','P2034'].includes(error?.code))throw new ConflictException('Mã nhận dạng MMTB trùng hoặc vừa được cập nhật. Tải lại để kiểm tra.');throw error;});
@@ -318,8 +328,10 @@ export class ImplementsService {
     return { items, total: items.length };
   }
 
-  async update(id: number, dto: UpdateImplementDto, actor?: OperationalActor) {
+  async update(id: number, dto: UpdateImplementDto, actor?: OperationalActor, statusReason?: string) {
     const current = await this.findOne(id, actor);
+    if (statusReason && actor) requireAssignedAsset(actor, current.managementUnitId);
+    if (statusReason || dto.status !== current.status) requireAssetStatusAccess(actor, dto.status);
     const liquidated = isLiquidatedAssignedUnit(current.assignedUnitCode);
     if (liquidated && dto.status !== undefined && dto.status !== VehicleStatus.TAM_DUNG) {
       throw new BadRequestException('MMTB đã loại biên không được đưa lại vào vận hành.');
@@ -332,8 +344,9 @@ export class ImplementsService {
       (dto.unit !== undefined && dto.unit !== current.unit && (!!current.managementUnitId || !!current.assignedUnitCode))) {
       throw new BadRequestException('Thay đổi đơn vị phải thực hiện tại Phân bổ & Điều chuyển để lưu lịch sử giao nhận.');
     }
-    if (dto.status !== undefined && dto.status !== current.status &&
-      (current.status === VehicleStatus.DANG_XU_LY_XUONG || dto.status === VehicleStatus.DANG_XU_LY_XUONG || dto.status === VehicleStatus.HOAT_DONG)) {
+    const usesWorkshop = WORKSHOP_TICKET_TRACKING_ENABLED || actor?.application === 'UNIT_DISPATCH';
+    if (dto.status !== undefined && dto.status !== current.status && (dto.status === VehicleStatus.HOAT_DONG ||
+      (usesWorkshop && (current.status === VehicleStatus.DANG_XU_LY_XUONG || dto.status === VehicleStatus.DANG_XU_LY_XUONG)))) {
       throw new BadRequestException('Cập nhật trạng thái qua luồng vận hành hoặc phiếu xưởng.');
     }
     if (dto.unit !== undefined && dto.unit !== current.unit) {
@@ -356,10 +369,14 @@ export class ImplementsService {
       }
       const updated = await tx.agriculturalImplement.update({
         where: { id, updatedAt: current.updatedAt },
-        data: { ...data, ...rental, ...canonicalReferences, ...classification, ...(liquidated ? { assignedUnitCode: current.assignedUnitCode } : {}), catalogAttributes: await canonicalFleetAttributes(this.prisma, dto.catalogAttributes, current.catalogAttributes, clearReview, undefined, dto.standardPurpose ?? current.standardPurpose) },
+        data: statusReason ? { status: dto.status } : { ...data, ...rental, ...canonicalReferences, ...classification, ...(liquidated ? { assignedUnitCode: current.assignedUnitCode } : {}), catalogAttributes: await canonicalFleetAttributes(this.prisma, dto.catalogAttributes, current.catalogAttributes, clearReview, undefined, dto.standardPurpose ?? current.standardPurpose) },
         include: { vehicleType: true, compatibleVehicleTypes: { include: { vehicleType: true } } },
       });
-      if (actor && clearReview) await tx.operationalAuditLog.create({ data: { entityType: 'IMPLEMENT', entityId: id, actorId: actor.id, action: 'ASSET_CLASSIFICATION_UPDATED', oldValue: { vehicleTypeId: current.vehicleTypeId, assetGroup: current.assetGroup }, newValue: { vehicleTypeId: updated.vehicleTypeId, assetGroup: updated.assetGroup } } });
+      if (actor && statusReason) await tx.operationalAuditLog.create({ data: {
+        entityType: 'IMPLEMENT', entityId: id, actorId: actor.id, action: 'IMPLEMENT_STATUS_UPDATED', reason: statusReason,
+        oldValue: { status: current.status }, newValue: { status: updated.status },
+      } });
+      if (actor && !statusReason && clearReview) await tx.operationalAuditLog.create({ data: { entityType: 'IMPLEMENT', entityId: id, actorId: actor.id, action: 'ASSET_CLASSIFICATION_UPDATED', oldValue: { vehicleTypeId: current.vehicleTypeId, assetGroup: current.assetGroup }, newValue: { vehicleTypeId: updated.vehicleTypeId, assetGroup: updated.assetGroup } } });
       if (actor) await recordRentalAudit(tx, 'IMPLEMENT', id, actor, current, updated);
       if (actor) await recordOwnershipStatusAudit(tx, 'IMPLEMENT', actor.id, current, updated);
       return updated;
@@ -618,6 +635,7 @@ export class ImplementsService {
    *   - Chua xac dinh hoac trong                               -> UNCLASSIFIED
    */
   async importFromWorkbook(buffer: Buffer, unit?: string): Promise<{ created: number; updated: number; skipped: number; errors: string[] }> {
+    checkExcelSize(buffer.length);
     const wb = xlsxRead(buffer, { type: 'buffer', cellDates: true });
     const sheetName = wb.SheetNames[0];
     if (!sheetName) throw new BadRequestException('File Excel khong co sheet nao.');

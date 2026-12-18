@@ -1,10 +1,15 @@
 import { PendingReads } from '../common/utils/pending-reads';
+import { delegatedAdministration } from '../permissions/permission-catalog';
 import { entryComplexes } from '../permissions/entry-scope';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
 import { scopedManagementUnitIds } from '../common/utils/management-scope';
+import { fleetLocalDay } from '../common/utils/fleet-record-code';
+import { workSupplementalKey } from '../fleet-work/fleet-work-assets';
+import { workDayWindow } from '../fleet-work/fleet-work-schedule';
+import { permits } from '../permissions/permission-catalog';
 import { backendApplication } from '../common/utils/backend-application';
 import { liquidatedVehicleWhere } from '../common/utils/vehicle-lifecycle';
 import { TracksolidClient, TracksolidRateLimitError } from './tracksolid.client';
@@ -15,7 +20,6 @@ import { GpsConnectionDto } from './dto/gps-connection.dto';
 import { GpsAlarmsDto, GpsFenceDto, GpsPeriodDto, GpsReportAlertSummaryDto, UpdateGpsFenceDto } from './dto/gps-query.dto';
 import { rentalOwnership } from '../common/utils/rental';
 import { GpsGeofenceSpeedService } from './gps-geofence-speed.service';
-import { GpsGeofenceSpeedDto } from './dto/gps-geofence-speed.dto';
 import { fenceGeometry, validFenceDefinition } from './gps-geofence-speed.utils';
 import { GPS_POLL_INTERVALS, GpsPollingDto } from './dto/gps-polling.dto';
 import { withVehicleFuelQuotas } from '../vehicles/vehicle-fuel-quota';
@@ -42,6 +46,11 @@ const vehicleSelect = {
   currentLocationName: true, lastGpsUpdate: true, updatedAt: true,
 } satisfies Prisma.VehicleSelect;
 
+type GpsAssignedWork = {
+  id: number; title: string; plannedQuantity: number | null; outputUnit: string | null;
+  workLocation: string; startAt: Date; endAt: Date; driverName: string;
+};
+
 @Injectable()
 export class GpsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GpsService.name);
@@ -52,11 +61,9 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
   private retryNotBefore = 0;
   private syncRequest?: Promise<void>;
   private samples = new Map<string, ReturnType<typeof normalizeLocation>>();
-  private pendingSpeedSamples = new Map<string, ReturnType<typeof normalizeLocation>>();
   private deviceMetadata = new Map<string, Record<string, unknown>>();
   private lastSyncedAt: Date | null = null;
   private lastError: string | null = null;
-  private speedError: string | null = null;
   private retention = historyPolicy();
 
   constructor(private readonly prisma: PrismaService, private readonly tracksolid: TracksolidClient, private readonly speed: GpsGeofenceSpeedService, private readonly trackHistory: GpsTrackHistoryService) {}
@@ -90,9 +97,12 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async savePolling(dto: GpsPollingDto, actor: OperationalActor) {
-    if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chỉ Admin được đổi cài đặt GPS dùng chung.');
     const { intervalSeconds, historyFullResolutionDays, historyReductionPercent } = dto;
     const updateRetention = historyFullResolutionDays !== undefined || historyReductionPercent !== undefined;
+    if (actor.role !== Role.SUPER_ADMIN &&
+      ((intervalSeconds !== undefined || !updateRetention) && !delegatedAdministration(actor, 'gpsPollingAdministration', 'polling') ||
+       updateRetention && !delegatedAdministration(actor, 'gpsPollingAdministration', 'retention')))
+      throw new ForbiddenException('Cần Admin hoặc quyền đổi cài đặt GPS dùng chung.');
     if ((intervalSeconds !== undefined || !updateRetention) && !GPS_POLL_INTERVALS.includes(intervalSeconds!)) throw new BadRequestException('Chọn chu kỳ GPS 30, 45, 60 hoặc 120 giây.');
     if (historyFullResolutionDays !== undefined && (!Number.isInteger(historyFullResolutionDays) || historyFullResolutionDays < 1 || historyFullResolutionDays > MAX_HISTORY_DAYS)
       || historyReductionPercent !== undefined && (!Number.isInteger(historyReductionPercent) || historyReductionPercent < 0 || historyReductionPercent > MAX_HISTORY_REDUCTION)) {
@@ -126,28 +136,74 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
     return { pollIntervalMs: this.pollIntervalMs, nextPollDelayMs: this.pollDelayMs, ...this.retention };
   }
 
-  private async vehicleWhere(actor: OperationalActor, complexCode?: string, regionCode?: string): Promise<Prisma.VehicleWhereInput> {
-    const allowedIds = await scopedManagementUnitIds(this.prisma, actor);
+  private async vehicleWhere(actor: OperationalActor, complexCode?: string, regionCode?: string, unitScope?: number[] | null): Promise<Prisma.VehicleWhereInput> {
+    const allowedIds = unitScope === undefined ? await scopedManagementUnitIds(this.prisma, actor) : unitScope;
     const received = allowedIds ? receivedLoanProfileScope(actor, allowedIds) : [];
     return { AND: [gpsVehicleWhere, ...(allowedIds ? [received.length ? { OR: [{ managementUnitId: { in: allowedIds } }, ...received] } : { managementUnitId: { in: allowedIds } }] : []), ...(complexCode && complexCode !== 'ALL' ? [{ complexCode }] : []), ...(regionCode && regionCode !== 'ALL' ? [{ regionCode }] : [])] };
   }
 
-  private readonly pendingLive = new PendingReads<Awaited<ReturnType<GpsService['readLive']>>>();
+  private async vehicleAssignments(vehicleIds: number[], unitScope: number[] | null) {
+    const result = new Map<number, { assignmentsToday: GpsAssignedWork[]; assignmentsTomorrow: GpsAssignedWork[] }>();
+    if (!vehicleIds.length || unitScope?.length === 0) return result;
 
-  async live(actor: OperationalActor, complexCode?: string, regionCode?: string, linkedOnly = false) {
-    const scope = await this.vehicleWhere(actor, complexCode, regionCode);
-    return this.pendingLive.run([scope, linkedOnly], () => this.readLive(scope, linkedOnly));
+    const today = workDayWindow(fleetLocalDay());
+    const tomorrow = workDayWindow(fleetLocalDay(today.end));
+    const active = { active: true, startAt: { lt: tomorrow.end }, endAt: { gt: today.start } };
+    const rows = await this.prisma.fleetWorkAssignment.findMany({
+      where: {
+        ...(unitScope ? { managementUnitId: { in: unitScope } } : {}),
+        schedules: { some: active },
+        OR: [
+          { vehicleId: { in: vehicleIds } },
+          { snapshotJson: { path: '$.supplementalAssetKey', string_starts_with: 'VEHICLE:' } },
+        ],
+      },
+      orderBy: [{ startAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true, title: true, plannedQuantity: true, outputUnit: true, workLocation: true, vehicleId: true, snapshotJson: true,
+        driverEmployee: { select: { fullName: true } },
+        schedules: { where: active, orderBy: { startAt: 'asc' }, select: { startAt: true, endAt: true } },
+      },
+    });
+    const visible = new Set(vehicleIds);
+    for (const { vehicleId, snapshotJson, driverEmployee, schedules, ...work } of rows) {
+      const extra = workSupplementalKey(snapshotJson);
+      for (const id of new Set([vehicleId, extra?.startsWith('VEHICLE:') ? Number(extra.slice('VEHICLE:'.length)) : null])) {
+        if (id == null || !visible.has(id)) continue;
+        if (!result.has(id)) result.set(id, { assignmentsToday: [], assignmentsTomorrow: [] });
+        const days = result.get(id)!;
+        for (const schedule of schedules) {
+          const assignment = { ...work, ...schedule, driverName: driverEmployee.fullName };
+          if (schedule.startAt < today.end) days.assignmentsToday.push(assignment);
+          if (schedule.endAt > tomorrow.start) days.assignmentsTomorrow.push(assignment);
+        }
+        result.set(id, days);
+      }
+    }
+    return result;
   }
 
-  private async readLive(scope: Prisma.VehicleWhereInput, linkedOnly: boolean) {
+  private readonly pendingLive = new PendingReads<Awaited<ReturnType<GpsService['readLive']>>>();
+
+  async live(actor: OperationalActor, complexCode?: string, regionCode?: string, linkedOnly = false, includeAssignments = false) {
+    const unitScope = await scopedManagementUnitIds(this.prisma, actor);
+    const scope = await this.vehicleWhere(actor, complexCode, regionCode, unitScope);
+    const canReadAssignments = includeAssignments && actor.application !== 'UNIT_DISPATCH'
+      && (actor.role === Role.SUPER_ADMIN || (!!actor.permissionGroup?.isActive && permits(actor.permissionGroup.permissions, 'workAssignments', 'view')));
+    return this.pendingLive.run([scope, linkedOnly, canReadAssignments, unitScope],
+      () => this.readLive(scope, linkedOnly, canReadAssignments, unitScope));
+  }
+
+  private async readLive(scope: Prisma.VehicleWhereInput, linkedOnly: boolean, canReadAssignments: boolean, unitScope: number[] | null) {
     const profiles = Promise.resolve(this.prisma.vehicle.findMany({ where: linkedOnly ? { AND: [scope, { gpsImei: { not: null } }] } : scope, select: vehicleSelect, orderBy: { code: 'asc' } }));
-    const [vehicles, catalogs, vehicleTypes] = await Promise.all([
+    const [vehicles, catalogs, vehicleTypes, assignments] = await Promise.all([
       profiles.then(rows => withVehicleFuelQuotas(this.prisma, rows)),
       this.prisma.catalogItem.findMany({
         where: { OR: [{ type: { in: ['COMPLEX', 'REGION'] }, status: 'HOAT_DONG' }, { type: 'GPS_VEHICLE_ICON' }] },
         select: { type: true, code: true, name: true, parentCode: true, metadataJson: true, status: true, deletedUser: true },
       }),
       this.prisma.vehicleType.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+      canReadAssignments ? profiles.then(rows => this.vehicleAssignments(rows.filter(vehicle => vehicle.gpsImei && vehicle.lastGpsUpdate).map(vehicle => vehicle.id), unitScope)) : undefined,
     ]);
     const complexes = new Map<string, string>();
     const regions = new Map<string, Map<string, string>>();
@@ -160,8 +216,6 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
       regions.set(entry.parentCode, names);
     }
     return {
-      speedAlerts: await this.speed.active(vehicles.map(vehicle => vehicle.id)),
-      speedError: this.speedError,
       vehicleTypes, icons: catalogs.filter(item => item.type === 'GPS_VEHICLE_ICON').map(gpsIconData),
       configured: this.tracksolid.isConfigured(),
       lastSyncedAt: this.lastSyncedAt,
@@ -180,6 +234,7 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
         const currentSample = sample?.gpsTime?.getTime() === new Date(vehicle.lastGpsUpdate ?? '').getTime() && sample?.lat === vehicle.currentLat && sample?.lng === vehicle.currentLng;
         return { ...profile, ownership: rentalOwnership(vehicle.catalogAttributes) ?? null, complexName: complexes.get(vehicle.complexCode) ?? null, regionName: vehicle.regionCode == null ? null : regions.get(vehicle.complexCode)?.get(vehicle.regionCode) ?? null, assignedUnit: vehicle.assignedUnitCode, connectionState: state, deviceModel: sample?.model ?? (typeof device?.mcType === 'string' ? device.mcType : null), sim: typeof device?.sim === 'string' ? device.sim : null, heartbeatTime: sample?.heartbeatTime ?? null, accOn: sample?.accOn ?? null, satellites: sample?.satellites ?? null,
           tracksolidDevice: device ?? null, tracksolidLocation: sample?.source ?? null,
+          ...(assignments ? assignments.get(vehicle.id) ?? { assignmentsToday: [], assignmentsTomorrow: [] } : {}),
           headingDegrees: sample?.gpsTime?.getTime() === new Date(vehicle.lastGpsUpdate ?? '').getTime() ? sample.headingDegrees : null,
           offlineOver7Days: gpsOfflineOver7Days(state, sample?.heartbeatTime ?? null, vehicle.lastGpsUpdate),
           // Only a received fix is a position; schema defaults are not GPS evidence.
@@ -298,8 +353,9 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async fences(actor: OperationalActor, complexCode?: string, regionCode?: string) {
-    const vehicles = await this.prisma.vehicle.findMany({ where: await this.vehicleWhere(actor, complexCode, regionCode), select: { id: true, code: true, plate: true } });
-    const unscoped = await scopedManagementUnitIds(this.prisma, actor) === null;
+    const unitScope = await scopedManagementUnitIds(this.prisma, actor);
+    const vehicles = await this.prisma.vehicle.findMany({ where: await this.vehicleWhere(actor, complexCode, regionCode, unitScope), select: { id: true, code: true, plate: true } });
+    const unscoped = unitScope === null;
     const global = unscoped && (!complexCode || complexCode === 'ALL') && (!regionCode || regionCode === 'ALL');
     const [fences, speedRules] = await Promise.all([
       this.prisma.gpsGeofence.findMany({ where: { deletedAt: null, ...(!global ? { OR: [{ vehicles: { some: { vehicleId: { in: vehicles.map(vehicle => vehicle.id) } } } }, ...(unscoped ? [{ vehicles: { none: {} } }] : [])] } : {}) }, include: { vehicles: { select: { vehicleId: true } } }, orderBy: { createdAt: 'desc' } }),
@@ -319,8 +375,8 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
   async createFence(dto: GpsFenceDto, actor: OperationalActor) {
     this.assertConnectionRole(actor);
     if (!dto.name.trim() || !validFenceDefinition(dto)) throw new BadRequestException('Nhập tên và hình học hợp lệ; đường cần ít nhất 2 điểm khác nhau liên tiếp, đa giác không tự cắt hoặc trùng đỉnh.');
-    if (dto.type === 'polyline' && (dto.vehicleIds.length || dto.alerts.length)) throw new BadRequestException('Đường chỉ hiển thị trên bản đồ, không gán xe hoặc bật cảnh báo.');
-    if (!dto.vehicleIds.length && dto.alerts.length) throw new BadRequestException('Chọn xe áp dụng trước khi bật cảnh báo vào/ra vùng.');
+    if (dto.alerts.length) throw new BadRequestException('Vùng giám sát chỉ dùng để hiển thị ranh giới.');
+    if (dto.type === 'polyline' && dto.vehicleIds.length) throw new BadRequestException('Đường chỉ hiển thị trên bản đồ, không gán xe.');
     if (!dto.vehicleIds.length && await scopedManagementUnitIds(this.prisma, actor) !== null) throw new ForbiddenException('Vùng không gán xe cần quyền quản lý toàn hệ thống.');
     const scope = await this.vehicleWhere(actor);
     try {
@@ -328,7 +384,6 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
         const vehicles = dto.vehicleIds.length ? await tx.vehicle.findMany({ where: { id: { in: dto.vehicleIds }, AND: scope }, select: { id: true, gpsImei: true } }) : [];
         if (vehicles.length !== dto.vehicleIds.length || vehicles.some(vehicle => !vehicle.gpsImei)) throw new BadRequestException('Chọn các xe đã ghép GPS trong phạm vi quản lý.');
         const fence = await tx.gpsGeofence.create({ data: { name: dto.name.trim(), type: dto.type, points: dto.points.map(point => ({ lat: point.lat, lng: point.lng })), radius: dto.type === 'circle' ? dto.radius : null, alerts: dto.alerts, description: '', active: dto.active ?? true, color: dto.color ?? '#7c3aed', createdUser: `User #${actor.id}`, updatedUser: `User #${actor.id}`, vehicles: { create: vehicles.map(vehicle => ({ vehicleId: vehicle.id })) } } });
-        await tx.gpsGeofenceSpeedRule.create({ data: { fenceId: fence.id } });
         await tx.operationalAuditLog.create({ data: { entityType: 'HTTP_REQUEST', actorId: actor.id, action: 'GPS_GEOFENCE_CREATED', newValue: { fenceId: fence.id, name: fence.name, type: dto.type, points: dto.points.map(point => ({ lat: point.lat, lng: point.lng })), radius: fence.radius, vehicleIds: dto.vehicleIds, alerts: dto.alerts, active: fence.active, color: fence.color, source: 'LOCAL' }, reason: 'Lưu vùng giám sát trong hệ thống nội bộ' } });
         return { id: fence.id, warning: null };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -438,7 +493,6 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async sync() {
-    const speedSince = this.lastSyncedAt ? new Date(0) : new Date();
     if (!this.tracksolid.isConfigured() || backendApplication() === 'UNIT_DISPATCH') return;
     const vehicles = await this.prisma.vehicle.findMany({ where: { AND: [gpsVehicleWhere, { gpsImei: { not: null } }] }, select: { id: true, gpsImei: true, lastGpsUpdate: true } });
     if (!vehicles.length) { this.trackHistory.syncLinked([]); this.lastError = null; this.lastSyncedAt = new Date(); return; }
@@ -453,7 +507,7 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
       const { gpsTime, lat, lng, speed, accOn, headingDegrees, satellites, positionType } = sample;
       if (vehicle.lastGpsUpdate && gpsTime <= vehicle.lastGpsUpdate) continue;
       const imei = vehicle.gpsImei;
-      const updated = await this.prisma.$transaction(async tx => {
+      await this.prisma.$transaction(async tx => {
         const result = await tx.vehicle.updateMany({
           where: { id: vehicle.id, gpsImei: imei, AND: [gpsVehicleWhere, { OR: [{ lastGpsUpdate: null }, { lastGpsUpdate: { lt: gpsTime } }] }] },
           data: { currentLat: lat, currentLng: lng, currentSpeedKmH: speed, currentLocationName: sample.location, lastGpsUpdate: gpsTime },
@@ -462,24 +516,13 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
           data: [{ vehicleId: vehicle.id, imei, time: gpsTime, lat, lng, speed, accOn, direction: headingDegrees, satellite: satellites, positionType: positionType?.slice(0, 191) }],
           skipDuplicates: true,
         });
-        return result;
       });
-      if (updated.count && gpsTime > speedSince) this.pendingSpeedSamples.set(imei, sample);
     }
     void this.trackHistory.syncLinked(vehicles.flatMap(vehicle => vehicle.gpsImei && owned.has(vehicle.gpsImei)
       ? [{ vehicleId: vehicle.id, imei: vehicle.gpsImei }] : []));
     this.samples = samples;
     this.lastSyncedAt = new Date();
     this.lastError = null;
-    // New accepted fixes may arrive after their device timestamp; poll cadence is not the fix freshness clock.
-    try { if (this.pendingSpeedSamples.size) { await this.speed.evaluate(new Map(this.pendingSpeedSamples), speedSince); this.pendingSpeedSamples.clear(); this.speedError = null; } }
-    catch { this.speedError = 'Chưa kiểm tra được tốc độ theo vùng. Dữ liệu vị trí vẫn được đồng bộ.'; this.logger.warn(this.speedError); }
-  }
-
-  async saveFenceSpeed(id: string, dto: GpsGeofenceSpeedDto, actor: OperationalActor) {
-    this.assertConnectionRole(actor);
-    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id) || !(await this.fences(actor)).some(fence => fence.id === id && fence.canDelete)) throw new NotFoundException('Không tìm thấy vùng thuộc toàn bộ phạm vi quản lý.');
-    return this.speed.save(id, dto, actor);
   }
 
   async speedAlert(id: number, actor: OperationalActor, complexCode?: string, regionCode?: string) {

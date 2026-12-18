@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { tablePixels, useTableLayout } from './useTableLayout';
 import { DEFAULT_PAGE_SIZE, PageSizeSelect } from './PageSizeSelect';
 import { TableColumnTabs } from './TableColumnTabs';
-import { compactTableColumn, primaryTableColumns } from './tableColumns';
+import { compactTableColumn, isTableActionColumn, primaryTableColumns } from './tableColumns';
 import { SortDirection, TableSortToggle } from './TableSortToggle';
 
 type TableNode = React.ReactElement<{ children?: React.ReactNode; rowSpan?: number; colSpan?: number; 'aria-hidden'?: boolean | 'true' | 'false' }>;
@@ -34,7 +34,7 @@ function sortedBody(children: React.ReactNode, direction: SortDirection) {
 }
 
 // Preserve existing table fields and controls; labels come from its own headers.
-export const ResponsiveTable: React.FC<React.TableHTMLAttributes<HTMLTableElement> & { primaryColumns?: number[]; showColumnTabs?: boolean; paginate?: boolean; sortable?: boolean; sortDirection?: SortDirection; onSortDirectionChange?: (direction: SortDirection) => void; onPaginationChange?: (pagination: { page: number; pageSize: number; total: number }) => void }> = ({ children, className, primaryColumns, showColumnTabs = true, paginate = true, sortable = true, sortDirection: controlledSortDirection, onSortDirectionChange, onPaginationChange, ...props }) => {
+export const ResponsiveTable: React.FC<React.TableHTMLAttributes<HTMLTableElement> & { defaultColumnView?: 'primary' | 'all'; primaryColumns?: number[]; showColumnTabs?: boolean; paginate?: boolean; sortable?: boolean; sortDirection?: SortDirection; onSortDirectionChange?: (direction: SortDirection) => void; onPaginationChange?: (pagination: { page: number; pageSize: number; total: number }) => void }> = ({ children, className, primaryColumns, defaultColumnView = 'primary', showColumnTabs = true, paginate = true, sortable = true, sortDirection: controlledSortDirection, onSortDirectionChange, onPaginationChange, ...props }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const [preferredWidth, setPreferredWidth] = useState(0);
@@ -44,7 +44,7 @@ export const ResponsiveTable: React.FC<React.TableHTMLAttributes<HTMLTableElemen
   const [totalRows, setTotalRows] = useState(0);
   const [canPaginate, setCanPaginate] = useState(false);
   const minimumWidth = useRef(0);
-  const [allColumns, setAllColumns] = useState(false);
+  const [allColumns, setAllColumns] = useState(defaultColumnView === 'all');
   const [columnViews, setColumnViews] = useState(true);
   const [localSortDirection, setLocalSortDirection] = useState<SortDirection>('asc');
   const sortDirection = controlledSortDirection ?? localSortDirection;
@@ -53,7 +53,7 @@ export const ResponsiveTable: React.FC<React.TableHTMLAttributes<HTMLTableElemen
       ? React.cloneElement(child as TableNode, {}, sortedBody((child as TableNode).props.children, sortDirection)) : child)
     : children, [children, columnViews, sortable, sortDirection, onSortDirectionChange]);
   const spans = useRef(new WeakMap<HTMLTableCellElement, { original: number; applied: number }>());
-  const stacked = useTableLayout(containerRef, preferredWidth);
+  const stacked = useTableLayout(containerRef, columnViews ? Math.min(preferredWidth, 640) : preferredWidth);
   useLayoutEffect(() => {
     const table = tableRef.current;
     if (!table) return;
@@ -93,7 +93,11 @@ export const ResponsiveTable: React.FC<React.TableHTMLAttributes<HTMLTableElemen
       if (compact) cell.dataset.compactColumn = compact;
       else delete cell.dataset.compactColumn;
     };
-    for (const [cell, range] of headerRanges) setCompactColumn(cell, range);
+    for (const [cell, range] of headerRanges) {
+      setCompactColumn(cell, range);
+      if (range.length === 1 && isTableActionColumn('', headers[range[0]]?.textContent || '')) cell.dataset.column = 'actions';
+      else if (cell.dataset.column === 'actions') delete cell.dataset.column;
+    }
     const enabled = headers.length > 0 && !table.querySelector('tbody input:not([type="checkbox"]):not([type="radio"]), tbody select, tbody textarea');
     setColumnViews(enabled);
     const primary = new Set(primaryTableColumns(headers.map((cell, index) => ({ key: cell.querySelector('input[type="checkbox"], input[type="radio"]') ? 'selection' : String(index), title: cell.textContent?.trim() || '', index })), primaryColumns?.map(String)).map(column => column.index));
@@ -123,7 +127,7 @@ export const ResponsiveTable: React.FC<React.TableHTMLAttributes<HTMLTableElemen
           const cellLabel = row.cells.length === 1 && span > 1 ? '' : label;
           if (cell.dataset.label !== cellLabel) cell.dataset.label = cellLabel;
           const normalized = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd');
-          const column = /tac vu|thao tac|hanh dong|chi tiet|actions/.test(normalized) ? 'actions' : /^user(?: nhap)?$/.test(normalized) ? 'user' : String(index);
+          const column = isTableActionColumn('', cellLabel) ? 'actions' : /^user(?: nhap)?$/.test(normalized) ? 'user' : String(index);
           if (cell.dataset.column !== column) cell.dataset.column = column;
           for (let offset = 0; offset < span; offset++) occupied[index + offset] = cell.rowSpan;
           const range = Array.from({ length: span }, (_, offset) => index + offset);
@@ -160,7 +164,7 @@ export const ResponsiveTable: React.FC<React.TableHTMLAttributes<HTMLTableElemen
   }, [displayChildren, paginate, page, pageSize]);
   const totalPages = Math.ceil(totalRows / pageSize) || 1;
   useEffect(() => { onPaginationChange?.({ page, pageSize, total: totalRows }); }, [page, pageSize, totalRows, onPaginationChange]);
-  return <div ref={containerRef} className="data-table data-plain-table w-full min-w-0 max-w-full" data-layout={stacked ? 'stacked' : 'table'} data-view={columnViews && !allColumns ? 'primary' : 'all'} data-header-controls={headerControls}>
+  return <div ref={containerRef} className="data-table data-plain-table w-full min-w-0 max-w-full" data-layout={stacked ? 'stacked' : 'table'} data-view={columnViews && !allColumns ? 'primary' : 'all'} data-column-views={columnViews} data-header-controls={headerControls}>
     {columnViews && showColumnTabs && <div className="data-table-toolbar flex flex-wrap items-center justify-end gap-2 border-b border-slate-200/80 bg-white px-3 py-2 sm:px-4"><TableColumnTabs all={allColumns} onChange={setAllColumns} />{sortable && <TableSortToggle direction={sortDirection} onChange={direction => { setLocalSortDirection(direction); setPage(1); onSortDirectionChange?.(direction); }} />}</div>}
     <div role="tabpanel" aria-label={allColumns ? 'Hiện tất cả' : 'Cột chính'} className="data-table-scroll max-w-full overflow-x-auto"><table ref={tableRef} {...props} className={`data-table-grid ${className || ''}`} role={props.role || 'table'}>{displayChildren}</table></div>
     {canPaginate && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">

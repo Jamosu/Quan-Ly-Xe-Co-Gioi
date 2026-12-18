@@ -10,30 +10,145 @@ export const PERMISSION_ACTIONS = {
   confirm: "Xác nhận",
   approve: "Duyệt",
   cancel: "Hủy xác nhận",
+  assign: "Gán nhóm và phạm vi",
+  individual: "Cấp quyền cá nhân",
+  password: "Đặt lại mật khẩu",
+  status: "Kích hoạt / Ngừng hoạt động",
+  restore: "Khôi phục",
+  sync: "Đồng bộ HRM",
+  titles: "Cấu hình chức danh",
+  roles: "Phân vai trò phần mềm",
+  polling: 'Đổi chu kỳ cập nhật GPS',
+  retention: 'Cấu hình lưu trữ hành trình',
 };
 export type PermissionAction = keyof typeof PERMISSION_ACTIONS;
 export const allocationDecisionPermission = (groupCode?: string): PermissionAction => groupCode === 'A03' ? 'edit' : 'approve';
+export const isBorrowingReviewGroup = (code?: string) => code === 'A02' || code === 'A03';
+export function allowsBorrowingDecision(action: string, groupCode?: string) {
+  return !groupCode || groupCode === TCG_UNIT_GROUP || !['lender_approve', 'reject'].includes(action);
+}
+export function borrowingActionPermission(action: string): PermissionAction {
+  if (action === 'lender_approve') return 'confirm';
+  if (['cg_approve', 'propose_adjustment', 'approve_extension', 'resolve_discrepancy',
+    'return_documents', 'return_extension_documents'].includes(action)) return 'approve';
+  if (['reject', 'reject_extension'].includes(action)) return 'cancel';
+  if (['request_extension', 'resubmit_documents', 'resubmit_extension_documents'].includes(action)) return 'create';
+  return 'confirm';
+}
 export type PermissionMap = Record<string, PermissionAction[]>;
+export const WORKSITES = 'worksites';
+export const isWorkLocationLead = (code?: string) => code === 'A02' || code === 'A03';
+
+export function withWorkLocationPermissions(code: string | undefined, stored: unknown): PermissionMap {
+  const permissions = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as PermissionMap : {};
+  if (Object.prototype.hasOwnProperty.call(permissions, WORKSITES)) return permissions;
+  if (isWorkLocationLead(code)) {
+    const previous = permissions.workLocationProposals ?? ['view', 'approve'];
+    return { ...permissions, [WORKSITES]: ['view', 'create', 'edit'],
+      workLocationProposals: [...new Set<PermissionAction>([...previous, 'view', 'create'])] };
+  }
+  const catalogAccess = permits(permissions, 'menuCatalogUnits', 'view');
+  const actions = (['view', 'create', 'edit'] as const).filter(action =>
+    (code === TCG_UNIT_GROUP && action !== 'edit') ||
+    (catalogAccess && permits(permissions, 'catalogs', action)) ||
+    (action !== 'edit' && permits(permissions, 'workLocationProposals', action)));
+  return actions.length ? { ...permissions, [WORKSITES]: actions } : permissions;
+}
+export const GPS_KMZ_UPLOAD = 'gpsKmzUpload';
+export const ADMIN_GPS_MENUS = new Set(['menuGpsSpeed', 'menuGpsOffline']);
+export const isGpsKmzUploadGroup = (code?: string) => code === 'A02' || code === 'A03';
+export const isFleetAdmin = (actor?: { application?: string; role?: string; code?: string } | null) =>
+  actor?.application === 'FLEET' && actor.role === 'SUPER_ADMIN' && !actor.code?.startsWith('QLTH-');
+
+export const isFleetKmzAdmin = isFleetAdmin;
+
+export function canPauseFleetAsset(actor: Parameters<typeof isFleetAdmin>[0], groupCode?: string) {
+  return isFleetAdmin(actor) || groupCode === 'A02' || groupCode === 'A03';
+}
+
+export function withGpsKmzPermission(code: string | undefined, stored: unknown): PermissionMap {
+  const permissions = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as PermissionMap : {};
+  if (!isGpsKmzUploadGroup(code) || Object.prototype.hasOwnProperty.call(permissions, GPS_KMZ_UPLOAD)) return permissions;
+  return { ...permissions, [GPS_KMZ_UPLOAD]: ['view', 'create'] };
+}
+
+export function permitsGpsKmzUpload(actor?: { application?: string; role?: string; code?: string; permissionGroupId?: number | null;
+  permissionGroup?: { code?: string; isActive: boolean; permissions: unknown } | null }, action: PermissionAction = 'create') {
+  const group = actor?.permissionGroup;
+  return isFleetKmzAdmin(actor) || (actor?.application === 'FLEET' && !!actor.permissionGroupId && !!group?.isActive
+    && isGpsKmzUploadGroup(group.code) && permits(withGpsKmzPermission(group.code, group.permissions), GPS_KMZ_UPLOAD, action));
+}
+
+export const MECHANICAL_PERSONNEL_ROLES = 'mechanicalPersonnelRoles';
+export const DELEGATED_MECHANICAL_ROLES = ['A04', 'A05', 'A06'] as const;
+export const mechanicalRoleChoices = (code?: string): readonly (typeof DELEGATED_MECHANICAL_ROLES)[number][] =>
+  code === 'A02' || code === 'A03' ? DELEGATED_MECHANICAL_ROLES : code === 'A04' || code === 'A05' ? ['A06'] : [];
+export const isMechanicalRoleDelegator = (code?: string) => mechanicalRoleChoices(code).length > 0;
+export const isMechanicalRoleAssignmentPath = (path: string) => /^\/mechanical-personnel\/roles(?:\/\d+)?$/.test(path);
+export const isExplanationReminderRequest = (path: string, method: string) =>
+  (method === 'GET' || method === 'HEAD') && /^\/exception-explanations\/reminders(?:\/\d+)?$/.test(path) ||
+  method === 'PATCH' && /^\/exception-explanations\/reminders\/\d+\/read$/.test(path);
+
+export function withMechanicalRolePermission(code: string | undefined, stored: unknown) {
+  const permissions = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as PermissionMap : {};
+  if (!isMechanicalRoleDelegator(code) || Object.prototype.hasOwnProperty.call(permissions, MECHANICAL_PERSONNEL_ROLES)) return permissions;
+  return { ...permissions, [MECHANICAL_PERSONNEL_ROLES]: ['view', 'edit'] as PermissionAction[] };
+}
+
+export function permitsMechanicalRoleAssignment(actor?: { role?: string; application?: string; permissionGroupId?: number | null;
+  permissionGroup?: { code?: string; isActive: boolean; permissions: unknown } | null }, action: PermissionAction = 'edit') {
+  const group = actor?.permissionGroup;
+  return actor?.role === 'FARM_MANAGER' && actor.application === 'FLEET' && !!actor.permissionGroupId
+    && !!group?.isActive && isMechanicalRoleDelegator(group.code)
+    && permits(withMechanicalRolePermission(group.code, group.permissions), MECHANICAL_PERSONNEL_ROLES, action);
+}
 // Profile DELETE routes archive assets. Keep the existing permission key for saved groups.
 export function permitsFleetProfileDelete(actor: { role?: string; application?: string; permissionGroupId?: number | null; permissionGroup?: { isActive: boolean; permissions: unknown } | null } | undefined, path: string, method: string) {
   return method === 'DELETE' && /^\/(?:api\/)?(vehicles|implements)\/\d+$/.test(path.split('?')[0]) &&
     actor?.role === 'FARM_MANAGER' && actor.application === 'FLEET' && !!actor.permissionGroupId &&
     !!actor.permissionGroup?.isActive && ['fleet', 'rental'].some(screen => permits(actor.permissionGroup!.permissions, screen, 'delete'));
 }
+// Navigation only. Existing report and detail access is still checked separately.
+export const showsDailyWorkMenu = (groupCode?: string) => groupCode !== 'A01';
+export const receivesDailyWorkNotices = (groupCode?: string) => groupCode !== 'A01';
 export const TCG_UNIT_GROUP = 'A04';
 export const IT_GROUP = 'A06';
 export const usesFixedUnitScope = (code?: string) => code === TCG_UNIT_GROUP || code === 'A05';
 export const DRIVER_GROUP = 'DRIVER';
+export const REPAIR_STAFF_GROUP = 'REPAIR_STAFF';
+export const DASHBOARD_ASSETS_PATH = '/dashboard/assets';
+export const REPAIR_STAFF_NAME = 'Nhân sự sửa chữa';
+export const REPAIR_TRACKING_PATH = '/xuong-btsc/sua-chua';
+export const WORKSHOP_TICKET_TRACKING_ENABLED = false;
+export const FLEET_MAINTENANCE_STANDARDS_ENABLED = false;
+export const isWorkshopTicketPath = (path: string) => /^\/xuong-btsc\/(sua-chua|bao-duong|tai-san-hu-hong|ke-hoach|yeu-cau|phieu-sua-chua|tien-do)(?:\/|$)/.test(path);
+export const REPAIR_STAFF_ACTIONS: PermissionMap = { repairs: ['view', 'edit'] };
 export function canAssignFleetGroup(role: string | undefined, currentCode: string | undefined, targetCode: string) {
   if (role === 'DRIVER') return targetCode === DRIVER_GROUP;
   if (targetCode === DRIVER_GROUP || (usesFixedUnitScope(targetCode) || targetCode === IT_GROUP) && role !== 'FARM_MANAGER') return false;
   return currentCode !== TCG_UNIT_GROUP || targetCode === TCG_UNIT_GROUP;
 }
-export const DRIVER_GROUP_ACTIONS: PermissionMap = { driverDailyReports: ['view', 'create', 'edit'], alerts: ['view'], menuAlertsOpen: ['view'] };
+export const DRIVER_GROUP_ACTIONS: PermissionMap = { driverDailyReports: ['view', 'confirm'] };
 export const IT_GROUP_ACTIONS: PermissionMap = {
   dashboard: ['view'], workplace: ['view'], fleet: ['view'], rental: ['view'], operationalReports: ['view'],
+  catalogs: ['view'], menuCatalogEmployees: ['view'],
 };
+const vehicleRequestActions: PermissionAction[] = ['view', 'create', 'edit', 'export', 'approve', 'confirm'];
+const borrowingActions: PermissionAction[] = ['view', 'create', 'edit', 'export', 'confirm', 'approve', 'cancel'];
+const unitRequestActions: PermissionAction[] = ['view', 'create', 'export'];
+export function allowsVehicleRequestAction(code: string | undefined, action: string) {
+  if (usesFixedUnitScope(code)) return unitRequestActions.includes(action as PermissionAction);
+  return action !== 'create' || (code !== 'A02' && code !== 'A03');
+}
+
 export const TCG_UNIT_ACTIONS: PermissionMap = {
+  [MECHANICAL_PERSONNEL_ROLES]: ['view', 'edit'],
+  workLocationProposals: ['view', 'create', 'edit'],
+  worksites: ['view', 'create', 'edit', 'delete'],
+  unitDepots: ['view', 'create', 'edit', 'delete'],
+  unitDrivers: ['view', 'create', 'edit', 'delete'],
+  ownLandCatalogs: ['view', 'create', 'edit'],
+  menuCatalogCompany: ['view'],
   workplace: ['view'],
   gps: ['view'],
   menuGpsLive: ['view'],
@@ -43,25 +158,25 @@ export const TCG_UNIT_ACTIONS: PermissionMap = {
   menuReportTrips: ['view'],
   alerts: ['view'],
   menuAlertsOpen: ['view'],
-  workReminders: ['view', 'create'],
   fieldInspections: ['view'],
   exceptionExplanations: ['view', 'edit'],
   menuFleetHistory: ['view'],
   menuAllocationHistory: ['view'],
-  allocation: ['view', 'confirm'],
-  vehicleRequests: ['view', 'create', 'confirm'],
-  borrowing: ['view', 'create', 'approve', 'confirm', 'cancel'],
+  menuAllocation: ['view'],
+  allocation: ['view', 'create', 'confirm'],
+  vehicleRequests: unitRequestActions,
+  borrowing: borrowingActions,
   fleet: ['view'],
   rental: ['view'],
   dailyReports: ['view', 'create', 'edit', 'export', 'confirm', 'cancel'],
-  workAssignments: ['view', 'create', 'edit'],
+  reportWindows: ['view', 'create'],
+  workAssignments: ['view', 'create', 'edit', 'confirm', 'export'],
   reports: ['view', 'export'],
   menuReportDaily: ['view'],
   catalogs: ['view'],
   menuCatalogEmployees: ['view'],
   operators: ['view', 'create', 'edit'],
   workPlans: ['view', 'create', 'edit', 'confirm'],
-  workPlanAcceptance: ['view', 'edit'],
   vehicleDayReports: ['view', 'create', 'edit', 'confirm', 'cancel'],
   workExceptions: ['view'],
   meterChanges: ['view', 'create'],
@@ -85,74 +200,122 @@ export function workplaceSections(canView: (screen: string) => boolean, groupCod
   };
 }
 const rw: PermissionAction[] = ["view", "create", "edit", "export"];
-export interface PermissionScreenDefinition { key: string; group: string; name: string; paths: readonly string[]; actions: readonly PermissionAction[]; parent?: string | null; adminOnly?: boolean; actionLabels?: Partial<Record<PermissionAction, string>>; }
+export interface PermissionScreenDefinition {
+  key: string;
+  group: string;
+  name: string;
+  paths: readonly string[];
+  actions: readonly PermissionAction[];
+  parent?: string | null;
+  adminOnly?: boolean;
+  administrative?: boolean;
+  actionLabels?: Partial<Record<PermissionAction, string>>;
+  operationNote?: string;
+}
 export const PERMISSION_MENUS: readonly PermissionScreenDefinition[] = [
-  { key: 'menuAllocationDecisions', parent: 'allocation', group: 'Phân bổ & Mượn', name: 'Quyết định TGĐ (UC11)', paths: ['^/doi-xe/quyet-dinh-tgd(/|$)'], actions: ['view'] },
-  { "key": "menuAllocation", "parent": "allocation", "group": "Phân bổ & Mượn", "name": "Phân xe", "paths": ["^/doi-xe/(phan-xe|giao-nhan)(/|$)"], "actions": ["view"] },
-  { "key": "menuAllocationHistory", "parent": "allocation", "group": "Phân bổ & Mượn", "name": "Lịch sử biến động xe", "paths": ["^/doi-xe/lich-su(?:-phan-xe)?$"], "actions": ["view"] },
+  { key: 'menuAllocation', parent: 'allocation', group: 'Phân bổ & Mượn', name: 'Phân xe', paths: ['^/doi-xe/(phan-xe|giao-nhan)(/|$)'], actions: ['view'],
+    operationNote: 'Thu hồi ngay (Admin, A02/A03 toàn KLH), phân bổ hoặc điều chuyển đã ký dùng quyền Tạo ở ô Thao tác giao nhận. Lập phiếu mượn dùng quyền Tạo ở ô Mượn / Cho mượn.' },
+  { key: 'menuAllocationHistory', parent: 'allocation', group: 'Phân bổ & Mượn', name: 'Lịch sử biến động xe', paths: ['^/doi-xe/lich-su(?:-phan-xe)?$'], actions: ['view'],
+    operationNote: 'Xem hồ sơ và chứng từ theo phạm vi. Sửa hồ sơ giao nhận, duyệt hoặc xác nhận theo các quyền ở ô Thao tác giao nhận và điều kiện của từng phiếu.' },
   { "key": "menuGpsLive", "parent": "gps", "group": "GPS & Giám sát", "name": "Bản đồ Xe/MMTB", "paths": ["^/gps/(realtime|tracksolid)(/|$)"], "actions": ["view"] },
-  { "key": "menuGpsHistory", "parent": "gps", "group": "GPS & Giám sát", "name": "Lịch sử hành trình", "paths": ["^/gps/playback(/|$)"], "actions": ["view"] },
+  { key: 'menuGpsHistory', parent: 'gps', group: 'GPS & Giám sát', name: 'Lịch sử hành trình', paths: ['^/gps/playback(/|$)'], actions: ['view'],
+    operationNote: 'Xem và phát lại hành trình, tải KML từ dữ liệu đang xem.' },
   { "key": "menuGpsDevices", "parent": "gps", "group": "GPS & Giám sát", "name": "Thiết bị GPS & Cảm biến", "paths": ["^/doi-xe/gps-cam-bien(/|$)"], "actions": ["view"] },
-  { "key": "menuGpsFences", "parent": "gps", "group": "GPS & Giám sát", "name": "Vùng giám sát", "paths": ["^/gps/geofence(/|$)"], "actions": ["view"] },
+  { key: 'menuGpsFences', parent: 'gps', group: 'GPS & Giám sát', name: 'Vùng giám sát', paths: ['^/gps/geofence(/|$)'], actions: ['view'],
+    operationNote: 'Tạo, sửa và ngừng vùng giám sát dùng quyền tương ứng ở ô Thao tác GPS. API áp dụng giới hạn vai trò và phạm vi vùng.' },
   { "key": "menuGpsSpeed", "parent": "gps", "group": "GPS & Giám sát", "name": "Cảnh báo tốc độ & Vùng", "paths": ["^/gps/speed-alert(/|$)"], "actions": ["view"] },
   { "key": "menuGpsOffline", "parent": "gps", "group": "GPS & Giám sát", "name": "Nhật ký mất kết nối", "paths": ["^/gps/offline-logs(/|$)"], "actions": ["view"] },
-  { "key": "menuReportFleet", "parent": "reports", "group": "Báo cáo", "name": "Tổng hợp Xe/MMTB theo KLH", "paths": ["^/bao-cao/so-sanh-klh(/|$)"], "actions": ["view"] },
-  { key: 'menuFleetHistory', group: 'Báo cáo', name: 'Lịch sử từng xe', paths: ['^/bao-cao/lich-su-xe$'], actions: ['view'] },
+  { "key": "menuReportFleet", "parent": "reports", "group": "Báo cáo", "name": "Tổng hợp", "paths": ["^/bao-cao/so-sanh-klh(/|$)"], "actions": ["view"] },
   { "key": "menuReportDaily", "parent": "reports", "group": "Báo cáo", "name": "Báo cáo ngày tổng hợp", "paths": ["^/bao-cao/danh-sach-lenh-dieu-xe(/|$)"], "actions": ["view"] },
-  { "key": "menuCatalogJobs", "parent": "catalogs", "group": "Danh mục", "name": "Công việc", "paths": ["^/danh-muc/cong-viec(/|$)"], "actions": ["view"] },
-  { "key": "menuCatalogVehicles", "parent": "catalogs", "group": "Danh mục", "name": "Quản lý nhóm/loại xe", "paths": ["^/danh-muc/loai-xe(/|$)"], "actions": ["view"] },
-  { "key": "menuCatalogCompany", "parent": "catalogs", "group": "Danh mục", "name": "Cơ cấu công ty", "paths": ["^/danh-muc/co-cau-cong-ty(/|$)"], "actions": ["view"] },
-  { "key": "menuCatalogUnits", "parent": "catalogs", "group": "Danh mục", "name": "Cơ cấu cơ giới: Khu vực → Đơn vị & Nhân sự phụ trách", "paths": ["^/danh-muc/co-cau-don-vi(/|$)"], "actions": ["view"] },
+  { key: 'menuCatalogJobs', parent: 'catalogs', group: 'Danh mục', name: 'Công việc, nhóm công việc, đơn vị tính và tab Giờ không làm việc', paths: ['^/danh-muc/cong-viec(/|$)'], actions: ['view', 'create', 'edit', 'delete'],
+    operationNote: 'Tạo, sửa và xóa công việc, nhóm công việc và đơn vị tính. Chỉ xóa mục chưa sử dụng.' },
+  { key: 'menuCatalogVehicles', parent: 'catalogs', group: 'Danh mục', name: 'Quản lý nhóm/loại xe', paths: ['^/danh-muc/loai-xe(/|$)'], actions: ['view', 'create', 'edit', 'delete', 'import'],
+    actionLabels: { import: 'Nhập Excel loại xe từ Drive (cần quyền Tạo và Sửa danh mục)' },
+    operationNote: 'Thêm, sửa hoặc ngừng danh mục nhóm và loại xe. Chỉ xóa mục chưa sử dụng.' },
+  // Khu vực dùng chung CatalogType.REGION với Cơ cấu cơ giới, giữ quyền menu và CRUD danh mục hiện có.
+  { key: 'menuCatalogCompany', parent: 'catalogs', group: 'Danh mục', name: 'Cơ cấu công ty', paths: ['^/danh-muc/co-cau-cong-ty(/|$)'], actions: ['view', 'create', 'edit', 'delete'], actionLabels: { view: 'Xem Khu liên hợp, Khu vực và đơn vị' },
+    operationNote: 'Quản lý cơ cấu theo phạm vi KLH. Quyền riêng cho Trang trại, Lô, Thửa vẫn áp dụng theo đơn vị được giao.' },
+  { key: 'menuCatalogUnits', parent: 'catalogs', group: 'Danh mục', name: 'Cơ cấu cơ giới: Khu vực → Đơn vị, Nhân sự và Tài xế', paths: ['^/danh-muc/co-cau-don-vi(/|$)'], actions: ['view', 'create', 'edit', 'delete', 'assign'], actionLabels: { assign: 'Cấp phạm vi khu vực cho người phụ trách trong KLH (A02, A03)', view: 'Xem đơn vị theo khu vực, phân công cơ giới và danh mục Tài xế' },
+    operationNote: 'Quản lý khu vực và đơn vị trong phạm vi được giao. Phân công nhân sự dùng quyền riêng.' },
   { "key": "menuCatalogEmployees", "parent": "catalogs", "group": "Danh mục", "name": "Quản lý nhân viên", "paths": ["^/danh-muc/(nhan-vien|tai-xe)(/|$)"], "actions": ["view"] },
-  { key: 'employeeHrmSync', parent: 'menuCatalogEmployees', group: 'Danh mục', name: 'Quản trị nhân sự và đồng bộ HRM', paths: [], actions: [], adminOnly: true },
-  { "key": "menuCatalogStatus", "parent": "catalogs", "group": "Danh mục", "name": "Trạng thái Xe/MMTB", "paths": ["^/danh-muc/trang-thai(/|$)"], "actions": ["view"] },
-  { "key": "menuCatalogInspection", "parent": "catalogs", "group": "Danh mục", "name": "Loại đăng kiểm/kiểm định", "paths": ["^/danh-muc/loai-dang-kiem(/|$)"], "actions": ["view"] },
-  { "key": "menuCatalogMaintenance", "parent": "catalogs", "group": "Danh mục", "name": "Định mức bảo dưỡng", "paths": ["^/danh-muc/dinh-muc-bao-duong(/|$)"], "actions": ["view"] },
-  { "key": "menuCatalogGps", "parent": "catalogs", "group": "Danh mục", "name": "Cấu hình GPS", "paths": ["^/danh-muc/(cau-hinh-gps|bieu-tuong-xe-gps|lop-ban-do-gps)(/|$)"], "actions": ["view"] },
-  { "key": "menuAlertsOpen", "parent": "alerts", "group": "Cảnh báo", "name": "Cảnh báo chưa xử lý theo nghiệp vụ", "paths": ["^/canh-bao/chua-xu-ly(/|$)"], "actions": ["view"] },
+  { key: 'employeeHrmSync', parent: 'menuCatalogEmployees', group: 'Danh mục', name: 'Quản lý nhân viên và đồng bộ HRM', paths: [],
+    actions: ['view', 'create', 'edit', 'delete', 'export', 'status', 'titles', 'roles', 'sync'], administrative: true,
+    operationNote: 'Xóa hồ sơ lập tay chưa liên kết. Đồng bộ HRM, cấu hình chức danh và bật/tắt pháp nhân, phòng ban áp dụng cho toàn hệ thống.' },
+  { key: 'menuCatalogStatus', parent: 'catalogs', group: 'Danh mục', name: 'Trạng thái Xe/MMTB', paths: ['^/danh-muc/trang-thai(/|$)'], actions: ['view', 'create', 'edit', 'delete'],
+    operationNote: 'Quản lý trạng thái dùng chung toàn hệ thống.' },
+  { key: 'menuCatalogInspection', parent: 'catalogs', group: 'Danh mục', name: 'Loại đăng kiểm/kiểm định', paths: ['^/danh-muc/loai-dang-kiem(/|$)'], actions: ['view', 'create', 'edit', 'delete'],
+    operationNote: 'Quản lý loại đăng kiểm dùng chung toàn hệ thống.' },
+  { "key": "menuCatalogMaintenance", "parent": "catalogs", "group": "Danh mục", "name": FLEET_MAINTENANCE_STANDARDS_ENABLED ? 'Định mức bảo dưỡng' : 'Định mức bảo dưỡng (tạm ẩn)', "paths": ["^/danh-muc/dinh-muc-bao-duong(/|$)"], "actions": ["view"] },
+  { key: 'gpsRuleCatalog', parent: 'menuCatalogGps', group: 'Danh mục', name: 'Quy tắc trong Cấu hình GPS', paths: [], actions: ['view','create','edit','delete'] },
+  { key: 'gpsIconAdministration', parent: 'menuCatalogGps', group: 'Danh mục', name: 'Biểu tượng xe GPS dùng chung', paths: [], actions: ['view', 'create', 'edit', 'delete'] },
+  { key: 'gpsMapAdministration', parent: 'menuCatalogGps', group: 'Danh mục', name: 'Cấu hình bản đồ GPS dùng chung', paths: [], actions: ['view', 'edit'],
+    actionLabels: { edit: 'Sửa lớp bản đồ, bản đồ mặc định và khóa Google Maps' } },
+  { key: 'gpsPollingAdministration', parent: 'menuGpsLive', group: 'GPS & Giám sát', name: 'Cài đặt GPS toàn hệ thống', paths: [], actions: ['view', 'polling', 'retention'] },
+  { key: 'kmzAdministration', parent: 'menuCatalogGps', group: 'Danh mục', name: 'Quản trị lớp phủ KMZ theo KLH', paths: [], actions: ['view', 'edit', 'delete'],
+    actionLabels: { edit: 'Kích hoạt lại lớp phủ', delete: 'Ngừng lớp phủ' } },
+  { key: 'menuCatalogGps', parent: 'catalogs', group: 'Danh mục', name: 'Cấu hình GPS', paths: ['^/danh-muc/(cau-hinh-gps|bieu-tuong-xe-gps|lop-ban-do-gps)(/|$)'], actions: ['view'],
+    operationNote: 'Chọn riêng từng thao tác ở Biểu tượng xe GPS, Cấu hình bản đồ và Quản trị lớp phủ KMZ.' },
+  { "key": "menuAlertsOpen", "parent": "alerts", "group": "Cảnh báo", "name": "Tra cứu cảnh báo đang mở qua API", "paths": [], "actions": ["view"] },
   { "key": "menuAlertsHistory", "parent": "alerts", "group": "Cảnh báo", "name": "Lịch sử xử lý", "paths": ["^/canh-bao/lich-su(/|$)"], "actions": ["view"] },
-  { "key": "menuAdminUsers", "parent": null, "group": "Quản trị hệ thống", "name": "Người dùng, Nhóm quyền & phạm vi đơn vị", "paths": ["^/phan-quyen/(nguoi-dung|vai-tro|don-vi)(/|$)"], "actions": [], "adminOnly": true },
-  { "key": "menuAdminGroups", "parent": null, "group": "Quản trị hệ thống", "name": "Nhóm quyền & phạm vi đơn vị", "paths": ["^/phan-quyen/nhom-quyen(/|$)"], "actions": [], "adminOnly": true },
-  { "key": "menuAdminAudit", "parent": null, "group": "Quản trị hệ thống", "name": "Nhật ký hệ thống", "paths": ["^/phan-quyen/audit(/|$)"], "actions": [], "adminOnly": true },
+  { key: 'menuAdminUsers', group: 'Quản trị hệ thống', name: 'Người dùng & Tài khoản', paths: ['^/phan-quyen/(nguoi-dung|vai-tro|don-vi)(/|$)'],
+    actions: ['view', 'create', 'assign', 'status', 'password'], administrative: true },
+  { key: 'menuAdminGroups', group: 'Quản trị hệ thống', name: 'Nhóm quyền & Nhân sự nhập liệu', paths: ['^/phan-quyen/nhom-quyen(/|$)'],
+    actions: ['view', 'create', 'edit', 'delete', 'export', 'status', 'assign', 'individual'], administrative: true,
+    operationNote: 'Người được ủy quyền chỉ cấp lại các quyền mình có cho tài khoản khác. Xóa nhóm chưa được sử dụng.' },
+  { key: 'menuAdminAudit', group: 'Quản trị hệ thống', name: 'Nhật ký hệ thống', paths: ['^/phan-quyen/audit(/|$)'],
+    actions: ['view', 'export', 'restore'], administrative: true,
+    actionLabels: { export: 'Tải nhật ký CSV', restore: 'Kiểm tra và khôi phục thao tác' },
+    operationNote: 'Nhật ký và lịch sử khôi phục bao gồm toàn hệ thống.' },
 ];
 export const PERMISSION_SCREENS: readonly PermissionScreenDefinition[] = [
-  { key: 'workplace', group: 'Công việc hằng ngày', name: 'Xem Workplace', paths: ['^/workplace/?$'], actions: ['view'] },
-  { key: 'workExceptions', group: 'Công việc hằng ngày', name: 'Ngoại lệ vận hành và đối chiếu GPS (UC19, UC31)', paths: ['^/ngoai-le-van-hanh(/|$)'], actions: ['view', 'edit'], actionLabels: { edit: 'Cấu hình ngưỡng nhiên liệu' } },
-  { key: 'fieldInspections', group: 'Công việc hằng ngày', name: 'Kiểm tra hiện trường (UC20)', paths: ['^/kiem-tra-hien-truong(/|$)'], actions: ['view', 'create', 'edit', 'approve', 'import'] },
-  { key: 'exceptionExplanations', group: 'Công việc hằng ngày', name: 'Giải trình ngoại lệ (UC21)', paths: ['^/giai-trinh-ngoai-le(/|$)'], actions: ['view', 'create', 'edit', 'approve'], actionLabels: { create: 'Lập yêu cầu giải trình', edit: 'Lưu nháp / Gửi / Bổ sung', approve: 'Đánh giá / Trả bổ sung / Đóng sổ' } },
-  { key: 'operators', group: 'Danh mục', name: 'Thao tác hồ sơ nhân viên (gồm tài xế)', paths: [], actions: ['view', 'create', 'edit'] },
-  { key: 'workReminders', group: 'Công việc hằng ngày', name: 'Đôn đốc tài xế chưa gửi nhật ký — tại Giao công việc', paths: [], actions: ['view', 'create'] },
-  { key: 'workPlans', group: 'Công việc hằng ngày', name: 'Kế hoạch đơn vị (UC16)', paths: ['^/ke-hoach-xi-nghiep(/tao-moi)?/?$', '^/ke-hoach-xi-nghiep/[1-9][0-9]*/?$', '^/giao-cong-viec/dot-cong-viec(/|$)'], actions: ['view', 'create', 'edit', 'confirm'], actionLabels: { create: 'Tạo kế hoạch / kiểm tra tệp', edit: 'Lưu, gửi kiểm tra và xử lý kế hoạch' } },
+  { key: 'workplace', group: 'Workplace', name: 'Tổng quan công việc hằng ngày', paths: ['^/workplace/?$'], actions: ['view'],
+    actionLabels: { view: 'Hiển thị / Xem Workplace' },
+    operationNote: 'Các khối Nhật ký, Ngoại lệ, Giải trình, Đợt công việc và Báo cáo hiển thị theo quyền được cấp ở từng phân hệ.' },
+  { key: 'workExceptions', group: 'Công việc hằng ngày', name: 'Ngoại lệ vận hành và đối chiếu GPS', paths: ['^/ngoai-le-van-hanh(/|$)'], actions: ['view', 'edit'], actionLabels: { view: 'Xem ngoại lệ / chạy đối chiếu GPS–nhật ký', edit: 'Cấu hình ngưỡng nhiên liệu' } },
+  { key: 'fieldInspections', group: 'Công việc hằng ngày', name: 'Kiểm tra hiện trường', paths: ['^/kiem-tra-hien-truong(/|$)'], actions: ['view', 'create', 'edit', 'approve', 'import'],
+    actionLabels: { create: 'Lập biên bản kiểm tra', edit: 'Sửa biên bản đang mở', approve: 'Đánh giá và đóng biên bản', import: 'Nhập Excel biên bản (cần quyền Tạo)' } },
+  { key: 'exceptionExplanations', group: 'Công việc hằng ngày', name: 'Giải trình ngoại lệ', paths: ['^/giai-trinh-ngoai-le(/|$)'], actions: ['view', 'create', 'edit', 'approve'], actionLabels: { view: 'Xem giải trình và căn cứ trong phiếu của đơn vị (A04)', create: 'Lập yêu cầu giải trình', edit: 'Lưu nháp / Gửi / Bổ sung', approve: 'Yêu cầu bổ sung / Xác nhận và đóng sổ, hoàn thành biên bản liên kết (A03) / Xử lý ngoại lệ' } },
+  { key: GPS_KMZ_UPLOAD, group: 'GPS & Giám sát', name: 'Vùng giám sát · Lớp phủ KMZ (Admin, A02, A03)', paths: ['^/gps/geofence(/|$)'], actions: ['view', 'create'], actionLabels: { create: 'Thêm tệp KMZ trong phạm vi KLH' } },
+  { key: 'workLocationProposals', group: 'Danh mục', name: 'Đề xuất vị trí làm việc', paths: ['^/danh-muc/de-xuat-vi-tri(/|$)'], actions: ['view', 'create', 'edit', 'approve'], actionLabels: { create: 'Đề xuất vị trí mới', edit: 'Sửa và gửi lại đề xuất bị từ chối', approve: 'Chỉnh thông tin khi duyệt / từ chối vị trí (Admin, A02, A03)' } },
+  { key: 'unitDepots', parent: 'menuCatalogUnits', group: 'Danh mục', name: 'Nơi tập kết theo đơn vị', paths: ['^/danh-muc/co-cau-don-vi\\?tab=areas$'], actions: ['view', 'create', 'edit', 'delete'] },
+  { key: 'unitDrivers', parent: 'menuCatalogUnits', group: 'Danh mục', name: 'Tài xế theo đơn vị', paths: ['^/danh-muc/co-cau-don-vi[?]tab=drivers$'], actions: ['view', 'create', 'edit', 'delete'], operationNote: 'Thêm từ nhân viên hoặc tạo hồ sơ. Sửa gồm gán Đội trưởng. Xóa chỉ gỡ khỏi danh sách tài xế.' },
+  { key: WORKSITES, group: 'Danh mục', name: 'Cơ cấu tổ chức cơ giới · Vị trí làm việc', paths: ['^/danh-muc/co-cau-don-vi\\?tab=worksites$'], actions: ['view', 'create', 'edit', 'delete'], actionLabels: { create: 'Thêm vị trí làm việc', edit: 'Sửa / ngừng vị trí làm việc' } },
+  { key: 'ownLandCatalogs', group: 'Danh mục', name: 'Trang trại, Lô, Thửa trong đơn vị được giao', paths: [], actions: ['view', 'create', 'edit', 'delete'], actionLabels: { delete: 'Xóa trong đơn vị phụ trách', create: 'Thêm / nhập Trang trại, Lô, Thửa', edit: 'Chỉnh sửa trong đơn vị phụ trách' } },
+  { key: 'operators', group: 'Danh mục', name: 'Thao tác hồ sơ nhân viên (gồm tài xế)', paths: [], actions: ['view', 'create', 'edit'], actionLabels: { edit: 'Sửa hồ sơ nhân viên. Gán Đội trưởng ở danh sách Tài xế.' } },
+  { key: MECHANICAL_PERSONNEL_ROLES, group: 'Danh mục', name: 'Nhân sự phụ trách theo phạm vi được cấp (A02–A05)',
+    paths: ['^/danh-muc/co-cau-don-vi[?]tab=managers(?:&|$)'], actions: ['view', 'edit'], actionLabels: { edit: 'Gán, sửa và gỡ vai trò phần mềm trong phạm vi được cấp' } },
+  { key: 'workPlans', group: 'Công việc hằng ngày', name: 'Kế hoạch đơn vị', paths: ['^/ke-hoach-xi-nghiep(/tao-moi)?/?$', '^/ke-hoach-xi-nghiep/[1-9][0-9]*/?$', '^/giao-cong-viec/dot-cong-viec(/|$)'], actions: ['view', 'create', 'edit', 'confirm'], actionLabels: { view: 'Xem / tải Excel kế hoạch và danh sách gợi ý', create: 'Tạo kế hoạch / kiểm tra tệp', edit: 'Sửa, chạy, xác nhận hoặc trả kế hoạch' } },
   { key: 'operationalReports', group: 'Báo cáo', name: 'Hiệu quả vận hành — 10 loại báo cáo', paths: ['^/bao-cao/hieu-qua-van-hanh(/|$)'], actions: ['view', 'export'] },
-  { key: 'workPlanAcceptance', parent: 'workPlans', group: 'Công việc hằng ngày', name: 'Nghiệm thu khối lượng đợt công việc (UC16)', paths: [], actions: ['view', 'edit', 'confirm'], actionLabels: { edit: 'Đề nghị / đối chiếu nghiệm thu', confirm: 'Xác nhận / thống nhất nghiệm thu' } },
   { key: 'vehicleActivityReport', group: 'Báo cáo', name: 'Nhật ký hoạt động xe', paths: ['^/bao-cao/xe-ngay(/|$)'], actions: ['view', 'export'], actionLabels: { export: 'Xuất báo cáo Excel, Word và in' } },
   { key: 'vehicleFuelReport', group: 'Báo cáo', name: 'Bảng kê nhiên liệu xe', paths: ['^/bao-cao/nhien-lieu-theo-xe(/|$)'], actions: ['view', 'export'], actionLabels: { export: 'Xuất báo cáo Excel, Word và in' } },
-  { key: 'diaryCompliance', group: 'Báo cáo', name: 'Tuân thủ nhập liệu (UC22 / BC07)', paths: ['^/bao-cao/hieu-qua-van-hanh[?]report=tuan-thu(?:&|$)', '^/bao-cao/tuan-thu-nhap-lieu(/|$)'], actions: ['view', 'create', 'edit', 'export'], actionLabels: { create: 'Gửi nhắc quá hạn D+3', edit: 'Quản lý trách nhiệm nhập liệu' } },
+  { key: 'menuFleetHistory', group: 'Báo cáo', name: 'Lịch sử từng xe', paths: ['^/bao-cao/lich-su-xe$'], actions: ['view'] },
+  { key: 'diaryCompliance', group: 'Báo cáo', name: 'Tuân thủ nhập liệu (BC07)', paths: ['^/bao-cao/hieu-qua-van-hanh[?]report=tuan-thu(?:&|$)', '^/bao-cao/tuan-thu-nhap-lieu(/|$)'], actions: ['view', 'create', 'edit', 'export'], actionLabels: { create: 'Gửi nhắc quá hạn D+3', edit: 'Quản lý trách nhiệm nhập liệu' } },
   {
     key: "dashboard",
     group: "Tổng quan",
     name: "Dashboard",
     paths: ["^/dashboard$"],
     actions: ["view"],
+    operationNote: 'Tổng quan Xe/MMTB trong phạm vi tài khoản có sẵn cho mọi vai trò. Quyền Xem quản lý phần phát sinh và báo cáo Dashboard.',
   },
   {
     key: "fleet",
-    actionLabels: { delete: 'Loại biên' },
+    actionLabels: { status: 'Đổi trạng thái Xe/MMTB', edit: 'Sửa hồ sơ và cập nhật trạng thái Xe/MMTB', delete: 'Loại biên', import: 'Nhận Excel / bổ sung thông tin mô tả mới vào danh mục' },
     group: "Xe & MMTB",
     name: "Hồ sơ xe mua",
     paths: [
       "^/doi-xe$",
       "^/doi-xe/(ho-so-xe|mmtb|thiet-bi|tai-san-khac|mau)(/|$)",
     ],
-    actions: [...rw, "import", "delete"],
+    actions: [...rw, "import", "delete", "status"],
   },
   {
     key: "rental",
-    actionLabels: { delete: 'Loại biên' },
+    actionLabels: { status: 'Đổi trạng thái Xe/MMTB', edit: 'Sửa hồ sơ và cập nhật trạng thái Xe/MMTB', delete: 'Loại biên', import: 'Nhận Excel / bổ sung thông tin mô tả mới vào danh mục' },
     group: "Xe & MMTB",
     name: "Hồ sơ xe thuê",
     paths: ["^/doi-xe/xe-thue"],
-    actions: [...rw, "import", "delete"],
+    actions: [...rw, "import", "delete", "status"],
   },
   {
     // Thao tác từng xe/chọn nhiều dùng allocation.create cho Phân bổ/Điều chuyển và borrowing.create cho Mượn xe.
@@ -161,35 +324,43 @@ export const PERMISSION_SCREENS: readonly PermissionScreenDefinition[] = [
     name: "Thao tác giao nhận · Phân bổ, điều chuyển, thu hồi",
     paths: ["^/doi-xe/(phan-xe|giao-nhan|lich-su-phan-xe)"],
     actions: [...rw, "confirm", "approve"],
+    actionLabels: { create: 'Ghi nhận phân bổ, điều chuyển đã ký và thu hồi ngay theo phạm vi được phép' },
   },
-  { key: 'vehicleRequests', group: 'Phân bổ & Mượn', name: 'Nhu cầu bổ sung xe (UC13)', paths: ['^/doi-xe/nhu-cau-bo-sung$'], actions: [...rw, 'approve', 'confirm'] },
+  { key: 'vehicleRequests', group: 'Phân bổ & Mượn', name: 'Nhu cầu bổ sung xe', paths: ['^/doi-xe/nhu-cau-bo-sung$'], actions: vehicleRequestActions },
   {
     key: "borrowing",
     group: "Phân bổ & Mượn",
     name: "Mượn / Cho mượn",
     paths: ["^/doi-xe/tiep-nhan"],
-    actions: [...rw, "confirm", "approve", "cancel"],
+    actions: borrowingActions,
+    actionLabels: {
+      create: 'Lập phiếu, xin gia hạn và bổ sung hồ sơ mượn',
+      approve: 'Duyệt hồ sơ mượn (A02, A03 theo phạm vi)',
+      confirm: 'Đồng ý cho mượn (A04 bên cho mượn), xác nhận giao, nhận và trả xe',
+    },
   },
   {
     key: "gps",
     group: "GPS & Giám sát",
-    name: "Bản đồ, hành trình & vùng giám sát",
+    name: "Thao tác GPS",
     paths: ["^/gps(/|$)", "^/doi-xe/gps-cam-bien"],
     actions: [...rw, "delete"],
+    actionLabels: { create: 'Tạo vùng giám sát', edit: 'Sửa vùng hoặc cấu hình GPS theo vai trò', delete: 'Ngừng vùng giám sát', export: 'Xuất dữ liệu GPS theo màn hình' },
   },
   {
     key: "repairs",
     group: "Theo dõi trạng thái xe",
-    name: "Hư hỏng / Sửa chữa",
+    name: WORKSHOP_TICKET_TRACKING_ENABLED ? 'Hư hỏng / Sửa chữa' : 'Hư hỏng / Sửa chữa (tạm ẩn)',
     paths: [
       "^/xuong-btsc/(sua-chua|tai-san-hu-hong|yeu-cau|phieu-sua-chua|tien-do)",
     ],
     actions: [...rw, "confirm", "cancel"],
+    actionLabels: { edit: 'Cập nhật tiến độ, nội dung và biểu mẫu sửa chữa' },
   },
   {
     key: "maintenance",
     group: "Theo dõi trạng thái xe",
-    name: "Bảo dưỡng",
+    name: WORKSHOP_TICKET_TRACKING_ENABLED ? 'Bảo dưỡng' : 'Bảo dưỡng (tạm ẩn)',
     paths: ["^/xuong-btsc/(bao-duong|ke-hoach)"],
     actions: [...rw, "confirm"],
   },
@@ -206,28 +377,29 @@ export const PERMISSION_SCREENS: readonly PermissionScreenDefinition[] = [
     group: "Công việc hằng ngày",
     name: "Giao công việc, tiếp tục & Đợt / Lũy kế",
     paths: ["^/giao-cong-viec/dot-cong-viec(/|$)", "^/giao-cong-viec(/|$)"],
-    actions: ["view", "create", "edit"],
-    actionLabels: { create: "Giao công việc theo kế hoạch / ngoài kế hoạch" },
+    actions: ["view", "create", "edit", "confirm", "export"],
+    actionLabels: { view: "Xem / tải Excel giao việc theo đợt và danh sách đang lọc", create: "Giao công việc / tạo và tải mẫu công việc phát sinh / nhập Excel phát sinh, kế hoạch và đợt", edit: "Điều chỉnh phân công và lịch trước khi tài xế nhận việc", confirm: "Nhận việc hộ sau khi xác nhận qua điện thoại", export: "Xuất báo cáo MMTB và nhật ký đã có (cần quyền Xem nhật ký)" },
   },
   {
     key: "dailyReports",
     group: "Công việc hằng ngày",
-    name: "Nhật ký ngày — nhập trực tiếp / theo việc, nhập hộ & duyệt",
-    paths: ["^/nhap-bao-cao-ngay(/|$)"],
-    actions: [...rw, "confirm"],
+    name: "Nhật ký ngày — nhập và hoàn thành",
+    paths: ["^/nhap-bao-cao-ngay/nhap-hang-loat$", "^/nhap-bao-cao-ngay(/|$)"],
+    actions: [...rw, "confirm", "cancel"],
     actionLabels: {
-      create: 'Tạo báo cáo ngày / Nhập theo việc / Nhập phát sinh',
-      edit: 'Chỉnh sửa số liệu nhật ký đã gửi',
-      confirm: 'Duyệt và đóng sổ nhật ký',
+      create: 'Nhập nhật ký hàng loạt / Tạo nhật ký / Tải mẫu và nhập Excel (A05 lưu nháp)',
+      edit: 'Chỉnh sửa nhật ký chờ nhập (A05 chỉ sửa nháp)',
+      export: 'Xuất Excel nhật ký theo mẫu MMTB',
+      confirm: 'Duyệt và đóng sổ nhật ký (dự phòng cho giai đoạn tài xế nhập)',
     },
   },
   {
     key: 'driverDailyReports',
     group: 'Công việc hằng ngày',
-    name: 'Nhật ký tài xế (chỉ công việc và nhật ký của mình)',
+    name: 'Công việc của tài xế',
     paths: ['^/mobile/driver(/|$)', '^/nhat-ky-tai-xe\\.html$'],
-    actions: ['view', 'create', 'edit'],
-    actionLabels: { view: 'Xem công việc, đợt lũy kế và nhật ký', edit: 'Sửa nhật ký trước khi duyệt' },
+    actions: ['view', 'confirm'],
+    actionLabels: { view: 'Xem công việc được giao', confirm: 'Xác nhận đã nhận' },
   },
   {
     key: "reports",
@@ -239,19 +411,24 @@ export const PERMISSION_SCREENS: readonly PermissionScreenDefinition[] = [
   {
     key: "catalogs",
     group: "Danh mục",
-    name: "Danh mục Xe/MMTB",
+    name: "Thao tác chung của Danh mục",
     paths: ["^/danh-muc(/|$)"],
-    actions: [...rw, "delete"],
+    actions: [...rw],
+    operationNote: 'Tạo và sửa chung áp dụng theo menu và vai trò hiện có. Để cấp riêng, chọn thao tác ở từng menu. Xóa cần chọn tại menu tương ứng.',
+    actionLabels: { create: 'Tạo danh mục / tạo đơn vị tính công việc', edit: 'Sửa danh mục / Phân khu vực cho xí nghiệp / đổi tên, gộp đơn vị tính công việc / giờ nghỉ mặc định (Giờ không làm việc)' },
   },
   {
     key: "alerts",
     group: "Cảnh báo",
-    name: "Cảnh báo & Thông báo",
+    name: "Cảnh báo vận hành",
+    operationNote: "Thông báo cá nhân theo quyền từng nghiệp vụ. Quyền này chỉ áp dụng cho cảnh báo vận hành và lịch sử.",
     paths: ["^/canh-bao(/|$)", "^/doi-xe/quan-l[iy]-sos"],
     actions: ["view", "edit", "confirm", "export"],
+    actionLabels: { view: 'Xem và đánh dấu đã đọc', edit: 'Bắt đầu xử lý / cấu hình theo vai trò', confirm: 'Hoàn tất hoặc bỏ qua cảnh báo', export: 'Xuất danh sách cảnh báo' },
   },
-  { key: 'vehicleDayReports', group: 'Công việc hằng ngày', name: 'Nhật ký ngày — tình trạng xe không hoạt động', paths: ['^/nhap-bao-cao-ngay(/|$)'], actions: ['view', 'create', 'edit', 'confirm', 'cancel'] },
-  { key: 'reportWindows', group: 'Công việc hằng ngày', name: 'Nhật ký ngày — Chuyên viên Ban Cơ giới cho phép nhập bù quá D+3', paths: ['^/nhap-bao-cao-ngay(/|$)'], actions: ['view', 'create', 'cancel'], actionLabels: { create: 'Mở hạn nhập bù / Mở sổ nhật ký', cancel: 'Thu hồi hạn nhập bù' } },
+  { key: 'vehicleDayReports', group: 'Công việc hằng ngày', name: 'Nhật ký ngày — tình trạng xe không hoạt động', paths: ['^/nhap-bao-cao-ngay(/|$)'], actions: ['view', 'create', 'edit', 'confirm', 'cancel'],
+    actionLabels: { create: 'Ghi nhận tình trạng xe trong ngày', edit: 'Sửa tình trạng xe', confirm: 'Duyệt tình trạng xe', cancel: 'Trả lại nhật ký tình trạng xe' } },
+  { key: 'reportWindows', group: 'Công việc hằng ngày', name: 'Nhật ký ngày — Mở sổ nhật ký đã hoàn thành', paths: ['^/nhap-bao-cao-ngay/mo-so$', '^/nhap-bao-cao-ngay(/|$)'], actions: ['view', 'create', 'cancel'], actionLabels: { create: 'Mở sổ nhật ký từng dòng hoặc theo bộ lọc', cancel: 'Thu hồi hạn nhập bù cũ' } },
   { key: 'meterChanges', group: 'Xe & MMTB', name: 'Đồng hồ tại hồ sơ xe mua/thuê — kèm minh chứng', paths: ['^/doi-xe($|/)'], actions: ['view', 'create'], actionLabels: { create: 'Thay / Hiệu chỉnh đồng hồ' } },
   ...PERMISSION_MENUS,
 ] as const;
@@ -267,12 +444,69 @@ export function permits(
     Array.isArray(permissions)
   )
     return false;
+  if (ADMIN_GPS_MENUS.has(screen)) return false;
   const actions = (permissions as PermissionMap)[screen];
   return (
     Array.isArray(actions) &&
     actions.includes("view") &&
     actions.includes(action)
   );
+}
+
+export function administrationRequest(path: string, method: string, body: Record<string, unknown> = {}) {
+  const read = method === 'GET' || method === 'HEAD';
+  const users = ['menuAdminUsers'];
+  const groups = ['menuAdminGroups'];
+  const audit = ['menuAdminAudit'];
+  const employees = ['employeeHrmSync'];
+  const required = (screens: string[], action: PermissionAction) => ({ screens, action });
+  if (/^\/alerts\/rules(?:\/\d+(?:\/deactivate)?)?$/.test(path)) return required(['gpsRuleCatalog'], read ? 'view' : method === 'DELETE' ? 'delete' : path === '/alerts/rules' ? 'create' : 'edit');
+  if (method === 'PUT' && /^\/gps\/overlays\/[^/]+\/activate\/?$/.test(path)) return required(['kmzAdministration'], 'edit');
+  if (method === 'DELETE' && /^\/gps\/overlays\/[^/]+\/?$/.test(path)) return required(['kmzAdministration'], 'delete');
+  if (path === '/gps/map-settings' && method === 'PUT') return required(['gpsMapAdministration'], 'edit');
+  if (path === '/gps/vehicle-icons' && method === 'POST') return required(['gpsIconAdministration'], 'create');
+  if (/^\/gps\/vehicle-icons\/[^/]+$/.test(path) && ['DELETE', 'PUT'].includes(method))
+    return required(['gpsIconAdministration'], method === 'DELETE' ? 'delete' : 'edit');
+  if (path === '/gps/polling-settings' && method === 'PUT')
+    return required(['gpsPollingAdministration'], 'intervalSeconds' in body ? 'polling' : 'retention');
+  if (path === '/audit' && read) return required(audit, 'view');
+  if (path === '/audit/export' && read) return required(audit, 'export');
+  if (/^\/audit\/\d+\/restore$/.test(path) && (read || method === 'POST')) return required(audit, 'restore');
+  if (read && /^\/permission-groups(?:\/(?:accounts|enterprises))?$/.test(path))
+    return required([...groups, ...users], 'view');
+  if (path === '/permission-groups' && method === 'POST') return required(groups, 'create');
+  if (/^\/permission-groups\/\d+$/.test(path)) {
+    if (method === 'DELETE') return required(groups, 'delete');
+    if (method === 'PATCH') return required(groups, Object.keys(body).every(k => k === 'isActive') ? 'status' : 'edit');
+  }
+  if (path === '/permission-groups/accounts' && method === 'POST') return required(users, 'create');
+  if (/^\/permission-groups\/accounts\/\d+\/group$/.test(path) && method === 'PATCH')
+    return required([...groups, ...users], 'assign');
+  if (/^\/permission-groups\/accounts\/\d+\/permissions$/.test(path) && (read || method === 'PATCH'))
+    return required(groups, 'individual');
+  if (/^\/permission-groups\/units\/\d+\/region-scope$/.test(path) && (read || method === 'PATCH'))
+    return required([...groups, ...users, 'menuCatalogUnits'], 'assign');
+  if (/^\/users\/\d+$/.test(path) && method === 'PATCH' && Object.keys(body).length === 1) {
+    if ('password' in body) return required(users, 'password');
+    if ('isActive' in body) return required(users, 'status');
+  }
+  if (path === '/catalogs/employees' && method === 'POST') return required(employees, 'create');
+  if (/^\/catalogs\/employees\/\d+$/.test(path)) {
+    if (method === 'PUT') return required(employees, 'edit');
+    if (method === 'DELETE') return required(employees, 'delete');
+  }
+  if (/^\/catalogs\/employees\/hrm\/(preview|apply)$/.test(path) && method === 'POST') return required(employees, 'sync');
+  if (/^\/catalogs\/employees\/hrm\/(titles|title-employees)$/.test(path)) return required(employees, 'titles');
+  if (/^\/catalogs\/employees\/hrm\/(companies|departments|employees)\/[^/]+\/enabled$/.test(path) && method === 'PATCH')
+    return required(employees, 'status');
+}
+
+export function delegatedAdministration(actor: {
+  application?: string; role?: string; code?: string; permissionGroupId?: number | null;
+  permissionGroup?: { isActive: boolean; permissions: unknown } | null;
+} | undefined, screen: string, action: PermissionAction) {
+  return actor?.application === 'FLEET' && actor.role !== 'DRIVER' && !actor.code?.startsWith('QLTH-')
+    && !!actor.permissionGroupId && !!actor.permissionGroup?.isActive && permits(actor.permissionGroup.permissions, screen, action);
 }
 
 // Unknown routes are denied for custom groups. Shared reference GETs do not authorize catalog mutations.
@@ -285,24 +519,62 @@ export function requestPermission(
   actorRole?: string,
 ) {
   const read = ["GET", "HEAD"].includes(method);
+  if (!receivesDailyWorkNotices(groupCode) && (
+    isExplanationReminderRequest(path, method) ||
+    (read && ['/daily-reports/pending-review', '/fleet-insights/reminders'].includes(path)) ||
+    (method === 'PATCH' && /^\/fleet-insights\/reminders\/\d+\/read$/.test(path))
+  )) return { screens: [], action: 'view' as const };
+  if (read && path === DASHBOARD_ASSETS_PATH) return { screens: ['dashboard'], action: 'view' as const };
+  const administration = administrationRequest(path, method, body);
+  if (administration) return administration;
+  if (groupCode === REPAIR_STAFF_GROUP) {
+    const ticket = /^\/workshop\/requests\/\d+$/.test(path);
+    const list = path === '/workshop/requests' && (query.type === undefined || query.type === 'REPAIR');
+    if (read && (ticket || list)) return { screens: ['repairs'], action: 'view' as const };
+    const document = /^\/workshop\/requests\/\d+\/documents\/(?!BM12_ACCEPTANCE$)[A-Z0-9_]+$/.test(path);
+    if (method === 'PATCH' && (document || ticket && !['HANDED_OVER', 'COMPLETED', 'CANCELLED'].includes(String(body.status))))
+      return { screens: ['repairs'], action: 'edit' as const };
+    return { screens: [], action: 'view' as const };
+  }
+  const unitAction: PermissionAction = read ? 'view' : method === 'DELETE' ? 'delete' : method === 'POST' && !path.endsWith('/deactivate') ? 'create' : 'edit';
+  if (path.startsWith('/catalogs/unit-drivers/')) return { screens: ['unitDrivers'], action: unitAction };
+  if (/^\/operational-locations\/worksites(?:\/|$)/.test(path)) return { screens: [WORKSITES], action: unitAction };
+  if (['A02', 'A03', 'A04'].includes(groupCode || '') && /^\/operational-locations(?:\/|$)/.test(path))
+    return { screens: ['unitDepots'], action: unitAction };
+  if (isMechanicalRoleAssignmentPath(path)) return { screens: [MECHANICAL_PERSONNEL_ROLES], action: (read ? 'view' : 'edit') as PermissionAction };
+  if (read && path === '/work-location-proposals/locations') return { screens: ['workPlans', 'workAssignments', 'workLocationProposals', 'ownLandCatalogs'], action: 'view' as const };
+  if (/^\/work-location-proposals(?:\/|$)/.test(path)) return { screens: ['workLocationProposals'], action: (read || /^\/work-location-proposals\/notifications\/\d+\/read$/.test(path) ? 'view' : path.endsWith('/review') ? 'approve' : path.endsWith('/resubmit') ? 'edit' : 'create') as PermissionAction };
+  const landType = String(query.catalogType || body.type || '');
+  if (usesFixedUnitScope(groupCode) && method === 'DELETE' && /^\/catalogs\/[^/]+$/.test(path) && ['FARM','PLOT','LAND_PARCEL'].includes(landType))
+    return { screens: ['ownLandCatalogs'], action: 'delete' as const };
+  const landRows = Array.isArray(body.rows) ? body.rows as Record<string, unknown>[] : [];
+  if (!read && ((/^\/catalogs(?:\/[^/]+)?$/.test(path) && ['FARM', 'PLOT', 'LAND_PARCEL'].includes(landType)) || /^\/catalogs\/organization\/(preview|apply)$/.test(path) && landRows.length > 0 && landRows.every(row => ['FARM', 'PLOT', 'LAND_PARCEL'].includes(String(row.type))))) return { screens: ['catalogs', 'ownLandCatalogs'], action: (method === 'POST' && !path.includes('/organization/') && path !== '/catalogs/bulk-sync' ? 'create' : 'edit') as PermissionAction };
+
+    if (!read && /^\/driver-management\/unit-directory\/regions\/[^/]+\/enterprises$/.test(path)) return { screens: ['catalogs'], action: 'edit' as PermissionAction };
+    if (/^\/driver-management\/unit-directory\/[^/]+\/configure$/.test(path)) return { screens: ['catalogs'], action: 'edit' as PermissionAction };
   if (path === '/fleet-drive/file' && method === 'POST') return {
     screens: body.kind === 'icon' ? ['gps', 'catalogs'] : ['fleet', 'rental', 'catalogs', 'reports', 'dailyReports', 'fieldInspections'], action: 'view' as const,
   };
   if (/^\/fleet-exceptions(?:\/|$)/.test(path)) return { screens: ['workExceptions'], action: (!read && path.endsWith('/settings') ? 'edit' : 'view') as PermissionAction };
   if (/^\/field-inspections(?:\/|$)/.test(path)) return { screens: ['fieldInspections'], action: (read ? 'view' : /^\/field-inspections\/import(?:\/preview)?$/.test(path) ? 'import' : path.endsWith('/close') ? 'approve' : method === 'POST' ? 'create' : 'edit') as PermissionAction };
-  if (/^\/exception-explanations(?:\/|$)/.test(path)) return { screens: ['exceptionExplanations'], action: (read || /^\/exception-explanations\/reminders\/\d+\/read$/.test(path) ? 'view' : path.endsWith('/review') ? 'approve' : /\/(draft|submit)$/.test(path) ? 'edit' : 'create') as PermissionAction };
+  if (isExplanationReminderRequest(path, method))
+    return { screens: ['exceptionExplanations', 'dailyReports'], action: 'view' as const };
+  if (path === '/exception-explanations/diary-preview') return { screens: ['exceptionExplanations'], action: 'create' as const };
+  if (/^\/exception-explanations(?:\/|$)/.test(path)) return { screens: ['exceptionExplanations'], action: (read ? 'view' : /\/(review|recall)$/.test(path) ? 'approve' : /\/(draft|submit)$/.test(path) ? 'edit' : 'create') as PermissionAction };
   const profileScreens = query.ownership === 'THUÊ' ? ['rental'] : query.ownership === 'KLH' ? ['fleet'] : ['fleet', 'rental'];
   if (read && path === '/enterprise-fleet-history') return { screens: ['allocation', 'borrowing'], action: 'view' as const };
   if (read && /^\/enterprise-fleet-history\/transfers\/\d+$/.test(path)) return { screens: ['allocation'], action: 'view' as const };
   if (read && path === '/vehicles/history/events') return { screens: profileScreens, action: 'view' as const };
   if (read && /^\/maintenance\/vehicles\/\d+\/profile$/.test(path)) return { screens: [...profileScreens, 'maintenance'], action: 'view' as const };
   if (/^\/technical-standards(?:\/|$)/.test(path)) return { screens: ['technicalStandards'], action: (read ? 'view' : path.endsWith('/review') ? 'approve' : path.endsWith('/document') ? 'edit' : method === 'POST' ? 'create' : 'edit') as PermissionAction };
-  if (/^\/daily-reports\/assignments\/\d+\/remind$/.test(path)) return { screens: ['workReminders'], action: 'create' as const };
+  if (read && path === '/fleet-work/report-export') return { screens: ['workAssignments'], action: 'export' as const };
   if (read && /^\/fleet-work\/batches(?:\/\d+)?$/.test(path)) return { screens: ['workAssignments', 'workPlans'], action: 'view' as const };
-  if (method === 'POST' && /^\/fleet-work-plans\/batches\/\d+\/acceptance$/.test(path)) return { screens: groupCode === TCG_UNIT_GROUP || groupCode === 'A05' ? ['workPlanAcceptance'] : ['workPlanAcceptance', 'workPlans'], action: (['request', 'reconcile'].includes(String(body.action)) ? 'edit' : 'confirm') as PermissionAction };
-  if (path === '/fleet-work-plans/template' && read) return { screens: ['workPlans'], action: 'view' as const };
+  if (path === '/fleet-work/batches/assignment-excel' && method === 'POST') return { screens: ['workAssignments', 'workPlans'], action: 'view' as const };
+  if (read && path === '/fleet-work/outside-plan/template') return { screens: ['workAssignments'], action: 'create' as const };
+  if (method === 'POST' && /^\/fleet-work\/outside-plan\/excel(?:\/preview)?$/.test(path)) return { screens: ['workAssignments'], action: 'create' as const };
+  if (read && ['/fleet-work-plans/template', '/fleet-work-plans/locations'].includes(path)) return { screens: ['workPlans'], action: 'view' as const };
   if (path === '/fleet-work-plans/preview' && method === 'POST') return { screens: ['workPlans'], action: 'create' as const };
-  if (/^\/fleet-work-plans\/\d+\/send$/.test(path) && method === 'PUT') return { screens: ['workPlans'], action: 'edit' as const };
+  if (/^\/fleet-work-plans\/\d+\/(items|send|review|return)$/.test(path) && method === 'PUT') return { screens: ['workPlans'], action: 'edit' as const };
   if (/^\/fleet-work-plans(?:\/|$)/.test(path)) return { screens: ['workPlans'], action: (read ? 'view' : method === 'POST' ? 'create' : 'edit') as PermissionAction };
   if (/^\/fleet-insights\/contacts(?:\/|$)/.test(path)) return { screens: ['diaryCompliance'], action: read ? 'view' as const : 'edit' as const };
   if (path === '/fleet-insights/dashboard' && read) return { screens: ['dashboard'], action: 'view' as const };
@@ -317,15 +589,20 @@ export function requestPermission(
     return { screens: ['workplace'], action: 'view' as const };
   if (/^\/fleet-insights(?:\/|$)/.test(path)) return { screens: path.endsWith('/sources') ? ['allocation', 'vehicleRequests'] : path.endsWith('/vehicle-day') ? ['vehicleActivityReport', 'operationalReports'] : path.endsWith('/reports') ? query.reportCode === 'BC07' ? ['operationalReports', 'diaryCompliance'] : ['operationalReports'] : ['operationalReports', 'dashboard', 'diaryCompliance'], action: 'view' as const };
   if (path === '/catalogs/employees/hrm/directory' && read) return { screens: ['menuCatalogEmployees'], action: 'view' as const };
-  if (/^\/catalogs\/employees(?:\/|$)/.test(path) && !read) return { screens: ['employeeHrmSync'], action: 'edit' as const };
-  if (/^\/daily-reports\/windows(?:\/|$)/.test(path)) return { screens: read ? ['reportWindows', 'dailyReports', 'driverDailyReports'] : ['reportWindows'], action: (read ? 'view' : path.endsWith('/revoke') ? 'cancel' : 'create') as PermissionAction };
-  if (/^\/daily-reports\/meters(?:\/|$)/.test(path)) return { screens: read ? ['meterChanges', 'dailyReports', 'driverDailyReports'] : ['meterChanges'], action: (read ? 'view' : 'create') as PermissionAction };
-  if (read && path === '/daily-reports/activity/context') return { screens: actorRole === 'DRIVER' ? ['driverDailyReports'] : ['vehicleDayReports', 'dailyReports', 'reportWindows', 'meterChanges'], action: 'view' as const };
-  if (/^\/daily-reports\/activity(?:\/|$)/.test(path)) return { screens: [actorRole === 'DRIVER' ? 'driverDailyReports' : 'vehicleDayReports'], action: (read ? 'view' : path.endsWith('/transition') ? body.action === 'confirm' ? 'confirm' : body.action === 'reject' ? 'cancel' : 'edit' : method === 'POST' ? 'create' : 'edit') as PermissionAction };
+  if (/^\/catalogs\/employees\/hrm\/(?:titles|title-employees)$/.test(path) && read) return { screens: ['employeeHrmSync'], action: 'view' as const };
+  if (/^\/catalogs\/employees\/hrm\/(?:companies|departments|employees)\/[^/]+\/enabled$/.test(path) && !read) return { screens: ['employeeHrmSync'], action: 'edit' as const };
+  if (/^\/catalogs\/employees(?:\/|$)/.test(path) && !read) return { screens: ['employeeHrmSync'], action: (method === 'DELETE' ? 'delete' : 'edit') as PermissionAction };
+  if (path === '/vehicle-types/import' && method === 'POST') return { screens: ['menuCatalogVehicles'], action: 'import' as const };
+  if (/^\/daily-reports\/windows(?:\/|$)/.test(path)) return { screens: read ? ['reportWindows', 'dailyReports'] : ['reportWindows'], action: (read ? 'view' : path.endsWith('/revoke') ? 'cancel' : 'create') as PermissionAction };
+  if (/^\/daily-reports\/meters(?:\/|$)/.test(path)) return { screens: read ? ['meterChanges', 'dailyReports'] : ['meterChanges'], action: (read ? 'view' : 'create') as PermissionAction };
+  if (read && path === '/daily-reports/activity/context') return { screens: ['vehicleDayReports', 'dailyReports', 'reportWindows', 'meterChanges'], action: 'view' as const };
+  if (/^\/daily-reports\/activity(?:\/|$)/.test(path)) return { screens: ['vehicleDayReports'], action: (read ? 'view' : path.endsWith('/transition') ? body.action === 'confirm' ? 'confirm' : body.action === 'reject' ? 'cancel' : 'edit' : method === 'POST' ? 'create' : 'edit') as PermissionAction };
   if (read && path === '/daily-reports/pending-review') return { screens: ['dailyReports'], action: 'view' as const };
   if (path === '/daily-reports/review-batch') return { screens: Array.isArray(body.rows) && !body.rows.length && Array.isArray(body.activityRows) && body.activityRows.length ? ['vehicleDayReports'] : ['dailyReports'], action: (body.action === 'reject' ? 'cancel' : 'confirm') as PermissionAction };
   if (read && path === '/maintenance/standards') return { screens: ['catalogs', 'maintenance'], action: 'view' as const };
   if (read && path === '/dashboard/fleet-report') return { screens: ['dashboard', 'reports'], action: 'view' as const };
+  if ((method === 'POST' && /^\/gps\/overlays\/?$/.test(path)) || (read && /^\/gps\/overlays\/upload-scope\/?$/.test(path))) return { screens: [GPS_KMZ_UPLOAD], action: 'create' as const };
+  if (/^\/gps\/overlays(?:\/|$)/.test(path)) return { screens: read ? ['gps', 'menuCatalogGps', 'reports', 'operationalReports', GPS_KMZ_UPLOAD] : ['menuCatalogGps'], action: (read ? 'view' : method === 'DELETE' ? 'delete' : 'create') as PermissionAction };
   if (read && path === '/gps/report-alert-summary') return {
     screens: operationalReportCodes(groupCode).includes('BC10') ? ['reports', 'operationalReports'] : [],
     action: 'view' as const,
@@ -333,12 +610,12 @@ export function requestPermission(
   if (read && (path === '/gps/live' || path === '/gps/alarms' || /^\/gps\/vehicles\/\d+\/history$/.test(path))) return { screens: ['gps', 'reports', 'operationalReports'], action: 'view' as const };
   if (read && path === '/gps/map-settings') return { screens: ['catalogs', 'gps', 'reports', 'operationalReports'], action: 'view' as const };
   if (/^\/gps\/(map-settings|vehicle-icons)(?:\/|$)/.test(path)) return { screens: ['catalogs', 'gps'], action: (read ? 'view' : method === 'POST' ? 'create' : method === 'DELETE' ? 'delete' : 'edit') as PermissionAction };
-  if (path === '/allocation-workflow/decisions/direct') return { screens: ['allocation'], action: 'approve' as const };
   if (path === '/allocation-workflow/baselines' || path === '/allocation-workflow/baselines/review') return { screens: ['allocation'], action: (read ? 'view' : 'approve') as PermissionAction };
   if (/^\/allocation-workflow(?:\/|$)/.test(path)) {
     if (path.includes('/requests')) return { screens: ['vehicleRequests'], action: (read ? 'view' : method === 'POST' ? 'create' : body.action === 'decide' ? 'approve' : ['mark_seen', 'consider'].includes(String(body.action)) ? 'confirm' : 'edit') as PermissionAction };
     if (read && path === '/allocation-workflow') return { screens: ['allocation', 'vehicleRequests'], action: 'view' as const };
     const workflowAction = path.match(/^\/allocation-workflow\/\d+\/([a-z_]+)$/)?.[1] || String(body.action);
+    if (!read && (path === '/allocation-workflow/recall' || path === '/allocation-workflow/signed' || workflowAction === 'complete_signed')) return { screens: ['allocation'], action: 'create' as const };
     if (!read && method === 'PATCH' && workflowAction === 'decision') return { screens: ['allocation'], action: allocationDecisionPermission(groupCode) };
     return { screens: ['allocation'], action: (read ? 'view' : method === 'POST' ? 'create' : ['decision', 'prepare_handover', 'resolve'].includes(workflowAction) ? 'approve' : ['handover', 'receive', 'discrepancy'].includes(workflowAction) ? 'confirm' : 'edit') as PermissionAction };
   }
@@ -352,19 +629,25 @@ export function requestPermission(
     return { screens: [...profileScreens, path === '/fleet-transfers' ? 'allocation' : 'borrowing', 'reports'], action: 'view' as const };
   if (method === 'PATCH' && /^\/fleet-transfers\/\d+$/.test(path))
     return { screens: ['allocation'], action: (body.action === 'handover' || body.action === 'receive' ? 'confirm' : 'edit') as PermissionAction };
+  if (read && path === '/fleet-work/mine') return { screens: ['driverDailyReports'], action: 'view' as const };
+  if (method === 'POST' && /^\/fleet-work\/\d+\/acknowledge$/.test(path)) return { screens: ['driverDailyReports'], action: 'confirm' as const };
+  if (method === 'POST' && /^\/fleet-work\/\d+\/acknowledge-on-behalf$/.test(path)) return { screens: ['workAssignments'], action: 'confirm' as const };
   if (/^\/fleet-work(?:\/|$)/.test(path)) return {
     screens: ['workAssignments'], action: (read ? 'view' : path === '/fleet-work/reschedule' ? 'edit' : method === 'POST' ? 'create' : 'edit') as PermissionAction,
   };
   if ((path === '/daily-reports/batch' || path === '/daily-reports') && method === 'POST' && (Array.isArray(body.rows) ? body.rows : [body]).length && (Array.isArray(body.rows) ? body.rows : [body]).every((row: Record<string, unknown>) => row.activity && row.activity !== 'WORKING')) return { screens: ['vehicleDayReports'], action: 'create' as const };
   if (['/daily-reports/unplanned', '/daily-reports/unplanned/batch'].includes(path) && method === 'POST') return { screens: ['dailyReports'], action: 'create' as const };
+  if (path === '/daily-reports/scheduled-batch' && (read || method === 'POST')) return { screens: ['dailyReports'], action: 'create' as const };
   if (/^\/daily-reports\/\d+\/reopen$/.test(path) && method === 'POST') return { screens: ['reportWindows'], action: 'create' as const };
+  if (path === '/daily-reports/reopen-batch' && (read || method === 'POST') || path === '/daily-reports/reopen-batch/filtered' && read) return { screens: ['reportWindows'], action: 'create' as const };
   if (/^\/daily-reports(?:\/|$)/.test(path)) return {
-    screens: [actorRole === 'DRIVER' ? 'driverDailyReports' : 'dailyReports'],
+    screens: ['dailyReports'],
     action: (read ? path.endsWith('/export') ? 'export' : 'view' : path.endsWith('/confirm') ? 'confirm' : path.endsWith('/reject') ? 'cancel' : method === 'POST' && ['/daily-reports', '/daily-reports/batch'].includes(path) ? 'create' : 'edit') as PermissionAction,
   };
+  if (method === 'POST' && path === '/fleet-borrowings/repeat-check') return { screens: ['borrowing'], action: 'create' as const };
   if (method === 'PATCH' && /^\/fleet-borrowings\/\d+$/.test(path)) {
     const action = String(body.action);
-    return { screens: ['borrowing'], action: (['lender_approve', 'cg_approve', 'propose_adjustment', 'approve_extension', 'resolve_discrepancy'].includes(action) ? 'approve' : ['reject', 'reject_extension'].includes(action) ? 'cancel' : action === 'request_extension' ? 'create' : 'confirm') as PermissionAction };
+    return { screens: allowsBorrowingDecision(action, groupCode) ? ['borrowing'] : [], action: borrowingActionPermission(action) };
   }
   // The aggregate includes approved Fleet diaries under the existing report permission and unit scope.
   if (path === '/unit-dispatch/sheet-import/report' && read) return { screens: ['reports'], action: 'view' as const };
@@ -385,7 +668,7 @@ export function requestPermission(
   if (/\/(approve|review)(\/|$)/.test(path)) action = "approve";
   if (/\/(cancel|reject)(\/|$)/.test(path)) action = "cancel";
   if (!read && typeof body.action === 'string') {
-    if (['lender_approve', 'cg_approve'].includes(body.action)) action = 'approve';
+    if (['lender_approve', 'cg_approve'].includes(body.action)) action = borrowingActionPermission(body.action);
     else if (['reject', 'return', 'cancel'].includes(body.action)) action = 'cancel';
     else if (['validate', 'handover', 'receive', 'request_return', 'receive_return', 'complete'].includes(body.action)) action = 'confirm';
   }
@@ -410,7 +693,7 @@ export function requestPermission(
           : owner === "KLH"
             ? ["fleet"]
             : ["fleet", "rental"],
-      action,
+      action: method === "PATCH" && /^\/(vehicles|implements)\/\d+\/status$/.test(path) ? "status" as const : action,
     };
   }
   const screens: Record<string, string[]> = {
@@ -435,22 +718,32 @@ export function requestPermission(
 }
 
 // Menu access complements domain actions; shared reference reads remain scoped in their services.
+export const vehicleReferenceTypes = ['VEHICLE_GROUP', 'VEHICLE_CATEGORY', 'VEHICLE_ORIGIN', 'PURCHASE_CONDITION', 'SUPPLIER', 'COMPANY_OWNER', 'RENTAL_CONTRACTOR', 'FUEL_TYPE', 'MMTB_CODE', 'ASSET_CLASSIFICATION', 'ASSET_CLASSIFICATION_NEW', 'ASSET_WORK', 'ASSET_OWNERSHIP', 'METER_STATUS', 'CONTRACT_STATUS'];
 export function requestMenus(path: string, method: string, query: Record<string, unknown> = {}, body: Record<string, unknown> = {}): string[] {
+  if (path === DASHBOARD_ASSETS_PATH && ['GET', 'HEAD'].includes(method)) return ['dashboard'];
+  if (/^\/operational-locations\/worksites(?:\/|$)/.test(path)) return [WORKSITES];
   const read = ['GET', 'HEAD'].includes(method);
+  if (!read && /^\/catalogs\/work(?:\/[^/]+)?$/.test(path)) return ['menuCatalogJobs'];
+  if ((method === 'POST' && /^\/gps\/overlays\/?$/.test(path)) || (read && /^\/gps\/overlays\/upload-scope\/?$/.test(path))) return [GPS_KMZ_UPLOAD];
+  if (/^\/gps\/overlays(?:\/|$)/.test(path)) return read ? ['menuGpsLive', 'menuGpsHistory', 'menuGpsFences', 'menuCatalogGps', 'menuReportTrips', GPS_KMZ_UPLOAD] : ['menuCatalogGps'];
   if (read && path === '/gps/report-alert-summary') return ['operationalReports', 'menuReportTrips'];
+  if (!read && /^\/vehicles\/(?:manufacturers|models)(?:\/\d+)?$/.test(path)) return ['menuCatalogVehicles'];
   if (!read && /^\/vehicle-types(?:\/|$)/.test(path)) return ['menuCatalogVehicles'];
-  if (!read && /^\/(driver-management\/units|operational-locations)(?:\/|$)/.test(path)) return ['menuCatalogUnits'];
+  if (!read && /^\/(driver-management\/(?:units|unit-directory)|operational-locations)(?:\/|$)/.test(path)) return ['menuCatalogUnits'];
   if (!read && /^\/catalogs(?:\/[^/]+(?:\/deactivate)?)?$/.test(path)) {
     const type = String(query.catalogType || body.type || '');
-    if (['VEHICLE_GROUP', 'VEHICLE_CATEGORY'].includes(type)) return ['menuCatalogVehicles'];
+    if (type === 'ASSET_STATUS') return ['menuCatalogStatus'];
+    if (type === 'INSPECTION_TYPE') return ['menuCatalogInspection'];
+    if (vehicleReferenceTypes.includes(type)) return ['menuCatalogVehicles'];
     if (['COMPLEX', 'REGION'].includes(type)) return ['menuCatalogCompany', 'menuCatalogUnits'];
     if (['ENTERPRISE', 'FARM', 'PLOT', 'LAND_PARCEL'].includes(type)) return ['menuCatalogCompany'];
   }
   if (path === '/maintenance/standards') return ['menuCatalogMaintenance'];
   if (read && /^\/enterprise-fleet-history\/transfers\/\d+$/.test(path)) return ['menuAllocationHistory'];
-  if (path === '/allocation-workflow/decisions' || path === '/allocation-workflow/decisions/direct') return ['menuAllocationDecisions'];
+  if (path === '/allocation-workflow/signed' || path === '/allocation-workflow/recall') return ['menuAllocation'];
+  if (/^\/allocation-workflow\/\d+\/complete_signed$/.test(path)) return ['menuAllocationHistory'];
   if (path === '/allocation-workflow/baselines' || path === '/allocation-workflow/baselines/review') return ['menuAllocation'];
-  if (/^\/allocation-workflow\/\d+\/(decision|review|return)$/.test(path)) return ['menuAllocationHistory', 'menuAllocationDecisions'];
+  if (/^\/allocation-workflow\/\d+\/(decision|review|return)$/.test(path)) return ['menuAllocationHistory'];
   if (path === '/allocation-workflow/notifications') return ['menuAllocationHistory'];
   if (path === '/allocation-workflow') return read ? ['menuAllocation', 'menuAllocationHistory', 'vehicleRequests'] : ['menuAllocation'];
   if (/^\/allocation-workflow\/requests(?:\/|$)/.test(path)) return ['vehicleRequests'];

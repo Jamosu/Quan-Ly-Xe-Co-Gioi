@@ -29,6 +29,20 @@ const textFilters = [
 ] as const;
 const filterKeys = ['fromDate', 'toDate', ...textFilters.map(field => field.key)];
 const ZOOM_STEP = 5;
+const detailFields = new Set(['implementName', 'plannedOutput', 'driverOutput']);
+const productionMainColumns = [0, ...PRODUCTION_REPORT_FIELDS.flatMap(({ key }, index) => detailFields.has(key) ? [] : [index + 1]), PRODUCTION_REPORT_FIELDS.length + 1];
+const transportMainColumns = [0, 1, 2, 4, 6, 8, 20];
+const sheetHeadings: Record<string, string> = {
+  meterStart: 'Bắt đầu', meterEnd: 'Kết thúc', actualOutput: 'Khối lượng thực tế',
+  actualHours: 'Số giờ thực tế', idleHours: 'Số giờ không hoạt động',
+};
+const sheetColumnWidths: Record<string, number> = {
+  stt: 30, workDate: 88, equipmentName: 142, equipmentCode: 106, implementName: 142, operatorName: 128,
+  teamLeaderName: 128, workLocation: 144, jobCode: 82, jobName: 176, meterStart: 58, meterEnd: 58,
+  operatingTotal: 80, outputUnit: 44, plannedOutput: 86, driverOutput: 92, actualOutput: 90, actualHours: 67,
+  idleHours: 70, fuelRate: 82, standardFuel: 84, receivedFuel: 80, notes: 150, diaryCode: 100, enteredBy: 112,
+};
+const sheetColumnStyle = (field: string) => ({ '--report-column-width': `${sheetColumnWidths[field]}px` }) as React.CSSProperties;
 const validReportDate = (value: string) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
@@ -51,11 +65,6 @@ export const DispatchOrderReportPage: React.FC = () => {
   const unit = requestedUnit && (availableUnits === null || unitChoices.includes(requestedUnit)) ? requestedUnit : 'ALL';
   const [zoom, setZoom] = useState(100);
   const sheetRef = useRef<HTMLElement>(null);
-  const unitTabsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const bar = unitTabsRef.current, tab = bar?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (bar && tab) bar.scrollLeft = Math.max(0, tab.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2);
-  }, [unit, unitChoices.join('|')]);
   const [exportFormat, setExportFormat] = useState<'compact' | 'full'>('compact');
   const [exportBusy, setExportBusy] = useState(false);
   const [exportProgress, setExportProgress] = useState<DispatchExportProgress | null>(null);
@@ -162,7 +171,10 @@ export const DispatchOrderReportPage: React.FC = () => {
   };
   const fieldHeader = (index: number, rowSpan = 3) => {
     const field = fields[index];
-    return <th key={field.key} scope="col" rowSpan={rowSpan} data-field={field.key}>{field.label}</th>;
+    return <th key={field.key} scope="col" rowSpan={rowSpan} data-field={field.key} style={sheetColumnStyle(field.key)}
+      aria-sort={field.key === 'workDate' && production ? sortDirection === 'asc' ? 'ascending' : 'descending' : undefined}>
+      {sheetHeadings[field.key] ?? field.label}
+    </th>;
   };
   const startDrag = (event: React.PointerEvent<HTMLElement>) => {
     if (event.button !== 0 || event.pointerType !== 'mouse') return;
@@ -200,9 +212,24 @@ export const DispatchOrderReportPage: React.FC = () => {
       </div>}
       {reportError && <p role="alert" className="text-red-700">{reportError}</p>}
       <ListToolbar
-    search={<>
-      <div data-work-date-range className="grid min-w-0 grid-cols-2 gap-2"><label className="min-w-0 text-xs font-semibold text-slate-600">Từ ngày<input type="date" aria-label="Từ ngày" value={fromDate} aria-invalid={invalidDates} onChange={event => changeFilter('fromDate', event.target.value)} className="mt-1 block w-full min-w-0 rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal" /></label><label className="min-w-0 text-xs font-semibold text-slate-600">Đến ngày<input type="date" aria-label="Đến ngày" value={toDate} aria-invalid={invalidDates} onChange={event => changeFilter('toDate', event.target.value)} className="mt-1 block w-full min-w-0 rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal" /></label></div>
-    </>}
+    search={<div data-work-date-range className={`grid min-w-0 grid-cols-2 gap-2 ${production ? 'lg:grid-cols-3' : ''}`}>
+      <label className="min-w-0 text-xs font-semibold text-slate-600">
+        Từ ngày
+        <input type="date" aria-label="Từ ngày" value={fromDate} aria-invalid={invalidDates} onChange={event => changeFilter('fromDate', event.target.value)} className="mt-1 block w-full min-w-0 rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal" />
+      </label>
+      <label className="min-w-0 text-xs font-semibold text-slate-600">
+        Đến ngày
+        <input type="date" aria-label="Đến ngày" value={toDate} aria-invalid={invalidDates} onChange={event => changeFilter('toDate', event.target.value)} className="mt-1 block w-full min-w-0 rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal" />
+      </label>
+      {production && <label className="col-span-2 min-w-0 text-xs font-semibold text-slate-600 lg:col-span-1">
+        Đơn vị
+        <SelectText aria-label="Đơn vị" value={unit} onChange={changeUnit} placeholder="Tất cả đơn vị"
+          className="mt-1 block w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal">
+          <option value="ALL">Tất cả đơn vị</option>
+          {unitChoices.map(name => <option key={name} value={name}>{name}</option>)}
+        </SelectText>
+      </label>}
+    </div>}
     filters={<>
       {textFilters.map(field => <label key={field.key} className="min-w-0 text-xs font-semibold text-slate-600">{field.label}<input type="search" inputMode={field.key === 'diaryCode' ? 'numeric' : undefined} aria-label={field.label} value={params.get(field.key) || ''} onChange={event => changeFilter(field.key, event.target.value)} placeholder={`Nhập ${field.label.toLocaleLowerCase('vi-VN')}…`} className="mt-1 block w-full min-w-0 rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal" /></label>)}
       <Button type="button" size="sm" variant="ghost" disabled={!hasFilters} onClick={clearFilters}>Xóa bộ lọc</Button>
@@ -223,11 +250,10 @@ export const DispatchOrderReportPage: React.FC = () => {
         {exportProgress && <><p className="break-words text-xs">{exportProgress.filename}</p><progress aria-label="Tiến trình tải Excel" max={100} value={exportProgress.size ? Math.min(100, exportProgress.bytes / exportProgress.size * 100) : undefined} className="h-2 w-full accent-emerald-700" /><p className="text-xs">{(exportProgress.bytes / 1024 / 1024).toFixed(2)} / {exportProgress.size ? (exportProgress.size / 1024 / 1024).toFixed(2) : '—'} MB</p>{!exportProgress.sourceConnected && <p className="text-xs">Tệp chỉ có mẫu do nguồn lệnh chưa kết nối.</p>}</>}
         <p className="text-xs">Tối đa 10 GB/file · File được tải trực tiếp qua trình quản lý tải xuống.</p>
       </div>}
-      <div id="dispatch-unit-sheet" role={production ? 'tabpanel' : undefined} aria-labelledby={production ? `dispatch-unit-${['ALL', ...unitChoices].indexOf(unit)}` : undefined} className="min-w-0">
       {hasDateRange ? <section ref={sheetRef} className={`dispatch-report-excel rounded-xl border border-slate-300 bg-white ${dragging ? 'dispatch-report-dragging' : ''}`} aria-label="Bảng lệnh điều xe"
         onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={() => { drag.current = null; setDragging(false); }}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-300 p-4"><div><h2 className="text-sm font-bold text-slate-900">{production ? `Điều xe sản xuất · ${unit === 'ALL' ? 'Tất cả đơn vị' : unit}` : source.label}</h2>
-          <p className="mt-1 text-xs text-slate-500">{production ? `${columnCount} cột theo CGTC AD · Bấm mã MMTB để xem trạng thái, nguồn và đối chiếu đầy đủ` : '20 cột theo sheet CGTC AD'} · {production ? `${reportRows.length} lệnh / dòng kết quả` : 'Chưa có dữ liệu'}.<span className="hidden md:inline"> Lăn chuột trong bảng để thu/phóng · Shift + lăn để cuộn ngang · Giữ chuột trái và kéo để lướt bảng.</span></p>
+          <p className="mt-1 text-xs text-slate-500">{production ? `${reportRows.length} lệnh / dòng kết quả · Bấm mã MMTB để xem chi tiết` : 'Chưa có dữ liệu'}.<span className="hidden md:inline"> Lăn chuột trong bảng để thu/phóng · Shift + lăn để cuộn ngang · Giữ chuột trái và kéo để lướt bảng.</span></p>
         </div><div role="group" aria-label="Thu phóng sheet" className="flex max-w-full flex-wrap items-center gap-2">
           <Button type="button" variant="outline" size="sm" aria-label="Thu nhỏ sheet" disabled={zoom <= 25} onClick={() => setZoom(value => Math.max(25, value - ZOOM_STEP))} icon={<Minus className="h-3.5 w-3.5" />} />
           <input type="range" aria-label="Tỷ lệ thu phóng sheet" min={25} max={200} step={ZOOM_STEP} value={zoom} onChange={event => setZoom(Number(event.target.value))} className="w-24 accent-emerald-800" />
@@ -236,17 +262,20 @@ export const DispatchOrderReportPage: React.FC = () => {
           <Button type="button" variant="ghost" size="sm" aria-label="Đặt lại thu phóng 100%" onClick={() => setZoom(100)}>100%</Button>
         </div>
         </div>
-        <ResponsiveTable sortDirection={sortDirection} onSortDirectionChange={setSortDirection} key={`${source.id}-${unit}`} primaryColumns={production ? [0, 1, 3, 5, 8, 14, 15, 16, 20, 21, 23] : [0, 1, 2, 4, 6, 8, 20]} className="w-full text-left text-xs" aria-label={`Lệnh điều xe · ${source.label}`} tabIndex={0} style={{ zoom: zoom / 100 }} onPaginationChange={setViewPagination}>
+        <ResponsiveTable sortDirection={sortDirection} onSortDirectionChange={setSortDirection} key={`${source.id}-${unit}`}
+          primaryColumns={production ? productionMainColumns : transportMainColumns} className="w-full text-xs"
+          aria-label={`Lệnh điều xe · ${source.label}`} tabIndex={0} style={{ zoom: zoom / 100 }} onPaginationChange={setViewPagination}>
           <thead>
             <tr>
-              <th scope="col" rowSpan={3} data-field="stt">STT</th>
+              <th scope="col" rowSpan={3} data-field="stt" style={sheetColumnStyle('stt')}>STT</th>
               {fields.slice(0, production ? 9 : 8).map((_, index) => fieldHeader(index))}
               <th scope="colgroup" colSpan={2} rowSpan={2}>Chỉ số đồng hồ giờ/km</th>
               {fieldHeader(production ? 11 : 10)}
               <th scope="colgroup" colSpan={production ? 6 : 4}>Năng suất hoạt động</th>
               <th scope="colgroup" colSpan={3}>Quản trị nhiên liệu</th>
               {fieldHeader(production ? 21 : 18)}
-              {production ? <th scope="col" rowSpan={3} data-field="diaryCode">Mã nhật ký</th> : <th scope="col" rowSpan={3} data-field="enteredBy">User nhập</th>}
+              {production ? <th scope="col" rowSpan={3} data-field="diaryCode" style={sheetColumnStyle('diaryCode')}>Mã nhật ký</th>
+                : <th scope="col" rowSpan={3} data-field="enteredBy" style={sheetColumnStyle('enteredBy')}>User nhập</th>}
             </tr>
             <tr>
               {(production ? [12, 13, 14, 15, 16, 17] : [11, 12, 13, 14]).map(index => fieldHeader(index, 2))}
@@ -254,35 +283,26 @@ export const DispatchOrderReportPage: React.FC = () => {
               {fieldHeader(production ? 20 : 17, 2)}
             </tr>
             <tr>{(production ? [9, 10, 18, 19] : [8, 9, 15, 16]).map(index => fieldHeader(index, 1))}</tr>
-            <tr className="dispatch-report-column-numbers" aria-hidden="true">{Array.from({ length: columnCount }, (_, index) => <td key={index}>{index + 1}</td>)}</tr>
+            <tr className="dispatch-report-column-numbers" aria-hidden="true">{Array.from({ length: columnCount }, (_, index) => <td key={index} />)}</tr>
           </thead>
           <tbody>
-            {!reportRows.length && Array.from({ length: 5 }, (_, row) => <tr key={row} aria-hidden="true" className="dispatch-report-blank-row">{Array.from({ length: columnCount }, (_, column) => <td key={column}>&nbsp;</td>)}</tr>)}
             {production && reportRows.map((row, index) => {
               const values = productionReportValues(row);
               return <tr key={row.id}>
-                <td>{row.sequence ?? index + 1}</td>{fields.map(field => <td key={field.key}>
-                  {field.key === 'equipmentCode' ? <button type="button" className="font-semibold text-emerald-800 underline underline-offset-2 focus-visible:outline focus-visible:outline-2" aria-label={`${row.fleetDiary ? 'Xem nhật ký' : 'Đối chiếu'} ${row.orderCode || row.values.equipmentCode || row.id}`} onClick={() => setComparisonId(row.id)}>{values[field.key] || row.orderCode || 'Xem chi tiết'}</button> : values[field.key] ?? '—'}
-                  {field.key === 'actualOutput' && values.actualOutput !== null && values.actualOutput !== undefined && <small className="mt-1 block text-slate-500">{row.comparison ? row.comparison.reviewedAt ? 'Đã xác nhận' : 'Chưa xác nhận' : row.source}</small>}
+                <td data-field="stt" style={sheetColumnStyle('stt')}>{row.sequence ?? index + 1}</td>
+                {fields.map(field => <td key={field.key} data-field={field.key} style={sheetColumnStyle(field.key)}>
+                  {field.key === 'equipmentCode' ? <button type="button" className="font-semibold text-emerald-800 underline underline-offset-2 focus-visible:outline focus-visible:outline-2" aria-label={`${row.fleetDiary ? 'Xem nhật ký' : 'Đối chiếu'} ${row.orderCode || row.values.equipmentCode || row.id}`} onClick={() => setComparisonId(row.id)}>{values[field.key] || row.orderCode || 'Xem chi tiết'}</button>
+                    : field.key === 'workDate' && typeof values.workDate === 'string' && validReportDate(values.workDate)
+                      ? <time dateTime={values.workDate}>{values.workDate.split('-').reverse().join('/')}</time> : values[field.key] ?? '—'}
+                  {field.key === 'actualOutput' && values.actualOutput != null && <small className="dispatch-report-source mt-1 block text-slate-500">{row.comparison ? row.comparison.reviewedAt ? 'Đã xác nhận' : 'Chưa xác nhận' : row.source}</small>}
                 </td>)}
-                <td className="whitespace-nowrap tabular-nums">{row.fleetDiary?.displayCode ? <button type="button" className="font-semibold text-emerald-800 underline underline-offset-2" aria-label={`Xem mã nhật ký ${row.fleetDiary.displayCode}`} onClick={() => setComparisonId(row.id)}>{row.fleetDiary.displayCode}</button> : '—'}</td>
+                <td data-field="diaryCode" style={sheetColumnStyle('diaryCode')}>{row.fleetDiary?.displayCode ? <button type="button" className="font-semibold text-emerald-800 underline underline-offset-2" aria-label={`Xem mã nhật ký ${row.fleetDiary.displayCode}`} onClick={() => setComparisonId(row.id)}>{row.fleetDiary.displayCode}</button> : '—'}</td>
               </tr>;
             })}
             {!reportRows.length && <tr><td colSpan={columnCount} className="dispatch-report-empty-message">{invalidDates ? 'Vui lòng chọn lại khoảng ngày hợp lệ.' : reportLoading ? 'Đang tải dữ liệu…' : production ? 'Không có kết quả trong bộ lọc đã chọn' : 'Chưa có dữ liệu từ phần mềm kết nối'}</td></tr>}
           </tbody>
         </ResponsiveTable>
       </section> : <p className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">Chọn đủ Từ ngày và Đến ngày hợp lệ để xem bảng.</p>}
-      </div>
-      {production && <div className="min-w-0 rounded-xl border border-slate-200 bg-white">
-        <div ref={unitTabsRef} role="tablist" aria-label="Sheet đơn vị" className="relative flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-t-xl border-b border-slate-200 bg-slate-100 px-2 pt-2">
-          {['ALL', ...unitChoices].map((name, index, sheets) => <button key={name} id={`dispatch-unit-${index}`} type="button" role="tab" tabIndex={unit === name ? 0 : -1} aria-selected={unit === name} aria-controls="dispatch-unit-sheet"
-            onClick={() => changeUnit(name)} onKeyDown={event => {
-              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-              event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? sheets.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + sheets.length) % sheets.length;
-              changeUnit(sheets[next]); document.getElementById(`dispatch-unit-${next}`)?.focus({ preventScroll: true });
-            }} className={`min-h-11 shrink-0 whitespace-nowrap rounded-t-lg border px-4 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600 ${unit === name ? 'border-emerald-600 border-b-white bg-white text-emerald-800' : 'border-transparent text-slate-600 hover:bg-white hover:text-emerald-800'}`}>{name === 'ALL' ? 'Tất cả đơn vị' : name}</button>)}
-        </div>
-      </div>}
     </section>
     {comparison && <DispatchComparisonModal row={comparison} onClose={() => setComparisonId(null)} />}
   </div>;

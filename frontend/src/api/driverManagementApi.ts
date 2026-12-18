@@ -16,8 +16,12 @@ export interface DriverManagementUnit {
   depotIds?: number[];
   depots?: Array<{ managementUnitId: number; depotId: number; depot: { id: number; code: string; name: string; address?: string | null; active: boolean; complexCode?: string } }>;
   responsibleEmployeeId?: number | null;
-  planningPersonnel?: Array<{ id: number; empCode: string; fullName: string; status: string }>;
-  responsibleEmployee?: { id: number; empCode: string; fullName: string; phone?: string | null; position?: string | null; status: string } | null;
+  enterpriseCatalogId?: string | null;
+  managementCode?: string;
+  regionCatalogId?: string | null;
+  enterpriseCatalog?: { id: string; code: string; name: string; status: string } | null;
+  planningPersonnel?: Array<{ id: number; empCode: string; fullName: string; status: string; softwareRole?: string | null }>;
+  responsibleEmployee?: { id: number; empCode: string; fullName: string; phone?: string | null; position?: string | null; status: string; softwareRole?: string | null } | null;
   status: DriverManagementStatus;
   description?: string | null;
   parent?: Pick<DriverManagementUnit, 'id' | 'code' | 'name'> | null;
@@ -26,6 +30,8 @@ export interface DriverManagementUnit {
   mainDepot?: { id: number; code: string; name: string; complexCode?: string; regionName?: string; address?: string } | null;
   managerName?: string | null;
   managerPhone?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
   currentManager?: ManagementUnitManagerAssignment | null;
   managerAssignments?: Array<{ manager: { id: number; code?: string; fullName: string; phone?: string | null } }>;
   teamCount?: number;
@@ -52,7 +58,14 @@ export interface ManagementUnitManagerAssignment {
   legacyCatalog?: { id: string; address?: string | null } | null;
 }
 
-export const isRegionalManagementUnit = (unit: DriverManagementUnit) => unit.level === 'OWNER' && !!unit.managementRegion;
+export const isRegionalManagementUnit = (unit: DriverManagementUnit) => !unit.enterpriseCatalogId && unit.level === 'OWNER' && !!unit.managementRegion;
+
+export interface MechanicalDirectoryRow {
+  id: string; enterpriseId: string | null; code: string; name: string; complexCode: string;
+  workRegionCatalogId?: string | null;
+  hasCompanySource?: boolean;
+  sourceStatus: string; configurationStatus: 'CONFIGURED' | 'MATCHED' | 'UNCONFIGURED' | 'UNLINKED'; unit: DriverManagementUnit | null;
+}
 
 export interface UnitPersonnelHistory {
   kind?: 'MECHANICAL_HEAD' | 'PLANNER';
@@ -69,6 +82,13 @@ const unwrap = <T>(response: any): T => {
 // Kept deliberately separate from the generic CatalogItem API: these records
 // own driver history and authorization, not vehicle usage master data.
 export const driverManagementApi = {
+  async unitDirectory() { return unwrap<MechanicalDirectoryRow[]>(await apiClient.get('/driver-management/unit-directory')); },
+  async assignRegionEnterprises(regionId: string, data: { enterpriseIds: string[]; expectedAssignments: Array<{ enterpriseId: string; regionCatalogId: string | null }> }) {
+    return unwrap<{ changed: number }>(await apiClient.post(`/driver-management/unit-directory/regions/${encodeURIComponent(regionId)}/enterprises`, data));
+  },
+  async configureEnterprise(id: string, data: { managementUnitId?: number; regionCatalogId?: string; depotIds: number[]; mainDepotId?: number }) {
+    return unwrap<DriverManagementUnit>(await apiClient.post(`/driver-management/unit-directory/${encodeURIComponent(id)}/configure`, data));
+  },
   async getUnits(params: Record<string, unknown> = {}, signal?: AbortSignal) {
     return unwrap<DriverManagementUnit[]>(await apiClient.get('/driver-management/units', { params, signal }));
   },

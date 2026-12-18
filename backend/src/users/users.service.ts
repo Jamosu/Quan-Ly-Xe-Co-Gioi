@@ -22,8 +22,10 @@ import { hasGlobalOperationalAccess, OperationalActor } from '../common/utils/op
 import { scopedManagementUnitIds } from '../common/utils/management-scope';
 import { getDriverComplianceStatus, resolveDriverComplianceFields } from './driver-compliance';
 import { AlertsService } from '../alerts/alerts.service';
+import { REPAIR_STAFF_GROUP } from '../permissions/permission-catalog';
 import { accountEmployee, accountEmployeeFields } from '../common/utils/account-employee';
 import { employeeIsDriver } from '../common/utils/unit-personnel';
+import { ARCHIVED_SAMPLE_ACCOUNT_PREFIX, visibleAccount } from '../common/utils/organization-sample-archive';
 
 @Injectable()
 export class UsersService {
@@ -80,12 +82,15 @@ export class UsersService {
     const passwordHash = await bcrypt.hash(dto.password, salt);
 
     return this.prisma.$transaction(async (tx) => {
-      const employee = await accountEmployee(tx, dto.employeeRecordId);
-      if (dto.role === Role.DRIVER && (!employeeIsDriver(employee.position) || dto.unit !== employee.complex)) throw new BadRequestException('Tài khoản tài xế phải liên kết nhân viên tài xế và đúng KLH của hồ sơ.');
+      const employee = await accountEmployee(tx, dto.employeeRecordId, dto.role === Role.DRIVER);
+      if (employee.softwareRole === REPAIR_STAFF_GROUP)
+        throw new BadRequestException('Cấp tài khoản qua Nhóm quyền Nhân sự sửa chữa và chọn một KLH.');
+      if (dto.role === Role.DRIVER && (!(employee.isFleetDriver ?? employeeIsDriver(employee.position)) || dto.unit !== employee.complex)) throw new BadRequestException('Tài khoản tài xế phải liên kết nhân viên tài xế và đúng KLH của hồ sơ.');
       if (!['TOAN_KLH', employee.complex].includes(dto.unit))
         throw new BadRequestException('KLH tài khoản phải phù hợp hồ sơ nhân viên.');
       if (await tx.user.findFirst({ where: { employeeRecordId: employee.id, application: 'FLEET' }, select: { id: true } }))
         throw new ConflictException('Nhân viên đã có tài khoản Fleet.');
+      if (dto.role === Role.DRIVER) await tx.employeeRecord.update({ where: { id: employee.id }, data: { isFleetDriver: true } });
       const user = await tx.user.create({
         data: {
           code: dto.code || `NV-${Date.now().toString().slice(-6)}`,
@@ -161,7 +166,7 @@ export class UsersService {
     if (actor?.role === Role.FARM_MANAGER) Object.assign(where, await this.scopedDriverWhere(actor));
 
     const users = await this.prisma.user.findMany({
-      where,
+      where: { AND: [where, visibleAccount] },
       select: {
         id: true,
         code: true,
@@ -760,9 +765,10 @@ export class UsersService {
           empCode: driver.code,
           fullName: driver.fullName,
           ...employeeData,
+          isFleetDriver: true,
           status: dto.employmentStatus === DriverEmploymentStatus.DA_NGHI_VIEC ? 'Đã nghỉ việc' : 'Đang làm việc',
         },
-        update: { fullName: driver.fullName, ...employeeData },
+        update: { fullName: driver.fullName, ...employeeData, isFleetDriver: true },
       });
 
       await tx.driverProfile.create({ data: { userId: driver.id, ...this.pickDriverProfileData(dto) } });
@@ -865,11 +871,13 @@ export class UsersService {
           empCode: current.code,
           fullName: updated.fullName,
           ...employeeData,
+          isFleetDriver: true,
           status: updated.employmentStatus === DriverEmploymentStatus.DA_NGHI_VIEC ? 'Đã nghỉ việc' : 'Đang làm việc',
         },
         update: {
           fullName: updated.fullName,
           ...employeeData,
+          isFleetDriver: true,
           status: updated.employmentStatus === DriverEmploymentStatus.DA_NGHI_VIEC ? 'Đã nghỉ việc' : 'Đang làm việc',
         },
       });
@@ -1126,6 +1134,9 @@ export class UsersService {
     const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) {
       throw new NotFoundException(`Không tìm thấy người dùng #${id}`);
+    }
+    if (dto.isActive === true && user.notes?.startsWith(ARCHIVED_SAMPLE_ACCOUNT_PREFIX)) {
+      throw new ConflictException('Tài khoản mẫu đã lưu trữ. Hãy cấp tài khoản theo hồ sơ nhân viên.');
     }
 
     const data: any = {

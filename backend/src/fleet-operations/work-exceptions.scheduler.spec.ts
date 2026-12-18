@@ -52,7 +52,7 @@ it('returns a saved configuration without waiting for any unit reconciliation', 
     $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(db),
   };
   const service = new WorkExceptionsService(db as never);
-  jest.spyOn(service, 'context').mockResolvedValue({ units: [], settings: [{
+  jest.spyOn(service, 'context').mockResolvedValue({ units: [], driversNeedingReview: [], settings: [{
     complexCode: 'KOUN_MOM', complexName: 'Koun Mom', version: 0, effectiveFrom: null, config: { fuelPeriod: 'MONTH', fuelTolerancePercent: null, gpsHoursTolerance: undefined, gpsMaxGapMinutes: undefined },
     history: [], updatedBy: null, canConfigureScope: true,
   }] });

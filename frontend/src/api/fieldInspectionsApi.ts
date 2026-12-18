@@ -2,6 +2,7 @@ import { apiClient } from './client';
 import { FleetDocument } from './fleetDocumentsApi';
 
 export interface InspectionDetails {
+  assets?: { assetType: string; id: number; code: string; name: string }[];
   description: string;
   directResponsible?: string; indirectResponsible1?: string;
   indirectResponsible2?: string; operationsManager?: string; notes?: string;
@@ -24,9 +25,16 @@ export interface InspectionContext {
 }
 export interface InspectionImportDefaults { complexCode?: string }
 export interface InspectionImportRow extends InspectionDetails {
-  line: number; assetCode: string; assetName: string; unitName: string; inspectedAt: string; classification?: string; documentUrls: string[]; errors: string[];
+  line: number; assetCode: string; assetName: string; unitName: string; inspectedAt: string; classification?: string; documentUrls: string[]; errors: string[]; fieldErrors?: Record<string, string[]>; values?: Record<string, unknown>; columns?: Record<string, number>;
 }
-export interface InspectionImportPreview { sheet: string; rows: InspectionImportRow[] }
+export interface InspectionImportPreview { sheet: string; sourceHash?: string; rows: InspectionImportRow[] }
+
+function inspectionForm(file: File, defaults: InspectionImportDefaults) {
+  const form = new FormData();
+  form.append('payload', JSON.stringify(defaults));
+  form.append('file', file);
+  return form;
+}
 
 export const fieldInspectionsApi = {
   list: async (): Promise<FieldInspection[]> => (await apiClient.get('/field-inspections')).data.data,
@@ -36,10 +44,10 @@ export const fieldInspectionsApi = {
     return id === null ? apiClient.post('/field-inspections', body) : apiClient.patch(`/field-inspections/${id}`, body);
   },
   close: (row: FieldInspection, note: string) => apiClient.post(`/field-inspections/${row.id}/close`, { expectedVersion: row.version, note }),
-  previewImport: async (sourceUrl: string, defaults: InspectionImportDefaults): Promise<InspectionImportPreview> =>
-    (await apiClient.post('/field-inspections/import/preview', { ...defaults, sourceUrl }, { timeout: 55000 })).data.data,
-  importExcel: async (sourceUrl: string, defaults: InspectionImportDefaults): Promise<{ created: number; skipped: number }> =>
-    (await apiClient.post('/field-inspections/import', { ...defaults, sourceUrl }, { timeout: 55000 })).data.data,
+  previewImport: async (file: File, defaults: InspectionImportDefaults): Promise<InspectionImportPreview> =>
+    (await apiClient.postForm('/field-inspections/import/preview', inspectionForm(file, defaults), { timeout: 55000 })).data.data,
+  importExcel: async (file: File, defaults: InspectionImportDefaults): Promise<{ created: number; skipped: number }> =>
+    (await apiClient.postForm('/field-inspections/import', inspectionForm(file, defaults), { timeout: 55000 })).data.data,
 };
 export const INSPECTION_CLASSIFICATIONS: Record<string, string> = { VAN_HANH: 'Vận hành', BDC1: 'BDC1', KHAC: 'Khác' };
 export const INSPECTION_CONCLUSIONS: Record<string, string> = { MATCH: 'Đúng', VIOLATION: 'Vi phạm', DATA_ERROR: 'Sai sót nhập liệu' };

@@ -9,7 +9,7 @@ export class UpdateVehicleInspectionDto {
   @MaxLength(191)
   inspectionTypeId?: string | null;
 
-  @ApiPropertyOptional({ format: 'uri', nullable: true, description: 'Liên kết Google Drive của chứng từ đăng kiểm' })
+  @ApiPropertyOptional({ format: 'uri', nullable: true, description: 'Liên kết HTTPS của chứng từ đăng kiểm' })
   @IsOptional()
   @IsString()
   @MaxLength(2048)

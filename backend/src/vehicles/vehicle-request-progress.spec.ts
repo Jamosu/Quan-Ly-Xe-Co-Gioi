@@ -2,7 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { Application, Role, Unit } from '@prisma/client';
 import { AllocationWorkflowService } from './allocation-workflow.service';
 
-const actor = { id: 1, application: Application.FLEET, role: Role.FARM_MANAGER, unit: Unit.KOUN_MOM, permissionGroupId: 16, permissionGroup: { code: 'A04', isActive: true, permissions: { vehicleRequests: ['view', 'confirm'] } } };
+const actor = { id: 1, application: Application.FLEET, role: Role.FARM_MANAGER, unit: Unit.KOUN_MOM, permissionGroupId: 16, permissionGroup: { code: 'A03', isActive: true, permissions: { vehicleRequests: ['view', 'confirm'] } } };
 function fixture() {
   let row = { id: 7, managementUnitId: 10, managementUnit: { complexCode: 'KOUN_MOM' }, stage: 'SUBMITTED', events: [], updatedAt: new Date('2026-11-10T00:00:00Z') };
   const db = {

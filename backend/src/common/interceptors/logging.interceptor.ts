@@ -1,79 +1,77 @@
-import {
-  Injectable,
-  NestInterceptor,
-  ExecutionContext,
-  CallHandler,
-  Logger,
-} from '@nestjs/common';
+import { Injectable, NestInterceptor, ExecutionContext, CallHandler, Logger } from '@nestjs/common';
 import { Observable } from 'rxjs';
-import { catchError, mergeMap, tap } from 'rxjs/operators';
+import { mergeMap, tap } from 'rxjs/operators';
 import { OperationalEntityType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { auditActor, auditDescription, auditScreen, AUDIT_VISIT_PATH, AUDIT_WRITE_METHODS } from '../../audit/audit-activity';
+
+export const AUDIT_STARTED_AT = Symbol('auditStartedAt');
 
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {
   private readonly logger = new Logger('HTTP');
   constructor(private readonly prisma: PrismaService) {}
 
+  async record(request: any, status: number, result?: any) {
+    const method = request.method;
+    const actual = String(request.path || request.url || '').split('?')[0].replace(/\/$/, '');
+    const route = actual.replace(/^\/api(?=\/)/, '');
+    const exportRequest = method === 'GET' && (/(?:^|\/)(?:export|download)(?:\/[^/]+)?$/.test(route)
+      || /^\/dashboard\/dispatch-report\/exports\/[^/]+\/file$/.test(route));
+    if ((!AUDIT_WRITE_METHODS.includes(method) && !exportRequest) || route === AUDIT_VISIT_PATH ||
+      /^\/auth\/(?:refresh|presence|heartbeat|mobile-refresh)$/.test(route)) return;
+
+    const payload = result?.data ?? result;
+    const login = method === 'POST' && /^\/auth\/(?:login|mobile-login)$/.test(route);
+    const person = login ? (status < 400 ? payload?.user : undefined) : request.user;
+    if (!Number.isSafeInteger(person?.id) || person.id <= 0) return;
+
+    // Prefer the router template so text identifiers from the request URL are never copied into an audit.
+    const path = request.route?.path || actual;
+    const action = login ? 'LOGIN' : route === '/auth/logout' ? 'LOGOUT' : exportRequest ? 'EXPORT' : method;
+    const target = request.params?.id ?? (login ? null : payload?.id);
+    const numericId = Number(target);
+    const entityId = Number.isSafeInteger(numericId) && numericId > 0 ? numericId : null;
+    const reference = !entityId && route.startsWith('/catalogs') && typeof target === 'string' && /^[a-z0-9_.:-]{1,100}$/i.test(target) ? target : null;
+    const { operation, resource } = auditDescription(action, path, request.body);
+    const screen = auditScreen(request.headers?.['x-fleet-screen']);
+    try {
+      // Public login returns the group ID. Other requests already carry the group from the JWT strategy.
+      const group = login && person.permissionGroupId && !person.permissionGroup
+        ? await this.prisma.fleetPermissionGroup.findUnique({ where: { id: person.permissionGroupId }, select: { code: true } })
+        : person.permissionGroup;
+      const actor = auditActor({ ...person, permissionGroup: group });
+      await this.prisma.operationalAuditLog.create({ data: {
+        entityType: OperationalEntityType.HTTP_REQUEST,
+        entityId, actorId: actor.id, action,
+        reason: `${operation} · ${[screen?.screenName, resource].filter(Boolean).join(' · ')}${entityId || reference ? ` #${entityId || reference}` : ''} · HTTP ${status} · Người thực hiện: ${actor.fullName} (${actor.username})`,
+        newValue: { method, path, status, durationMs: request[AUDIT_STARTED_AT] === undefined ? null : Date.now() - request[AUDIT_STARTED_AT], actor, operation, resource, reference, ...screen },
+      } });
+    } catch {
+      // Keep the operation result intact so callers do not retry a completed mutation.
+      this.logger.error(`Không lưu được nhật ký ${method} ${path}`);
+    }
+  }
+
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const request = context.switchToHttp().getRequest();
-    const { method, url } = request;
+    const response = context.switchToHttp().getResponse();
     const now = Date.now();
-
-    const record = async (result: any, status: number) => {
-      const path = String(request.path || url.split('?')[0]);
-      const payload = result?.data ?? result;
-      const login = method === 'POST' && /\/auth\/login$/.test(path) && status < 400;
-      const actorId = request.user?.id ?? (login ? payload?.user?.id : undefined);
-      if (!actorId || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || /\/auth\/(refresh|presence|heartbeat|mobile-refresh)/.test(path)) return;
-      const person = request.user ?? payload.user;
-      const actor = { id: actorId, username: person.username || '', fullName: person.fullName || '', groupCode: person.permissionGroup?.code || null, role: person.role || null };
-      const target = Number(request.params?.id ?? payload?.id);
-      const operation = login ? 'Đăng nhập' : request.body?.password && method === 'PATCH' ? 'Đổi mật khẩu' :
-        typeof request.body?.isActive === 'boolean' && method === 'PATCH' ? (request.body.isActive ? 'Kích hoạt' : 'Ngưng hoạt động') :
-        ({ POST: 'Tạo / thực hiện', PATCH: 'Cập nhật', PUT: 'Cập nhật', DELETE: 'Xóa' }[method] || method);
-      const resource = /\/auth\//.test(path) ? 'phiên đăng nhập' : /\/users(?:\/|$)/.test(path) ? 'tài khoản' :
-        /\/catalogs\/employees/.test(path) ? 'hồ sơ nhân sự' : /\/driver-management\//.test(path) ? 'cơ cấu / phân công nhân sự' :
-        /\/catalogs\//.test(path) ? 'danh mục' : /\/vehicles(?:\/|$)/.test(path) ? 'xe/MMTB' :
-        /\/dispatch-orders/.test(path) ? 'lệnh điều xe' : /\/maintenance/.test(path) ? 'bảo dưỡng' : /\/repairs/.test(path) ? 'sửa chữa' : 'nghiệp vụ';
-      try {
-        await this.prisma.operationalAuditLog.create({ data: {
-          entityType: OperationalEntityType.HTTP_REQUEST,
-          entityId: Number.isInteger(target) && target > 0 ? target : null,
-          actorId, action: login ? 'LOGIN' : method,
-          reason: `${operation} ${resource}${Number.isInteger(target) && target > 0 ? ` #${target}` : ''} · ${method} ${path} · HTTP ${status} · Người thực hiện: ${actor.fullName} (${actor.username})`,
-          newValue: { method, path, status, durationMs: Date.now() - now, actor },
-        } });
-      } catch (error) {
-        // A completed mutation must not become a failure that prompts a duplicate retry.
-        this.logger.error(`Không lưu được nhật ký ${method} ${path}: ${error?.message}`);
-      }
-    };
+    request[AUDIT_STARTED_AT] = now;
 
     return next.handle().pipe(
-      mergeMap(async (result) => {
-        await record(result, context.switchToHttp().getResponse().statusCode);
+      mergeMap(async result => {
+        await this.record(request, response.statusCode, result);
         return result;
-      }),
-      catchError(async (error) => {
-        await record(undefined, error?.status || error?.statusCode || 500);
-        throw error;
       }),
       tap({
         next: () => {
-          // Chỉ in log khi bật HTTP_VERBOSE_LOG=true để tránh tràn terminal khi chạy bình thường
           if (process.env.HTTP_VERBOSE_LOG === 'true') {
-            const response = context.switchToHttp().getResponse();
-            const { statusCode } = response;
-            const delay = Date.now() - now;
-            this.logger.log(`[${method}] ${url} ${statusCode} - ${delay}ms`);
+            this.logger.log(`[${request.method}] ${request.path} ${response.statusCode} - ${Date.now() - now}ms`);
           }
         },
-        error: (err) => {
-          // Luôn ghi log rõ ràng khi có lỗi xảy ra
-          const delay = Date.now() - now;
-          const status = err?.status || err?.statusCode || 500;
-          this.logger.error(`[${method}] ${url} ${status} - ${delay}ms: ${err?.message || 'Lỗi xử lý request'}`);
+        error: err => {
+          this.logger.error(`[${request.method}] ${request.path} ${err?.status || err?.statusCode || 500} - ${Date.now() - now}ms`);
         },
       }),
     );

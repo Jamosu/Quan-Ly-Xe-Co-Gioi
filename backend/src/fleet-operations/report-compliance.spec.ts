@@ -77,7 +77,7 @@ it.each(['BROKEN_WAITING', 'IN_WORKSHOP'])('counts an approved %s diary for a ve
 });
 
 it('grants the Workplace read screen independently of fleet dashboards and workflow actions', () => {
-  expect(PERMISSION_SCREENS.find(screen => screen.key === 'workplace')).toMatchObject({ name: 'Xem Workplace', paths: ['^/workplace/?$'], actions: ['view'] });
+  expect(PERMISSION_SCREENS.find(screen => screen.key === 'workplace')).toMatchObject({ group: 'Workplace', paths: ['^/workplace/?$'], actions: ['view'] });
   expect(requestPermission('/fleet-insights/reports', 'GET', {}, { reportContext: 'WORKPLACE' })).toEqual({ screens: ['workplace'], action: 'view' });
   expect(requestPermission('/fleet-work/resources', 'GET')).toEqual({ screens: ['workAssignments'], action: 'view' });
   expect(requestPermission('/fleet-work/day', 'POST')).toEqual({ screens: ['workAssignments'], action: 'create' });

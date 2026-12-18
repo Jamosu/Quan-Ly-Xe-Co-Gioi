@@ -5,12 +5,22 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { gpsApi, GpsVehicle } from '../../api/gpsApi';
 import { useAppStore } from '../../store/useAppStore';
+import { usePermissions } from '../../store/usePermissions';
 import { GPSPlaybackPage } from './GPSPlaybackPage';
 import { SpeedAlertPage } from './SpeedAlertPage';
 import { GeofencePage } from './GeofencePage';
 
-vi.mock('../../api/gpsApi', async () => ({ ...await vi.importActual('../../api/gpsApi'), gpsApi: { live: vi.fn(), history: vi.fn(), alarms: vi.fn(), fences: vi.fn(), createFence: vi.fn(), updateFence: vi.fn(), deleteFence: vi.fn(), saveFenceSpeed: vi.fn() } }));
-vi.mock('../../components/maps/FleetGpsMap', () => ({ FleetGpsMap: ({ markers, regions, progressPath, onMapClick }: any) => <div data-testid="map" data-path-color={progressPath?.color} data-progress-count={progressPath?.points.length}>{JSON.stringify({ markers, regions })}{onMapClick && <button onClick={() => onMapClick({ lat: 13, lng: 106 })}>Chọn tâm trên bản đồ</button>}</div> }));
+vi.mock('../../api/gpsApi', async () => ({ ...await vi.importActual('../../api/gpsApi'), gpsApi: { live: vi.fn(), history: vi.fn(), alarms: vi.fn(), fences: vi.fn(), createFence: vi.fn(), updateFence: vi.fn(), deleteFence: vi.fn(), overlays: vi.fn(), overlayLayer: vi.fn(), overlayUploadScope: vi.fn(), addOverlay: vi.fn(), deactivateOverlay: vi.fn() } }));
+vi.mock('../../hooks/useScopeCatalog', () => ({ useScopeCatalog: () => [] }));
+vi.mock('../../components/maps/FleetGpsMap', async () => {
+  const { KmzOverlayDetails, KmzOverlaySwitch } = await import('../../components/maps/KmzOverlayPicker');
+  const { useKmzOverlays } = await import('../../components/maps/useKmzOverlays');
+  return { FleetGpsMap: ({ markers, regions, progressPath, onMapClick, withKmzOverlays, allowKmzUpload, manageKmzOverlays }: any) => {
+    const overlays = useKmzOverlays(!!withKmzOverlays);
+    return <><div data-testid="map" data-path-color={progressPath?.color} data-progress-count={progressPath?.points.length}>{JSON.stringify({ markers, regions })}{onMapClick && <button onClick={() => onMapClick({ lat: 13, lng: 106 })}>Chọn tâm trên bản đồ</button>}</div>
+      {withKmzOverlays && <><KmzOverlaySwitch google={false} overlays={overlays} allowUpload={allowKmzUpload} /><KmzOverlayDetails overlays={overlays} manageFiles={manageKmzOverlays} onLocate={() => {}} /></>}</>;
+  } };
+});
 vi.mock('../../components/common/SearchableSelect', async importOriginal => {
   const { SearchableSelect } = await importOriginal<typeof import('../../components/common/SearchableSelect')>();
   return { SearchableSelect: (props: any) => {
@@ -19,13 +29,73 @@ vi.mock('../../components/common/SearchableSelect', async importOriginal => {
     return <select aria-label={ariaLabel} multiple={multiple} value={value} onChange={event => onChange(multiple ? [...event.target.selectedOptions].map(option => option.value) : event.target.value)}>{!multiple && <option value="">Chọn</option>}{options.map((option: any) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>;
   } };
 });
-const vehicle = { id: 143, code: 'V143', plate: 'TEST-01', name: 'Xe tải', gpsImei: '000000000000001', connectionState: 'ONLINE' } as GpsVehicle;
+const vehicle = { id: 143, code: 'V143', plate: '2A-0490', name: 'Xe tải', gpsImei: '351510093667296', connectionState: 'ONLINE' } as GpsVehicle;
 const initial = useAppStore.getState().currentUser;
-afterEach(() => { vi.clearAllMocks(); useAppStore.setState({ currentUser: initial }); });
+const initialPermissions = usePermissions.getState();
+afterEach(() => { vi.clearAllMocks(); useAppStore.setState({ currentUser: initial }); usePermissions.setState(initialPermissions); });
 function prepare() {
-  useAppStore.setState({ selectedKLH: 'ALL', currentUser: { role: 'SUPER_ADMIN' } as any });
+  useAppStore.setState({ selectedKLH: 'ALL', selectedRegion: 'ALL', currentUser: { role: 'SUPER_ADMIN' } as any });
   vi.mocked(gpsApi.live).mockResolvedValue({ vehicles: [vehicle], configured: true, error: null, lastSyncedAt: null });
+  vi.mocked(gpsApi.overlays).mockResolvedValue([]);
+  vi.mocked(gpsApi.overlayUploadScope).mockResolvedValue(['KOUN_MOM']);
 }
+it('uploads KMZ on the map and reloads the list', async () => {
+  prepare();
+  useAppStore.setState({ currentUser: { id: 72, application: 'FLEET', role: 'FARM_MANAGER', permissionGroupId: 3 } as any });
+  usePermissions.setState({ userId: '72', access: { groupId: 3, groupCode: 'A03', isActive: true, permissions: { gpsKmzUpload: ['view', 'create'] }, screens: [], actions: {} } });
+  vi.mocked(gpsApi.fences).mockResolvedValue([]);
+  const file = new File(['test'], 'ranh-gioi.kmz');
+  const overlay = { id: 'new', name: file.name, complexCode: 'KOUN_MOM', layers: [{ id: 'road', name: 'Đường', count: 1 }] } as Awaited<ReturnType<typeof gpsApi.addOverlay>>;
+  vi.mocked(gpsApi.addOverlay).mockImplementationOnce(async () => {
+    vi.mocked(gpsApi.overlays).mockResolvedValue([overlay]);
+    return overlay;
+  });
+  render(<MemoryRouter><GeofencePage /></MemoryRouter>);
+  const details = within(screen.getByRole('region', { name: 'Chi tiết lớp phủ KMZ' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Tải tệp KMZ lên' }));
+  const input = await screen.findByLabelText<HTMLInputElement>('Tệp KMZ');
+  fireEvent.change(input, { target: { files: [file] } });
+  expect(screen.getByRole('button', { name: 'Thêm tệp' })).toBeEnabled();
+  fireEvent.submit(input.form!);
+  await waitFor(() => expect(gpsApi.addOverlay).toHaveBeenCalledWith(file, 'KOUN_MOM'));
+  expect(await screen.findByRole('checkbox', { name: file.name })).toBeInTheDocument();
+  expect(await details.findByText(file.name, { exact: true })).toBeVisible();
+  expect(details.queryByRole('button', { name: /Xóa lớp phủ/ })).not.toBeInTheDocument();
+});
+it('appends a remote KMZ on focus and keeps the previously selected file', async () => {
+  prepare();
+  vi.mocked(gpsApi.fences).mockResolvedValue([]);
+  const file = { id: 'one', name: 'A.kmz', complexCode: 'KOUN_MOM', layers: [{ id: 'road', name: 'Đường', count: 1 }] } as Awaited<ReturnType<typeof gpsApi.addOverlay>>;
+  vi.mocked(gpsApi.overlays).mockResolvedValue([file]);
+  vi.mocked(gpsApi.overlayLayer).mockResolvedValue({ points: [], lines: [], polygons: [] });
+  render(<MemoryRouter><GeofencePage /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'A.kmz' }));
+  vi.mocked(gpsApi.overlays).mockResolvedValue([{ ...file, id: 'two', name: 'B.kmz' }, file]);
+  fireEvent.focus(window);
+  const second = await screen.findByRole('checkbox', { name: 'B.kmz' });
+  const first = screen.getByRole('checkbox', { name: 'A.kmz' });
+  expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(first).toBeChecked();
+  expect(second).not.toBeChecked();
+  fireEvent.click(second);
+  expect(second).toBeChecked();
+  fireEvent.click(first);
+  expect(first).not.toBeChecked();
+  expect(second).toBeChecked();
+});
+it('lets Fleet Admin upload and remove KMZ from the map', async () => {
+  prepare();
+  useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', application: 'FLEET', role: 'SUPER_ADMIN' } });
+  vi.mocked(gpsApi.fences).mockResolvedValue([]);
+  vi.mocked(gpsApi.overlays).mockResolvedValue([{ id: 'kmz', name: 'Ranh giới.kmz', complexCode: 'KOUN_MOM', createdBy: 'Admin', createdAt: '', skipped: 0, layers: [] }]);
+  vi.mocked(gpsApi.deactivateOverlay).mockResolvedValue(undefined);
+  render(<MemoryRouter><GeofencePage /></MemoryRouter>);
+  const details = within(screen.getByRole('region', { name: 'Chi tiết lớp phủ KMZ' }));
+  expect(screen.getByRole('button', { name: 'Tải tệp KMZ lên' })).toBeVisible();
+  fireEvent.click(await details.findByRole('button', { name: /Xóa lớp phủ KMZ Ranh giới.kmz/ }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xóa khỏi bản đồ' }));
+  await waitFor(() => expect(gpsApi.deactivateOverlay).toHaveBeenCalledWith('kmz'));
+});
 it('shows only valid last positions when playback has no samples', async () => {
   prepare();
   const located = { ...vehicle, currentLat: 13.1, currentLng: 106.1, lastGpsUpdate: '2026-01-02T03:04:05Z' };
@@ -164,7 +234,7 @@ it('loads real history with timezone-aware dates and scrubs to an actual sample'
 });
 it('filters provider alarms by kind without adding driver explanations or fake speed thresholds', async () => {
   prepare();
-  vi.mocked(gpsApi.alarms).mockResolvedValue({ items: [{ id: 's', vehicleId: 143, code: 'V143', plate: 'TEST-01', imei: vehicle.gpsImei!, time: new Date().toISOString(), positioningTime: null, kind: 'speed', type: '6', name: 'Vượt tốc độ thiết bị', point: null, speed: 0, fenceId: null }, { id: 'o', vehicleId: 143, code: 'V143', plate: 'TEST-01', imei: vehicle.gpsImei!, time: new Date().toISOString(), positioningTime: null, kind: 'offline', type: 'offline', name: 'Offline event', point: null, speed: null, fenceId: null }], page: 1, hasMore: false, limitReached: false, sourceCount: 2 });
+  vi.mocked(gpsApi.alarms).mockResolvedValue({ items: [{ id: 's', vehicleId: 143, code: 'V143', plate: '2A-0490', imei: vehicle.gpsImei!, time: new Date().toISOString(), positioningTime: null, kind: 'speed', type: '6', name: 'Vượt tốc độ thiết bị', point: null, speed: 0, fenceId: null }, { id: 'o', vehicleId: 143, code: 'V143', plate: '2A-0490', imei: vehicle.gpsImei!, time: new Date().toISOString(), positioningTime: null, kind: 'offline', type: 'offline', name: 'Offline event', point: null, speed: null, fenceId: null }], page: 1, hasMore: false, limitReached: false, sourceCount: 2 });
   render(<MemoryRouter><SpeedAlertPage /></MemoryRouter>);
   await screen.findByText('Vượt tốc độ thiết bị');
   expect(screen.queryByText('Offline event')).not.toBeInTheDocument();
@@ -218,6 +288,7 @@ it('hides geofence mutations from unit readers', async () => {
   render(<MemoryRouter><GeofencePage /></MemoryRouter>);
   await waitFor(() => expect(gpsApi.fences).toHaveBeenCalled());
   expect(screen.queryByRole('button', { name: 'Vẽ vùng Geofence mới' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Tải tệp KMZ lên' })).not.toBeInTheDocument();
 });
 
 it('edits saved geometry, toggles activity and filters inactive zones without losing other map regions', async () => {
@@ -267,8 +338,7 @@ it('edits saved geometry, toggles activity and filters inactive zones without lo
 it('keeps local-zone actions and audit columns in both table views without loading GPS vehicles', async () => {
   prepare();
   vi.mocked(gpsApi.live).mockResolvedValue({ vehicles: [vehicle], configured: true, error: 'Tracksolid 1006', lastSyncedAt: null });
-  vi.mocked(gpsApi.fences).mockResolvedValue([{ id: 'local-zone', name: 'Vùng nội bộ thử', type: 'circle', points: [{lat:13,lng:106}], radius: 300, alerts: [], description: '', vehicles: [{ id: 143, code: 'V143', plate: 'TEST-01' }], canDelete: true, minSpeedKmH: 10, maxSpeedKmH: 30, source: 'LOCAL', createdUser: 'User #1', updatedUser: 'User #2', createdAt: '2026-10-21T08:00:00Z', updatedAt: '2026-10-21T09:00:00Z' }]);
-  vi.mocked(gpsApi.saveFenceSpeed).mockResolvedValue(undefined);
+  vi.mocked(gpsApi.fences).mockResolvedValue([{ id: 'local-zone', name: 'Vùng nội bộ thử', type: 'circle', points: [{lat:13,lng:106}], radius: 300, alerts: [], description: '', vehicles: [{ id: 143, code: 'V143', plate: '2A-0490' }], canDelete: true, minSpeedKmH: 10, maxSpeedKmH: 30, source: 'LOCAL', createdUser: 'User #1', updatedUser: 'User #2', createdAt: '2026-10-21T08:00:00Z', updatedAt: '2026-10-21T09:00:00Z' }]);
   render(<MemoryRouter><GeofencePage /></MemoryRouter>);
   expect(await screen.findByText('Vùng nội bộ thử')).toBeInTheDocument();
   expect(gpsApi.live).not.toHaveBeenCalled();
@@ -278,13 +348,126 @@ it('keeps local-zone actions and audit columns in both table views without loadi
     const headers = [...document.querySelectorAll('thead tr:first-child th')].filter(header => !header.hasAttribute('hidden')).map(header => header.textContent?.trim());
     expect(headers.slice(-3)).toEqual(['Trạng thái', 'User', 'Tác vụ']);
     expect(screen.getByTitle('Điều chỉnh hình vẽ')).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Giới hạn tốc độ' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Giới hạn tốc độ' })).not.toBeInTheDocument();
+    expect(headers).not.toContain('Cảnh báo');
+    expect(headers).not.toContain('Tốc độ theo vùng');
     expect(screen.getByTitle('Xóa')).toBeEnabled();
     expect(screen.getByTitle('Lịch sử cập nhật vùng nội bộ Vùng nội bộ thử')).toBeInTheDocument();
   }
-  fireEvent.click(screen.getByRole('button', { name: 'Giới hạn tốc độ' }));
-  expect(screen.getByLabelText('Tốc độ tối thiểu')).toHaveValue(10);
-  fireEvent.change(screen.getByLabelText('Tốc độ tối đa'), { target: { value: '25' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Lưu giới hạn' }));
-  await waitFor(() => expect(gpsApi.saveFenceSpeed).toHaveBeenCalledWith('local-zone', { minSpeedKmH: 10, maxSpeedKmH: 25 }));
+});
+
+it('restores only explicitly saved KMZ choices for this user and complex', async () => {
+  prepare();
+  const user = { ...useAppStore.getState().currentUser!, id: 'kmz-test' };
+  useAppStore.setState({ currentUser: user });
+  vi.mocked(gpsApi.fences).mockResolvedValue([]);
+  const file = { id: 'one', name: 'A.kmz', complexCode: 'KOUN_MOM', layers: [
+    { id: 'road', name: 'Đường', count: 1 }, { id: 'area', name: 'Khu', count: 1 },
+  ] } as Awaited<ReturnType<typeof gpsApi.addOverlay>>;
+  vi.mocked(gpsApi.overlays).mockResolvedValue([file]);
+  vi.mocked(gpsApi.overlayLayer).mockResolvedValue({ points: [], lines: [], polygons: [] });
+  const mount = () => render(<MemoryRouter><GeofencePage /></MemoryRouter>);
+  const key = 'fleet:geofence:kmz:kmz-test:ALL:ALL';
+  localStorage.removeItem(key);
+  try {
+    const page = mount();
+    fireEvent.click(await screen.findByLabelText('Đường'));
+    fireEvent.click(screen.getByLabelText('Áp dụng độ mờ cho lớp Đường'));
+    fireEvent.change(screen.getByLabelText('Độ mờ lớp phủ KMZ'), { target: { value: '37' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cấu hình' }));
+    expect(screen.getByText('Đã lưu cho các trang GPS trên trình duyệt này.')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Khu'));
+    page.unmount();
+    const playback = render(<MemoryRouter><GPSPlaybackPage /></MemoryRouter>);
+    expect(await screen.findByLabelText('Đường')).toBeChecked();
+    expect(screen.getByLabelText('Độ mờ lớp phủ KMZ')).toHaveValue('37');
+    expect(screen.queryByRole('button', { name: 'Lưu cấu hình' })).toBeNull();
+    fireEvent.click(screen.getByLabelText('Đường'));
+    playback.unmount();
+    const reopened = mount();
+    expect(await screen.findByLabelText('Đường')).toBeChecked();
+    expect(screen.getByLabelText('Khu')).not.toBeChecked();
+    expect(screen.getByLabelText('Áp dụng độ mờ cho lớp Đường')).not.toBeChecked();
+    expect(screen.getByLabelText('Độ mờ lớp phủ KMZ')).toHaveValue('37');
+    await screen.findByText('Đến lớp');
+    fireEvent.click(screen.getByLabelText('Lớp phủ KMZ'));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cấu hình' }));
+    reopened.unmount();
+    const hidden = mount();
+    expect(await screen.findByLabelText('Đường')).toBeChecked();
+    expect(screen.getByLabelText('Lớp phủ KMZ')).not.toBeChecked();
+    hidden.unmount();
+    useAppStore.setState({ currentUser: { ...user, id: 'other' } });
+    mount();
+    expect(await screen.findByLabelText('Đường')).not.toBeChecked();
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it('toggles nested KMZ layers from their root without changing other layers', async () => {
+  prepare();
+  vi.mocked(gpsApi.fences).mockResolvedValue([]);
+  const file = { id: 'one', name: 'KM.kmz', complexCode: 'KOUN_MOM', layers: [
+    { id: 'a', name: 'KM / Đường', count: 1 }, { id: 'b', name: 'KM / DP / Khu', count: 1 },
+    { id: 'c', name: 'Khác', count: 1 },
+  ] } as Awaited<ReturnType<typeof gpsApi.addOverlay>>;
+  vi.mocked(gpsApi.overlays).mockResolvedValue([file]);
+  vi.mocked(gpsApi.overlayLayer).mockResolvedValue({ points: [], lines: [], polygons: [] });
+  render(<MemoryRouter><GeofencePage /></MemoryRouter>);
+  const root = await screen.findByLabelText('Hiển thị nhóm KM');
+  fireEvent.click(root);
+  expect(screen.getByLabelText('Khu')).toBeChecked();
+  expect(screen.getByLabelText('Đường')).toBeChecked();
+  expect(screen.getByLabelText('Khác')).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText('Áp dụng độ mờ cho nhóm KM'));
+  expect(screen.getByLabelText('Áp dụng độ mờ cho lớp Khu')).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText('Khu'));
+  expect(root).toBePartiallyChecked();
+});
+
+it('shows the current GPS summary on request without changing local geofences', async () => {
+  useAppStore.setState({ currentUser: { role: 'SUPER_ADMIN' } as any });
+  vi.mocked(gpsApi.fences).mockResolvedValue([]);
+  vi.mocked(gpsApi.live).mockResolvedValue({ vehicles: [{ ...vehicle, connectionState: 'INACTIVE' }], configured: true, error: null, lastSyncedAt: null });
+  render(<MemoryRouter><GeofencePage /></MemoryRouter>);
+  fireEvent.click(await screen.findByText('Trạng thái GPS hiện tại trong phạm vi quản lý'));
+  const summary = await screen.findByLabelText('Tình trạng GPS hiện tại');
+  await waitFor(() => expect(summary).toHaveTextContent('Chưa kích hoạt1'));
+  expect(summary).not.toHaveTextContent('Cảnh báo bổ sung');
+  expect(summary).not.toHaveTextContent('Mất kết nối quá 7 ngày');
+  expect(summary.querySelectorAll('b')).toHaveLength(5);
+});
+
+it('filters playback vehicles by current GPS state and keeps date fields visible', async () => {
+  prepare();
+  const offline = { ...vehicle, id: 144, gpsImei: '222', connectionState: 'OFFLINE' as const };
+  vi.mocked(gpsApi.live).mockResolvedValue({ vehicles: [vehicle, offline], configured: true, error: null, lastSyncedAt: null });
+  vi.mocked(gpsApi.history).mockResolvedValue({ points: [] });
+  render(<MemoryRouter><GPSPlaybackPage /></MemoryRouter>);
+  const summary = within(screen.getByLabelText('Tình trạng GPS hiện tại'));
+  const all = await summary.findByRole('button', { name: /Tổng số thiết bị 2/ });
+  expect(summary.getAllByRole('button')).toHaveLength(6);
+  expect(screen.getByLabelText('Từ ngày')).toBeVisible();
+  expect(screen.getByLabelText('Đến ngày')).toBeVisible();
+  fireEvent.click(summary.getByRole('button', { name: /Mất kết nối 1/ }));
+  await waitFor(() => expect(gpsApi.history).toHaveBeenLastCalledWith(144, expect.any(String), expect.any(String)));
+  fireEvent.click(summary.getByRole('button', { name: /Dừng xe 0/ }));
+  expect(screen.queryByRole('button', { name: 'Xem dữ liệu' })).toBeNull();
+  expect(screen.getByText(/Không có xe ở trạng thái này/)).toBeVisible();
+  fireEvent.click(all);
+  await waitFor(() => expect(gpsApi.history).toHaveBeenLastCalledWith(143, expect.any(String), expect.any(String)));
+});
+
+it('distinguishes incomplete local history from a confirmed empty route', async () => {
+  prepare();
+  vi.mocked(gpsApi.history).mockResolvedValue({ points: [], partial: true });
+  render(<MemoryRouter><GPSPlaybackPage /></MemoryRouter>);
+  expect(await screen.findByText(/Hành trình chưa đồng bộ đủ/)).toHaveAttribute('role', 'status');
+  expect(screen.queryByText(/Không có mẫu định vị trong khoảng/)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Phát hành trình' })).toBeDisabled();
+  vi.mocked(gpsApi.history).mockResolvedValue({ points: [], partial: false });
+  act(() => window.dispatchEvent(new Event('thaco_refresh_current_page')));
+  expect(await screen.findByText(/Không có mẫu định vị trong khoảng/)).toBeVisible();
+  expect(screen.queryByText(/Hành trình chưa đồng bộ đủ/)).not.toBeInTheDocument();
 });

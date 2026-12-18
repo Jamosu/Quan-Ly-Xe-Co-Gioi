@@ -18,7 +18,7 @@ export function ActivityLog({ entries, error }: { entries?: Entry[]; error: stri
       </div>
       <p className="mt-1 break-words text-sm text-slate-700">{item.actor.fullName}</p>
       {item.reason && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">{item.reason}</p>}
-      {item.changes.length > 0 && <table className="mt-3 w-full table-fixed border-collapse text-left text-sm">
+      {item.changes.length > 0 && <div className="mt-3 overflow-x-auto"><table className="w-full table-fixed border-collapse text-left text-sm">
         <thead className="bg-emerald-50 text-emerald-900">
           <tr>{['Nội dung', 'Trước', 'Sau'].map(label => <th key={label} scope="col" className="border p-2 font-semibold">{label}</th>)}</tr>
         </thead>
@@ -27,7 +27,7 @@ export function ActivityLog({ entries, error }: { entries?: Entry[]; error: stri
           <td className="whitespace-pre-wrap break-words border p-2 text-slate-600">{change.before ?? '—'}</td>
           <td className="whitespace-pre-wrap break-words border p-2 font-medium">{change.after ?? '—'}</td>
         </tr>)}</tbody>
-      </table>}
+      </table></div>}
     </li>)}
   </ol>;
 }

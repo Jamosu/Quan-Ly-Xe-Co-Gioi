@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
+import { checkExcelSize } from '../common/utils/excel-import';
 import { randomUUID } from 'crypto';
-import { mkdir, writeFile } from 'fs/promises';
 import { basename, extname, join, resolve } from 'path';
 import * as XLSX from 'xlsx';
 
@@ -9,16 +9,11 @@ export function privateDocumentPath(key: string) {
   if (!/^[0-9a-f-]{36}\.(xlsx|xls|csv|png|jpg|jpeg|pdf)$/i.test(key) || basename(key) !== key) throw new BadRequestException('Tệp không hợp lệ.');
   return join(privateDocumentRoot(), key);
 }
-export async function storePlanDocument(file: Pick<Express.Multer.File, 'buffer' | 'size' | 'originalname'>) {
-  if (!file?.buffer?.length || file.size > 15 * 1024 * 1024 || !['.xlsx', '.xls', '.csv', '.png', '.jpg', '.jpeg', '.pdf'].includes(extname(file.originalname).toLowerCase())) throw new BadRequestException('Chọn Excel/CSV/PDF/ảnh không quá 15 MB.');
-  const key = `${randomUUID()}${extname(file.originalname).toLowerCase()}`;
-  await mkdir(privateDocumentRoot(), { recursive: true });
-  await writeFile(privateDocumentPath(key), file.buffer, { flag: 'wx' });
+export function uploadedFileName(name: string) {
   // Multer reads multipart filenames as Latin-1, while browsers send UTF-8.
-  const name = file.originalname;
   const decoded = Buffer.from(name, 'latin1').toString('utf8');
   const filename = [...name].every(char => char.charCodeAt(0) <= 255) && !decoded.includes('\uFFFD') ? decoded : name;
-  return { key, name: basename(filename).slice(0, 255) };
+  return basename(filename).slice(0, 255);
 }
 const normalized = (value: unknown) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').replace(/[^a-z0-9]/gi, '').toLowerCase();
 export function planDate(value: unknown, date1904 = false): string {
@@ -28,15 +23,16 @@ export function planDate(value: unknown, date1904 = false): string {
   }
   const text = String(value ?? '').trim();
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  const local = /^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$/.exec(text);
+  const local = /^(\d{1,2})([/.\-])(\d{1,2})\2(\d{4})$/.exec(text);
   if (!match && !local) return '';
-  const [year, month, day] = match ? [+match[1], +match[2], +match[3]] : [+local![3], +local![2], +local![1]];
+  const [year, month, day] = match ? [+match[1], +match[2], +match[3]] : [+local![4], +local![3], +local![1]];
   const date = new Date(Date.UTC(year, month - 1, day));
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date.toISOString().slice(0, 10) : '';
 }
 export function inspectPlanWorkbook(file?: Pick<Express.Multer.File, 'buffer' | 'size' | 'originalname'>) {
-  if (!file?.buffer?.length || file.size > 15 * 1024 * 1024 || extname(file.originalname).toLowerCase() !== '.xlsx') {
-    throw new BadRequestException('Chọn tệp Excel .xlsx không quá 15 MB.');
+  checkExcelSize(Math.max(file?.size || 0, file?.buffer?.length || 0));
+  if (!file?.buffer?.length || extname(file.originalname).toLowerCase() !== '.xlsx') {
+    throw new BadRequestException('Chọn tệp Excel .xlsx có dữ liệu, tối đa 10 MB.');
   }
   let workbook: XLSX.WorkBook & { files?: Record<string, unknown> };
   try {
@@ -47,6 +43,7 @@ export function inspectPlanWorkbook(file?: Pick<Express.Multer.File, 'buffer' | 
   }
   const items: Record<string, unknown>[] = [];
   let tableCount = 0;
+  let sheetName = '';
   for (const name of workbook.SheetNames) {
     const sheet = workbook.Sheets[name];
     if (!sheet['!ref']) continue;
@@ -60,6 +57,7 @@ export function inspectPlanWorkbook(file?: Pick<Express.Multer.File, 'buffer' | 
     });
     if (headerIndex < 0) continue;
     tableCount++;
+    sheetName = name;
     const header = rows[headerIndex].map(normalized);
     const index = (field: string) => header.indexOf(field);
     for (const [offset, row] of rows.slice(headerIndex + 1).entries()) {
@@ -74,17 +72,26 @@ export function inspectPlanWorkbook(file?: Pick<Express.Multer.File, 'buffer' | 
       }
       // The original BM 01 uses numeric STT for detail lines and has a signature block.
       if (header.includes('hinhanh') && !/^\d+$/.test(serial) && !asText('dvt') && !asText('khoiluong')) continue;
-      const date = (field: string) => planDate(value(field), !!workbook.Workbook?.WBProps?.date1904) || asText(field);
+      const dateFormatErrors: Record<string, string> = {};
+      const date = (field: string, key: string) => {
+        const raw = value(field), text = asText(field);
+        if (text && typeof raw !== 'number' && !/^\d{2}\/\d{2}\/\d{4}$/.test(text)) {
+          dateFormatErrors[key] = 'Bắt buộc dd/mm/yyyy, ví dụ 12/02/2026. Chỉ dùng dấu / và đủ 2 chữ số ngày, tháng.';
+          return text;
+        }
+        return planDate(raw, !!workbook.Workbook?.WBProps?.date1904) || text;
+      };
       const quantity = asText('khoiluong').replace(',', '.');
       const number = /^-?\d+(?:\.\d+)?$/.test(quantity) ? Number(quantity) : null;
       items.push({ key: randomUUID(), title, jobId: '', workLocation: asText('vitri'), outputUnit: asText('dvt'),
         sourceRow: range.s.r + headerIndex + offset + 2, ...(number === null && quantity ? { quantityInput: asText('khoiluong') } : {}),
-        targetQuantity: number != null && Number.isFinite(number) ? number : null, startDate: date('thoigianbatdau'),
-        expectedEndDate: date('thoigianhoanthanh'), notes: asText('ghichudiengiai') });
+        targetQuantity: number != null && Number.isFinite(number) ? number : null, startDate: date('thoigianbatdau', 'startDate'),
+        expectedEndDate: date('thoigianhoanthanh', 'expectedEndDate'), notes: asText('ghichudiengiai'),
+        ...(Object.keys(dateFormatErrors).length ? { dateFormatErrors } : {}) });
       if (items.length > 200) throw new BadRequestException('Kế hoạch vượt 200 hạng mục. Hãy chia tệp.');
     }
   }
   if (tableCount !== 1) throw new BadRequestException('Tệp phải có đúng một bảng với đủ 8 cột theo mẫu.');
   if (!items.length) throw new BadRequestException('Bảng chưa có hạng mục công việc.');
-  return { items };
+  return { items, sheetName };
 }

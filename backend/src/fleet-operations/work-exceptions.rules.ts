@@ -39,8 +39,8 @@ export function compareFuel(actual: number | null, standard: number | null, tole
   if (actual < standard * (1 - tolerance / 100) - 1e-6) return { ...result, state: 'REVIEW', reason: `${comparison} Tỷ lệ thực nhận / định mức = ${ratioPercent}%, dưới ${100 - tolerance}%. Cảnh báo hiệu quả – cần xem xét định mức. Chuyên viên Cơ giới kiểm tra định mức so với thực tế; hệ thống không tự điều chỉnh định mức.` };
   return { ...result, state: actual > limit! + 1e-6 ? 'VIOLATION' : 'NORMAL', reason: `${comparison} Tỷ lệ thực nhận / định mức = ${ratioPercent}%, chênh ${excessPercent! > 0 ? '+' : ''}${excessPercent}%. Không cảnh báo trong khoảng ${100 - tolerance}%–${100 + tolerance}%, gồm hai mốc biên.` };
 }
-export function missingReport(date: string, confirmed: boolean, now = new Date()) {
-  return !confirmed && +new Date(`${localToday(now)}T00:00:00Z`) - +new Date(`${date}T00:00:00Z`) > 3 * 86400000;
+export function missingReport(date: string, confirmed: boolean, now = new Date(), overdueAt?: Date) {
+  return !confirmed && (overdueAt ? now >= overdueAt : +new Date(`${localToday(now)}T00:00:00Z`) - +new Date(`${date}T00:00:00Z`) > 3 * 86400000);
 }
 
 export interface ScheduleGap {
@@ -48,6 +48,7 @@ export interface ScheduleGap {
   active: boolean;
   lastScheduledDay?: string;
   level?: 'REMINDER' | 'ALERT';
+  endedOn?: string;
 }
 
 export function openScheduleGap(lastScheduledDay: string | undefined, today: string) {
@@ -63,10 +64,13 @@ export function scheduleGapReason(gap: ScheduleGap) {
   return `${label}. Chưa được giao việc từ ${gap.firstDay}.`;
 }
 
-export function reportFollowUp(day: string, reported: boolean, scheduleGap: ScheduleGap | undefined, now: Date) {
-  const reportOverdue = missingReport(day, reported, now);
+export function reportFollowUp(day: string, reported: boolean, scheduleGap: ScheduleGap | undefined, now: Date, reportedOnTime = reported, overdueAt?: Date) {
+  const reportOverdue = missingReport(day, reportedOnTime, now, overdueAt);
   const state: EvaluationState = reportOverdue ? 'VIOLATION' : scheduleGap?.active ? 'REVIEW' : 'NORMAL';
-  const reportReason = reportOverdue ? `Xe-ngày ${day} đã quá D+3, chưa có nhật ký làm việc hoặc tình trạng không hoạt động đã xác nhận.` : '';
+  const deadlineName = overdueAt ? `hạn ngày ${localToday(overdueAt)}` : 'D+3';
+  const reportReason = !reportOverdue ? '' : reported
+    ? `Xe-ngày ${day} đã bổ sung nhật ký hoặc tình trạng xe sau ${overdueAt ? deadlineName : 'hạn D+3'}.`
+    : `Xe-ngày ${day} đã quá ${deadlineName}, chưa có nhật ký làm việc hoặc tình trạng không hoạt động đã xác nhận.`;
   const scheduleReason = scheduleGap?.active ? scheduleGapReason(scheduleGap) : '';
   const reason = [reportReason, scheduleReason].filter(Boolean).join(' ') || (reported
     ? `Xe-ngày ${day} đã có nhật ký hoặc tình trạng không hoạt động được xác nhận.`

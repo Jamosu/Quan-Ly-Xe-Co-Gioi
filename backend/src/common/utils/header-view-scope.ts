@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'async_hooks';
 import { Prisma, PrismaClient } from '@prisma/client';
+import { organizationCatalogSelect, organizationCatalogTree, organizationCatalogTypes } from './organization-catalog-tree';
 import { matchesCatalogRegionOwner } from './catalog-region-owner';
 
 interface HeaderViewScope {
@@ -17,8 +18,8 @@ const models = new Map(Prisma.dmmf.datamodel.models.map(model => [model.name, mo
 async function references(db: PrismaClient, scope: HeaderViewScope) {
   return scope.references ??= headerViewScope.exit(async () => {
     const [units, catalogs] = await Promise.all([
-      db.driverManagementUnit.findMany({ where: scope.complexCode ? { complexCode: scope.complexCode } : {}, select: { id: true, parentId: true, code: true, name: true, complexCode: true } }),
-      db.catalogItem.findMany({ where: { type: { in: scopedCatalogTypes as Prisma.EnumCatalogTypeFilter['in'] } }, select: { id: true, code: true, name: true, parentCode: true, type: true, metadataJson: true } }),
+      db.driverManagementUnit.findMany({ where: scope.complexCode ? { complexCode: scope.complexCode } : {}, select: { id: true, parentId: true, code: true, name: true, complexCode: true, enterpriseCatalogId: true, regionCatalogId: true } }),
+      db.catalogItem.findMany({ where: { type: { in: scopedCatalogTypes as Prisma.EnumCatalogTypeFilter['in'] } }, select: organizationCatalogSelect }),
     ]);
     const regions = catalogs.filter(row => row.type === 'REGION' && (!scope.complexCode || row.parentCode === scope.complexCode) &&
       [row.code, (row.metadataJson as { vehicleRegionCode?: string } | null)?.vehicleRegionCode].includes(scope.regionCode));
@@ -57,10 +58,13 @@ async function references(db: PrismaClient, scope: HeaderViewScope) {
       selectedUnits = selectedUnits.filter(row => descendants.has(row.id));
     }
     const selectedCodes = new Set(scope.unitId ? selectedUnits.map(row => row.code) : scope.regionCode ? regions.map(row => row.code) : scope.complexCode ? [scope.complexCode] : []);
-    const catalogIds = new Set<string>();
+    const tree = organizationCatalogTree(catalogs.filter(row => organizationCatalogTypes.some(type => type === row.type)));
+    const broadComplexes = !scope.unitId && !scope.regionCode && scope.complexCode ? [scope.complexCode] : [];
+    const catalogIds = tree.branchIds(units, selectedUnits.map(row => row.id), broadComplexes);
+    const nonOrganization = catalogs.filter(row => !organizationCatalogTypes.some(type => type === row.type));
     for (let previous = -1; previous !== selectedCodes.size;) {
       previous = selectedCodes.size;
-      for (const row of catalogs) if (selectedCodes.has(row.code) || row.parentCode && selectedCodes.has(row.parentCode)) {
+      for (const row of nonOrganization) if (selectedCodes.has(row.code) || row.parentCode && selectedCodes.has(row.parentCode)) {
         selectedCodes.add(row.code); catalogIds.add(row.id);
       }
     }
@@ -101,8 +105,8 @@ export async function headerScopeWhere(db: PrismaClient, model: string, scope: H
   }
   if (model === 'CatalogItem') {
     const refs = await references(db, scope);
-    return { OR: [{ type: { notIn: scopedCatalogTypes } }, { type: 'COMPLEX', ...(complexCode ? { code: complexCode } : {}) },
-      { type: { in: scopedCatalogTypes.filter(type => type !== 'COMPLEX') }, id: { in: refs.catalogIds } }] };
+    return { OR: [{ type: { notIn: scopedCatalogTypes } },
+      { type: { in: scopedCatalogTypes }, id: { in: refs.catalogIds } }] };
   }
   if (model === 'EmployeeRecord' || model === 'PersonnelRecord') {
     const names = unitFilter ? (await references(db, scope)).unitNames : [];

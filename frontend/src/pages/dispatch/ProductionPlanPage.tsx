@@ -1593,7 +1593,7 @@ export const ProductionPlanPage: React.FC = () => {
                     <th className="py-2.5 px-2 text-center w-24">Nhu cầu xe</th>
                     <th className="py-2.5 px-2 text-center w-24">Lịch thực hiện</th>
                     <th className="py-2.5 px-2 text-center w-24">Trạng thái</th>
-                    <th className="py-2.5 px-2 text-center w-24">Thao tác</th>
+                    <th className="py-2.5 px-2 text-center w-24">Tác vụ</th>
                   </tr>
                 </thead>
                 <tbody>

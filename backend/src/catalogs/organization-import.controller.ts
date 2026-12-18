@@ -11,14 +11,14 @@ import { OrganizationImportService } from './organization-import.service';
 
 @Controller('catalogs/organization')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(Role.SUPER_ADMIN)
-@CatalogWrite()
+@Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
+@CatalogWrite('edit', { allowPermissionGroup: true })
 export class OrganizationImportController {
   constructor(private readonly service: OrganizationImportService) {}
   @Post('preview')
   preview(@Body() dto: OrganizationImportDto, @CurrentUser() actor) {
     assertCatalogApplication(actor, 'COMPLEX');
-    return this.service.preview(dto);
+    return this.service.preview(dto, actor);
   }
   @Post('apply')
   apply(@Body() dto: OrganizationImportDto, @CurrentUser() actor) {

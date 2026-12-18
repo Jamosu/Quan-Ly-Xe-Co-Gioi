@@ -1,9 +1,9 @@
-import { driveLinkError } from '../../utils/documentLinks';
+import { httpsLinkError } from '../../utils/documentLinks';
 import { CreationIdentity } from '../../utils/fleetCodeSuggestion';
 import { VehicleFuelHistory } from './VehicleFuelHistory';
 import { VehicleMeterControl } from './VehicleMeterControl';
-import { usePermissions } from '../../store/usePermissions';
-import { useFleetStatusCatalog, vehicleStatusName } from '../../store/useFleetStatusCatalog';
+import { useCanPauseFleetAsset, usePermissions } from '../../store/usePermissions';
+import { fleetProfileTechnicalStatus, useFleetStatusCatalog, vehicleStatusName } from '../../store/useFleetStatusCatalog';
 import { fuelQuotaForMeter } from '../../../../backend/src/common/utils/fuel-quota-meter';
 import { SelectText } from '../common/SelectText';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
@@ -36,7 +36,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 
-import { assetCodeConflict, assetCodeDisplay, receptionAgeError, receptionConditionValid, RECEPTION_CONDITION_LABEL } from '../../utils/fleetReception';
+import { assetCodeConflict, assetCodeDisplay, receptionAgeError, receiptYearsUnchanged, receptionConditionValid, RECEPTION_CONDITION_LABEL } from '../../utils/fleetReception';
 import { RentalFields } from './RentalFields';
 import { isDailyVehicleWorking } from '../../utils/fleetAssets';
 import { useAppStore } from '../../store/useAppStore';
@@ -59,8 +59,8 @@ interface EditVehicleModalProps {
 
 const vehicleEditStatus = (vehicle: VehicleProfile) => {
   if (isDailyVehicleWorking(vehicle)) return 'HOAT_DONG';
-  if (vehicle.conditionStatus === 'Hư hỏng') return 'HU_HONG';
-  return vehicle.rawStatus || ({ active: 'HOAT_DONG', standby: 'TAM_DUNG', maintenance: 'BAO_DUONG', repair: 'SUA_CHUA', idle: 'CHO_PHAN_CONG' }[vehicle.status]);
+  const status = vehicle.rawStatus || ({ active: 'HOAT_DONG', standby: 'TAM_DUNG', maintenance: 'BAO_DUONG', repair: 'SUA_CHUA', workshop: 'DANG_XU_LY_XUONG', idle: 'CHO_PHAN_CONG' }[vehicle.status]);
+  return status;
 };
 
 type EditTab = 'identity' | 'location' | 'technical' | 'status';
@@ -99,6 +99,7 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
   const initialVehicleStatus = useRef('');
   const role = useAppStore(state => state.currentUser?.role);
   const groupCode = usePermissions(state => state.access?.groupCode);
+  const canPause = useCanPauseFleetAsset();
   const canChangeQuota = role === 'SUPER_ADMIN' || groupCode === 'A03';
   const [quotaUrl, setQuotaUrl] = useState('');
   const [quotaReason, setQuotaReason] = useState('');
@@ -373,6 +374,13 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
       return;
     }
 
+    const imageUrl = formData.imageUrl.trim();
+    if (imageUrl && imageUrl !== vehicle?.imageUrl && httpsLinkError(imageUrl)) {
+      setErrorMessage('Dán liên kết HTTPS của ảnh thiết bị.');
+      setActiveTab('status');
+      return;
+    }
+
     if (!formData.code.trim()) {
       setErrorMessage('Vui lòng nhập "Mã MMTB mới" tại Tab 1 (Định danh & Sở hữu).');
       setActiveTab('identity');
@@ -396,9 +404,12 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
       return;
     }
 
+    const quotaHour = attributes.fuelQuotaHour ?? String(fuelQuotaForMeter(vehicle, 'HOURS') ?? '');
+    const quotaKm = attributes.fuelQuotaKm ?? String(fuelQuotaForMeter(vehicle, 'KM') ?? '');
+    if (quotaHour.trim() !== '' && quotaKm.trim() !== '') { setErrorMessage('Mỗi xe chỉ được có một định mức: lít/giờ hoặc lít/km. Xóa định mức đang có trước khi nhập loại còn lại.'); setActiveTab('status'); return; }
     const quotaChanged = !isCreateMode && (['fuelQuotaHour', 'fuelQuotaKm'].some(key => attributes[key as keyof FleetCatalogAttributes] !== undefined && (!Object.prototype.hasOwnProperty.call(vehicle?.catalogAttributes || {}, key) || String(attributes[key as keyof FleetCatalogAttributes] ?? '') !== String(vehicle?.catalogAttributes?.[key as keyof FleetCatalogAttributes] ?? ''))) || String(formData.fuelQuotaRate ?? '') !== String(vehicle?.fuelQuotaRate ?? ''));
-    if (quotaChanged && (!canChangeQuota || !quotaUrl.trim() || !!driveLinkError(quotaUrl) || !quotaReason.trim())) { setErrorMessage('Chuyên viên Ban Cơ giới cần link Google Drive của biên bản và lý do khi sửa định mức.'); setActiveTab('status'); return; }
-    const yearError = receptionAgeError(attributes, formData.purchaseCondition, formData.manufactureYear, !!formData.purchaseCondition && (isCreateMode || formData.purchaseCondition !== (vehicle?.purchaseCondition || '')));
+    if (quotaChanged && (!canChangeQuota || !quotaUrl.trim() || !!httpsLinkError(quotaUrl) || !quotaReason.trim())) { setErrorMessage('Chuyên viên Ban Cơ giới cần link HTTPS của biên bản và lý do khi sửa định mức.'); setActiveTab('status'); return; }
+    const yearError = !isCreateMode && receiptYearsUnchanged(attributes, vehicle?.catalogAttributes) ? '' : receptionAgeError(attributes, formData.purchaseCondition, formData.manufactureYear, !!formData.purchaseCondition && (isCreateMode || formData.purchaseCondition !== (vehicle?.purchaseCondition || '')));
     if (yearError) { setErrorMessage(yearError); setActiveTab('identity'); return; }
 
     const resolvedUnit = managementUnits.find(
@@ -455,14 +466,13 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
         fuelQuotaUnit: formData.fuelQuotaUnit,
         fuelTankCapacity: formData.fuelTankCapacity !== undefined && formData.fuelTankCapacity !== null && !isNaN(Number(formData.fuelTankCapacity)) ? Number(formData.fuelTankCapacity) : isCreateMode ? undefined : null,
         status: isCreateMode ? 'CHO_PHAN_CONG'
-          : formData.status === initialVehicleStatus.current ? undefined : formData.status === 'HU_HONG' ? 'SUA_CHUA' : formData.status,
+          : formData.status === initialVehicleStatus.current ? undefined : formData.status,
         statusChangeReason: !isCreateMode && formData.status !== initialVehicleStatus.current ? statusChangeReason.trim() : undefined,
-        conditionStatus: formData.status !== initialVehicleStatus.current && formData.status === 'HU_HONG' ? 'Hư hỏng'
-          : formData.status !== initialVehicleStatus.current && formData.status === 'SUA_CHUA' ? 'Hư hỏng / Đang sửa chữa'
+        conditionStatus: formData.status !== initialVehicleStatus.current && formData.status === 'SUA_CHUA' ? 'Hư hỏng'
             : isCreateMode || formData.conditionStatus !== (vehicle?.conditionStatus || 'Bình thường') ? formData.conditionStatus.trim() || undefined : undefined,
         totalMachineHours: isCreateMode && formData.totalMachineHours != null ? Number(formData.totalMachineHours) : undefined,
         odoKm: isCreateMode && formData.odoKm != null ? Number(formData.odoKm) : undefined,
-        imageUrl: formData.imageUrl.trim() || undefined,
+        imageUrl: imageUrl || undefined,
         notes: formData.notes.trim() || (isCreateMode ? undefined : null),
       };
 
@@ -511,61 +521,53 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
   };
 
   if (!isOpen) return null;
+  const rentalFields = attributes.ownership === 'THUÊ' && <RentalFields value={rental} onChange={setRental} required={isCreateMode} requireContractNumber={isCreateMode} />;
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
       title={isCreateMode ? 'Thêm Xe/MMTB' : `Cập nhật Xe/MMTB: ${vehicle?.internalCode}`}
-      subtitle={isCreateMode ? 'Khai báo định danh và kỹ thuật; hồ sơ mới chưa phân bổ' : 'Cập nhật hồ sơ; thay đổi đơn vị qua Phân bổ & Điều chuyển'}
-      size="xl"
+      subtitle={isCreateMode ? (defaultOwnership === 'THUÊ' ? 'Xe thuê · Chưa phân bổ' : 'Xe thuộc khu liên hợp · Chưa phân bổ') : 'Cập nhật hồ sơ; thay đổi đơn vị qua Phân bổ & Điều chuyển'}
+      size={isCreateMode ? '3xl' : 'xl'}
       footer={
         <div className="flex items-center justify-between w-full">
           <div className="text-xs text-slate-500 font-medium">
             {isCreateMode ? (
-              <span className="text-emerald-700 font-bold">Thêm mới MMTB vào hệ thống</span>
+              <span className="hidden sm:inline"><span className="text-rose-600">*</span> Thông tin bắt buộc</span>
             ) : (
               <>Mã ID hệ thống: <span className="font-mono font-bold text-slate-700">{vehicle?.id}</span></>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 whitespace-nowrap">
             <Button
               type="button"
               variant="outline"
               onClick={onClose}
               disabled={saving}
-              className="h-9 px-4 text-xs font-bold"
+              className="h-9 px-4 text-sm font-bold"
             >
               Hủy bỏ
             </Button>
             <Button
               type="button"
               onClick={handleSubmit}
+              icon={saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               disabled={saving || (isCreateMode && (createDisabled || generatingCode))}
-              className="h-9 px-5 text-xs font-bold bg-[#15803d] hover:bg-[#166534] text-white shadow-md inline-flex items-center gap-1.5"
+              className="h-9 px-4 text-sm font-bold bg-[#15803d] hover:bg-[#166534] text-white shadow-md inline-flex items-center gap-1.5"
             >
-              {saving ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Đang lưu...
-                </>
-              ) : (
-                <>
-                  <Save className="h-4 w-4" />
-                  {isCreateMode ? 'Thêm mới phương tiện' : 'Lưu thay đổi'}
-                </>
-              )}
+              {saving ? 'Đang lưu...' : isCreateMode ? 'Thêm mới phương tiện' : 'Lưu thay đổi'}
             </Button>
           </div>
         </div>
       }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className={isCreateMode ? 'fleet-create-form space-y-3' : 'space-y-4'}>
         {classification && <fieldset disabled={saving}>{classification}</fieldset>}
         {vehicle?.catalogAttributes?.classificationReview && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Chờ đối chiếu phân loại: {vehicle.catalogAttributes.classificationReview}</p>}
         {/* Alerts */}
         {errorMessage && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-800 flex items-center gap-2">
+          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-800 flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
             <span>{errorMessage}</span>
           </div>
@@ -579,7 +581,7 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
         )}
 
         {/* Tab Navigation */}
-        <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1">
+        <div className="fleet-profile-tabs flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1">
           {[
             { key: 'identity', label: 'Định danh & Sở hữu', icon: Tag },
             { key: 'location', label: 'Khu vực & Phân bổ', icon: Building2 },
@@ -592,6 +594,7 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
               <button
                 key={tab.key}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setActiveTab(tab.key as EditTab)}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${active
                     ? 'bg-white text-emerald-800 shadow-xs ring-1 ring-slate-200/70'
@@ -606,16 +609,14 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
         </div>
 
         {/* Tab Contents Container: Cố định min-height */}
-        <div className="vehicle-profile-fields min-h-[380px] pt-1">
+        <div className={isCreateMode ? "vehicle-profile-fields" : "vehicle-profile-fields min-h-[380px] pt-1"}>
           {/* TAB 1: ĐỊNH DANH & SỞ HỮU */}
           {activeTab === 'identity' && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className={creationIdentity ? "fleet-identifiers grid gap-3 sm:grid-cols-3" : "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"}>
               {isCreateMode && <>
                 <div>
-                  <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
-                    Khu liên hợp
-                  </label>
-                  <SearchableSelect
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">Khu liên hợp <span className="text-rose-500">*</span></label>
+                  <SearchableSelect ariaLabel="Khu liên hợp"
                     value={formData.complexCode}
                     disabled={!isCreateMode && (!!vehicle?.managementUnitId || !!vehicle?.assignedUnitCode)}
                     onChange={(val) => handleComplexChange(val)}
@@ -633,7 +634,7 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
                   <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
                     Mã MMTB mới <span className="text-rose-500">*</span>
                   </label>
-                  {isCreateMode && (
+                  {isCreateMode && (!creationIdentity || !!creationIdentity.code) && (
                     <button
                       type="button"
                       disabled={!formData.vehicleTypeId || generatingCode || (!!creationIdentity && !creationIdentity.code)}
@@ -642,28 +643,23 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
                       title={creationIdentity ? "Điền lại mã nhỏ nhất còn trống theo tên đã chọn" : "Tự động tạo mã tiếp theo theo chủng loại xe"}
                     >
                       <RefreshCw className={`h-2.5 w-2.5 ${generatingCode ? 'animate-spin' : ''}`} />
-                      {creationIdentity ? 'Lấy mã gợi ý' : 'Tự sinh mã'}
+                      {creationIdentity ? 'Gợi ý' : 'Tự sinh mã'}
                     </button>
                   )}
                 </div>
                 <div className="relative">
                   <input
                     type="text"
+                    aria-label="Mã MMTB mới"
                     value={formData.code}
                     onChange={(e) => handleChange('code', e.target.value)}
                     placeholder="VD: CHT-MĐA-071"
-                    className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-mono font-bold text-slate-900 outline-none focus:border-primary focus:bg-white pr-20"
+                    className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-mono font-bold text-slate-900 outline-none focus:border-primary focus:bg-white"
                     required
                   />
-                  {isCreateMode && (
-                    <span className="absolute right-2 top-1/2 -translate-y-1/2 rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-800 pointer-events-none">
-                      {creationIdentity && formData.code !== creationIdentity.code ? 'Mã nhập tay' : 'Gợi ý mã trống'}
-                    </span>
-                  )}
                 </div>
               </div>
 
-              {creationIdentity && <p role="status" className="rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-xs text-emerald-900 sm:col-span-2 lg:col-span-3">{creationIdentity.reason}</p>}
               {(!isCreateMode || (!classification && !initialType)) && (
                 <div>
                   <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
@@ -701,6 +697,7 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
                 </label>
                 <input
                   type="text"
+                  aria-label="Mã MMTB cũ"
                   value={formData.oldCode}
                   onChange={(e) => handleChange('oldCode', e.target.value)}
                   placeholder="VD: MĐ-012"
@@ -718,7 +715,7 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
                   readOnly={assetCodeConflict(vehicle || {})}
                   value={assetCodeConflict(vehicle || {}) ? assetCodeDisplay(vehicle!) : formData.bravoCode}
                   onChange={(e) => handleChange('bravoCode', e.target.value)}
-                  placeholder="VD: ATT-A23-0025"
+                  placeholder={isCreateMode ? "ATT-A23-0025" : "VD: ATT-A23-0025"}
                   className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-mono text-slate-900 outline-none focus:border-primary focus:bg-white"
                 />
               </div>
@@ -729,6 +726,7 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
                 </label>
                 <input
                   type="text"
+                  aria-label="Biển số xe / Đăng ký"
                   value={formData.plate}
                   onChange={(e) => handleChange('plate', e.target.value)}
                   placeholder="VD: 70C-12345"
@@ -754,6 +752,8 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
             </div>
           )}
 
+          {activeTab === 'identity' && creationIdentity?.name.trim() && <p role="status" className="mt-1.5 text-xs text-slate-500">{creationIdentity.reason}</p>}
+          {activeTab === 'identity' && isCreateMode && rentalFields}
           {activeTab === 'identity' && <FleetProfileCatalogFields workItems={(masterTypes.find(type => type.id === formData.vehicleTypeId) || (initialType?.id === formData.vehicleTypeId ? initialType : undefined))?.allowedWorkItems} items={profileCatalogs.items} value={attributes} onChange={setAttributes} creating={isCreateMode} legacyContractStatus={vehicle?.contractStatus} purchaseCondition={formData.purchaseCondition} manufactureYear={formData.manufactureYear} rentalStartDate={attributes.ownership === 'THUÊ' ? rental.rentalStartDate : undefined} reception={<>
             <div>
               <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
@@ -776,6 +776,7 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
                   Nhà cung cấp mua sắm
                 </label>
                 <SearchableSelect
+                  ariaLabel="Nhà cung cấp mua sắm"
                   value={formData.supplier}
                   onChange={(val) => handleChange('supplier', val)}
                   options={catalogOptions(profileCatalogs.items, 'SUPPLIER', formData.supplier)}
@@ -791,6 +792,7 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
                 Pháp nhân sở hữu
               </label>
               <SearchableSelect
+                ariaLabel="Pháp nhân sở hữu"
                 value={formData.companyOwner}
                 onChange={(val) => handleChange('companyOwner', val)}
                 options={catalogOptions(profileCatalogs.items, 'COMPANY_OWNER', formData.companyOwner)}
@@ -800,7 +802,7 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
               />
             </div>
           </>} />}
-          {activeTab === 'identity' && attributes.ownership === 'THUÊ' && <RentalFields value={rental} onChange={setRental} required={isCreateMode} requireContractNumber={isCreateMode} />}
+          {activeTab === 'identity' && !isCreateMode && rentalFields}
           {profileCatalogs.error && <p role="alert" className="text-xs text-rose-700">{profileCatalogs.error}</p>}
           {/* TAB 2: KHU VỰC & PHÂN BỔ */}
           {!isCreateMode && activeTab === 'location' && (
@@ -1011,7 +1013,7 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
 
               <label className="block text-sm font-semibold text-slate-600">Năng suất định mức
                 <input aria-label="Năng suất định mức" type="text" maxLength={191} value={formData.productivity} onChange={e => handleChange('productivity', e.target.value)} placeholder="Ví dụ: 4 ha/8h hoặc 50 buồng/giờ" className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 px-3 py-2 text-base sm:text-sm" />
-                <span className="mt-1 block text-xs font-normal">Đối chiếu theo đơn vị trong nhật ký. Bản ghi cũ giữ định mức đã lưu.</span>
+                {!isCreateMode && <span className="mt-1 block text-xs font-normal">Đối chiếu theo đơn vị trong nhật ký. Bản ghi cũ giữ định mức đã lưu.</span>}
               </label>
               <div>
                 <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
@@ -1038,23 +1040,35 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
                   className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-mono text-slate-900 outline-none focus:border-primary focus:bg-white"
                 />
               </div>
+              {isCreateMode && <>
+                <label>Kích thước (dài × rộng × cao)
+                  <input type="text" maxLength={191} value={formData.dimensions} placeholder="VD: 7.235 × 2.496 × 3.351 mm" onChange={e => handleChange("dimensions", e.target.value)} className="mt-1 w-full border border-slate-200" />
+                </label>
+                <label className="col-span-full">Thông số kỹ thuật
+                  <textarea rows={2} value={formData.technicalSpecs} placeholder="Tải trọng, dung tích, cấu hình hoặc thông số khác" onChange={e => handleChange("technicalSpecs", e.target.value)} className="mt-1 w-full border border-slate-200 p-2" />
+                </label>
+              </>}
             </div>
           )}
 
           {/* TAB 4: NHIÊN LIỆU & TRẠNG THÁI */}
           {activeTab === 'status' && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 pt-1">
-              {([['fuelQuotaHour', 'Định mức theo giờ (Lít/h)'], ['fuelQuotaKm', 'Định mức theo km (Lít/km)']] as const).map(([key, label]) => <div key={key}>
+              {([['fuelQuotaHour', 'Định mức theo giờ (Lít/h)'], ['fuelQuotaKm', 'Định mức theo km (Lít/km)']] as const).map(([key, label]) => {
+                const values = { fuelQuotaHour: attributes.fuelQuotaHour ?? String(fuelQuotaForMeter(vehicle, 'HOURS') ?? ''), fuelQuotaKm: attributes.fuelQuotaKm ?? String(fuelQuotaForMeter(vehicle, 'KM') ?? '') };
+                const other = key === 'fuelQuotaHour' ? 'fuelQuotaKm' : 'fuelQuotaHour';
+                const locked = values[other].trim() !== '' && values[key].trim() === '';
+                return <div key={key}>
                 <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wider text-slate-600" htmlFor={key}>{label}</label>
-                <input id={key} disabled={!isCreateMode && !canChangeQuota} type="text" inputMode="decimal" value={attributes[key] ?? String(fuelQuotaForMeter(vehicle, key === 'fuelQuotaHour' ? 'HOURS' : 'KM') ?? '')} onChange={event => setAttributes({ ...attributes, [key]: event.target.value.replace(',', '.') })} placeholder="Để trống nếu không áp dụng" className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs outline-none focus:border-primary focus:bg-white" />
-                <p className="mt-1 text-xs text-slate-500">Có thể khai báo một hoặc cả hai định mức. Số 0 vẫn là định mức đã khai báo.</p>
-              </div>)}
+                <input id={key} disabled={(!isCreateMode && !canChangeQuota) || locked} type="text" inputMode="decimal" value={values[key]} onChange={event => setAttributes({ ...attributes, ...values, [key]: event.target.value.replace(',', '.') })} placeholder="Để trống nếu không áp dụng" className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs outline-none focus:border-primary focus:bg-white disabled:cursor-not-allowed disabled:opacity-50" />
+                <p className="mt-1 text-xs text-slate-500">{locked ? 'Xóa giá trị ở ô còn lại để nhập.' : isCreateMode ? (key === 'fuelQuotaHour' ? 'Chỉ nhập một định mức theo giờ hoặc km.' : 'Số 0 vẫn được tính là đã nhập.') : 'Chỉ dùng một loại định mức. Số 0 vẫn được tính là đã nhập.'}</p>
+              </div>; })}
               {!isCreateMode && <div className="space-y-2 rounded-xl border border-emerald-200 p-3 sm:col-span-3">
                 <h3 className="text-sm font-bold">Minh chứng thay đổi định mức nhiên liệu</h3>
                 <p className="text-xs text-slate-500">Ban Cơ giới cần minh chứng khi đổi định mức. Mức mới áp dụng khi lưu.</p>
                 {canChangeQuota && <>
                   <label className="block text-xs font-semibold">Lý do / Nội dung kiểm tra<textarea aria-label="Lý do thay đổi định mức" maxLength={2000} value={quotaReason} onChange={e => setQuotaReason(e.target.value)} className="mt-1 min-h-16 w-full rounded-xl border p-2" /></label>
-                  <label className="block text-xs font-semibold">Liên kết Google Drive của biên bản<input aria-label="Đường dẫn minh chứng định mức" type="url" maxLength={2048} value={quotaUrl} onChange={e => setQuotaUrl(e.target.value)} placeholder="https://drive.google.com/..." className="mt-1 block w-full min-w-0 rounded-xl border p-3 text-base font-normal" /><span className="mt-1 block text-xs font-normal text-slate-500">Cấp quyền xem trên Drive cho người kiểm tra hồ sơ.</span></label>
+                  <label className="block text-xs font-semibold">Liên kết HTTPS của biên bản<input aria-label="Đường dẫn minh chứng định mức" type="url" maxLength={2048} value={quotaUrl} onChange={e => setQuotaUrl(e.target.value)} placeholder="https://..." className="mt-1 block w-full min-w-0 rounded-xl border p-3 text-base font-normal" /><span className="mt-1 block text-xs font-normal text-slate-500">Cấp quyền xem cho người kiểm tra hồ sơ.</span></label>
                 </>}
                 <VehicleFuelHistory vehicleId={Number(String(vehicle?.id).replace(/\D/g, ''))} />
               </div>}
@@ -1083,27 +1097,23 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
                 <SelectText
                   aria-label="Trạng thái hệ thống"
                   value={formData.status}
-                  disabled={isCreateMode || role === 'WORKSHOP_MANAGER' || initialVehicleStatus.current === 'DANG_XU_LY_XUONG' || vehicle?.isLiquidated}
+                  disabled={isCreateMode || role === 'WORKSHOP_MANAGER' || vehicle?.isLiquidated}
                   onChange={value => handleChange('status', value)}
                   className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800 outline-none focus:border-primary focus:bg-white"
                 >
-                  <option value="TAM_DUNG">{vehicleStatusName('TAM_DUNG')}</option>
+                  {formData.status === 'HOAT_DONG' && <option value="HOAT_DONG" disabled>{vehicleStatusName('HOAT_DONG')}</option>}
+                  {(canPause || formData.status === 'TAM_DUNG') && <option value="TAM_DUNG" disabled={!canPause}>{vehicleStatusName('TAM_DUNG')}</option>}
                   <option value="CHO_PHAN_CONG">{vehicleStatusName('CHO_PHAN_CONG')}</option>
-                  <option value="BAO_DUONG">{vehicleStatusName('BAO_DUONG')}</option>
-                  <option value="HU_HONG">Hư hỏng</option>
-                  <option value="SUA_CHUA">{vehicleStatusName('SUA_CHUA')}</option>
-                  {formData.status === 'DANG_XU_LY_XUONG' && <option value="DANG_XU_LY_XUONG">{vehicleStatusName('DANG_XU_LY_XUONG')}</option>}
+                  {Object.entries(fleetProfileTechnicalStatus).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
                 </SelectText>
                 {!isCreateMode && formData.status !== initialVehicleStatus.current && <label className="mt-2 block text-xs font-semibold">
                   Lý do đổi trạng thái
                   <input value={statusChangeReason} onChange={event => setStatusChangeReason(event.target.value)} required maxLength={1000}
                     className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
                 </label>}
-                <p className="mt-1 text-xs text-slate-500">{initialVehicleStatus.current === 'DANG_XU_LY_XUONG'
-                  ? 'Hoàn tất nghiệm thu và bàn giao trên phiếu xưởng để xe trở lại vận hành.'
-                  : ['BAO_DUONG', 'SUA_CHUA', 'HU_HONG'].includes(initialVehicleStatus.current || '')
-                    ? 'Khi đã xử lý xong, chọn Đang chờ vận hành, nhập lý do rồi lưu. Phiếu kỹ thuật hoặc tạm giữ còn hiệu lực cần được xử lý trước.'
-                    : 'Hệ thống hiển thị Đang làm việc theo lịch được giao trong ngày, đến trước 17:00.'}</p>
+                {!isCreateMode && <p className="mt-1 text-xs text-slate-500">{Object.prototype.hasOwnProperty.call(fleetProfileTechnicalStatus, initialVehicleStatus.current)
+                    ? 'Khi đã xử lý xong, chọn Đang chờ vận hành, nhập lý do rồi lưu.'
+                    : 'Hệ thống hiển thị Đang làm việc theo lịch được giao trong ngày, đến trước 17:00.'}</p>}
               </div>
 
 
@@ -1123,16 +1133,19 @@ export const EditVehicleModal: React.FC<EditVehicleModalProps> = ({
                 />
               </div>
 
+              {isCreateMode && <label>Số km ban đầu (ODO)
+                <input type="number" step="any" value={formData.odoKm ?? ""} onChange={e => handleChange("odoKm", e.target.value === "" ? undefined : Number(e.target.value))} className="mt-1 w-full border border-slate-200" />
+              </label>}
               {!isCreateMode && vehicle && <VehicleMeterControl vehicle={vehicle} onSaved={updated => { setFormData(current => ({ ...current, totalMachineHours: updated.currentEngineHours, odoKm: updated.currentOdoKm })); onSuccess(updated); }} />}
               <div className="sm:col-span-3">
                 <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
-                  Link hình ảnh thiết bị (Image URL)
+                  Liên kết HTTPS của ảnh thiết bị
                 </label>
                 <input
                   type="text"
                   value={formData.imageUrl}
                   onChange={(e) => handleChange('imageUrl', e.target.value)}
-                  placeholder="VD: https://thacoagri.vn/images/mmtb/sk200.jpg"
+                  placeholder="https://..."
                   className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none focus:border-primary focus:bg-white"
                 />
               </div>

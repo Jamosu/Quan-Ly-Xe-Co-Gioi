@@ -5,7 +5,7 @@ import { Button } from '../common/Button';
 import { TableRowActions } from '../common/TableRowActions';
 
 interface Lane { items: ExplanationSummary[]; total: number; page: number; loading: boolean; error: string }
-const colors: Record<string, string> = { WAITING: 'border-t-amber-400', SUBMITTED: 'border-t-blue-500', SUPPLEMENT: 'border-t-orange-500', CLOSED: 'border-t-emerald-500' };
+const colors: Record<string, string> = { WAITING: 'border-t-amber-400', SUBMITTED: 'border-t-blue-500', SUPPLEMENT: 'border-t-orange-500', WAITING_RECALL: 'border-t-violet-500', CLOSED: 'border-t-emerald-500' };
 
 export function ExplanationKanban({ query, onOpen }: { query: ExplanationQuery; onOpen: (id: number) => void }) {
   const [lanes, setLanes] = useState<Record<string, Lane>>({}), revision = useRef(0);
@@ -26,7 +26,7 @@ export function ExplanationKanban({ query, onOpen }: { query: ExplanationQuery; 
     refresh(); window.addEventListener('thaco_refresh_current_page', refresh);
     return () => { revision.current++; window.removeEventListener('thaco_refresh_current_page', refresh); };
   }, [search, complexCode, direction, status]);
-  return <section aria-label="Kanban giải trình của chuyên viên" className="grid min-w-0 grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-4">
+  return <section aria-label="Kanban giải trình của chuyên viên" className="grid min-w-0 grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-5">
     {statuses.map(key => {
       const lane = lanes[key];
       return <section key={key} aria-label={EXPLANATION_STATES[key]} className={`min-w-0 space-y-3 rounded-xl border border-t-4 bg-slate-50 p-3 ${colors[key]}`}>
@@ -36,7 +36,7 @@ export function ExplanationKanban({ query, onOpen }: { query: ExplanationQuery; 
           {!lane.items.length && !lane.error && <p className="py-4 text-sm text-slate-500">Chưa có hồ sơ.</p>}
           {lane.items.map(row => <article key={row.id} className="min-w-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3">
             <p className="flex flex-wrap gap-x-2 break-words text-xs text-slate-600"><strong className="text-emerald-800">GT-{row.id}</strong><span className="min-w-0">{row.unitName}</span></p>
-            <h3 className="break-words text-sm font-bold">{row.assetCode} · {row.assetName}</h3>
+            <h3 className="break-words text-sm font-bold">{(row.alertCount ?? 0) > 1 ? `${row.alertCount} mục vi phạm` : `${row.assetCode} · ${row.assetName}`}</h3>
             <p className="break-words text-sm">{row.title}</p>
             {row.automatic && !row.recipientId && ['WAITING', 'SUPPLEMENT'].includes(row.status) && <p className="text-xs font-semibold text-amber-800">Chưa có A04 nhận phiếu</p>}
             {row.dueAt && <p className="text-xs text-slate-600">Hạn · {new Date(row.dueAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Bangkok' })}

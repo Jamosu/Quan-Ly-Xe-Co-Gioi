@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { FileText, Printer } from 'lucide-react';
 import { fleetOperationsApi, VehicleMonthBase, VehicleMonthDiary, VehicleMonthFuel, VehicleMonthQuery } from '../../api/fleetOperationsApi';
 import { apiErrorMessage } from '../../api/apiError';
@@ -130,8 +130,7 @@ export function VehicleDayPage({ fuel = false }: { fuel?: boolean }) {
   const assetOptions = available.map(asset => ({ value: asset.assetKey, label: `${asset.code} · ${asset.name}` }));
   const canOutput = canUsePath(fuel ? fuelPath : activityPath, 'export');
   const outputDisabled = !active || !assetKey || loading || !!exporting;
-  const otherPath = fuel ? activityPath : fuelPath;
-  const otherParams = new URLSearchParams({ month, ...(assetKey ? { assetKey } : {}), ...(unit ? { unit: String(unit) } : {}) });
+
 
   return <div className="min-w-0 space-y-4">
     <h1 className="sr-only">{fuel ? 'Bảng kê nhiên liệu xe' : 'Nhật ký hoạt động xe'}</h1>
@@ -142,12 +141,11 @@ export function VehicleDayPage({ fuel = false }: { fuel?: boolean }) {
         </div>
         <label className="text-sm font-semibold text-slate-700">Tháng báo cáo<input aria-label="Tháng báo cáo" type="month" max={currentMonth} value={month} onChange={event => change('month', event.target.value)} className="mt-1 block h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-base" /></label>
       </div>
-      <div className="mt-3 flex flex-wrap justify-end gap-2">
-        {canUsePath(otherPath) && <Link to={`${otherPath}?${otherParams}`} className="inline-flex min-h-10 items-center rounded-xl border border-slate-200 px-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">{fuel ? 'Nhật ký hoạt động xe' : 'Bảng kê nhiên liệu xe'}</Link>}
-        {canOutput && <Button variant="outline" disabled={outputDisabled} icon={<Printer className="h-4 w-4" />} onClick={() => outputMonth('print')}>{exporting === 'print' ? 'Đang chuẩn bị…' : 'In chi tiết'}</Button>}
-        {canOutput && <Button variant="outline" disabled={outputDisabled} icon={<FileText className="h-4 w-4" />} onClick={() => outputMonth('word')}>{exporting === 'word' ? 'Đang xuất Word…' : 'Xuất Word'}</Button>}
-        {canOutput && <ExcelExportProgressButton phase={excelPhase} disabled={outputDisabled} onClick={() => outputMonth('excel')} />}
-      </div>
+      {canOutput && <div className="mt-3 flex flex-wrap justify-end gap-2">
+        <Button variant="outline" disabled={outputDisabled} icon={<Printer className="h-4 w-4" />} onClick={() => outputMonth('print')}>{exporting === 'print' ? 'Đang chuẩn bị…' : 'In chi tiết'}</Button>
+        <Button variant="outline" disabled={outputDisabled} icon={<FileText className="h-4 w-4" />} onClick={() => outputMonth('word')}>{exporting === 'word' ? 'Đang xuất Word…' : 'Xuất Word'}</Button>
+        <ExcelExportProgressButton phase={excelPhase} disabled={outputDisabled} onClick={() => outputMonth('excel')} />
+      </div>}
     </section>
     {!validMonth && <p role="alert" className="text-red-700">Chọn tháng báo cáo hợp lệ, đến tháng hiện tại.</p>}
     {validMonth && (error || exportError) && <p role="alert" className="rounded-xl bg-red-50 p-3 text-red-800">{error || exportError}</p>}

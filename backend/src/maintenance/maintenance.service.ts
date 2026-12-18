@@ -40,6 +40,9 @@ const DEFAULT_BDC1_CHECKLIST = {
   lubricate_required_points: false,
   tighten_bolts: false,
 };
+const PROFILE_MAINTENANCE_CONFIRMED = 'VEHICLE_MAINTENANCE_CONFIRMED';
+const terminalOccurrences: MaintenanceOccurrenceStatus[] = ['COMPLETED', 'CANCELLED'];
+type ProfileMaintenanceConfirmation = { actorId: number; completedAt: Date; reason: string };
 
 @Injectable()
 export class MaintenanceService {
@@ -224,12 +227,23 @@ export class MaintenanceService {
   }
 
   async refreshVehicleOccurrences(vehicleId: number) {
-    const { vehicle, standards } = await this.assignedStandards(vehicleId);
+    return this.prisma.$transaction(async db => {
+      await db.$queryRaw`SELECT id FROM vehicles WHERE id = ${vehicleId} FOR UPDATE`;
+      return this.syncVehicleOccurrences(db, vehicleId);
+    }, { timeout: 15000 });
+  }
+
+  async confirmDueOnProfileRelease(db: Prisma.TransactionClient, vehicleId: number, actorId: number, completedAt: Date, reason: string) {
+    return this.syncVehicleOccurrences(db, vehicleId, { actorId, completedAt, reason });
+  }
+
+  private async syncVehicleOccurrences(db: Prisma.TransactionClient, vehicleId: number, confirmation?: ProfileMaintenanceConfirmation) {
+    const { vehicle, standards } = await this.assignedStandards(vehicleId, db);
     if (!standards.length) {
-      await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { alertTier: MaintenanceAlertTier.GREEN } });
+      await db.vehicle.update({ where: { id: vehicleId }, data: { alertTier: MaintenanceAlertTier.GREEN } });
       return { mode: 'UNCONFIGURED', alertTier: MaintenanceAlertTier.GREEN, standards, occurrences: [] };
     }
-    return this.refreshAssetOccurrences({ ...vehicle, vehicleId, implementId: undefined }, standards);
+    return this.refreshAssetOccurrences({ ...vehicle, vehicleId, implementId: undefined }, standards, db, confirmation);
   }
 
   async refreshImplementOccurrences(implementId: number) {
@@ -266,16 +280,19 @@ export class MaintenanceService {
   private async refreshAssetOccurrences(
     asset: { vehicleId?: number; implementId?: number; code: string; plate?: string | null; unit: string; complexCode?: string; totalMachineHours: number | null; odoKm: number | null; maintenanceHourStartMeter?: number | null; maintenanceKmStartMeter?: number | null },
     standards: Awaited<ReturnType<MaintenanceService['appliedStandards']>>,
+    db: Prisma.TransactionClient = this.prisma,
+    confirmation?: ProfileMaintenanceConfirmation,
   ) {
     const { vehicleId, implementId } = asset;
     const occurrences = [];
+    const confirmed = [] as Array<{ id: number; metric: MaintenanceMetric; dueMeter: number }>;
     for (const standard of standards) {
     const currentMeter = standard.metric === MaintenanceMetric.ENGINE_HOUR ? asset.totalMachineHours : asset.odoKm;
     if (currentMeter === null || currentMeter === undefined) continue;
     const startMeter = standard.metric === MaintenanceMetric.ENGINE_HOUR ? asset.maintenanceHourStartMeter : asset.maintenanceKmStartMeter;
     const maximum = standard.milestones[standard.milestones.length - 1].meterValue;
     const cycleIndex = standard.repeatAfterMax ? Math.max(currentCycleIndex(currentMeter, maximum), Math.floor((startMeter ?? 0) / maximum)) : 0;
-    const outstanding = await this.prisma.maintenanceOccurrence.findMany({ where: { vehicleId: vehicleId ?? null, implementId: implementId ?? null, standardId: standard.id, status: { notIn: [MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED] } }, select: { cycleIndex: true } });
+    const outstanding = await db.maintenanceOccurrence.findMany({ where: { vehicleId: vehicleId ?? null, implementId: implementId ?? null, standardId: standard.id, status: { notIn: terminalOccurrences } }, select: { cycleIndex: true } });
     // Do not invent missed maintenance for cycles before policy enrollment.
     for (const cycle of new Set([cycleIndex, ...outstanding.map((item) => item.cycleIndex)])) {
     const cycleBase = cycle * maximum;
@@ -289,19 +306,22 @@ export class MaintenanceService {
       const where: Prisma.MaintenanceOccurrenceWhereUniqueInput = vehicleId
         ? { vehicleId_milestoneId_cycleIndex: { vehicleId, milestoneId: milestone.id, cycleIndex: cycle } }
         : { implementId_milestoneId_cycleIndex: { implementId: implementId!, milestoneId: milestone.id, cycleIndex: cycle } };
-      const existing = await this.prisma.maintenanceOccurrence.findUnique({ where });
+      const existing = await db.maintenanceOccurrence.findUnique({ where });
       const resumeSelection = existing?.pausedBySelection && existing.status === MaintenanceOccurrenceStatus.CANCELLED;
-      const closed = existing && !resumeSelection && ([MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED] as MaintenanceOccurrenceStatus[]).includes(existing.status);
+      const closed = existing && !resumeSelection && terminalOccurrences.includes(existing.status);
+      const completedAt = !closed && state.alertTier === MaintenanceAlertTier.RED ? confirmation?.completedAt : undefined;
+      const savedState = completedAt ? { ...state, status: MaintenanceOccurrenceStatus.COMPLETED, alertTier: MaintenanceAlertTier.GREEN, progressPercent: 100, completedAt } : state;
       const occurrence = closed
         ? existing
-        : await this.prisma.maintenanceOccurrence.upsert({
+        : await db.maintenanceOccurrence.upsert({
             where,
-            create: { vehicleId, implementId, standardId: standard.id, milestoneId: milestone.id, cycleIndex: cycle, previousDueMeter, dueMeter, ...state },
-            update: { previousDueMeter, dueMeter, ...state, pausedBySelection: false, status: existing && !resumeSelection && ([MaintenanceOccurrenceStatus.SCHEDULED, MaintenanceOccurrenceStatus.IN_SERVICE, MaintenanceOccurrenceStatus.CANCELLED] as MaintenanceOccurrenceStatus[]).includes(existing.status) ? existing.status : state.status },
+            create: { vehicleId, implementId, standardId: standard.id, milestoneId: milestone.id, cycleIndex: cycle, previousDueMeter, dueMeter, ...savedState },
+            update: { previousDueMeter, dueMeter, ...savedState, pausedBySelection: false, status: !completedAt && existing && !resumeSelection && (existing.status === 'SCHEDULED' || existing.status === 'IN_SERVICE') ? existing.status : savedState.status },
           });
       occurrences.push({ ...occurrence, milestone });
       const dedupeKey = `MAINTENANCE:OCCURRENCE:${occurrence.id}`;
-      if (!closed && state.alertTier !== MaintenanceAlertTier.GREEN) {
+      if (completedAt) confirmed.push({ id: occurrence.id, metric: standard.metric, dueMeter });
+      if (!closed && !completedAt && state.alertTier !== MaintenanceAlertTier.GREEN) {
         const unitLabel = standard.metric === MaintenanceMetric.ENGINE_HOUR ? 'giờ' : 'km';
         await this.alerts.emit({
           ruleCode: 'MAINTENANCE_BDC2_DUE', dedupeKey, sourceType: 'MaintenanceOccurrence', sourceId: String(occurrence.id),
@@ -313,18 +333,26 @@ export class MaintenanceService {
           targetUrl: `/xuong-btsc/ke-hoach?occurrenceId=${occurrence.id}`, vehicleId, implementId,
           unit: asset.unit, complexCode: asset.complexCode,
           metadataJson: { occurrenceId: occurrence.id, progressPercent: state.progressPercent, explanationRequired: state.explanationRequired },
-        });
-      } else if (state.alertTier === MaintenanceAlertTier.GREEN || closed) {
-        await this.alerts.resolveByDedupeKey(dedupeKey);
+        }, db);
+      } else {
+        await this.alerts.resolveByDedupeKey(dedupeKey, db);
       }
     }
     }
     }
-    const pending = occurrences.filter((item) => ![MaintenanceOccurrenceStatus.COMPLETED, MaintenanceOccurrenceStatus.CANCELLED].includes(item.status));
+    const pending = occurrences.filter(item => !terminalOccurrences.includes(item.status));
     const alertTier = pending.some((item) => item.alertTier === MaintenanceAlertTier.RED)
       ? MaintenanceAlertTier.RED
       : pending.some((item) => item.alertTier === MaintenanceAlertTier.AMBER) ? MaintenanceAlertTier.AMBER : MaintenanceAlertTier.GREEN;
-    if (vehicleId) await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { alertTier } });
+    if (vehicleId) {
+      const confirmedHours = confirmed.some(item => item.metric === MaintenanceMetric.ENGINE_HOUR);
+      await db.vehicle.update({ where: { id: vehicleId }, data: { alertTier, ...(confirmedHours ? { hoursSinceLastService: 0 } : {}) } });
+      if (confirmation && confirmed.length) {
+        await db.operationalAuditLog.create({ data: { entityType: 'VEHICLE', entityId: vehicleId, action: PROFILE_MAINTENANCE_CONFIRMED,
+          actorId: confirmation.actorId, createdAt: confirmation.completedAt, reason: confirmation.reason,
+          newValue: { occurrences: confirmed, totalMachineHours: asset.totalMachineHours, odoKm: asset.odoKm } } });
+      }
+    }
     return { mode: 'STANDARD', alertTier, standard: standards[0], standards, occurrences };
   }
 
@@ -561,13 +589,14 @@ export class MaintenanceService {
     const maintenance = { category: AlertCategory.MAINTENANCE };
     const diary: Prisma.AlertEventWhereInput = { OR: [{ sourceType: 'FLEET_UC19', alertType: 'MISSING' }, { alertType: 'DIARY_OVERDUE' }] };
     const orderAlerts = { occurredAt: 'desc' } as const;
-    const [{ vehicle, standards }, occurrences, bdc1Logs, records, legacyMaintenance, legacyRepairs, maintenanceAlerts, diaryAlerts, otherAlerts] = await Promise.all([
+    const [{ vehicle, standards }, occurrences, bdc1Logs, records, legacyMaintenance, legacyRepairs, profileMaintenance, maintenanceAlerts, diaryAlerts, otherAlerts] = await Promise.all([
       this.assignedStandards(vehicleId),
       this.prisma.maintenanceOccurrence.findMany({ where: { vehicleId }, include: { milestone: true, standard: true }, orderBy: { dueMeter: 'asc' } }),
       this.prisma.bdc1Log.findMany({ where: { vehicleId }, include: { performer: { select: { id: true, fullName: true } } }, orderBy: { operatingDate: 'desc' }, take: 30 }),
       this.prisma.workshopRequest.findMany({ where: { vehicleId, type: { in: [WorkshopRequestType.MAINTENANCE, WorkshopRequestType.REPAIR] } }, include: { assignedTechnician: { select: { id: true, fullName: true } }, maintenanceOccurrence: { include: { milestone: true } }, documents: true }, orderBy: { createdAt: 'desc' }, take: 50 }),
       this.prisma.maintenanceRecord.findMany({ where: { vehicleId }, select: { id: true, level: true, status: true, conclusion: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 50 }),
       this.prisma.repairTicket.findMany({ where: { vehicleId }, select: { id: true, code: true, status: true, issueDescription: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 50 }),
+      this.prisma.operationalAuditLog.findMany({ where: { entityType: 'VEHICLE', entityId: vehicleId, action: PROFILE_MAINTENANCE_CONFIRMED }, select: { id: true, reason: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 50 }),
       this.prisma.alertEvent.findMany({ where: { ...activeAlerts, ...maintenance }, orderBy: orderAlerts, take: 50 }),
       this.prisma.alertEvent.findMany({ where: { ...activeAlerts, ...diary }, orderBy: orderAlerts, take: 50 }),
       this.prisma.alertEvent.findMany({ where: { ...activeAlerts, NOT: [maintenance, diary] }, orderBy: orderAlerts, take: 50 }),
@@ -576,6 +605,7 @@ export class MaintenanceService {
       ...records.map(row => ({ key: `workshop-${row.id}`, label: row.code, description: row.issueDescription, status: row.status, date: row.createdAt })),
       ...legacyMaintenance.map(row => ({ key: `maintenance-${row.id}`, label: `Bảo dưỡng ${row.level}`, description: row.conclusion, status: row.status, date: row.createdAt })),
       ...legacyRepairs.map(row => ({ key: `repair-${row.id}`, label: row.code, description: row.issueDescription, status: row.status, date: row.createdAt })),
+      ...profileMaintenance.map(row => ({ key: `profile-maintenance-${row.id}`, label: 'Xác nhận bảo dưỡng từ hồ sơ xe', description: row.reason, status: MaintenanceStatus.COMPLETED, date: row.createdAt })),
     ].sort((a, b) => b.date.getTime() - a.date.getTime());
     const alerts = [...maintenanceAlerts, ...diaryAlerts, ...otherAlerts].sort((a, b) => +b.occurredAt - +a.occurredAt);
     return { mode: standards.length ? 'STANDARD' : 'UNCONFIGURED', hourStandardId: vehicle.maintenanceHourStandardId, kmStandardId: vehicle.maintenanceKmStandardId, totalMachineHours: vehicle.totalMachineHours, odoKm: vehicle.odoKm, standard: standards[0], standards, occurrences, bdc1Logs, records, history, alerts };

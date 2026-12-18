@@ -7,7 +7,6 @@ export const validGpsPoint = (vehicle?: GpsVehicle) =>
 
 export const tracksolidStates = ['MOVING', 'IDLE', 'STOPPED', 'OFFLINE', 'INACTIVE'] as const;
 export const gpsMotionStyles = {
-  OFFLINE_LONG: { label: 'Mất kết nối hoàn toàn', color: '#64748b', variant: 'red' },
   MOVING: { label: 'Đang di chuyển', color: '#16a34a', variant: 'green' },
   IDLE: { label: 'Dừng bật ACC', color: '#d97706', variant: 'amber' },
   STOPPED: { label: 'Dừng xe', color: '#dc2626', variant: 'red' },
@@ -26,7 +25,7 @@ export const gpsWarnings = {
 } as const;
 export type GpsWarning = keyof typeof gpsWarnings;
 
-export function gpsTrackMotion(vehicle: GpsVehicle): GpsMotion {
+export function gpsMotion(vehicle: GpsVehicle): GpsMotion {
   if (!vehicle.gpsImei) return 'UNLINKED';
   const state = vehicle.connectionState;
   if (state === 'INACTIVE' || state === 'OFFLINE' || state === 'EXPIRED') return state;
@@ -39,12 +38,12 @@ export function gpsTrackMotion(vehicle: GpsVehicle): GpsMotion {
   return vehicle.accOn === true ? 'IDLE' : vehicle.accOn === false ? 'STOPPED' : 'UNKNOWN';
 }
 export function gpsWarning(vehicle: GpsVehicle): GpsWarning | null {
-  const state = gpsTrackMotion(vehicle);
+  const state = gpsMotion(vehicle);
   if (state === 'OFFLINE' && vehicle.offlineOver7Days) return 'LONG_OFFLINE';
   return state === 'UNLINKED' || state === 'UNKNOWN' || state === 'EXPIRED' ? state : null;
 }
 export function gpsStatusText(vehicle: GpsVehicle) {
-  const label = gpsMotionStyles[gpsTrackMotion(vehicle)].label;
+  const label = gpsMotionStyles[gpsMotion(vehicle)].label;
   return gpsWarning(vehicle) === 'LONG_OFFLINE' ? label + ' · Quá 7 ngày' : label;
 }
 export const gpsVietnamTime = (value?: string | null) => {
@@ -64,8 +63,4 @@ export function saveGpsFile(content: string, filename: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-export function gpsMotion(vehicle: GpsVehicle): GpsMotion {
-  return gpsWarning(vehicle) === 'LONG_OFFLINE' ? 'OFFLINE_LONG' : gpsTrackMotion(vehicle);
 }

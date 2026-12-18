@@ -5,6 +5,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { OperationalActor } from '../common/utils/operational-access';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { DashboardService } from './dashboard.service';
+import { DashboardAssetsService } from './dashboard-assets.service';
 import { FleetReportService } from './fleet-report.service';
 import { FleetReportDto } from './dto/fleet-report.dto';
 
@@ -13,7 +14,13 @@ import { FleetReportDto } from './dto/fleet-report.dto';
 @UseGuards(JwtAuthGuard)
 @Controller('dashboard')
 export class DashboardController {
-  constructor(private readonly dashboardService: DashboardService, private readonly fleetReportService: FleetReportService) {}
+  constructor(private readonly dashboardService: DashboardService, private readonly fleetReportService: FleetReportService, private readonly assets: DashboardAssetsService) {}
+
+  @Get('assets')
+  @ApiOperation({ summary: 'Tổng quan xe và thiết bị trong phạm vi tài khoản Fleet' })
+  getAssets(@CurrentUser() actor: OperationalActor) {
+    return this.assets.getAssets(actor);
+  }
 
   @Get('fleet-report')
   @ApiOperation({ summary: 'Tình trạng đội xe hiện tại và phát sinh theo ngày / tuần / tháng / năm' })

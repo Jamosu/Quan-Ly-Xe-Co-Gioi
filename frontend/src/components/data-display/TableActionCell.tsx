@@ -56,7 +56,6 @@ export function TableActionCell({ children }: { children: React.ReactNode }) {
   const access = useTableRowActionAccess();
   const actions = controls(children, access);
   if (!actions?.length) return <>{children}</>;
-  const perLine = actions.length === 4 ? 2 : 3;
   const renderAction = (action: Control, index: number) => {
     const label = action.props['aria-label'] || actionText(action.props.children) || action.props.title || 'Thực hiện tác vụ';
     const Icon = getActionIcon(label);
@@ -73,10 +72,6 @@ export function TableActionCell({ children }: { children: React.ReactNode }) {
     <span className="sr-only">{label}</span>);
   };
   return <div className="table-row-actions table-action-cell" onClick={event => event.stopPropagation()}>
-    {Array.from({ length: Math.ceil(actions.length / perLine) }, (_, index) => (
-      <div className="table-action-line" key={index}>
-        {actions.slice(index * perLine, (index + 1) * perLine).map(renderAction)}
-      </div>
-    ))}
+    <div className="table-action-line">{actions.map(renderAction)}</div>
   </div>;
 }

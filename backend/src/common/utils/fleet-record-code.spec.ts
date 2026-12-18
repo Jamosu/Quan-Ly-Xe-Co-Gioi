@@ -1,4 +1,4 @@
-import { fleetLocalDay, oldestFleetDay, withFleetCode, withPlanCode, withDiaryCode, withWorkCode, workBackdateDays } from './fleet-record-code';
+import { fleetCodeFilter, fleetLocalDay, oldestFleetDay, withFleetCode, withPlanCode, withDiaryCode, withWorkCode, workBackdateDays } from './fleet-record-code';
 
 it('keeps separate numeric identifiers for plans, work and diaries even at the same sequence', () => {
   const record = { id: 100, createdAt: '2026-05-11T17:00:00Z' };
@@ -19,4 +19,11 @@ it('uses the first local save date across midnight and year boundaries', () => {
   expect(fleetLocalDay('2026-12-31T16:59:59Z')).toBe('2026-12-31');
   expect(oldestFleetDay(new Date(createdAt))).toBe('2026-12-29');
   expect(oldestFleetDay(new Date(createdAt), workBackdateDays)).toBe('2026-12-25');
+});
+
+it('looks up the full displayed ID in the correct record type and Vietnam calendar day', () => {
+  expect(fleetCodeFilter('26120711000', '1')).toEqual({ id: 1000, createdAt: {
+    gte: new Date('2026-12-06T17:00:00.000Z'), lt: new Date('2026-12-07T17:00:00.000Z'),
+  } });
+  for (const code of ['26120721000', '2602311001', '26120710001', '2612071']) expect(fleetCodeFilter(code, '1')).toEqual({ id: 0 });
 });

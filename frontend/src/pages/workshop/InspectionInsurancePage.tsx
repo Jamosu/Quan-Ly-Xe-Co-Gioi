@@ -1,3 +1,4 @@
+import { httpsLinkError } from '../../utils/documentLinks';
 import { ListKanbanSwitch } from '../../components/data-display/ListKanbanSwitch';
 import { ListToolbar } from '../../components/filters/ListToolbar';
 import { SelectText } from '../../components/common/SelectText';
@@ -61,13 +62,13 @@ const stages = [
   { id: 'unknown', label: 'Chưa có thời hạn', border: 'border-slate-300', badge: 'gray' },
 ] as const;
 
-const isDriveLink = (value: string) => /^https:\/\/(?:drive|docs)\.google\.com\/[^?#\s]\S*$/i.test(value);
+const isDocumentLink = (value: string) => !!value && !httpsLinkError(value);
 
-function DriveDocumentLink({ url }: { url?: string }) {
-  if (!url || !isDriveLink(url)) return null;
+function InspectionDocumentLink({ url }: { url?: string }) {
+  if (!url || !isDocumentLink(url)) return null;
   return <a href={url} target="_blank" rel="noopener noreferrer"
     className="inline-flex min-h-10 w-fit items-center gap-2 rounded-lg px-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 focus-visible:outline-emerald-700">
-    Mở trên Google Drive <ExternalLink className="h-4 w-4" aria-hidden="true" />
+    Mở chứng từ <ExternalLink className="h-4 w-4" aria-hidden="true" />
   </a>;
 }
 
@@ -114,8 +115,8 @@ function InspectionEditor({ asset, onClose, onSaved }: {
     event.preventDefault();
     if (!hasChanges || saving) return;
     setError('');
-    if (linkChanged && documentUrl.trim() && !isDriveLink(documentUrl.trim())) {
-      setDocumentError('Dán liên kết HTTPS của chứng từ trên Google Drive.');
+    if (linkChanged && documentUrl.trim() && !isDocumentLink(documentUrl.trim())) {
+      setDocumentError('Dán liên kết HTTPS của chứng từ.');
       return;
     }
     if ((dates.inspectionDate !== originalDates.inspectionDate || dates.inspectionExpiryDate !== originalDates.inspectionExpiryDate) &&
@@ -171,17 +172,17 @@ function InspectionEditor({ asset, onClose, onSaved }: {
         </div>
         <div className="min-w-0 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
           <label htmlFor="inspection-drive-url" className="flex items-center gap-2 text-sm font-semibold text-emerald-950">
-            <Link2 className="h-4 w-4 shrink-0" aria-hidden="true" /> Liên kết Google Drive
+            <Link2 className="h-4 w-4 shrink-0" aria-hidden="true" /> Liên kết HTTPS của chứng từ
           </label>
           <input id="inspection-drive-url" type="text" inputMode="url" autoComplete="off" maxLength={2048}
             className="mt-2 block min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base"
-            placeholder="https://drive.google.com/..." value={documentUrl} aria-invalid={!!documentError}
+            placeholder="https://..." value={documentUrl} aria-invalid={!!documentError}
             aria-describedby={documentError ? 'inspection-drive-error' : 'inspection-drive-help'}
             onChange={event => { setDocumentUrl(event.target.value); setDocumentError(''); }} />
           {documentError
             ? <p id="inspection-drive-error" role="alert" className="mt-1.5 text-sm text-red-700">{documentError}</p>
             : <p id="inspection-drive-help" className="mt-1.5 text-xs text-slate-600">Dán link chứng từ đã chia sẻ quyền xem.</p>}
-          {isDriveLink(documentUrl.trim()) && <div className="mt-1"><DriveDocumentLink url={documentUrl.trim()} /></div>}
+          {isDocumentLink(documentUrl.trim()) && <div className="mt-1"><InspectionDocumentLink url={documentUrl.trim()} /></div>}
         </div>
       </fieldset>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
@@ -327,9 +328,9 @@ const InspectionExpiryPage: React.FC = () => {
         </DetailSection>
         <section aria-label="Chứng từ đăng kiểm" className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
           <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-900">Chứng từ đăng kiểm</h3>
-          {isDriveLink(selected.catalogAttributes?.inspectionDocumentUrl || '')
-            ? <div className="mt-1.5"><DriveDocumentLink url={selected.catalogAttributes?.inspectionDocumentUrl} /></div>
-            : <p className="mt-1 text-slate-600">Chưa gắn liên kết Google Drive.</p>}
+          {isDocumentLink(selected.catalogAttributes?.inspectionDocumentUrl || '')
+            ? <div className="mt-1.5"><InspectionDocumentLink url={selected.catalogAttributes?.inspectionDocumentUrl} /></div>
+            : <p className="mt-1 text-slate-600">Chưa gắn liên kết chứng từ.</p>}
         </section>
         <Link to={`/doi-xe/ho-so-xe?assetId=${selected.id}`} className="inline-block font-semibold text-primary underline">Mở hồ sơ tài sản</Link>
       </div>

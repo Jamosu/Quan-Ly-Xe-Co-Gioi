@@ -10,7 +10,7 @@ const isOrganizationalUnitColumn = (title: string) =>
   /(?:^|[/&]\s*)(?:ten )?(?:don vi(?! (?:tinh|do)\b)|xi nghiep|xn)(?:[\s/&]|$)/.test(normalizeTitle(title));
 
 export const isTableActionColumn = (key: string, title: string) =>
-  /^actions?$/i.test(key) || /^(tac vu|thao tac|hanh dong|chi tiet|actions?)$/.test(normalizeTitle(title));
+  /^actions$/i.test(key) || /^(tac vu|thao tac|hanh dong|chi tiet|actions?)$/.test(normalizeTitle(title));
 
 export const pinnedTableColumn = (key: string, title: string) =>
   /^(status|user|actions?|audit|selection|select|checkbox)$/.test(key.toLowerCase()) ||

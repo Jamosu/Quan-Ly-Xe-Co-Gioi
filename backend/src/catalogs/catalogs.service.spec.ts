@@ -9,6 +9,20 @@ describe('Fleet reference catalogs', () => {
   const service = new CatalogsService({ catalogItem, vehicleType, vehicle, agriculturalImplement, $transaction: transaction } as unknown as PrismaService);
   beforeEach(() => { jest.resetAllMocks(); catalogItem.findMany.mockResolvedValue([]); catalogItem.count.mockResolvedValue(0); vehicleType.count.mockResolvedValue(0); vehicle.count.mockResolvedValue(0); agriculturalImplement.count.mockResolvedValue(0); transaction.mockImplementation(callback => callback({ catalogItem, agriculturalImplement })); });
 
+  it('edits a visible meter code without changing the key or reusing an alias', async () => {
+    const item = { id: 'meter', type: 'METER_STATUS', code: 'METER_STATUS_2B3FBF340B9A', name: 'Hư/không có', metadataJson: { source: 'R' } };
+    catalogItem.findUnique.mockResolvedValue(item);
+    const update = (displayCode: string) => service.update(item.id, { metadataJson: { displayCode } });
+    await expect(update('   ')).rejects.toThrow('Mã danh mục');
+    await expect(update('DH000002')).rejects.toThrow('Mã ngắn');
+    catalogItem.findMany.mockResolvedValue([{ code: 'other', metadataJson: { displayCode: 'DH20' } }]);
+    await expect(update('DH20')).rejects.toThrow('Mã đã tồn tại');
+    await update(' DH10 ');
+    expect(catalogItem.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      code: item.code, metadataJson: { source: 'R', displayCode: 'DH10' },
+    }) }));
+  });
+
   it('updates work translations by language and preserves omitted translations and source metadata', async () => {
     const updatedAt = new Date('2026-12-06T00:00:00Z');
     const dto = { type: 'DISPATCH_JOB_ITEM' as const, code: 'CV01', name: 'Cày đất', parentCode: 'NN' };

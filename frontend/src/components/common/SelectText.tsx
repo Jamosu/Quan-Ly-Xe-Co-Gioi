@@ -13,6 +13,8 @@ interface SelectTextProps {
   id?: string;
   name?: string;
   title?: string;
+  placeholder?: string;
+  menuMinWidth?: number;
 }
 
 function optionText(children: ReactNode): string {
@@ -36,7 +38,7 @@ function readOptions(children: ReactNode, group?: string, disabled = false): Sel
   return options;
 }
 
-export function SelectText({ children, value, defaultValue, onChange, className, disabled, required, id, name, title, 'aria-label': ariaLabel }: SelectTextProps) {
+export function SelectText({ children, value, defaultValue, onChange, className, disabled, required, id, name, title, placeholder = 'Gõ để tìm và chọn', menuMinWidth, 'aria-label': ariaLabel }: SelectTextProps) {
   const [internalValue, setInternalValue] = useState(defaultValue == null ? undefined : String(defaultValue));
   const formField = useRef<HTMLInputElement>(null);
   const options = readOptions(children);
@@ -65,7 +67,8 @@ export function SelectText({ children, value, defaultValue, onChange, className,
       required={required}
       value={selectedValue}
       options={options}
-      placeholder="Gõ để tìm và chọn"
+      placeholder={placeholder}
+      menuMinWidth={menuMinWidth}
       clearable={false}
       onChange={next => {
         if (next === selectedValue) return;

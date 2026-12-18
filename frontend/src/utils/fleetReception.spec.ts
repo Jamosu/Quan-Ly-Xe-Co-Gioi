@@ -1,9 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { assetCodeConflict, assetCodeDisplay, equipmentAssetCodes, firstUseYearError, receptionConditionValid, vehicleCondition, receptionAgeError } from './fleetReception';
+import { assetCodeConflict, assetCodeDisplay, equipmentAssetCodes, firstUseYearError, receptionConditionValid, vehicleCondition, receptionAgeError, receiptYearsUnchanged } from './fleetReception';
 import { catalogOptions } from '../components/fleet/FleetProfileCatalogFields';
 import { ownershipCatalogRows } from './ownershipCatalog';
 
 afterEach(() => { vi.useRealTimers(); });
+
+it('keeps imported years when editing another field, without exempting changed years or ordinary profiles', () => {
+  const current = { receiptSource: '{}', receivedYear: '2028', firstUseYear: '2027' };
+  expect(receiptYearsUnchanged({ ...current, work: 'Mô tả mới' }, current)).toBe(true);
+  expect(receiptYearsUnchanged({ ...current, receivedYear: '2999' }, current)).toBe(false);
+  expect(receiptYearsUnchanged({ receivedYear: '2028' }, { receivedYear: '2028' })).toBe(false);
+});
 
 it('ages a new purchase and a used purchase from receipt year, retaining years already used when received', () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-06T00:00:00Z'));

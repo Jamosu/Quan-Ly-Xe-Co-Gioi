@@ -52,4 +52,11 @@
   .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="targetUnit"] > .data-table-label,
   .fleet-work-catalog .data-table[data-layout="stacked"] td[data-column="user"] > .data-table-label { display: inline; margin: 0 6px 0 0; font-size: 11px; font-weight: 500; }
   .fleet-work-catalog .data-table[data-layout="stacked"] .data-table-row td[hidden] { display: none !important; }
+  .fleet-work-catalog[data-catalog-tab="WORK_UNIT"] .data-table[data-layout="stacked"] td[data-column="unit"] { grid-area: 1 / 1; font-size: 16px; font-weight: 600; }
+  .fleet-work-catalog[data-catalog-tab="WORK_UNIT"] .data-table[data-layout="stacked"] td[data-column="count"] { grid-area: 2 / 1; }
+  .fleet-work-catalog[data-catalog-tab="WORK_UNIT"] .data-table[data-layout="stacked"] td[data-column="user"] { grid-area: 2 / 2; }
+  .fleet-work-catalog[data-catalog-tab="WORK_UNIT"] .data-table[data-layout="stacked"] td[data-column="actions"] { grid-area: 3 / 1 / 4 / -1; }
+  .fleet-work-catalog[data-catalog-tab="WORK_UNIT"] .data-table[data-layout="stacked"] td[data-column="actions"] > div { justify-content: center; }
+  .fleet-work-catalog[data-catalog-tab="WORK_UNIT"] .data-table[data-layout="stacked"] td[data-column="actions"] button { flex: 0 0 44px; min-width: 44px; min-height: 44px; padding: 10px; }
+  .fleet-work-catalog[data-catalog-tab="WORK_UNIT"] .data-table[data-layout="stacked"] td[data-column="actions"] button::after { content: none; }
 }

@@ -1,15 +1,17 @@
-import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { limitGroup } from '../../../../backend/src/permissions/group-policy';
+import type { PermissionMap as FleetGrants } from '../../../../backend/src/permissions/permission-catalog';
+import { permissionMenu } from './permissionMenu';
 import { useScopeCatalog } from '../../hooks/useScopeCatalog';
-import { AccountEmployeeSelect } from '../../components/permissions/AccountEmployeeSelect';
+import { AccountEmployee, AccountEmployeeSelect, accountEmployeeEnterpriseId } from '../../components/permissions/AccountEmployeeSelect';
 import { SelectText } from '../../components/common/SelectText';
 import { ManagementUnitTree } from '../../components/permissions/ManagementUnitTree';
 import { ComplexScopePicker } from '../../components/permissions/ComplexScopePicker';
-import { canAssignFleetGroup, IT_GROUP, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
+import { canAssignFleetGroup, showsDailyWorkMenu, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, isMechanicalRoleDelegator, isWorkLocationLead, IT_GROUP, REPAIR_STAFF_GROUP, MECHANICAL_PERSONNEL_ROLES, allowsVehicleRequestAction, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
 import { useEffect, useState } from "react";
 import { Plus, Power, UserPlus } from "lucide-react";
 import { apiClient } from "../../api/client";
 import { useAppStore } from "../../store/useAppStore";
-import { usePermissions } from "../../store/usePermissions";
+import { canUseScreen, usePermissions } from "../../store/usePermissions";
 import { isCatalogAdmin } from "../../config/fleetCatalogs";
 import { Button } from "../../components/common/Button";
 import { Modal } from "../../components/common/Modal";
@@ -49,6 +51,7 @@ interface Account {
   createdAt: string;
   permissionGroupId: number | null;
   permissionGroup?: { name: string };
+  employeeRecord?: AccountEmployee | null;
   driverManagementScopes: {
     complexCode: string;
     managementUnitId: number | null;
@@ -65,9 +68,12 @@ const input = "w-full rounded-lg border border-slate-200 px-3 py-2 text-sm";
 const message = (e: any) =>
   String(e?.response?.data?.message || "Không lưu được. Vui lòng thử lại.");
 export function PermissionGroupsPage() {
-  const phone = usePhoneLayout();
   const admin = isCatalogAdmin(useAppStore((s) => s.currentUser));
-  const complexes = (useScopeCatalog('COMPLEX', admin) || []).map(row => [row.code, row.name] as const);
+  const allowed = (action: string) => admin || canUseScreen('menuAdminGroups', action);
+  const canCreateAccount = admin || canUseScreen('menuAdminUsers', 'create');
+  const canAssign = allowed('assign') || canUseScreen('menuAdminUsers', 'assign');
+  const canView = allowed('view');
+  const complexes = (useScopeCatalog('COMPLEX', canView) || []).map(row => [row.code, row.name] as const);
   const access = usePermissions((s) => s.access);
   const [groups, setGroups] = useState<Group[]>([]),
     [accounts, setAccounts] = useState<Account[]>([]),
@@ -85,12 +91,14 @@ export function PermissionGroupsPage() {
   const [status, setStatus] = useState("ALL"),
     [fromDate, setFromDate] = useState(""),
     [toDate, setToDate] = useState("");
-  const [edit, setEdit] = useState<{ id?: number; readOnly?: boolean } | null>(
+  const [edit, setEdit] = useState<{ id?: number; readOnly?: boolean;
+    personal?: { id: number; groupId: number; revision: number; inherited: Record<string, string[]> } } | null>(
       null,
     ),
     [form, setForm] = useState(blank);
   const [module, setModule] = useState("ALL");
-  const [accountEmail, setAccountEmail] = useState('');
+  const [permissionSearch, setPermissionSearch] = useState('');
+  const [selectedAccountEmployee, setSelectedAccountEmployee] = useState<AccountEmployee | null>(null);
   const [accountForm, setAccountForm] = useState<{
     enterpriseId?: string;
     employeeRecordId?: number;
@@ -125,8 +133,8 @@ export function PermissionGroupsPage() {
     }
   };
   useEffect(() => {
-    if (admin) void load();
-  }, [admin]);
+    if (canView) void load();
+  }, [canView]);
   useEffect(() => {
     const refresh = () => void load();
     window.addEventListener("thaco_refresh_current_page", refresh);
@@ -142,12 +150,34 @@ export function PermissionGroupsPage() {
             name: group.name,
             description: group.description || "",
             isActive: group.isActive,
-            permissions: structuredClone(group.permissions),
+            permissions: {
+              ...structuredClone(group.permissions),
+              ...(group.permissions.vehicleRequests && {
+                vehicleRequests: group.permissions.vehicleRequests.filter(action => allowsVehicleRequestAction(group.code, action)),
+              }),
+            },
           }
         : blank,
     );
     setModule("ALL");
+    setPermissionSearch('');
     setModalError("");
+  };
+  const openPersonal = async (account: Account) => {
+    setBusy(true);
+    try {
+      const response = await apiClient.get('/permission-groups/accounts/' + account.id + '/permissions');
+      const { code, permissions, inherited, revision, groupId } = response.data.data;
+      setForm({ ...blank, code, name: account.fullName, permissions });
+      setEdit({ personal: { id: account.id, groupId, revision, inherited } });
+      setModule('ALL');
+      setPermissionSearch('');
+      setModalError('');
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
   };
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -155,7 +185,21 @@ export function PermissionGroupsPage() {
     setBusy(true);
     setModalError("");
     try {
-      if (edit.id) await apiClient.patch(`/permission-groups/${edit.id}`, form);
+      if (edit.personal) {
+        const { id, revision, groupId } = edit.personal;
+        const { inherited } = edit.personal;
+        const permissions: Record<string, string[]> = {};
+        for (const [key, actions] of Object.entries(form.permissions)) {
+          if (!actions.some(action => !inherited[key]?.includes(action))) continue;
+          permissions[key] = actions;
+          let parent = access?.screens.find(screen => screen.key === key)?.parent;
+          while (parent) {
+            permissions[parent] ??= ['view'];
+            parent = access?.screens.find(screen => screen.key === parent)?.parent;
+          }
+        }
+        await apiClient.patch('/permission-groups/accounts/' + id + '/permissions', { permissions, revision, groupId });
+      } else if (edit.id) await apiClient.patch(`/permission-groups/${edit.id}`, form);
       else await apiClient.post("/permission-groups", form);
       setEdit(null);
       await load();
@@ -200,10 +244,14 @@ export function PermissionGroupsPage() {
       } else if (action === "view") next.clear();
       else next.delete(action);
       const permissions = { ...f.permissions, [key]: [...next] };
-      const parent = access?.screens.find(screen => screen.key === key)?.parent;
-      if (checked && parent) permissions[parent] = [...new Set([...(permissions[parent] || []), 'view'])];
+      let parent = access?.screens.find(screen => screen.key === key)?.parent;
+      while (checked && parent) {
+        permissions[parent] = [...new Set([...(permissions[parent] || []), 'view'])];
+        parent = access?.screens.find(screen => screen.key === parent)?.parent;
+      }
       if (!checked && action === 'view') for (const screen of access?.screens || []) {
-        if (screen.parent === key) permissions[screen.key] = [];
+        if (screen.parent === key || screen.parent && access?.screens.find(s => s.key === screen.parent)?.parent === key)
+          permissions[screen.key] = [];
       }
       return { ...f, permissions };
     });
@@ -260,12 +308,13 @@ export function PermissionGroupsPage() {
           <div className="flex flex-wrap items-center justify-center gap-1">
             <TableRowActions
               onView={() => open(r, true)}
-              onEdit={() => open(r)}
+              onEdit={allowed('edit') ? () => open(r) : undefined}
               disabledEdit={busy}
-              onDelete={() => void remove(r)}
+              requireAdminToDelete={false}
+              onDelete={allowed('delete') ? () => void remove(r) : undefined}
               disabledDelete={!!r._count.users || busy}
             />
-            <button
+            {allowed('status') && <button
               type="button"
               title={statusAction}
               aria-label={statusAction}
@@ -277,7 +326,7 @@ export function PermissionGroupsPage() {
               className="rounded p-1 text-amber-700 hover:bg-amber-50 disabled:opacity-30"
             >
               <Power size={14} />
-            </button>
+            </button>}
           </div>
         );
       },
@@ -343,7 +392,10 @@ export function PermissionGroupsPage() {
       key: "actions",
       title: "Tác vụ",
       render: (r) => (
-        <Button
+        <div className="flex flex-wrap justify-center gap-1">
+        {allowed('individual') && <Button size="sm" variant="outline" disabled={busy || !r.permissionGroupId}
+          onClick={() => void openPersonal(r)}>Quyền cá nhân</Button>}
+        {canAssign && <Button
           size="sm"
           variant="outline"
           onClick={() => {
@@ -355,24 +407,53 @@ export function PermissionGroupsPage() {
           }}
         >
           Gán nhóm
-        </Button>
+        </Button>}
+        </div>
       ),
     },
   ];
-  if (!admin) return <p role="alert">Chỉ Admin được quản trị nhóm quyền.</p>;
+  if (!canView) return <p role="alert">Bạn chưa được cấp quyền xem nhóm quyền.</p>;
   const scopedActions = access?.scopedGroupActions?.[form.code];
   const assignedGroupCode = groups.find(group => group.id === groupId)?.code;
   const itAssign = assignedGroupCode === IT_GROUP;
-  const itCreate = groups.find(group => group.id === accountForm?.groupId)?.code === IT_GROUP;
+  const repairAssign = assignedGroupCode === REPAIR_STAFF_GROUP;
+  const createGroupCode = groups.find(group => group.id === accountForm?.groupId)?.code;
+  const itCreate = createGroupCode === IT_GROUP;
+  const repairCreate = createGroupCode === REPAIR_STAFF_GROUP;
+  const plannerCreate = groups.find(group => group.id === accountForm?.groupId)?.code === 'A05';
+  const regionalCreate = groups.find(group => group.id === accountForm?.groupId)?.code === 'A04' && scopeLevel === 'REGION';
+  const accountEmployee = selectedAccountEmployee?.id === accountForm?.employeeRecordId ? selectedAccountEmployee : null;
+  const createEnterpriseId = itCreate || repairCreate || regionalCreate || accountForm?.role === 'WORKSHOP_MANAGER' ? '' : accountForm?.enterpriseId ??
+    (accountEmployee?.complex && accountForm?.complexes.includes(accountEmployee.complex) ? accountEmployeeEnterpriseId(accountEmployee, enterprises) : '');
   const fixedAssignedScope = usesFixedUnitScope(assignedGroupCode);
   const assignedComplex = enterprises.find(row => row.id === assignedEnterprise)?.complexCode;
   const currentAssignedGroupCode = groups.find(group => group.id === assign?.permissionGroupId)?.code;
-  const screens = (access?.screens || []).flatMap(screen => {
-    if (!scopedActions) return [screen];
+  const screens = permissionMenu(access?.screens || []).flatMap(screen => {
+    if (edit?.personal) {
+      const grants = limitGroup(form.code, { [screen.key]: screen.actions } as FleetGrants, edit.personal.inherited as FleetGrants);
+      return [{ ...screen, actions: screen.actions.filter(action => (grants[screen.key] as string[]).includes(action)) }];
+    }
+    if (screen.key === 'vehicleRequests') screen = { ...screen, actions: screen.actions.filter(action => allowsVehicleRequestAction(form.code, action)) };
+    if (admin) return [screen];
+    if (screen.administrative && !['DRIVER', REPAIR_STAFF_GROUP].includes(form.code)) return [screen];
+    if (screen.key === GPS_KMZ_UPLOAD && !isGpsKmzUploadGroup(form.code)) return [{ ...screen, actions: [] as string[], operationNote: 'Thêm KMZ áp dụng cho Admin, A02 và A03.' }];
+    if (screen.key === MECHANICAL_PERSONNEL_ROLES && !isMechanicalRoleDelegator(form.code)) return [{ ...screen, actions: [] as string[], operationNote: 'Phân vai trò cơ giới theo phạm vi áp dụng cho A02 đến A05.' }];
+    if (form.code === 'A05' && ['dailyReports', 'vehicleDayReports'].includes(screen.key)) return [{ ...screen, actions: ['view', 'create', 'edit'] }];
+    const actions = screen.actions.filter(action =>
+      !(screen.key === 'workLocationProposals' && action === 'approve' && !isWorkLocationLead(form.code)) &&
+      !(screen.key === 'workAssignments' && action === 'confirm' && !usesFixedUnitScope(form.code)));
+    if (!scopedActions) return [{ ...screen, actions }];
     const allowed = scopedActions[screen.key];
-    return allowed ? [{ ...screen, actions: screen.actions.filter(action => allowed.includes(action)) }] : [];
+    return allowed ? [{ ...screen, actions: actions.filter(action => allowed.includes(action)) }] : [{ ...screen, actions: [] as string[], operationNote: screen.operationNote || 'Ngoài phạm vi của nhóm này.' }];
   });
+  const screenByKey = new Map(screens.map(screen => [screen.key, screen]));
   const actionEntries = Object.entries(access?.actions || {}).filter(([action]) => !scopedActions || screens.some(screen => screen.actions.includes(action)));
+  const permissionTerm = permissionSearch.trim().toLocaleLowerCase('vi-VN');
+  const visibleScreens = screens.filter(screen => (module === 'ALL' || screen.group === module)
+    && (!permissionTerm || [
+      screen.name, screen.group, screen.operationNote, screen.adminOnly ? 'Chỉ Admin hệ thống' : undefined,
+      ...screen.actions.flatMap(action => [access?.actions[action], screen.actionLabels?.[action]]),
+    ].some(label => label?.toLocaleLowerCase('vi-VN').includes(permissionTerm))));
   return (
     <div className="space-y-5">
       <h1 className="sr-only">Nhóm quyền & Nhân sự nhập liệu</h1>
@@ -394,7 +475,7 @@ export function PermissionGroupsPage() {
           Tài khoản & Nhóm quyền
         </Button>
       </div>
-      
+
       {error && (
         <p role="alert" className="text-sm text-red-700">
           {error}
@@ -435,7 +516,7 @@ export function PermissionGroupsPage() {
           </label>
         </>}
         actions={<div className="flex gap-2">
-          <Button
+          {canCreateAccount && <Button
             variant="outline"
             icon={<UserPlus size={16} />}
             onClick={() => {
@@ -443,7 +524,7 @@ export function PermissionGroupsPage() {
               setAccountForm({
                 username: "",
                 fullName: "",
-                password: "",
+                password: "Thaco@123",
                 groupId: 0,
                 complexes: [],
                 managementUnitIds: [],
@@ -452,13 +533,11 @@ export function PermissionGroupsPage() {
             }}
           >
             Tạo tài khoản nhập liệu
-          </Button>
-          <Button icon={<Plus size={16} />} onClick={() => open()}>
-            Tạo nhóm quyền
-          </Button>
+          </Button>}
+          {allowed('create') && <Button icon={<Plus size={16} />} onClick={() => open()}>Tạo nhóm quyền</Button>}
         </div>}
         filterCount={Number(status !== 'ALL') + Number(!!fromDate) + Number(!!toDate)} onResetFilters={() => { setStatus('ALL'); setFromDate(''); setToDate(''); }}
-        
+
           columns={columns}
           data={groups.filter(
             (g) =>
@@ -474,6 +553,7 @@ export function PermissionGroupsPage() {
           useGlobalFilters={false}
           searchKeys={["code", "name"]}
           searchPlaceholder="Tìm mã hoặc tên nhóm quyền…"
+          showExport={allowed('export')}
           onExport={(rows) =>
             writeExcelRows(
               rows.map((g) => ({
@@ -495,7 +575,7 @@ export function PermissionGroupsPage() {
       ) : (
         <DataTable
           actions={<div className="flex gap-2">
-          <Button
+          {canCreateAccount && <Button
             variant="outline"
             icon={<UserPlus size={16} />}
             onClick={() => {
@@ -503,7 +583,7 @@ export function PermissionGroupsPage() {
               setAccountForm({
                 username: "",
                 fullName: "",
-                password: "",
+                password: "Thaco@123",
                 groupId: 0,
                 complexes: [],
                 managementUnitIds: [],
@@ -512,10 +592,8 @@ export function PermissionGroupsPage() {
             }}
           >
             Tạo tài khoản nhập liệu
-          </Button>
-          <Button icon={<Plus size={16} />} onClick={() => open()}>
-            Tạo nhóm quyền
-          </Button>
+          </Button>}
+          {allowed('create') && <Button icon={<Plus size={16} />} onClick={() => open()}>Tạo nhóm quyền</Button>}
         </div>}
           columns={accountColumns}
           data={accounts}
@@ -531,7 +609,7 @@ export function PermissionGroupsPage() {
           isOpen
           size="3xl"
           title={
-            edit.readOnly
+            edit.personal ? 'Quyền cá nhân · ' + form.name : edit.readOnly
               ? "Chi tiết nhóm quyền"
               : edit.id
                 ? "Sửa nhóm quyền"
@@ -540,13 +618,14 @@ export function PermissionGroupsPage() {
           onClose={() => {
             if (!busy) setEdit(null);
           }}
-          footer={phone && !edit.readOnly ? <>
+          footer={!edit.readOnly ? <>
             <Button type="button" variant="outline" onClick={() => setEdit(null)} disabled={busy}>Đóng</Button>
-            <Button type="submit" form="permission-group-form" disabled={busy}>Lưu nhóm quyền</Button>
+            <Button type="submit" form="permission-group-form" disabled={busy}>{edit.personal ? 'Lưu quyền cá nhân' : 'Lưu nhóm quyền'}</Button>
           </> : undefined}
         >
           <form id="permission-group-form" onSubmit={save} className="space-y-4">
             <fieldset disabled={busy || edit.readOnly} className="space-y-4">
+              {edit.personal ? <p className="text-sm text-slate-600">Nhóm {form.code}. Các ô đã chọn từ nhóm được khóa. Chọn thêm quyền riêng cho tài khoản này.</p> : <>
               <div className="grid gap-4 md:grid-cols-3">
                 <label className="text-sm">
                   Mã nhóm
@@ -576,6 +655,7 @@ export function PermissionGroupsPage() {
                 <label className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
+                    disabled={!!edit.id && !allowed('status')}
                     checked={form.isActive}
                     onChange={(e) =>
                       setForm({ ...form, isActive: e.target.checked })
@@ -595,7 +675,9 @@ export function PermissionGroupsPage() {
                   }
                 />
               </label>
-              <label className="block max-w-sm text-sm">
+              </>}
+              <div className="sticky top-0 z-10 grid gap-3 border-b border-slate-200 bg-white py-3 sm:grid-cols-2">
+              <label className="block text-sm font-medium">
                 Lọc phân hệ
                 <SelectText
                   className={input}
@@ -608,134 +690,74 @@ export function PermissionGroupsPage() {
                   ))}
                 </SelectText>
               </label>
-              {phone ? <div>
-                {[...new Set(screens.filter(screen => module === 'ALL' || screen.group === module).map(screen => screen.group))].map(group => {
-                  const groupScreens = screens.filter(screen => screen.group === group);
-                  return <details key={group} open={module === group} className="mb-2 rounded-xl border p-2">
-                    <summary className="min-h-11 cursor-pointer py-2 font-semibold">{group}</summary>
-                    <details className="rounded-lg bg-slate-50 p-2">
-                      <summary className="cursor-pointer py-2 font-medium">Áp dụng cho cả phân hệ</summary>
-                      <div className="mobile-rights-checks">
+              <label className="block text-sm font-medium">
+                Tìm menu hoặc thao tác
+                <input aria-label="Tìm menu hoặc thao tác" className={input} value={permissionSearch}
+                  onChange={event => setPermissionSearch(event.target.value)} />
+              </label>
+              </div>
+              <p className="text-xs text-slate-600">Bật thao tác sẽ tự bật quyền Xem cần thiết. Tắt Xem sẽ bỏ các thao tác và menu con. Phạm vi dữ liệu và điều kiện nghiệp vụ vẫn áp dụng khi sử dụng.</p>
+              <div className="space-y-2">
+                {!visibleScreens.length && <p role="status" className="text-sm text-slate-600">Không tìm thấy menu hoặc thao tác phù hợp.</p>}
+                {[...new Set(visibleScreens.map(screen => screen.group))].map(group => {
+                  const groupScreens = visibleScreens.filter(screen => screen.group === group);
+                  const selectable = groupScreens.filter(screen => screen.actions.includes('view'));
+                  const selected = selectable.filter(screen => form.permissions[screen.key]?.includes('view') || edit.personal?.inherited[screen.key]?.includes('view')).length;
+                  return <details key={group} open={group === 'Dashboard' || group === screenByKey.get('workplace')?.group || module === group || !!permissionTerm || visibleScreens.length <= 3} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <summary className="cursor-pointer py-1 text-sm font-semibold">
+                      {group} {selectable.length > 0 && <span className="ml-2 font-normal text-slate-600">{selected}/{selectable.length} quyền Xem đã bật</span>}
+                    </summary>
+                    {group === 'Công việc hằng ngày' && !showsDailyWorkMenu(form.code) && (
+                      <p className="my-2 text-sm text-slate-600">A01 không thấy mục này trên thanh bên và không nhận thông báo công việc hằng ngày. Quyền xem báo cáo và truy cập trực tiếp vẫn áp dụng.</p>
+                    )}
+                    {!edit.personal && selectable.length > 1 && <details className="mt-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <summary className="cursor-pointer text-sm font-medium">Chọn theo thao tác trong phân hệ</summary>
+                      <div className="mt-2 flex flex-wrap gap-2">
                         {actionEntries.map(([action, label]) => {
-                          const eligible = groupScreens.filter(screen => screen.actions.includes(action));
-                          return eligible.length > 0 && <label key={action}>
-                            <input type="checkbox" aria-label={`${group}: Chọn tất cả ${label}`}
+                          const eligible = groupScreens.filter(screen => screen.actions.includes(action) && (admin || canUseScreen(screen.key, action)));
+                          return eligible.length > 0 && <label key={action} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs">
+                            <input type="checkbox" aria-label={group + ': Chọn tất cả ' + label}
                               checked={eligible.every(screen => form.permissions[screen.key]?.includes(action))}
                               onChange={event => eligible.forEach(screen => toggle(screen.key, action, event.target.checked))} />
-                            <span>{label}</span>
+                            {label}
                           </label>;
                         })}
                       </div>
-                    </details>
-                    {groupScreens.map(screen => (
-                      <fieldset key={screen.key} className="mobile-rights-fieldset">
-                        <legend className="px-1 font-semibold">{screen.name}</legend>
-                        {screen.parent && <p className="text-xs text-emerald-700">Menu con · cần quyền thao tác của phân hệ</p>}
-                        {screen.adminOnly && <p className="text-xs text-amber-700">Chỉ Admin hệ thống</p>}
-                        <div className="mobile-rights-checks">
-                          {actionEntries.filter(([action]) => screen.actions.includes(action)).map(([action, label]) => (
-                            <label key={action}>
-                              <input type="checkbox" aria-label={`${screen.name}: ${screen.actionLabels?.[action] || label}`}
-                                checked={!!form.permissions[screen.key]?.includes(action)}
-                                onChange={event => toggle(screen.key, action, event.target.checked)} />
-                              <span>{screen.actionLabels?.[action] || (action === 'delete' ? 'Xóa / Loại biên' : label)}</span>
-                            </label>
-                          ))}
+                    </details>}
+                    <div className="mt-2 divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white">
+                      {groupScreens.map(screen => <fieldset key={screen.key} className="grid min-w-0 gap-3 p-3 md:grid-cols-[32%_1fr]">
+                        <div className="space-y-1">
+                        <h3 className="break-words text-sm font-semibold">{screen.name}</h3>
+
+                        {!screen.adminOnly && screen.parent && <p className="text-xs text-slate-600">Kèm quyền Xem của {screenByKey.get(screen.parent)?.name || 'phân hệ'}</p>}
+                        {screen.operationNote && <p className="text-xs text-slate-600">{screen.operationNote}</p>}
                         </div>
-                      </fieldset>
-                    ))}
+                        {screen.actions.length > 0 && <div className="flex flex-wrap content-start gap-2">
+                          {actionEntries.filter(([action]) => screen.actions.includes(action)).map(([action, label]) => {
+                            const inherited = !!edit.personal?.inherited[screen.key]?.includes(action);
+                            const checked = inherited || !!form.permissions[screen.key]?.includes(action);
+                            const text = screen.actionLabels?.[action] || label;
+                            return <label key={action} className={'relative flex min-h-10 max-w-full cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-xs ' + (checked ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-700')}>
+                              <input type="checkbox" className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed" aria-label={screen.name + ': ' + (screen.actionLabels?.[action] || label)}
+                                disabled={inherited || !admin && !canUseScreen(screen.key, action)} checked={checked} onChange={event => toggle(screen.key, action, event.target.checked)} />
+                              <span aria-hidden="true" className={'relative mt-0.5 h-4 w-7 shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-700 peer-focus-visible:ring-offset-2 peer-disabled:opacity-60 ' + (checked ? 'bg-emerald-700' : 'bg-slate-400')}>
+                                <span className={'absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform ' + (checked ? 'translate-x-3' : '')} />
+                              </span>
+                              <span className="min-w-0 break-words">{text}{inherited && ' (từ nhóm)'}</span>
+                            </label>;
+                          })}
+                        </div>}
+                      </fieldset>)}
+                    </div>
                   </details>;
                 })}
-              </div> : <div className="overflow-x-auto rounded-xl border">
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-50">
-                    <tr>
-                      <th className="p-2 text-left">Nhóm menu / Màn hình</th>
-                      {actionEntries.map(([a, label]) => (
-                        <th key={a} className="p-2 text-center">
-                          <div>{a === 'delete' ? 'Xóa / Loại biên' : label}</div>
-                          <input
-                            type="checkbox"
-                            aria-label={`Chọn tất cả ${label}`}
-                            disabled={!screens.some(s=>(module==='ALL'||s.group===module)&&s.actions.includes(a))}
-                            checked={screens
-                              .filter(
-                                (s) =>
-                                  (module === "ALL" || s.group === module) &&
-                                  s.actions.includes(a),
-                              )
-                              .every((s) =>
-                                form.permissions[s.key]?.includes(a),
-                              )}
-                            onChange={(e) =>
-                              screens
-                                .filter(
-                                  (s) =>
-                                    (module === "ALL" || s.group === module) &&
-                                    s.actions.includes(a),
-                                )
-                                .forEach((s) =>
-                                  toggle(s.key, a, e.target.checked),
-                                )
-                            }
-                          />
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {screens
-                      .filter((s) => module === "ALL" || s.group === module)
-                      .map((s) => (
-                        <tr key={s.key} className="border-t">
-                          <td className="p-3">
-                            <div className="text-slate-500">{s.group}</div>
-                            <b>{s.name}</b>
-                            {s.parent && <small className="block text-emerald-700">Menu con · cần quyền thao tác của phân hệ</small>}
-                            {s.adminOnly && <small className="block text-amber-700">Chỉ Admin hệ thống</small>}
-                          </td>
-                          {actionEntries.map(([a, label]) => (
-                            <td key={a} className="p-2 text-center">
-                              {s.actions.includes(a) ? (
-                                <input
-                                  type="checkbox"
-                                  aria-label={`${s.name}: ${s.actionLabels?.[a] || label}`}
-                                  title={s.actionLabels?.[a] || label}
-                                  checked={
-                                    !!form.permissions[s.key]?.includes(a)
-                                  }
-                                  onChange={(e) =>
-                                    toggle(s.key, a, e.target.checked)
-                                  }
-                                />
-                              ) : (
-                                <span className="text-slate-300">—</span>
-                              )}
-                              {s.actions.includes(a) && s.actionLabels?.[a] && <span className="block text-slate-600">{s.actionLabels[a]}</span>}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>}
-              <p className="text-xs text-slate-500">
-                {form.code === 'DRIVER' ? <>Tài xế chỉ xem công việc, nhật ký và thông báo của mình.</> : <>{scopedActions && <span className="mb-1 block">{form.code === IT_GROUP ? 'CNTT sử dụng các quyền hiển thị trong những KLH Super Admin đã cấp.' : 'Nhóm này chỉ hiện các quyền đã hỗ trợ giới hạn dữ liệu theo XN.'}</span>}
-                Bỏ Hiển thị sẽ bỏ toàn bộ quyền của màn hình. Nhập Excel cần
-                quyền Tạo mới; có đơn vị trong file cần thêm quyền Tạo mới ở
-                Phân bổ. Tài khoản giới hạn từng đơn vị chỉ sửa hồ sơ đã phân
-                bổ; tạo hồ sơ chưa phân bổ cần phạm vi toàn KLH.</>}
-              </p>
+              </div>
+
             </fieldset>
             {modalError && (
               <p role="alert" className="text-red-700">
                 {modalError}
               </p>
-            )}
-            {!edit.readOnly && !phone && (
-              <Button type="submit" disabled={busy}>
-                Lưu nhóm quyền
-              </Button>
             )}
           </form>
         </Modal>
@@ -758,7 +780,7 @@ export function PermissionGroupsPage() {
                 await apiClient.patch(
                   `/permission-groups/accounts/${assign.id}/group`,
                   itAssign ? { groupId, scopeLevel: 'COMPLEX', complexes: assignedComplexes }
-                    : { groupId, enterpriseId: assignedEnterprise, ...(fixedAssignedScope ? { managementUnitIds: assignedUnits } : {}) },
+                    : repairAssign ? { groupId } : { groupId, enterpriseId: assignedEnterprise, ...(fixedAssignedScope ? { managementUnitIds: assignedUnits } : {}) },
                 );
                 setAssign(null);
                 await load();
@@ -780,14 +802,17 @@ export function PermissionGroupsPage() {
                 Chọn nhóm quyền
               </option>
               {groups
-                .filter(g => g.isActive && canAssignFleetGroup(assign.role, currentAssignedGroupCode, g.code))
+                .filter(g => g.isActive && canAssignFleetGroup(assign.role, currentAssignedGroupCode, g.code)
+                  && (g.code !== REPAIR_STAFF_GROUP || assign.employeeRecord?.softwareRole === REPAIR_STAFF_GROUP))
                 .map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name}
                   </option>
                 ))}
             </SelectText>
-            {itAssign ? <ComplexScopePicker options={complexes.map(([code, name]) => ({ code, name }))} value={assignedComplexes} onChange={setAssignedComplexes} /> : <>
+            {itAssign ? <ComplexScopePicker options={complexes.map(([code, name]) => ({ code, name }))} value={assignedComplexes} onChange={setAssignedComplexes} /> : repairAssign
+              ? <p className="text-sm text-slate-600">Khu liên hợp được cấp: {complexes.find(([code]) => code === assign.unit)?.[1] || assign.unit}</p>
+              : <>
             <label className="block text-sm">Xí nghiệp của tài khoản (Cơ cấu công ty)<SelectText aria-label="Xí nghiệp tài khoản" className={input} value={assignedEnterprise} onChange={value => { setAssignedEnterprise(value); setAssignedUnits([]); }}><option value="">Không gán xí nghiệp</option>{enterprises.filter(row => row.complexCode === assign.unit || assign.driverManagementScopes.some(scope => scope.complexCode === row.complexCode) || row.id === assign.enterpriseId).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</SelectText></label>
             {fixedAssignedScope ? <fieldset className="space-y-2 rounded-xl border p-3">
               <legend className="px-1 text-sm font-semibold">Đơn vị cơ giới / Phạm vi xe *</legend>
@@ -829,7 +854,9 @@ export function PermissionGroupsPage() {
               try {
                 await apiClient.post(
                   "/permission-groups/accounts",
-                  itCreate ? { ...accountForm, role: 'FARM_MANAGER', enterpriseId: undefined, managementUnitIds: [] } : accountForm,
+                  itCreate ? { ...accountForm, role: 'FARM_MANAGER', enterpriseId: undefined, managementUnitIds: [] }
+                    : repairCreate ? { ...accountForm, role: 'WORKSHOP_MANAGER', enterpriseId: undefined, managementUnitIds: [] }
+                    : { ...accountForm, username: accountEmployee?.empCode.trim(), enterpriseId: createEnterpriseId || undefined },
                 );
                 setAccountForm(null);
                 setTab("accounts");
@@ -842,26 +869,22 @@ export function PermissionGroupsPage() {
             }}
           >
             <div className="grid gap-3 md:grid-cols-2">
-              <AccountEmployeeSelect value={accountForm.employeeRecordId ?? null} onChange={employee => {
-                setAccountEmail(employee?.email || '');
-                setAccountForm({ ...accountForm, employeeRecordId: employee?.id, fullName: employee?.fullName || '',
-                  complexes: employee?.complex ? [employee.complex] : [], managementUnitIds: [], enterpriseId: '' });
+              <AccountEmployeeSelect groupCode={createGroupCode} value={accountForm.employeeRecordId ?? null} onChange={employee => {
+                setSelectedAccountEmployee(employee);
+                setAccountForm({ ...accountForm, employeeRecordId: employee?.id, username: employee?.empCode || '', fullName: employee?.fullName || '',
+                  complexes: employee?.complex ? [employee.complex] : [], managementUnitIds: [], enterpriseId: undefined });
               }} />
               <label className="text-sm">
                 Tên đăng nhập
                 <input
-                  required
-                  pattern="[a-zA-Z0-9._-]{3,100}"
+                  readOnly
                   aria-label="Tên đăng nhập nhập liệu"
                   className={input}
-                  value={accountForm.username}
-                  onChange={(e) =>
-                    setAccountForm({ ...accountForm, username: e.target.value })
-                  }
+                  value={accountEmployee?.empCode || ''}
                 />
               </label>
             </div>
-              {!itCreate && <label className="block text-sm">Nghiệp vụ nhập liệu<SelectText aria-label="Nghiệp vụ nhập liệu" className={input} value={accountForm.role||'FARM_MANAGER'} onChange={value => setAccountForm({...accountForm,role:value as 'FARM_MANAGER'|'WORKSHOP_MANAGER',complexes:[],managementUnitIds:[],enterpriseId:''})}><option value="FARM_MANAGER">Hồ sơ Xe/MMTB & Phân bổ ban đầu</option><option value="WORKSHOP_MANAGER">Nghiệp vụ xưởng, sửa chữa & kiểm định</option></SelectText></label>}
+              {!itCreate && !repairCreate && <label className="block text-sm">Nghiệp vụ nhập liệu<SelectText aria-label="Nghiệp vụ nhập liệu" className={input} value={accountForm.role||'FARM_MANAGER'} onChange={value => setAccountForm({...accountForm,role:value as 'FARM_MANAGER'|'WORKSHOP_MANAGER',complexes:[],managementUnitIds:[],enterpriseId:''})}><option value="FARM_MANAGER">Hồ sơ Xe/MMTB & Phân bổ ban đầu</option><option value="WORKSHOP_MANAGER">Nghiệp vụ xưởng, sửa chữa & kiểm định</option></SelectText></label>}
               <label className="block text-sm">
                 Mật khẩu khởi tạo
               <input
@@ -885,8 +908,10 @@ export function PermissionGroupsPage() {
                 onChange={value => setAccountForm({
                     ...accountForm,
                     groupId: Number(value),
+                    complexes: groups.find(group => group.id === Number(value))?.code === REPAIR_STAFF_GROUP
+                      ? (accountEmployee?.complex ? [accountEmployee.complex] : []) : accountForm.complexes,
+                    password: groups.find(group => group.id === Number(value))?.code === 'A05' && accountForm.password === 'Thaco@123' ? '' : accountForm.password,
                     managementUnitIds: [],
-                    enterpriseId: undefined,
                   })
                 }
               >
@@ -904,7 +929,7 @@ export function PermissionGroupsPage() {
             </label>
             {itCreate ? <ComplexScopePicker options={complexes.map(([code, name]) => ({ code, name }))} value={accountForm.complexes} onChange={values => setAccountForm({ ...accountForm, complexes: values })} /> : <>
             {groups.find(group => group.id === accountForm.groupId)?.code === 'A04' && <label className="block text-sm">Cấp quản lý *<SelectText aria-label="Cấp quản lý tài khoản" className={input} value={scopeLevel} onChange={value => { setScopeLevel(value as 'UNIT' | 'REGION'); setAccountForm({ ...accountForm, enterpriseId: '', managementUnitIds: [] }); }}><option value="UNIT">Đơn vị / Xí nghiệp</option><option value="REGION">Toàn khu vực và các đơn vị trực thuộc</option></SelectText></label>}
-            {!(groups.find(group => group.id === accountForm.groupId)?.code === 'A04' && scopeLevel === 'REGION') && <label className="block text-sm">Xí nghiệp của tài khoản (nếu có)<SelectText aria-label="Xí nghiệp tạo tài khoản" className={input} disabled={accountForm.role === 'WORKSHOP_MANAGER'} value={accountForm.enterpriseId || ''} onChange={value => setAccountForm({ ...accountForm, enterpriseId: value })}><option value="">Không gán xí nghiệp</option>{enterprises.filter(row => accountForm.complexes.includes(row.complexCode)).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</SelectText><span className="text-xs text-slate-500">Kế hoạch mới sử dụng đơn vị cơ giới được cấp.</span></label>}
+            {!regionalCreate && !repairCreate && <label className="block text-sm">Xí nghiệp của tài khoản (nếu có)<SelectText aria-label="Xí nghiệp tạo tài khoản" className={input} disabled={accountForm.role === 'WORKSHOP_MANAGER'} value={createEnterpriseId} onChange={value => setAccountForm({ ...accountForm, enterpriseId: value })}><option value="">Không gán xí nghiệp</option>{enterprises.filter(row => accountForm.complexes.includes(row.complexCode)).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</SelectText><span className="text-xs text-slate-500">Kế hoạch mới sử dụng đơn vị cơ giới được cấp.</span></label>}
             <fieldset>
               <legend className="text-sm font-semibold">KLH được cấp</legend>
               <div className="mt-2 flex gap-4">
@@ -915,7 +940,7 @@ export function PermissionGroupsPage() {
                       checked={accountForm.complexes.includes(code)}
                       onChange={(e) => {
                         const next = e.target.checked
-                          ? accountForm.role==='WORKSHOP_MANAGER'?[code]:[...accountForm.complexes, code]
+                          ? (repairCreate || accountForm.role === 'WORKSHOP_MANAGER') ? [code]:[...accountForm.complexes, code]
                           : accountForm.complexes.filter((c) => c !== code);
                         setAccountForm({
                           ...accountForm,
@@ -935,9 +960,9 @@ export function PermissionGroupsPage() {
                 ))}
               </div>
             </fieldset>
-            {groups.find(group => group.id === accountForm.groupId)?.code !== 'DRIVER' && <fieldset>
+            {!repairCreate && createGroupCode !== 'DRIVER' && <fieldset>
               <legend className="text-sm font-semibold">
-                {groups.find(group => group.id === accountForm.groupId)?.code === 'A05' ? 'Đơn vị cơ giới * (bắt buộc)' : accountForm.enterpriseId ? 'Đơn vị cơ giới / Phạm vi xe được cấp' : 'Giới hạn đơn vị (bỏ trống để cấp toàn KLH đã chọn)'}
+                {groups.find(group => group.id === accountForm.groupId)?.code === 'A05' ? 'Đơn vị cơ giới * (bắt buộc)' : createEnterpriseId ? 'Đơn vị cơ giới / Phạm vi xe được cấp' : 'Giới hạn đơn vị (bỏ trống để cấp toàn KLH đã chọn)'}
               </legend>
               <ManagementUnitTree ariaLabel="Phạm vi xe tạo tài khoản" units={units.filter(unit => accountForm.complexes.includes(unit.complexCode))} selectableIds={units.filter(unit => groups.find(group => group.id === accountForm.groupId)?.code === 'A04' ? isRegionalManagementUnit(unit) === (scopeLevel === 'REGION') : groups.find(group => group.id === accountForm.groupId)?.code !== 'A05' || !isRegionalManagementUnit(unit)).map(unit => unit.id)} multiple={groups.find(group => group.id === accountForm.groupId)?.code !== 'A05'} disabled={accountForm.role === 'WORKSHOP_MANAGER'} value={accountForm.managementUnitIds} onChange={ids => setAccountForm({ ...accountForm, managementUnitIds: ids })} />
             </fieldset>}
@@ -950,7 +975,7 @@ export function PermissionGroupsPage() {
             <Button
               type="submit"
               disabled={
-                busy || !accountForm.groupId || !accountForm.complexes.length || !accountForm.employeeRecordId || !accountEmail
+                busy || !accountForm.groupId || !accountForm.complexes.length || !accountForm.employeeRecordId || !accountEmployee?.email
               }
             >
               Tạo tài khoản

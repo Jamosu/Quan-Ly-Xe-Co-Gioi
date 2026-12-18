@@ -1,6 +1,6 @@
-import { useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
+import { fleetProfileTechnicalStatus, useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
 import React from 'react';
-import { Activity, Boxes, Building2, CalendarDays, PauseCircle, ShieldAlert, ShieldCheck, Tractor, Truck, Wrench } from 'lucide-react';
+import { Activity, Boxes, Building2, CalendarDays, PauseCircle, ShieldAlert, ShieldCheck, Tractor, Truck, Wrench, type LucideIcon } from 'lucide-react';
 import { FleetGroupKind, FleetMetricId, FleetSummary, fleetOperatingLabels } from '../../utils/fleetSummary';
 import { FLEET_ARCHIVED_LABEL, RentalContractStatus, RENTAL_CONTRACT_LABELS } from '../../utils/fleetAssets';
 import './fleet-summary-cards.css';
@@ -18,7 +18,8 @@ export const FleetSummaryCards: React.FC<{
   archivedCount?: number;
   allocationOverview?: boolean;
   omitInspection?: boolean;
-}> = ({ summary, loading, error, selected, onSelect, scope = 'Toàn bộ Xe & MMTB', ariaLabel = 'Thống kê và lọc nhanh', splitOperating = false, groupKindFilter, archivedCount, allocationOverview = false, omitInspection = false }) => {
+  omitWorkshopCards?: boolean;
+}> = ({ summary, loading, error, selected, onSelect, scope = 'Toàn bộ Xe & MMTB', ariaLabel = 'Thống kê và lọc nhanh', splitOperating = false, groupKindFilter, archivedCount, allocationOverview = false, omitInspection = false, omitWorkshopCards = false }) => {
   useFleetStatusCatalog(state => state.names);
   const showBreakdown = groupKindFilter !== undefined;
   const format = (count: number) => count.toLocaleString('vi-VN');
@@ -44,9 +45,11 @@ export const FleetSummaryCards: React.FC<{
     ] : [
     { key: 'ready', label: `${fleetOperatingLabels.ACTIVE} / ${fleetOperatingLabels.READY}`, count: summary.ready, icon: Tractor, color: 'text-emerald-700', border: 'border-emerald-500', iconBg: 'bg-emerald-50 border-emerald-100', activeBg: 'bg-emerald-50/40 ring-2 ring-emerald-600 shadow-sm' },
     ]),
-    { key: 'maintenance', label: fleetOperatingLabels.MAINTENANCE, count: summary.maintenance, icon: Wrench, color: 'text-amber-700', border: 'border-amber-400', iconBg: 'bg-amber-50 border-amber-100', activeBg: 'bg-amber-50/40 ring-2 ring-emerald-600 shadow-sm' },
-    { key: 'repair', label: fleetOperatingLabels.REPAIR, count: summary.repair, icon: Wrench, color: 'text-rose-700', border: 'border-rose-400', iconBg: 'bg-rose-50 border-rose-100', activeBg: 'bg-rose-50/40 ring-2 ring-emerald-600 shadow-sm' },
-    { key: 'workshop', label: fleetOperatingLabels.WORKSHOP, count: summary.workshop, icon: Wrench, color: 'text-purple-700', border: 'border-purple-400', iconBg: 'bg-purple-50 border-purple-100', activeBg: 'bg-purple-50/40 ring-2 ring-emerald-600 shadow-sm' },
+    ...(!omitWorkshopCards ? [
+      { key: 'maintenance', label: fleetOperatingLabels.MAINTENANCE, count: summary.maintenance, icon: Wrench, color: 'text-amber-700', border: 'border-amber-400', iconBg: 'bg-amber-50 border-amber-100', activeBg: 'bg-amber-50/40 ring-2 ring-emerald-600 shadow-sm' },
+      { key: 'repair', label: fleetOperatingLabels.REPAIR, count: summary.repair, icon: Wrench, color: 'text-rose-700', border: 'border-rose-400', iconBg: 'bg-rose-50 border-rose-100', activeBg: 'bg-rose-50/40 ring-2 ring-emerald-600 shadow-sm' },
+      { key: 'workshop', label: fleetOperatingLabels.WORKSHOP, count: summary.workshop, icon: Wrench, color: 'text-purple-700', border: 'border-purple-400', iconBg: 'bg-purple-50 border-purple-100', activeBg: 'bg-purple-50/40 ring-2 ring-emerald-600 shadow-sm' },
+    ] : []),
     ...(archivedCount !== undefined ? [
       { key: 'paused', label: FLEET_ARCHIVED_LABEL, count: archivedCount, icon: PauseCircle, color: 'text-slate-700', border: 'border-slate-300', iconBg: 'bg-slate-100 border-slate-200', activeBg: 'bg-slate-50 ring-2 ring-emerald-600 shadow-sm' },
     ] : []),
@@ -58,7 +61,7 @@ export const FleetSummaryCards: React.FC<{
     ] : []),
   ];
   const renderCards = (items: typeof cards, label: string) => {
-    const gridVariant = allocationOverview || items.length <= 4 ? 'is-four-cards' : 'is-five-cards';
+    const gridVariant = (allocationOverview && !omitWorkshopCards) || items.length <= 4 ? 'is-four-cards' : 'is-five-cards';
     return (
     <div aria-label={label} aria-busy={loading} className={`mobile-summary-grid fleet-summary-grid ${gridVariant}`}>{items.map(({ key, label, count, icon: Icon, color, border, iconBg, activeBg }) => {
     const breakdown = showBreakdown && (key === 'ready' || key === 'active' || key === 'idle') ? operatingBreakdowns[key] : undefined;
@@ -104,24 +107,26 @@ export const FleetSummaryCards: React.FC<{
 </section>;
 };
 
-export const InspectionSummaryCards: React.FC<{
-  summary: Pick<FleetSummary, 'overdue' | 'expiring' | 'valid' | 'inspectionUnknown'>;
-  loading: boolean; error?: string; selected: string; onSelect: (key: string) => void; windowDays?: number;
-  inspectionTotal?: number;
-}> = ({ summary, loading, error, selected, onSelect, windowDays = 30, inspectionTotal }) => {
-  const cards = [
-    ...(inspectionTotal === undefined ? [] : [{ ...inspectionTotalCard, count: inspectionTotal }]),
-    { key: 'overdue', label: 'Tới hạn / Quá hạn', count: summary.overdue, color: 'text-rose-700', border: 'border-rose-400', iconBg: 'bg-rose-50 border-rose-100', activeBg: 'bg-rose-50/40 ring-2 ring-emerald-600 shadow-sm' },
-    { key: 'expiring', label: `Sắp hết hạn (${windowDays} ngày)`, count: summary.expiring, color: 'text-amber-700', border: 'border-amber-400', iconBg: 'bg-amber-50 border-amber-100', activeBg: 'bg-amber-50/40 ring-2 ring-emerald-600 shadow-sm' },
-    { key: 'valid', label: 'Còn hạn', count: summary.valid, color: 'text-emerald-700', border: 'border-emerald-500', iconBg: 'bg-emerald-50 border-emerald-100', activeBg: 'bg-emerald-50/40 ring-2 ring-emerald-600 shadow-sm' },
-    { key: 'unknown', label: 'Chưa có thời hạn', count: summary.inspectionUnknown, color: 'text-slate-700', border: 'border-slate-300', iconBg: 'bg-slate-100 border-slate-200', activeBg: 'bg-slate-50 ring-2 ring-emerald-600 shadow-sm' },
-  ];
+const deadlineColors = {
+  configured: inspectionTotalCard,
+  due: { color: 'text-rose-700', border: 'border-rose-400', iconBg: 'bg-rose-50 border-rose-100', activeBg: 'bg-rose-50/40 ring-2 ring-emerald-600 shadow-sm' },
+  upcoming: { color: 'text-amber-700', border: 'border-amber-400', iconBg: 'bg-amber-50 border-amber-100', activeBg: 'bg-amber-50/40 ring-2 ring-emerald-600 shadow-sm' },
+  valid: { color: 'text-emerald-700', border: 'border-emerald-500', iconBg: 'bg-emerald-50 border-emerald-100', activeBg: 'bg-emerald-50/40 ring-2 ring-emerald-600 shadow-sm' },
+  unconfigured: { color: 'text-slate-700', border: 'border-slate-300', iconBg: 'bg-slate-100 border-slate-200', activeBg: 'bg-slate-50 ring-2 ring-emerald-600 shadow-sm' },
+};
+type DeadlineCard<Key extends string> = {
+  key: Key; label: string; count: number; tone: keyof typeof deadlineColors; icon: LucideIcon;
+};
+
+function DeadlineSummaryCards<Key extends string>({ cards, label, scope, grid, loading, error, selected, onSelect }: {
+  cards: readonly DeadlineCard<Key>[]; label: string; scope: string; grid: string;
+  loading: boolean; error?: string; selected: string; onSelect: (key: Key) => void;
+}) {
   return (
     <div className="fleet-summary-container">
-      <div aria-label="Thống kê kiểm định" aria-busy={loading}
-        className={`mobile-summary-grid ${inspectionTotal === undefined ? 'fleet-four-grid' : 'fleet-summary-grid fleet-inspection-grid'}`}>
-        {cards.map(({ key, label, count, color, border, iconBg, activeBg }) => {
-          const Icon = key === inspectionTotalCard.key ? ShieldCheck : CalendarDays;
+      <div aria-label={label} aria-busy={loading} className={`mobile-summary-grid ${grid}`}>
+        {cards.map(({ key, label, count, tone, icon: Icon }) => {
+          const { color, border, iconBg, activeBg } = deadlineColors[tone];
           const value = loading || error ? '—' : count.toLocaleString('vi-VN');
           return (
             <button type="button" key={key} aria-label={`${label} ${value}`} aria-pressed={selected === key} onClick={() => onSelect(key)}
@@ -135,14 +140,39 @@ export const InspectionSummaryCards: React.FC<{
                 </div>
                 <p className={`fleet-summary-value font-extrabold tabular-nums tracking-tight ${color}`}>{value}</p>
               </div>
-              <p className="fleet-summary-scope text-[10px] text-slate-400 truncate">Xe chưa loại biên · Hạn trên hồ sơ</p>
+              <p className="fleet-summary-scope text-[10px] text-slate-400 truncate">{scope}</p>
             </button>
           );
         })}
       </div>
     </div>
   );
+}
+
+export const InspectionSummaryCards: React.FC<{
+  summary: Pick<FleetSummary, 'overdue' | 'expiring' | 'valid' | 'inspectionUnknown'>;
+  loading: boolean; error?: string; selected: string; onSelect: (key: string) => void; windowDays?: number;
+  inspectionTotal?: number;
+}> = ({ summary, windowDays = 30, inspectionTotal, ...view }) => {
+  const cards: DeadlineCard<string>[] = [
+    { key: 'overdue', label: 'Tới hạn / Quá hạn', count: summary.overdue, tone: 'due', icon: CalendarDays },
+    { key: 'expiring', label: `Sắp hết hạn (${windowDays} ngày)`, count: summary.expiring, tone: 'upcoming', icon: CalendarDays },
+    { key: 'valid', label: 'Còn hạn', count: summary.valid, tone: 'valid', icon: CalendarDays },
+    { key: 'unknown', label: 'Chưa có thời hạn', count: summary.inspectionUnknown, tone: 'unconfigured', icon: CalendarDays },
+  ];
+  if (inspectionTotal !== undefined) cards.unshift({ ...inspectionTotalCard, count: inspectionTotal, tone: 'configured' });
+  return <DeadlineSummaryCards cards={cards} label="Thống kê kiểm định" scope="Xe chưa loại biên · Hạn trên hồ sơ"
+    grid={inspectionTotal === undefined ? 'fleet-four-grid' : 'fleet-summary-grid fleet-inspection-grid'} {...view} />;
 };
+
+export const FleetTechnicalStatusCards: React.FC<{
+  counts: Record<'maintenance' | 'repair' | 'workshop', number>;
+  loading: boolean; error?: string; selected: string; onSelect: (key: 'maintenance' | 'repair' | 'workshop') => void;
+}> = ({ counts, ...view }) => <DeadlineSummaryCards cards={[
+  { key: 'maintenance', label: fleetProfileTechnicalStatus.BAO_DUONG, count: counts.maintenance, tone: 'upcoming', icon: Wrench },
+  { key: 'repair', label: fleetProfileTechnicalStatus.SUA_CHUA, count: counts.repair, tone: 'due', icon: ShieldAlert },
+  { key: 'workshop', label: fleetProfileTechnicalStatus.DANG_XU_LY_XUONG, count: counts.workshop, tone: 'configured', icon: Wrench },
+]} label="Thống kê sửa chữa và bảo dưỡng" scope="Xe/MMTB chưa loại biên" grid="fleet-summary-grid fleet-workshop-grid" {...view} />;
 
 export const RentalContractSummaryCards: React.FC<{
   summary: Record<RentalContractStatus, number>; loading: boolean; error?: string; selected: string;

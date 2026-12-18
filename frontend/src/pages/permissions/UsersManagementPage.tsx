@@ -2,12 +2,13 @@ import { useScopeCatalog } from '../../hooks/useScopeCatalog';
 import { SelectText } from '../../components/common/SelectText';
 import { ManagementUnitTree } from '../../components/permissions/ManagementUnitTree';
 import { ComplexScopePicker } from '../../components/permissions/ComplexScopePicker';
-import { canAssignFleetGroup, IT_GROUP, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
+import { canAssignFleetGroup, IT_GROUP, REPAIR_STAFF_GROUP, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { KeyRound, Plus, Power, Users } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
+import { canUseScreen, usePermissions } from '../../store/usePermissions';
 import { isCatalogAdmin } from '../../config/fleetCatalogs';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
@@ -15,7 +16,7 @@ import { DetailField, DetailSection } from '../../components/fleet/FleetDetailLa
 import { AuditUserPopover } from '../../components/common/AuditUserPopover';
 import { TableRowActions } from '../../components/common/TableRowActions';
 import { Column, DataTable } from '../../components/data-display/DataTable';
-import { AccountEmployee, AccountEmployeeSelect } from '../../components/permissions/AccountEmployeeSelect';
+import { AccountEmployee, AccountEmployeeSelect, accountEmployeeEnterpriseId } from '../../components/permissions/AccountEmployeeSelect';
 import { driverManagementApi, DriverManagementUnit, isRegionalManagementUnit } from '../../api/driverManagementApi';
 
 interface Account {
@@ -31,10 +32,17 @@ interface Account {
   employeeCode?: string;
   driverManagementScopes?: { complexCode?: string; managementUnitId?: number | null; managementUnit?: { name: string } | null }[];
 }
-const empty = { username: '', fullName: '', password: '', unit: '', employeeRecordId: null as number | null, role: 'FARM_MANAGER' as 'DRIVER' | 'FARM_MANAGER', groupId: 0, enterpriseId: '', managementUnitIds: [] as number[] };
+const empty = { username: '', fullName: '', password: 'Thaco@123', unit: '', employeeRecordId: null as number | null, role: 'FARM_MANAGER' as 'DRIVER' | 'FARM_MANAGER', groupId: 0, enterpriseId: undefined as string | undefined, managementUnitIds: [] as number[] };
 export function UsersManagementPage() {
-  const admin = isCatalogAdmin(useAppStore(state => state.currentUser));
-  const complexes = useScopeCatalog('COMPLEX', admin) || [];
+  const current = useAppStore(state => state.currentUser);
+  const admin = isCatalogAdmin(current);
+  const legacy = !current?.application && current?.code?.startsWith('QLTH-CG-');
+  usePermissions(state => state.access);
+  const allowed = (action: string) => admin || canUseScreen('menuAdminUsers', action);
+  const canView = allowed('view');
+  const canAssign = allowed('assign');
+  const canCreate = allowed('create');
+  const complexes = useScopeCatalog('COMPLEX', canView) || [];
   const [params] = useSearchParams();
   const [items, setItems] = useState<Account[]>([]);
   const [groups, setGroups] = useState<Array<{ id: number; code: string; name: string; isActive: boolean }>>([]);
@@ -42,18 +50,23 @@ export function UsersManagementPage() {
   const [units, setUnits] = useState<DriverManagementUnit[]>([]);
   const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [create, setCreate] = useState(admin && params.get('create') === '1');
+  const [create, setCreate] = useState(canCreate && params.get('create') === '1');
   const [form, setForm] = useState(empty);
   const [createComplexes, setCreateComplexes] = useState<string[]>([]);
-  const itCreate = groups.find(group => group.id === form.groupId)?.code === IT_GROUP;
+  const createGroupCode = groups.find(group => group.id === form.groupId)?.code;
+  const itCreate = createGroupCode === IT_GROUP;
+  const repairCreate = createGroupCode === REPAIR_STAFF_GROUP;
   const [scopeLevel, setScopeLevel] = useState<'UNIT' | 'REGION'>('UNIT');
   const regionalAccount = groups.find(group => group.id === form.groupId)?.code === 'A04' && scopeLevel === 'REGION';
+  const plannerAccount = groups.find(group => group.id === form.groupId)?.code === 'A05';
   const selectableUnits = units.filter(unit => unit.complexCode === form.unit && (groups.find(group => group.id === form.groupId)?.code === 'A04' ? isRegionalManagementUnit(unit) === regionalAccount : groups.find(group => group.id === form.groupId)?.code !== 'A05' || !isRegionalManagementUnit(unit)));
   const [detail, setDetail] = useState<Account | null>(null);
   const [password, setPassword] = useState('');
   const [modalError, setModalError] = useState('');
   const [message, setMessage] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState<AccountEmployee | null>(null);
+  const createEnterpriseId = itCreate || repairCreate || regionalAccount ? '' : form.enterpriseId ??
+    (form.unit === selectedEmployee?.complex ? accountEmployeeEnterpriseId(selectedEmployee, enterprises) : '');
   const [groupTab, setGroupTab] = useState('ALL');
   const [scopeEdit, setScopeEdit] = useState<{ account: Account; groupId: number; enterpriseId: string; level: 'KEEP' | 'UNIT' | 'COMPLEX'; ids: number[]; complexes: string[] } | null>(null);
   const selectedKLH = useAppStore(state => state.selectedKLH), selectedRegion = useAppStore(state => state.selectedRegion);
@@ -83,10 +96,10 @@ export function UsersManagementPage() {
     setScopeEdit({ account, groupId: account.permissionGroupId || groups.find(group => group.code === account.permissionGroup?.code)?.id || 0, enterpriseId: account.enterpriseId || '', level: usesFixedUnitScope(account.permissionGroup?.code) || ids.length && !account.driverManagementScopes?.some(scope => !scope.managementUnitId) ? 'UNIT' : 'KEEP', ids, complexes });
   };
   const saveScope = async (event: React.FormEvent) => {
-    event.preventDefault(); if (!admin || !scopeEdit) return;
+    event.preventDefault(); if (!canAssign || !scopeEdit) return;
     setSaving(true); setModalError('');
     try {
-      const scope = itEdit ? { scopeLevel: 'COMPLEX', complexes: scopeEdit.complexes } : {
+      const scope = itEdit ? { scopeLevel: 'COMPLEX', complexes: scopeEdit.complexes } : repairEdit ? {} : {
         enterpriseId: scopeEdit.enterpriseId,
         ...(scopeEdit.level === 'KEEP' ? {} : { scopeLevel: scopeEdit.level, managementUnitIds: scopeEdit.level === 'UNIT' ? scopeEdit.ids : [] }),
       };
@@ -99,14 +112,14 @@ export function UsersManagementPage() {
     setLoading(true); setError('');
     try {
       const [managers, grouped, groupRefs, enterpriseRefs, unitRefs] = await Promise.all([
-        apiClient.get('/users', { params: { role: 'SUPER_ADMIN' } }),
-        admin ? apiClient.get('/permission-groups/accounts') : null,
-        admin ? apiClient.get('/permission-groups') : null,
-        admin ? apiClient.get('/permission-groups/enterprises') : null,
-        admin ? driverManagementApi.getUnits({ status: 'ACTIVE' }) : [],
+        admin || legacy ? apiClient.get('/users', { params: { role: 'SUPER_ADMIN' } }) : null,
+        canView ? apiClient.get('/permission-groups/accounts') : null,
+        canView ? apiClient.get('/permission-groups') : null,
+        canView ? apiClient.get('/permission-groups/enterprises') : null,
+        canView ? driverManagementApi.getUnits({ status: 'ACTIVE' }) : [],
       ]);
       setGroups(groupRefs?.data?.data || []); setEnterprises(enterpriseRefs?.data?.data || []); setUnits(unitRefs);
-      const managerRows = managers.data.data;
+      const managerRows = managers?.data.data || [];
       const groupedRows = grouped?.data.data ?? [];
       if (!Array.isArray(managerRows) || !Array.isArray(groupedRows)) throw new Error('Invalid response');
       const accounts: Account[] = [
@@ -127,9 +140,9 @@ export function UsersManagementPage() {
     refresh();
     window.addEventListener('thaco_refresh_current_page', refresh);
     return () => window.removeEventListener('thaco_refresh_current_page', refresh);
-  }, [admin]);
+  }, [admin, canView]);
   const save = async (event: React.FormEvent) => {
-    event.preventDefault(); if (!admin) return;
+    event.preventDefault(); if (!canCreate) return;
     if (!form.employeeRecordId || !selectedEmployee?.email) {
       setModalError('Chọn nhân viên đã có email hợp lệ trong danh mục.'); return;
     }
@@ -137,20 +150,20 @@ export function UsersManagementPage() {
     try {
       if (!form.groupId) { setModalError('Chọn Nhóm quyền cho tài khoản.'); return; }
       if (itCreate && !createComplexes.length) { setModalError('Chọn ít nhất một KLH được cấp.'); return; }
-      await apiClient.post('/permission-groups/accounts', { username: form.username.trim(), fullName: form.fullName.trim(), password: form.password, employeeRecordId: form.employeeRecordId, role: form.role, groupId: form.groupId, enterpriseId: itCreate ? undefined : form.enterpriseId || undefined, complexes: itCreate ? createComplexes : [form.unit], managementUnitIds: itCreate || form.role === 'DRIVER' ? [] : form.managementUnitIds });
+      await apiClient.post('/permission-groups/accounts', { username: selectedEmployee.empCode.trim(), fullName: form.fullName.trim(), password: form.password, employeeRecordId: form.employeeRecordId, role: repairCreate ? 'WORKSHOP_MANAGER' : form.role, groupId: form.groupId, enterpriseId: createEnterpriseId || undefined, complexes: itCreate ? createComplexes : [form.unit], managementUnitIds: itCreate || repairCreate || form.role === 'DRIVER' ? [] : form.managementUnitIds });
       setCreate(false); setForm(empty); setCreateComplexes([]); setScopeLevel('UNIT'); await load();
     } catch (err: any) { setModalError(String(err?.response?.data?.message || 'Không tạo được tài khoản.')); }
     finally { setSaving(false); }
   };
   const toggle = async (row: Account) => {
-    if (!admin || !window.confirm(`${row.isActive ? 'Ngưng hoạt động' : 'Kích hoạt lại'} tài khoản ${row.username}?`)) return;
+    if (!allowed('status') || !window.confirm(`${row.isActive ? 'Ngưng hoạt động' : 'Kích hoạt lại'} tài khoản ${row.username}?`)) return;
     setSaving(true); setError('');
     try { await apiClient.patch(`/users/${row.id}`, { isActive: !row.isActive }); await load(); }
     catch { setError('Không cập nhật được trạng thái tài khoản.'); }
     finally { setSaving(false); }
   };
   const changePassword = async (event: React.FormEvent) => {
-    event.preventDefault(); if (!admin || !detail) return;
+    event.preventDefault(); if (!allowed('password') || !detail) return;
     setSaving(true); setModalError(''); setMessage('');
     try { await apiClient.patch(`/users/${detail.id}`, { password }); setPassword(''); setMessage('Đã cập nhật mật khẩu.'); }
     catch { setModalError('Không cập nhật được mật khẩu.'); }
@@ -166,7 +179,7 @@ export function UsersManagementPage() {
     { key: 'group', title: 'Nhóm quyền', render: row => row.permissionGroup ? `${row.permissionGroup.code} · ${row.permissionGroup.name}` : row.role === 'DRIVER' ? 'Tài xế · Nhật ký của mình' : 'Quản lý cơ giới' },
     { key: 'status', title: 'Trạng thái', align: 'center', width: '125px', render: row => <span className={`rounded-full px-3 py-1 text-xs font-semibold ${row.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{row.isActive ? 'Hoạt động' : 'Ngưng hoạt động'}</span> },
     { key: 'user', title: 'User', align: 'center', width: '70px', render: row => <AuditUserPopover createdDate={row.createdAt || 'Chưa ghi nhận'} createdUser="Chưa ghi nhận" updatedDate="Chưa ghi nhận" updatedUser="Chưa ghi nhận" title={`Thông tin tài khoản ${row.username}`} /> },
-    { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: row => <div className="flex justify-center gap-2"><TableRowActions onView={() => open(row)} viewTitle="Xem tài khoản" onEdit={admin && row.role !== 'DRIVER' && row.role !== 'SUPER_ADMIN' && !!row.permissionGroup ? () => openScope(row) : undefined} editTitle="Cập nhật nhóm quyền và phạm vi đơn vị" />{admin && <button type="button" disabled={saving} title={row.isActive ? 'Ngưng hoạt động tài khoản' : 'Kích hoạt tài khoản'} onClick={event => { event.stopPropagation(); void toggle(row); }} className="text-amber-600"><Power size={16} /></button>}</div> },
+    { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: row => <div className="flex justify-center gap-2"><TableRowActions onView={() => open(row)} viewTitle="Xem tài khoản" onEdit={canAssign && row.role !== 'DRIVER' && row.role !== 'SUPER_ADMIN' && !!row.permissionGroup ? () => openScope(row) : undefined} editTitle="Cập nhật nhóm quyền và phạm vi đơn vị" />{allowed('status') && <button type="button" disabled={saving} title={row.isActive ? 'Ngưng hoạt động tài khoản' : 'Kích hoạt tài khoản'} onClick={event => { event.stopPropagation(); void toggle(row); }} className="text-amber-600"><Power size={16} /></button>}</div> },
   ];
   const input = 'mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm';
   const tabGroups = [...new Map([...groups, ...items.flatMap(row => row.permissionGroup ? [{ ...row.permissionGroup, id: 0, isActive: true }] : [])].map(group => [group.code, group])).values()].sort((a,b) => a.code.localeCompare(b.code, 'vi', { numeric: true }));
@@ -174,6 +187,7 @@ export function UsersManagementPage() {
   const visibleItems = scopedItems.filter(row => groupTab === 'ALL' || groupCode(row) === groupTab);
   const scopeGroup = groups.find(group => group.id === scopeEdit?.groupId);
   const itEdit = scopeGroup?.code === IT_GROUP;
+  const repairEdit = scopeGroup?.code === REPAIR_STAFF_GROUP;
   const editUnits = units.filter(unit => scopeEdit && complexCodes(scopeEdit.account).includes(unit.complexCode) && (!scopeEdit.enterpriseId || scopeGroup?.code !== 'A05' || unit.complexCode === enterprises.find(enterprise => enterprise.id === scopeEdit.enterpriseId)?.complexCode));
   return <div className="space-y-5">
     <h1 className="sr-only">Tài khoản Xe cơ giới</h1>
@@ -182,7 +196,7 @@ export function UsersManagementPage() {
     <div role="tablist" aria-label="Nhóm quyền tài khoản" className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-2xs">
       {[{ code: 'ALL', name: 'Tất cả' }, ...tabGroups.map(group => ({ code: group.code, name: group.code + ' · ' + group.name })), ...(items.some(row => groupCode(row) === 'LEGACY') ? [{ code: 'LEGACY', name: 'Quản lý cơ giới' }] : [])].map(tab => <Button key={tab.code} role="tab" aria-selected={groupTab === tab.code} variant={groupTab === tab.code ? 'primary' : 'outline'} onClick={() => setGroupTab(tab.code)}>{tab.name} ({scopedItems.filter(row => tab.code === 'ALL' || groupCode(row) === tab.code).length})</Button>)}
     </div>
-    <DataTable actions={<>{admin && <Button icon={<Plus size={16} />} onClick={() => { setCreate(true); setForm(empty); setScopeLevel('UNIT'); setSelectedEmployee(null); setModalError(''); }}>Tạo tài khoản</Button>}</>} columns={columns} data={visibleItems} isLoading={loading} showExport={false} useGlobalFilters={false} minWidth={0} onRowClick={open} searchPlaceholder="Tìm tài khoản, họ tên, email, mã nhân viên..." catalogFields={[
+    <DataTable actions={<>{canCreate && <Button icon={<Plus size={16} />} onClick={() => { setCreate(true); setForm(empty); setScopeLevel('UNIT'); setSelectedEmployee(null); setModalError(''); }}>Tạo tài khoản</Button>}</>} columns={columns} data={visibleItems} isLoading={loading} showExport={false} useGlobalFilters={false} minWidth={0} onRowClick={open} searchPlaceholder="Tìm tài khoản, họ tên, email, mã nhân viên..." catalogFields={[
       { key: 'username', label: 'Tên đăng nhập', text: true }, { key: 'fullName', label: 'Họ và tên', text: true },
       { key: 'employeeCode', label: 'Mã nhân viên', text: true }, { key: 'email', label: 'Email', text: true },
       { key: 'group', label: 'Nhóm quyền', value: row => row.permissionGroup ? row.permissionGroup.code + ' · ' + row.permissionGroup.name : groupCode(row) === 'DRIVER' ? 'Tài xế' : 'Quản lý cơ giới' },
@@ -192,34 +206,41 @@ export function UsersManagementPage() {
       { key: 'region', label: 'Khu vực', value: row => [...new Set(scopeUnits(row).flatMap(unit => unit.managementRegion?.name || unit.regions?.map(region => region.name) || []))] },
       { key: 'status', label: 'Trạng thái tài khoản', value: row => row.isActive ? 'Hoạt động' : 'Ngưng hoạt động' },
     ]} />
-    {scopeEdit && admin && <Modal isOpen onClose={() => !saving && setScopeEdit(null)} title={`Nhóm quyền & phạm vi đơn vị — ${scopeEdit.account.fullName}`} size="md"><form onSubmit={saveScope} className="space-y-4">
+    {scopeEdit && canAssign && <Modal isOpen onClose={() => !saving && setScopeEdit(null)} title={`Nhóm quyền & phạm vi đơn vị — ${scopeEdit.account.fullName}`} size="md"><form onSubmit={saveScope} className="space-y-4">
       <p className="text-sm">Tài khoản: <b>{scopeEdit.account.username}</b></p>
-      <label className="block text-sm">Nhóm quyền<SelectText aria-label="Nhóm quyền cập nhật" className={input} value={scopeEdit.groupId} onChange={value => setScopeEdit({ ...scopeEdit, groupId: Number(value), ids: [], level: usesFixedUnitScope(groups.find(group => group.id === Number(value))?.code) ? 'UNIT' : 'KEEP' })}>{groups.filter(group => group.isActive && canAssignFleetGroup(scopeEdit.account.role, scopeEdit.account.permissionGroup?.code, group.code)).map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}</SelectText></label>
-      {itEdit ? <ComplexScopePicker options={complexes} value={scopeEdit.complexes} onChange={values => setScopeEdit({ ...scopeEdit, complexes: values })} /> : <>
+      <label className="block text-sm">Nhóm quyền<SelectText aria-label="Nhóm quyền cập nhật" className={input} value={scopeEdit.groupId} onChange={value => setScopeEdit({ ...scopeEdit, groupId: Number(value), ids: [], level: usesFixedUnitScope(groups.find(group => group.id === Number(value))?.code) ? 'UNIT' : 'KEEP' })}>{groups.filter(group => group.isActive && canAssignFleetGroup(scopeEdit.account.role, scopeEdit.account.permissionGroup?.code, group.code) && (group.code !== REPAIR_STAFF_GROUP || scopeEdit.account.employeeRecord?.softwareRole === REPAIR_STAFF_GROUP)).map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}</SelectText></label>
+      {itEdit ? <ComplexScopePicker options={complexes} value={scopeEdit.complexes} onChange={values => setScopeEdit({ ...scopeEdit, complexes: values })} /> : repairEdit
+        ? <p className="text-sm text-slate-600">Khu liên hợp được cấp: {complexes.find(row => row.code === scopeEdit.account.unit)?.name || scopeEdit.account.unit}</p>
+        : <>
       <label className="block text-sm">Xí nghiệp<SelectText aria-label="Xí nghiệp cập nhật" className={input} value={scopeEdit.enterpriseId} onChange={value => setScopeEdit({ ...scopeEdit, enterpriseId: value, ids: [] })}><option value="">Không gán xí nghiệp</option>{enterprises.filter(enterprise => complexCodes(scopeEdit.account).includes(enterprise.complexCode)).map(enterprise => <option key={enterprise.id} value={enterprise.id}>{enterprise.name}</option>)}</SelectText></label>
       {!['A04', 'A05'].includes(scopeGroup?.code || '') && <label className="block text-sm">Cấp phạm vi<SelectText aria-label="Cấp phạm vi cập nhật" className={input} value={scopeEdit.level} onChange={value => setScopeEdit({ ...scopeEdit, level: value as 'KEEP' | 'UNIT' | 'COMPLEX', ids: [] })}><option value="KEEP">Giữ nguyên phạm vi hiện có</option><option value="COMPLEX">Toàn bộ đơn vị trong KLH đang được cấp</option>{scopeEdit.account.role !== 'WORKSHOP_MANAGER' && <option value="UNIT">Chọn khu vực / đơn vị cụ thể</option>}</SelectText></label>}
       {scopeEdit.level === 'UNIT' && <ManagementUnitTree ariaLabel="Phạm vi đơn vị cập nhật" units={editUnits} selectableIds={scopeGroup?.code === 'A05' ? editUnits.filter(unit => !isRegionalManagementUnit(unit)).map(unit => unit.id) : undefined} multiple={scopeGroup?.code !== 'A05'} value={scopeEdit.ids} onChange={ids => setScopeEdit({ ...scopeEdit, ids })} />}
       <p className="text-sm text-slate-600">KLH hiện được cấp: {complexCodes(scopeEdit.account).join(' · ')}. {scopeGroup?.code === 'A05' ? 'Nhân sự kế hoạch cần được cấp một đơn vị cơ giới.' : scopeGroup?.code === 'A04' ? 'Trưởng cơ giới cần khu vực hoặc đơn vị cụ thể.' : 'Quyền thao tác vẫn theo Nhóm quyền.'}</p>
       </>}
       {modalError && <p role="alert" className="text-red-700">{modalError}</p>}
-      <Button type="submit" disabled={saving || !scopeEdit.groupId || (itEdit ? !scopeEdit.complexes.length : scopeEdit.level === 'UNIT' && !scopeEdit.ids.length)}>{itEdit ? 'Lưu phạm vi KLH' : 'Lưu phạm vi đơn vị'}</Button>
+      <Button type="submit" disabled={saving || !scopeEdit.groupId || (itEdit ? !scopeEdit.complexes.length : !repairEdit && scopeEdit.level === 'UNIT' && !scopeEdit.ids.length)}>{itEdit ? 'Lưu phạm vi KLH' : 'Lưu phạm vi đơn vị'}</Button>
     </form></Modal>}
-    {create && admin && <Modal isOpen onClose={() => { if (!saving) setCreate(false); }} title="Tạo tài khoản" size="md"><form onSubmit={save} className="space-y-4">
-      {<label className="block text-xs font-semibold">Nhóm quyền *<SelectText aria-label="Nhóm quyền tạo tài khoản" required className={input} value={form.groupId || ''} onChange={value => setForm({ ...form, groupId: Number(value), role: groups.find(group => group.id === Number(value))?.code === 'DRIVER' ? 'DRIVER' : 'FARM_MANAGER', managementUnitIds: [] })}><option value="">Chọn chức danh / Nhóm quyền</option>{groups.filter(group => group.isActive).map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}</SelectText></label>}
-      <AccountEmployeeSelect value={form.employeeRecordId} onChange={employee => {
+    {create && canCreate && <Modal isOpen onClose={() => { if (!saving) setCreate(false); }} title="Tạo tài khoản" size="md"><form onSubmit={save} className="space-y-4">
+      <label className="block text-xs font-semibold">Nhóm quyền *<SelectText aria-label="Nhóm quyền tạo tài khoản" required className={input} value={form.groupId || ''} onChange={value => {
+        const code = groups.find(group => group.id === Number(value))?.code;
+        setForm({ ...form, groupId: Number(value), role: code === 'DRIVER' ? 'DRIVER' : 'FARM_MANAGER', managementUnitIds: [],
+          password: code === 'A05' && form.password === empty.password ? '' : form.password });
+      }}><option value="">Chọn chức danh / Nhóm quyền</option>{groups.filter(group => group.isActive).map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}</SelectText></label>
+      <AccountEmployeeSelect groupCode={createGroupCode} value={form.employeeRecordId} onChange={employee => {
         setSelectedEmployee(employee);
-        setForm({ ...form, employeeRecordId: employee?.id ?? null, fullName: employee?.fullName || '', unit: employee?.complex || '', enterpriseId: '', managementUnitIds: [] });
+        setForm({ ...form, employeeRecordId: employee?.id ?? null, username: employee?.empCode || '', fullName: employee?.fullName || '', unit: employee?.complex || '',
+          enterpriseId: undefined, managementUnitIds: [] });
       }} />
-      <label className="block text-xs font-semibold">Tên đăng nhập<input required pattern="[A-Za-z0-9._-]+" maxLength={100} aria-label="Tên đăng nhập" className={input} value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} /></label>
+      <label className="block text-xs font-semibold">Tên đăng nhập<input readOnly aria-label="Tên đăng nhập" className={input} value={selectedEmployee?.empCode || ''} /></label>
       <label className="block text-xs font-semibold">Mật khẩu khởi tạo<input required minLength={6} type="password" autoComplete="new-password" aria-label="Mật khẩu khởi tạo" className={input} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label>
       {itCreate ? <ComplexScopePicker options={complexes} value={createComplexes} onChange={setCreateComplexes} /> : <>
       <label className="block text-xs font-semibold">Khu liên hợp<SelectText aria-label="Khu liên hợp" className={input} value={form.unit} onChange={value => setForm({ ...form, unit: value, enterpriseId: '', managementUnitIds: [] })}><option value="">Chọn Khu liên hợp</option>{complexes.map(row => <option key={row.id} value={row.code}>{row.name}</option>)}</SelectText></label>
       {groups.find(group => group.id === form.groupId)?.code === 'A04' && <label className="block text-xs font-semibold">Cấp quản lý *<SelectText aria-label="Cấp quản lý tài khoản" className={input} value={scopeLevel} onChange={value => { setScopeLevel(value as 'UNIT' | 'REGION'); setForm({ ...form, enterpriseId: '', managementUnitIds: [] }); }}><option value="UNIT">Đơn vị / Xí nghiệp</option><option value="REGION">Toàn khu vực và các đơn vị trực thuộc</option></SelectText></label>}
-      {<>{!regionalAccount && <label className="block text-xs font-semibold">Đơn vị xí nghiệp (nếu có)<SelectText aria-label="Đơn vị xí nghiệp" className={input} value={form.enterpriseId} onChange={value => setForm({ ...form, enterpriseId: value })}><option value="">Chọn xí nghiệp</option>{enterprises.filter(row => row.complexCode === form.unit).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</SelectText></label>}{form.role === 'FARM_MANAGER' ? <fieldset className="space-y-2 rounded-xl border p-3"><legend className="px-1 text-xs font-semibold">Đơn vị cơ giới / Phạm vi xe{groups.find(group => group.id === form.groupId)?.code === 'A05' ? ' *' : ''}</legend><ManagementUnitTree ariaLabel="Đơn vị cơ giới / Phạm vi xe" units={units.filter(unit => unit.complexCode === form.unit)} selectableIds={selectableUnits.map(unit => unit.id)} multiple={groups.find(group => group.id === form.groupId)?.code !== 'A05'} value={form.managementUnitIds} onChange={ids => setForm({ ...form, managementUnitIds: ids })} /><p className="text-xs font-normal text-slate-500">{regionalAccount ? 'Bao gồm xe của mọi đơn vị, xí nghiệp và đội trực thuộc khu vực đã chọn.' : 'Chọn đơn vị cơ giới của nhân sự kế hoạch.'}</p></fieldset> : <p className="text-xs text-slate-500">Đơn vị cơ giới của nhân viên: {selectedEmployee?.team || selectedEmployee?.enterprise || 'Chọn nhân viên để xem đơn vị'}. Tài xế chỉ xem xe và công việc được giao cho mình.</p>}</>}
+      {!repairCreate && <>{!regionalAccount && <label className="block text-xs font-semibold">Đơn vị xí nghiệp (nếu có)<SelectText aria-label="Đơn vị xí nghiệp" className={input} value={createEnterpriseId} onChange={value => setForm({ ...form, enterpriseId: value })}><option value="">Chọn xí nghiệp</option>{enterprises.filter(row => row.complexCode === form.unit).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</SelectText></label>}{form.role === 'FARM_MANAGER' ? <fieldset className="space-y-2 rounded-xl border p-3"><legend className="px-1 text-xs font-semibold">Đơn vị cơ giới / Phạm vi xe{groups.find(group => group.id === form.groupId)?.code === 'A05' ? ' *' : ''}</legend><ManagementUnitTree ariaLabel="Đơn vị cơ giới / Phạm vi xe" units={units.filter(unit => unit.complexCode === form.unit)} selectableIds={selectableUnits.map(unit => unit.id)} multiple={groups.find(group => group.id === form.groupId)?.code !== 'A05'} value={form.managementUnitIds} onChange={ids => setForm({ ...form, managementUnitIds: ids })} /><p className="text-xs font-normal text-slate-500">{regionalAccount ? 'Bao gồm xe của mọi đơn vị, xí nghiệp và đội trực thuộc khu vực đã chọn.' : 'Chọn đơn vị cơ giới của nhân sự kế hoạch.'}</p></fieldset> : <p className="text-xs text-slate-500">Đơn vị cơ giới của nhân viên: {selectedEmployee?.team || selectedEmployee?.enterprise || 'Chọn nhân viên để xem đơn vị'}. Tài xế chỉ xem xe và công việc được giao cho mình.</p>}</>}
       </>}
       <p className="text-xs text-slate-500">{form.role === 'DRIVER' ? 'Tài xế nhập nhật ký theo công việc được giao.' : 'Quyền thao tác theo Nhóm quyền, dữ liệu theo phạm vi được cấp.'}</p>
       {modalError && <p role="alert" className="text-sm text-red-600">{modalError}</p>}<Button type="submit" disabled={saving || !selectedEmployee?.email || itCreate && !createComplexes.length}>{saving ? 'Đang tạo...' : 'Lưu tài khoản'}</Button>
     </form></Modal>}
-    {detail && <Modal isOpen onClose={() => setDetail(null)} title={detail.fullName} subtitle={`@${detail.username}`} size="lg"><div className="space-y-4"><DetailSection title="Thông tin tài khoản" columns={2}><DetailField label="Tài khoản" value={detail.username} mono /><DetailField label="Trạng thái" badge={<span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${detail.isActive ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' : 'bg-slate-100 text-slate-600 ring-1 ring-slate-200'}`}>{detail.isActive ? 'Hoạt động' : 'Ngưng hoạt động'}</span>} /><DetailField label="Nhóm quyền" value={detail.permissionGroup ? `${detail.permissionGroup.code} · ${detail.permissionGroup.name}` : detail.role === 'DRIVER' ? 'Tài xế · Nhật ký của mình' : 'Quản lý cơ giới'} /><DetailField label="Đơn vị xí nghiệp" value={detail.enterprise?.name || 'Chưa gán'} /><DetailField label="Đơn vị cơ giới / Phạm vi xe" value={detail.role === 'DRIVER' ? `${detail.employeeRecord?.team || detail.employeeRecord?.enterprise || 'Theo hồ sơ nhân viên'} · Chỉ công việc được giao` : detail.driverManagementScopes?.map(scope => scope.managementUnit?.name || (scope.managementUnitId ? String(scope.managementUnitId) : 'Toàn KLH được cấp')).join(' · ') || 'Chưa cấp'} className="sm:col-span-2" /><DetailField label="Email" value={detail.employeeRecord?.email || 'Chưa khai báo'} /><DetailField label="Mã nhân viên" value={detail.employeeRecord?.empCode || 'Chưa liên kết'} mono /></DetailSection><div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-2.5 text-sm"><span className="text-slate-600">Hồ sơ nhân sự liên kết</span><Link to="/danh-muc/nhan-vien" className="font-semibold text-teal-800 underline hover:text-teal-900">Cập nhật thông tin nhân viên</Link></div>{admin && <form onSubmit={changePassword} className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-4"><h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Đổi mật khẩu tài khoản</h4><label className="block text-xs font-semibold text-slate-700">Mật khẩu mới<input type="password" required minLength={6} autoComplete="new-password" aria-label="Mật khẩu mới" value={password} onChange={e => setPassword(e.target.value)} className={input} /></label><div className="flex justify-end"><Button type="submit" disabled={saving} icon={<KeyRound size={16} />}>Cập nhật mật khẩu</Button></div></form>}{modalError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{modalError}</p>}{message && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</p>}</div></Modal>}
+    {detail && <Modal isOpen onClose={() => setDetail(null)} title={detail.fullName} subtitle={`@${detail.username}`} size="lg"><div className="space-y-4"><DetailSection title="Thông tin tài khoản" columns={2}><DetailField label="Tài khoản" value={detail.username} mono /><DetailField label="Trạng thái" badge={<span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${detail.isActive ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' : 'bg-slate-100 text-slate-600 ring-1 ring-slate-200'}`}>{detail.isActive ? 'Hoạt động' : 'Ngưng hoạt động'}</span>} /><DetailField label="Nhóm quyền" value={detail.permissionGroup ? `${detail.permissionGroup.code} · ${detail.permissionGroup.name}` : detail.role === 'DRIVER' ? 'Tài xế · Nhật ký của mình' : 'Quản lý cơ giới'} /><DetailField label="Đơn vị xí nghiệp" value={detail.enterprise?.name || 'Chưa gán'} /><DetailField label="Đơn vị cơ giới / Phạm vi xe" value={detail.role === 'DRIVER' ? `${detail.employeeRecord?.team || detail.employeeRecord?.enterprise || 'Theo hồ sơ nhân viên'} · Chỉ công việc được giao` : detail.driverManagementScopes?.map(scope => scope.managementUnit?.name || (scope.managementUnitId ? String(scope.managementUnitId) : 'Toàn KLH được cấp')).join(' · ') || 'Chưa cấp'} className="sm:col-span-2" /><DetailField label="Email" value={detail.employeeRecord?.email || 'Chưa khai báo'} /><DetailField label="Mã nhân viên" value={detail.employeeRecord?.empCode || 'Chưa liên kết'} mono /></DetailSection><div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-2.5 text-sm"><span className="text-slate-600">Hồ sơ nhân sự liên kết</span><Link to="/danh-muc/nhan-vien" className="font-semibold text-teal-800 underline hover:text-teal-900">Cập nhật thông tin nhân viên</Link></div>{allowed('password') && <form onSubmit={changePassword} className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-4"><h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Đổi mật khẩu tài khoản</h4><label className="block text-xs font-semibold text-slate-700">Mật khẩu mới<input type="password" required minLength={6} autoComplete="new-password" aria-label="Mật khẩu mới" value={password} onChange={e => setPassword(e.target.value)} className={input} /></label><div className="flex justify-end"><Button type="submit" disabled={saving} icon={<KeyRound size={16} />}>Cập nhật mật khẩu</Button></div></form>}{modalError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{modalError}</p>}{message && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</p>}</div></Modal>}
   </div>;
 }

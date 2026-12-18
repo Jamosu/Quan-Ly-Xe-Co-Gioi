@@ -7,12 +7,15 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { LoggingInterceptor } from '../interceptors/logging.interceptor';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
 
-  catch(exception: unknown, host: ArgumentsHost) {
+  constructor(private readonly audit?: LoggingInterceptor) {}
+
+  async catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
@@ -31,15 +34,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
         message = res;
       }
     } else if (exception instanceof Error) {
-      message = exception.message;
-      this.logger.error(`Unhandled Exception: ${exception.message}`, exception.stack);
+      this.logger.error('Unhandled exception', exception.stack);
     }
 
+    await this.audit?.record(request, status);
     response.status(status).json({
       success: false,
       statusCode: status,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path: request.url.split('?')[0],
       method: request.method,
       message: Array.isArray(message) ? message.join(', ') : message,
       error: errorDetail,

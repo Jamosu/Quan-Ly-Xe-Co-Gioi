@@ -20,7 +20,7 @@ it('shows Google area and road labels on hover or at a 500 m scale, and hides th
   class Circle extends Layer {}
   class Map { addListener(name: string, callback: () => void) { if (name === 'zoom_changed') zoomListeners.push(callback); if (name === 'click') backgroundClick = callback; return { remove() {} }; } setMapTypeId() {} getZoom() { return zoom; } getCenter() { return new LatLng(13.01, 106.01); } getProjection() { return { fromLatLngToPoint: (point: LatLng) => new Point(point.lng(), -point.lat()), fromPointToLatLng: (point: Point) => new LatLng(-point.y, point.x) }; } }
   class Marker extends Layer { constructor(private options: google.maps.MarkerOptions) { super(); markers.push(options); } setLabel(label: google.maps.MarkerLabel | null) { this.options.label = label; } setIcon(icon: google.maps.Icon) { this.options.icon = icon; } }
-  class Polyline extends Layer { constructor(options: unknown) { super(); roads.push(this); } setPath() {} }
+  class Polyline extends Layer { constructor(public options: google.maps.PolylineOptions) { super(); roads.push(this); } setPath() {} setMap = vi.fn(); }
   class Polygon extends Layer { constructor(public options: google.maps.PolygonOptions) { super(); polygons.push(this); } }
   class InfoWindow { addListener(name: string, callback: () => void) { if (name === 'closeclick') closeRegion = callback; } setContent() {} setPosition() {} open() {} close = closeInfo; }
   vi.stubGlobal('google', { maps: { Map, Marker, Polyline, Polygon, Circle, LatLng, LatLngBounds: Bounds, Point, Size: Point, TrafficLayer: Layer, InfoWindow, ControlPosition: { LEFT_TOP: 1 }, event: { clearInstanceListeners() {}, trigger() {} } } });
@@ -67,6 +67,14 @@ it('shows Google area and road labels on hover or at a 500 m scale, and hides th
   rerender(<GoogleGpsMap apiKey="test" layer="GOOGLE_STREET" regions={regions} onRegionSelect={selected} />);
   selected.mockClear(); act(() => backgroundClick!()); expect(selected).toHaveBeenCalledWith('');
   selected.mockClear(); fireEvent.keyDown(window, { key: 'Escape' }); expect(selected).toHaveBeenCalledWith('');
+  const path = regions[1].points;
+  const progressPath = { points: path.slice(0, 2), color: '#f97316' };
+  rerender(<GoogleGpsMap apiKey="test" layer="GOOGLE_STREET" path={path} progressPath={progressPath} />);
+  expect((roads.at(-2) as Polyline).options).toMatchObject({ strokeColor: '#0ea5e9', path });
+  const progressLine = roads.at(-1) as Polyline;
+  expect(progressLine.options).toMatchObject({ strokeColor: '#f97316', path: progressPath.points });
+  rerender(<GoogleGpsMap apiKey="test" layer="GOOGLE_STREET" path={path} />);
+  expect(progressLine.setMap).toHaveBeenCalledWith(null);
   selected.mockClear(); unmount(); fireEvent.keyDown(window, { key: 'Escape' }); expect(selected).not.toHaveBeenCalled();
 });
 
@@ -110,4 +118,32 @@ it.each([[0, 0, -150], [90, 200, 0], [180, 0, 150], [270, -200, 0]])('pins Googl
   pan.mockClear();
   rerender(<GoogleGpsMap {...props} followSelected={false} markers={[{ ...marker, lat: 13.2 }]} />);
   expect(pan).not.toHaveBeenCalled();
+});
+
+it('adjusts KMZ opacity without replacing the Google Maps data layer', async () => {
+  const renderedStyle = vi.fn(), created = vi.fn();
+  class Map { addListener() { return { remove() {} }; } setMapTypeId() {} }
+  class Bounds { isEmpty() { return true; } }
+  class TrafficLayer { setMap() {} }
+  class InfoWindow { addListener() {} close() {} }
+  class DataLayer {
+    constructor() { created(); }
+    addGeoJson() { return []; }
+    addListener() { return { remove() {} }; }
+    setMap() {}
+    setStyle(style: (feature: { getGeometry: () => undefined; getProperty: () => undefined }) => unknown) {
+      renderedStyle(style({ getGeometry: () => undefined, getProperty: () => undefined }));
+    }
+  }
+  vi.stubGlobal('google', { maps: { Map, TrafficLayer, InfoWindow, LatLngBounds: Bounds, Data: DataLayer, SymbolPath: { CIRCLE: 0 },
+    ControlPosition: { LEFT_TOP: 1 }, event: { clearInstanceListeners() {}, trigger() {} } } });
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const geometry = { polygons: [], lines: [], points: [] };
+  const overlayLayers = [{ key: 'kmz:1', color: '#f97316', data: geometry }, { key: 'kmz:2', color: '#0891b2', data: geometry, ignoreOpacity: true }];
+  const { rerender } = render(<GoogleGpsMap apiKey="test" layer="GOOGLE_STREET" overlayLayers={overlayLayers} />);
+  await waitFor(() => expect(renderedStyle).toHaveBeenLastCalledWith(expect.objectContaining({ strokeOpacity: 1, fillOpacity: 0.14 })));
+  rerender(<GoogleGpsMap apiKey="test" layer="GOOGLE_STREET" overlayLayers={overlayLayers} overlayOpacity={0.5} />);
+  expect(renderedStyle).toHaveBeenCalledWith(expect.objectContaining({ strokeColor: '#f97316', strokeOpacity: 0.5, fillOpacity: 0.07, visible: true }));
+  expect(renderedStyle).toHaveBeenLastCalledWith(expect.objectContaining({ strokeColor: '#0891b2', strokeOpacity: 1, fillOpacity: 0.14, visible: true }));
+  expect(created).toHaveBeenCalledTimes(2);
 });

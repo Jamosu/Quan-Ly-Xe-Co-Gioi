@@ -2,6 +2,13 @@ import { canonicalFleetAttributes, recordOwnershipStatusAudit } from './fleet-ca
 import { validate } from 'class-validator';
 import { FleetCatalogAttributesDto } from '../dto/fleet-catalog-attributes.dto';
 
+it('keeps imported receipt years on unrelated edits while checking newly changed years', async () => {
+  const db: any = { catalogItem: { findMany: jest.fn().mockResolvedValue([]) } };
+  const current = { receiptSource: '{"receivedYear":"2028"}', receivedYear: '2028', firstUseYear: '2027' };
+  expect(await canonicalFleetAttributes(db, { work: 'Mô tả mới', receivedYear: '2028' }, current)).toEqual({ ...current, work: 'Mô tả mới' });
+  await expect(canonicalFleetAttributes(db, { receivedYear: '2999' }, current)).rejects.toThrow('Năm bắt đầu sử dụng');
+});
+
 it('accepts work as a description while keeping other references validated and historical fields intact', async () => {
   const db: any = { catalogItem: { findMany: jest.fn().mockResolvedValue([]) } };
   const current = { ownership: 'KLH', work: 'Phun thuốc', classificationReview: 'Chờ đối chiếu' };

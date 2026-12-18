@@ -1,6 +1,7 @@
 import { scheduledForDay } from './fleet-work-schedule';
 import { FleetWorkService } from './fleet-work.service';
 import { Role, Unit } from '@prisma/client';
+import { FleetWorkBatchesService } from './fleet-work-batches.service';
 
 it('keeps archived report days available without returning an obsolete future reservation', () => {
   const old = { startAt: new Date('2026-11-10T00:00:00Z'), endAt: new Date('2026-11-12T10:00:00Z') };
@@ -27,3 +28,34 @@ it('reads the original grouped schedule audit without rewriting stored history',
   expect(history[0].newValue).toMatchObject({ ...row, assignmentId: 1 });
   expect(audit.newValue).not.toHaveProperty('snapshotJson');
 });
+
+it.each(['received', 'previous-version-receipt', 'draft', 'completed'])(
+  'blocks both direct updates and legacy rescheduling before any write for %s work', async state => {
+    const actor = { id: 1, role: Role.SUPER_ADMIN, unit: Unit.KOUN_MOM };
+    const input = { clientRequestId: '55555555-5555-4555-8555-555555555555', managementUnitId: 10,
+      driverEmployeeId: 5, vehicleId: 31, jobId: 'job', title: 'Việc trong ngày', workLocation: 'Lô 1',
+      startAt: '2026-12-10T07:00:00+07:00', endAt: '2026-12-10T17:00:00+07:00', expectedVersion: 2, notes: 'Chỉ sửa ghi chú' };
+    const receipt = { entityId: 1, createdAt: new Date(), newValue: { assignmentVersion: state === 'received' ? 2 : 1, driverEmployeeId: 5 } };
+    const report = { status: state === 'completed' ? 'ACCEPTED' : 'DRAFT', confirmedById: state === 'completed' ? 1 : null };
+    const db = {
+      $queryRaw: jest.fn(), $transaction: jest.fn(),
+      driverManagementUnit: { findUnique: jest.fn().mockResolvedValue({ id: 10, status: 'ACTIVE' }) },
+      fleetWorkAssignment: { findUnique: jest.fn().mockResolvedValue({ ...input, id: 1, version: 2, batchId: null, snapshotJson: {} }), updateMany: jest.fn(), create: jest.fn() },
+      fleetWorkSchedule: { count: jest.fn().mockResolvedValue(1), updateMany: jest.fn(), create: jest.fn() },
+      fleetDailyReport: { findMany: jest.fn().mockResolvedValue(state.includes('receipt') || state === 'received' ? [] : [report]) },
+      operationalAuditLog: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue(state.includes('receipt') || state === 'received' ? [receipt] : []), create: jest.fn() },
+    };
+    db.$transaction.mockImplementation(fn => fn(db));
+    const work = new FleetWorkService(db as never), batches = new FleetWorkBatchesService(db as never, work);
+    await expect(work.save(input, actor, 1)).rejects.toThrow('không được điều chỉnh');
+    for (const preview of [true, false]) await expect(batches.reschedule({ reason: 'Dời lịch', preview,
+      items: [{ id: 1, expectedVersion: 2, clientRequestId: input.clientRequestId, startAt: input.startAt, endAt: input.endAt }],
+    }, actor)).rejects.toThrow('không được điều chỉnh');
+    expect(db.$queryRaw).toHaveBeenCalled();
+    expect(db.fleetWorkAssignment.updateMany).not.toHaveBeenCalled();
+    expect(db.fleetWorkAssignment.create).not.toHaveBeenCalled();
+    expect(db.fleetWorkSchedule.updateMany).not.toHaveBeenCalled();
+    expect(db.fleetWorkSchedule.create).not.toHaveBeenCalled();
+    expect(db.operationalAuditLog.create).not.toHaveBeenCalled();
+  },
+);

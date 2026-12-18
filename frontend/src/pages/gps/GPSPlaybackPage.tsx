@@ -7,7 +7,7 @@ import { Button } from '../../components/common/Button';
 import { DataTable } from '../../components/data-display/DataTable';
 import { GpsPeriodFilters, GpsQuery } from '../../components/fleet/GpsPeriodFilters';
 import { FleetGpsMap } from '../../components/maps/FleetGpsMap';
-import { gpsStatusText, gpsMotionStyles, gpsTrackMotion as gpsMotion, gpsTime, gpsVietnamTime, saveGpsFile, trackKml, validGpsPoint } from '../../utils/gpsPresentation';
+import { gpsStatusText, gpsMotionStyles, gpsMotion, gpsTime, gpsVietnamTime, saveGpsFile, trackKml, validGpsPoint } from '../../utils/gpsPresentation';
 import { useGpsVehicles } from './useGpsVehicles';
 import { writeExcelRows } from '../../utils/excelFile';
 import { gpsRateLimitDelay } from '../../utils/errorCatalog';
@@ -126,7 +126,7 @@ export const GPSPlaybackPage: React.FC = () => {
         ))}
       </dl>
       <section className="gps-phone-map flex flex-col border-t border-slate-200 [&>section]:order-last">
-        <FleetGpsMap className="h-[clamp(430px,calc(52dvh+50px),570px)] md:h-[clamp(470px,calc(100dvh-300px),730px)]" path={points} progressPath={progressPath} markers={markers} selectedId={points.length ? 'current' : undefined} fitKey={points.length ? `${query?.vehicleId}:${query?.begin}:${query?.end}` : `${scopeKey}:${selected && validGpsPoint(selected) ? selected.id : 'fleet'}`} />
+        <FleetGpsMap withKmzOverlays collapsibleKmz animateFit={false} className="h-[clamp(430px,calc(52dvh+50px),570px)] md:h-[clamp(470px,calc(100dvh-300px),730px)]" path={points} progressPath={progressPath} markers={markers} selectedId={points.length ? 'current' : undefined} fitKey={points.length ? `${query?.vehicleId}:${query?.begin}:${query?.end}` : `${scopeKey}:${selected && validGpsPoint(selected) ? selected.id : 'fleet'}`} />
         {!points.length && positions.length > 0 && <p className="bg-sky-50 px-3 py-2 text-xs text-sky-800">{selected && validGpsPoint(selected) ? 'Đang hiển thị vị trí GPS gần nhất của xe đã chọn.' : 'Đang hiển thị vị trí GPS gần nhất của các xe trong phạm vi xem.'}</p>}
         <div role="group" aria-label="Điều khiển hành trình" className="space-y-3 border-t border-slate-200 bg-white px-4 py-3 text-[13px] leading-normal text-slate-700 tabular-nums">
           {current ? <>

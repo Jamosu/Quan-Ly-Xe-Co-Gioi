@@ -1,12 +1,17 @@
-import { OpenRecordAction } from '../../components/operations/OpenRecordAction';
+import { workJobOptions } from '../../components/operations/workJobOptions';
+import { WorkLocationField } from '../../components/operations/WorkLocationField';
+import { WorkUnitSelect } from '../../components/operations/WorkUnitSelect';
+import { Download } from 'lucide-react';
+import { OpenRecordAction, openRecordLink } from '../../components/operations/OpenRecordAction';
 import { fleetOperationsApi } from '../../api/fleetOperationsApi';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { fleetWorkApi, FleetWorkBatch, FleetWorkContext } from '../../api/fleetWorkApi';
-import { apiErrorMessage } from '../../api/apiError';
+import { apiErrorMessage, apiFileErrorMessage } from '../../api/apiError';
 import { useAppStore } from '../../store/useAppStore';
 import { canUseScreen, useHeaderUnitFilterOnly } from '../../store/usePermissions';
 import { Button } from '../../components/common/Button';
+import { AuditUserPopover } from '../../components/common/AuditUserPopover';
 import { RecordActions } from '../../components/operations/RecordActions';
 import { Modal } from '../../components/common/Modal';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
@@ -16,6 +21,9 @@ import { useScopeCatalog } from '../../hooks/useScopeCatalog';
 import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import { OperationSheet } from './OperationSheet';
 import { reportToday, WORK_DIARY_STATUSES as statuses } from '../../utils/dailyReportForm';
+import { fleetLocalDay } from '../../../../backend/src/common/utils/fleet-record-code';
+import { WorkDateFields } from '../../components/filters/WorkDateFields';
+import { workYearRange, type WorkDateRange } from '../../utils/workDateRange';
 
 const batchesPath = '/giao-cong-viec/dot-cong-viec';
 const plansPath = '/ke-hoach-xi-nghiep';
@@ -27,20 +35,71 @@ const positiveId = (value: string | null) => {
 const input = 'mt-1 min-h-11 w-full rounded-xl border px-3 py-2 text-base sm:text-sm';
 type BatchDetail = Awaited<ReturnType<typeof fleetWorkApi.batch>>;
 const emptyContext: FleetWorkContext = { units: [], jobs: [], assets: [], drivers: [] };
-const initial = (unit: string) => ({ clientRequestId: crypto.randomUUID(), managementUnitId: unit, title: '', planReference: '', jobId: '', workLocation: '', targetQuantity: '', outputUnit: '', startDate: reportToday(), expectedEndDate: '' });
+const initial = (unit: string) => ({ clientRequestId: crypto.randomUUID(), managementUnitId: unit, title: '', planReference: '', jobId: '', workLocation: '', workLocationId: undefined as string | undefined, proposeWorkLocation: false, targetQuantity: '', outputUnit: '', startDate: reportToday(), expectedEndDate: '' });
 const number = (value: number | null) => value == null ? '—' : value.toLocaleString('vi-VN', { maximumFractionDigits: 3 });
-const batchDate = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeZone: 'Asia/Bangkok' });
+const batchDate = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Bangkok' });
 const batchUpdatedAt = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
+const downloadableBatch = (row: FleetWorkBatch) => row.canExportAssignments !== false && !row.closedAt && row.remainingQuantity > 0;
 const completionPercent = (value: number | null) => value == null ? '—'
   : new Intl.NumberFormat('vi-VN', { style: 'percent', maximumFractionDigits: 2 }).format(value / 100);
 const unitLabel = (name?: string, complex?: string) => name
   ? <><span className="block">{name}</span>{complex && <span className="block text-xs text-slate-600">{complex}</span>}</>
   : complex || '—';
+function UnfinishedPlanWork({ unit, planId, onClose, onManual }: {
+  unit: string; planId?: number; onClose: () => void; onManual: () => void;
+}) {
+  const role = useAppStore(state => state.currentUser?.role);
+  const canAssign = ['SUPER_ADMIN', 'DISPATCHER', 'FARM_MANAGER'].includes(role || '') && canUseScreen('workAssignments', 'view');
+  const [items, setItems] = useState<FleetWorkBatch[]>();
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    // Include unfinished work even when its creation date is outside the list period.
+    fleetWorkApi.batches({ managementUnitId: Number(unit) || undefined, planId }, controller.signal)
+      .then(rows => {
+        if (!controller.signal.aborted) setItems(rows.filter(row =>
+          row.planId && row.plan && !row.closedAt && row.displayStatus !== 'COMPLETED' && row.remainingQuantity > 0
+          && row.plan.extractionStatus === 'READY' && row.managementUnit?.status !== 'INACTIVE'));
+      })
+      .catch(e => { if (!controller.signal.aborted) setError(apiErrorMessage(e)); });
+    return () => controller.abort();
+  }, [unit, planId]);
+  const term = search.trim().toLocaleLowerCase('vi');
+  const matches = items?.filter(row => [row.title, row.plan?.title, row.workLocation, row.managementUnit?.name]
+    .some(text => text?.toLocaleLowerCase('vi').includes(term)));
+  return <Modal isOpen title="Công việc từ kế hoạch chưa hoàn thành" size="xl" onClose={onClose}
+    footer={<div className="flex flex-wrap justify-end gap-2"><Button variant="outline" onClick={onClose}>Đóng</Button>
+      <Button variant="outline" onClick={onManual}>Tạo đợt ngoài kế hoạch</Button></div>}>
+    <input className={input} type="search" aria-label="Tìm công việc trong kế hoạch" placeholder="Tìm công việc, kế hoạch, đơn vị hoặc vị trí…"
+      value={search} onChange={event => setSearch(event.target.value)} />
+    {error ? <p role="alert" className="py-4 text-rose-800">{error}</p> : !matches?.length ?
+      <p role="status" className="py-4 text-slate-600">{!items ? 'Đang tải công việc…' : items.length ? 'Không tìm thấy công việc phù hợp.' : 'Không có công việc từ kế hoạch còn khối lượng trong phạm vi này.'}</p> :
+      <ul className="mt-3 divide-y">{matches.map(row => <li key={row.id} className="flex flex-wrap items-center gap-3 py-3">
+        <div className="min-w-0 flex-1 basis-60 break-words">
+          <p className="text-xs text-slate-600">{row.plan?.title}</p>
+          <p className="font-semibold">{row.title}</p>
+          <p className="text-sm text-slate-600">{[row.managementUnit?.name, row.workLocation].filter(Boolean).join(' · ')}</p>
+        </div>
+        <span className="text-sm font-semibold text-emerald-800">Còn {number(row.remainingQuantity)} / {number(row.targetQuantity)} {row.outputUnit}</span>
+        {canAssign && <Link className="rounded-lg bg-emerald-800 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-900"
+          aria-label={'Giao việc ' + row.title} to={`/giao-cong-viec/them-trong-ngay?unit=${row.managementUnitId}&batchId=${row.id}`}
+          state={{ assignmentBack: batchesPath + (planId ? '?planId=' + planId : '') }}>Giao việc</Link>}
+      </li>)}</ul>}
+  </Modal>;
+}
+
 export function FleetWorkBatchesPage() {
-  const navigate = useNavigate(), [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const planId = positiveId(params.get('planId'));
   const selectedId = positiveId(params.get('id'));
   const canViewPlans = canUseScreen('workPlans');
+  const canDownload = canViewPlans || canUseScreen('workAssignments');
+  const [downloading, setDownloading] = useState(false), [filteredIds, setFilteredIds] = useState<number[]>([]);
+  const filteredChanged = useCallback((data: FleetWorkBatch[]) => {
+    const ids = data.map(row => row.id);
+    setFilteredIds(current => current.length === ids.length && current.every((id, index) => id === ids[index]) ? current : ids);
+  }, []);
   const selectBatch = (id?: number) => {
     const next = new URLSearchParams(params);
     if (id) next.set('id', String(id)); else next.delete('id');
@@ -58,18 +117,31 @@ export function FleetWorkBatchesPage() {
   const headerUnitOnly = useHeaderUnitFilterOnly();
   const [unitFilter, setUnit] = useState(''), [rows, setRows] = useState<FleetWorkBatch[]>([]), [refs, setRefs] = useState(emptyContext);
   const unit = headerUnitOnly ? '' : unitFilter;
+  const [customRange, setRange] = useState<WorkDateRange>();
+  const { fromDate, toDate } = customRange ?? workYearRange(reportToday());
+  const includeUnfinished = customRange ? undefined : '1';
+  const invalidRange = fromDate > toDate;
   const [revision, setRevision] = useState(0), [loading, setLoading] = useState(true), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [choosingWork, setChoosingWork] = useState(false);
   const [form, setForm] = useState<ReturnType<typeof initial> | null>(null), [detail, setDetail] = useState<BatchDetail | null>(null);
   const [endDate, setEndDate] = useState(reportToday()), [busy, setBusy] = useState(false), [formError, setFormError] = useState(''), [reason, setReason] = useState('');
   const refresh = useCallback((event?: Event) => { if ((event as CustomEvent)?.detail?.scopeChanged) setUnit(''); setRevision(value => value + 1); }, []);
   useEffect(() => { window.addEventListener('thaco_refresh_current_page', refresh); return () => window.removeEventListener('thaco_refresh_current_page', refresh); }, [refresh]);
   useEffect(() => {
-    const controller = new AbortController(); setLoading(true); setError(''); setRows([]);
+    setError(''); setRows([]);
+    if (invalidRange) { setLoading(false); return; }
+    const controller = new AbortController(); setLoading(true);
     const start = new Date(`${reportToday()}T00:00:00`), end = new Date(start.getTime() + 86400000);
-    Promise.all([fleetWorkApi.batches(Number(unit) || undefined, controller.signal, undefined, planId), canUseScreen('workAssignments', 'view') ? fleetWorkApi.context({ startAt: start.toISOString(), endAt: end.toISOString() }, controller.signal) : fleetOperationsApi.planContext().then(context => ({ units: context.executingUnits, jobs: context.jobs, assets: [], drivers: [] }))]).then(([data, context]) => { if (!controller.signal.aborted) { setRows(data); setRefs(context); } })
+    const batchList = fleetWorkApi.batches({ managementUnitId: Number(unit) || undefined, planId, fromDate, toDate, includeUnfinished }, controller.signal);
+    const context = canUseScreen('workAssignments', 'view')
+      ? fleetWorkApi.context({ startAt: start.toISOString(), endAt: end.toISOString() }, controller.signal)
+      : fleetOperationsApi.planContext().then(refs => ({ units: refs.executingUnits, jobs: refs.jobs, assets: [], drivers: [] }));
+    Promise.all([batchList, context]).then(([data, refs]) => {
+      if (!controller.signal.aborted) { setRows(data); setRefs(refs); }
+    })
       .catch(e => { if (!controller.signal.aborted) setError(apiErrorMessage(e)); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [unit, revision, planId]);
+  }, [unit, revision, planId, fromDate, toDate, includeUnfinished, invalidRange]);
   useEffect(() => {
     setDetail(null); setFormError(''); setReason('');
     if (!selectedId) return;
@@ -78,6 +150,7 @@ export function FleetWorkBatchesPage() {
     return () => controller.abort();
   }, [selectedId, revision]);
   const openCreate = () => {
+    setChoosingWork(false);
     const headerUnit = useAppStore.getState().selectedManagementUnit;
     const selectedUnit = headerUnitOnly && refs.units.some(row => String(row.id) === headerUnit) ? headerUnit : '';
     setForm(initial(unit || selectedUnit || (refs.units.length === 1 ? String(refs.units[0].id) : '')));
@@ -96,7 +169,28 @@ export function FleetWorkBatchesPage() {
     try { await fleetWorkApi.closeBatch(detail, !detail.closedAt, reason.trim(), detail.closedAt ? undefined : endDate); refresh(); setNotice(detail.closedAt ? 'Đã mở lại đợt.' : 'Đã kết thúc đợt.'); }
     catch (e) { setFormError(apiErrorMessage(e)); } finally { setBusy(false); }
   };
+  const downloadAssignments = async (ids: number[]) => {
+    if (downloading) return;
+    setError(''); setFormError('');
+    if (!ids.length) { setError('Không có đợt đang mở và còn khối lượng để giao việc.'); return; }
+    setDownloading(true);
+    try {
+      const response = await fleetWorkApi.assignmentExcel(ids);
+      const url = URL.createObjectURL(response.data);
+      const anchor = document.createElement('a');
+      anchor.href = url; anchor.download = 'Giao_cong_viec_theo_dot.xlsx'; anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) {
+      const message = await apiFileErrorMessage(failure);
+      if (selectedId) setFormError(message); else setError(message);
+    } finally { setDownloading(false); }
+  };
+  const downloadFiltered = () => {
+    const eligible = new Set(rows.filter(downloadableBatch).map(row => row.id));
+    void downloadAssignments(filteredIds.filter(id => eligible.has(id)));
+  };
   const columns: Column<FleetWorkBatch>[] = [
+    { key: 'createdAt', title: 'Ngày tạo', render: row => row.createdAt ? batchDate.format(new Date(row.createdAt)) : '—' },
     { key: 'planCode', title: 'ID kế hoạch', render: row => row.plan?.displayCode || '—' },
     { key: 'batchCode', title: 'ID đợt', render: row => row.displayCode || '—' },
     { key: 'title', title: 'Đợt công việc', render: row => <span className="font-semibold">{row.title}</span> },
@@ -104,20 +198,26 @@ export function FleetWorkBatchesPage() {
     { key: 'sender', title: 'KLH / Xí nghiệp giao', render: senderLabel },
     { key: 'unit', title: 'Đơn vị thực hiện', render: executorLabel },
     { key: 'location', title: 'Địa điểm', render: row => row.workLocation },
-    { key: 'target', title: 'Kế hoạch đợt', render: row => `${number(row.targetQuantity)} ${row.outputUnit}` },
-    { key: 'accepted', title: 'Đã duyệt / Lũy kế', render: row => `${number(row.acceptedQuantity)} ${row.outputUnit}` },
+    { key: 'startDate', title: 'Ngày bắt đầu', render: row => batchDate.format(new Date(row.startDate)) },
+    { key: 'expectedEndDate', title: 'Ngày kết thúc dự kiến', render: row => row.expectedEndDate ? batchDate.format(new Date(row.expectedEndDate)) : '—' },
+    { key: 'target', title: 'Tổng công việc giao', render: row => `${number(row.targetQuantity)} ${row.outputUnit}` },
+    { key: 'accepted', title: 'Công việc đã giao', render: row => `${number(row.acceptedQuantity)} ${row.outputUnit}` },
     { key: 'progress', title: '% hoàn thành', render: row => <strong className="tabular-nums text-emerald-800">{completionPercent(row.progress)}</strong> },
     { key: 'pending', title: 'Chờ duyệt', render: row => `${number(row.pendingQuantity)} ${row.outputUnit}` },
-    { key: 'remaining', title: 'Còn lại', render: row => `${number(row.remainingQuantity)} ${row.outputUnit}` },
+    { key: 'remaining', title: 'Khối lượng công việc còn lại', render: row => `${number(row.remainingQuantity)} ${row.outputUnit}` },
     { key: 'hours', title: 'Giờ đã duyệt / Ngày làm việc', render: row => `${number(row.acceptedHours ?? 0)} giờ / ${row.workingDays ?? 0} ngày` },
     { key: 'productivity', title: 'Năng suất', render: row => row.productivity == null ? '—' : `${number(row.productivity)} ${row.outputUnit}/giờ` },
     { key: 'fuel', title: 'Nhiên liệu định mức / Được cấp', render: row => `${number(row.standardFuel)} / ${number(row.receivedFuel)} lít` },
-    { key: 'createdAt', title: 'Ngày tạo', render: row => row.createdAt ? batchDate.format(new Date(row.createdAt)) : '—' },
     { key: 'updatedAt', title: 'Cập nhật gần nhất', render: row => row.updatedAt ? batchUpdatedAt.format(new Date(row.updatedAt)) : '—' },
-    { key: 'status', title: 'Trạng thái', render: row => <Badge variant={row.closedAt ? 'gray' : 'green'}>{row.closedAt ? 'Đã kết thúc' : 'Đang thực hiện'}</Badge> },
+    { key: 'status', title: 'Trạng thái', render: row => <Badge variant={row.closedAt ? 'gray' : 'green'}>{row.displayStatus === 'COMPLETED' ? 'Hoàn thành' : row.closedAt ? 'Đã kết thúc' : row.displayStatus === 'PENDING_ASSIGNMENT' ? 'Chưa phân công' : 'Đang thực hiện'}</Badge> },
+    { key: 'user', title: 'User', render: row => <AuditUserPopover createdUser={row.createdBy?.fullName}
+      createdDate={row.createdAt && fleetLocalDay(row.createdAt)} updatedUser={row.updatedBy?.fullName}
+      updatedDate={row.updatedAt && fleetLocalDay(row.updatedAt)} /> },
     { key: 'actions', title: 'Tác vụ', render: row => <>
       <Button size="sm" variant="outline" onClick={() => selectBatch(row.id)}>Chi tiết lũy kế</Button>
-      {row.planId && canViewPlans && <OpenRecordAction kind="plan" to={plansPath + '/' + row.planId} />}
+      {canDownload && downloadableBatch(row) && <Button size="sm" variant="outline" icon={<Download size={15} />}
+        disabled={downloading} onClick={() => void downloadAssignments([row.id])}>Tải Excel giao việc</Button>}
+      {row.planId && canViewPlans && openRecordLink({ kind: 'plan', to: plansPath + '/' + row.planId })}
     </> },
   ];
   const summaryFields: ReadonlyArray<readonly [string, ReactNode]> = detail ? [
@@ -133,6 +233,8 @@ export function FleetWorkBatchesPage() {
     <header className="flex flex-wrap items-center gap-3">
       <RecordActions back={() => { if (!busy) selectBatch(); }} backLabel="Về danh sách đợt" />
       <h1 className="min-w-0 break-words text-xl font-bold">{detail?.title || 'Chi tiết đợt công việc'}</h1>
+      {canDownload && detail && downloadableBatch(detail) && <Button variant="outline" icon={<Download size={16} />}
+        disabled={downloading} onClick={() => void downloadAssignments([detail.id])}>Tải Excel giao việc</Button>}
     </header>
       <div className="space-y-4">{formError && <p role="alert" className="text-rose-800">{formError}</p>}{detail ? <>
         <ResponsiveTable aria-label="Khối lượng của đợt" paginate={false} sortable={false} showColumnTabs={false}
@@ -153,7 +255,7 @@ export function FleetWorkBatchesPage() {
           <div className="mt-3">{detail.assignments.length ?
             <OperationSheet label="Công việc và nhật ký của đợt" columns={[
               'ID công việc', 'ID nhật ký', 'Ngày làm việc', 'Hạng mục', 'Xe/MMTB', 'Tài xế',
-              'Khối lượng', 'Nhiên liệu định mức / cấp (lít)', 'Trạng thái', 'Lũy kế', 'Tác vụ',
+              'Khối lượng', 'Nhiên liệu định mức / cấp (lít)', 'Trạng thái', 'Lũy kế',
             ]}>
               {detail.assignments.flatMap(task => (task.dailyReports.length ? task.dailyReports : [null]).map(report => <tr key={task.id + ':' + (report?.id ?? 0)}>
                 {[
@@ -164,10 +266,6 @@ export function FleetWorkBatchesPage() {
                   report && `${report.valuesJson.standardFuel ?? '—'} / ${report.valuesJson.receivedFuel ?? '—'}`,
                   report ? statuses[report.status] || report.status : 'Chưa nhập',
                   report ? report.status === 'ACCEPTED' ? 'Đã cộng' : 'Chưa cộng' : '—',
-                  <div className="flex items-center gap-1">
-                    {canUseScreen('workAssignments') && <OpenRecordAction kind="work" to={'/giao-cong-viec/' + task.id} />}
-                    {report && canUseScreen('dailyReports') && <OpenRecordAction kind="diary" to={'/nhap-bao-cao-ngay/nhat-ky/' + report.id} />}
-                  </div>,
                 ].map((value, index) => <td key={index} className="operation-sheet-value">{value ?? '—'}</td>)}
               </tr>))}
             </OperationSheet> : <p className="text-sm">Chưa có phân công trong đợt.</p>}</div>
@@ -182,23 +280,35 @@ export function FleetWorkBatchesPage() {
     </header>}
     
     {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-rose-800">{error}</p>}{notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-emerald-800">{notice}</p>}
-    <DataTable
-        filterControls={!headerUnitOnly && <label className="block max-w-lg text-sm font-semibold">Đơn vị thực hiện<SearchableSelect ariaLabel="Đơn vị lọc đợt" value={unit} emptyValue="" placeholder="Tất cả đơn vị trong phạm vi" options={refs.units.map(row => ({ value: String(row.id), label: row.name }))} onChange={setUnit} /></label>}
-        actions={<>
-          {canUseScreen('workPlans') && canUseScreen('workPlans', 'create') && <Link to="/ke-hoach-xi-nghiep" className="inline-flex min-h-11 items-center justify-center rounded-xl border px-3 text-sm font-semibold hover:bg-slate-50">Nhập từ kế hoạch</Link>}
-          {canUseScreen('workAssignments', 'create') && <Button onClick={openCreate}>Tạo đợt công việc</Button>}
+    {invalidRange && <p role="alert" className="text-sm text-rose-700">Đến ngày phải từ ngày bắt đầu.</p>}
+    {!customRange && <p className="text-xs text-slate-600">Năm {fromDate.slice(0, 4)} và các đợt cũ chưa hoàn thành</p>}
+    <div className="plan-excel-table"><DataTable title="Danh sách đợt công việc" compact
+        filterControls={<>
+          <WorkDateFields range={{ fromDate, toDate }} invalid={invalidRange} stackedLabels
+            onChange={(key, value) => setRange({ fromDate, toDate, [key]: value })} />
+          {!headerUnitOnly && <label className="block max-w-lg text-sm font-semibold">Đơn vị thực hiện<SearchableSelect ariaLabel="Đơn vị lọc đợt" value={unit} emptyValue="" placeholder="Tất cả đơn vị trong phạm vi" options={refs.units.map(row => ({ value: String(row.id), label: row.name }))} onChange={setUnit} /></label>}
         </>}
-        filterCount={unit ? 1 : 0} onResetFilters={() => setUnit('')}
-         columns={columns} primaryColumns={['planCode', 'batchCode', 'title', 'unit', 'target', 'accepted', 'progress', 'pending', 'remaining', 'status', 'actions']} data={rows} isLoading={loading} showExport={false} useGlobalFilters={false} />
+        actions={<>
+          {canDownload && <Button variant="outline" icon={<Download size={16} />} disabled={invalidRange || loading || downloading}
+            onClick={downloadFiltered}>Tải Excel danh sách đang lọc</Button>}
+          {canUseScreen('workPlans') && canUseScreen('workPlans', 'create') && <Link to="/ke-hoach-xi-nghiep" className="inline-flex min-h-11 items-center justify-center rounded-xl border px-3 text-sm font-semibold hover:bg-slate-50">Nhập từ kế hoạch</Link>}
+          {canUseScreen('workAssignments', 'create') && <Button onClick={() => setChoosingWork(true)}>Tạo đợt công việc</Button>}
+        </>}
+        filterCount={Number(!!unit) + Number(!!customRange)} onResetFilters={() => { setUnit(''); setRange(undefined); }}
+        columns={columns} primaryColumns={['createdAt', 'planCode', 'batchCode', 'title', 'unit', 'target', 'accepted', 'progress', 'remaining']} data={rows}
+        searchPlaceholder="Tìm tên hoặc mã đợt công việc"
+        onFilteredDataChange={filteredChanged} isLoading={loading} showExport={false} useGlobalFilters={false} /></div>
+    {choosingWork && canUseScreen('workAssignments', 'create') && <UnfinishedPlanWork key={`${unit}:${planId}:${revision}`}
+      unit={unit} planId={planId} onClose={() => setChoosingWork(false)} onManual={openCreate} />}
     <Modal isOpen={!!form} onClose={() => { if (!busy) setForm(null); }} title="Tạo đợt công việc" size="xl" footer={<div className="flex justify-end gap-2"><Button variant="outline" disabled={busy} onClick={() => setForm(null)}>Đóng</Button><Button disabled={busy} onClick={() => void create()}>Lưu đợt công việc</Button></div>}>
       {form && <div className="space-y-3">{formError && <p role="alert" className="text-rose-800">{formError}</p>}<div className="grid gap-3 sm:grid-cols-2">
         <label>Đơn vị thực hiện<SearchableSelect ariaLabel="Đơn vị tạo đợt" value={form.managementUnitId} emptyValue="" options={refs.units.map(row => ({ value: String(row.id), label: row.name }))} onChange={value => setForm({ ...form, managementUnitId: value })} /></label>
         <label>Tên đợt<input aria-label="Tên đợt" className={input} maxLength={191} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></label>
         <label>Căn cứ kế hoạch / Hạng mục<input aria-label="Căn cứ kế hoạch" className={input} maxLength={500} placeholder="Số kế hoạch, tên hạng mục; bỏ trống nếu tạo trực tiếp" value={form.planReference} onChange={e => setForm({ ...form, planReference: e.target.value })} /></label>
-        <label>Công việc danh mục<SearchableSelect ariaLabel="Công việc của đợt" value={form.jobId} emptyValue="" options={refs.jobs.map(row => ({ value: row.id, label: `${row.code} — ${row.name}` }))} onChange={value => { const job = refs.jobs.find(row => row.id === value); setForm({ ...form, jobId: value, outputUnit: job?.metadataJson?.targetUnit || form.outputUnit }); }} /></label>
-        <label>Địa điểm thực hiện<input aria-label="Địa điểm đợt" className={input} maxLength={1000} value={form.workLocation} onChange={e => setForm({ ...form, workLocation: e.target.value })} /></label>
+        <label>Công việc danh mục<SearchableSelect ariaLabel="Công việc của đợt" value={form.jobId} emptyValue="" options={workJobOptions(refs.jobs, 'both')} onChange={value => { const job = refs.jobs.find(row => row.id === value); setForm({ ...form, jobId: value, outputUnit: job?.metadataJson?.targetUnit || '' }); }} /></label>
+        <label>Địa điểm thực hiện<WorkLocationField label="Địa điểm đợt" unitId={Number(form.managementUnitId)} value={form.workLocation} locationId={form.workLocationId} propose={form.proposeWorkLocation} disabled={busy} onChange={(value, ref) => setForm({ ...form, workLocation: value, workLocationId: ref.workLocationId || undefined, proposeWorkLocation: !!ref.proposeWorkLocation })} /></label>
         <label>Khối lượng kế hoạch của đợt<input aria-label="Khối lượng kế hoạch đợt" type="number" min="0" step="any" className={input} value={form.targetQuantity} onChange={e => setForm({ ...form, targetQuantity: e.target.value })} /></label>
-        <label>Đơn vị tính<input aria-label="Đơn vị tính đợt" className={input} maxLength={50} value={form.outputUnit} onChange={e => setForm({ ...form, outputUnit: e.target.value })} /></label>
+        <label>Đơn vị tính<WorkUnitSelect label="Đơn vị tính đợt" className={input} jobs={refs.jobs} value={form.outputUnit} onChange={value => setForm({ ...form, outputUnit: value })} /></label>
         <label>Ngày bắt đầu<input aria-label="Ngày bắt đầu đợt" type="date" className={input} value={form.startDate} onChange={e => setForm({ ...form, startDate: e.target.value })} /></label>
         <label>Ngày kết thúc dự kiến<input aria-label="Ngày kết thúc đợt" type="date" className={input} value={form.expectedEndDate} onChange={e => setForm({ ...form, expectedEndDate: e.target.value })} /></label>
       </div><p className="text-sm text-slate-600">Khối lượng tính một lần cho cả đợt. Hạn dự kiến chỉ để theo dõi.</p></div>}

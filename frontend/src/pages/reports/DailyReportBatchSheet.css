@@ -1,0 +1,77 @@
+.daily-batch-sheet [data-sheet-mode="excel"] .work-plan-scroll {
+  max-block-size: 65vh;
+  scroll-padding-block-start: 5rem;
+  scroll-padding-inline-start: 11rem;
+  border-color: #94a38c;
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] .operation-sheet {
+  --batch-stt-width: 3.5rem;
+  zoom: var(--batch-zoom, 1);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] .operation-sheet th,
+.daily-batch-sheet [data-sheet-mode="excel"] .operation-sheet td {
+  border-color: #94a38c;
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] .operation-sheet thead th {
+  background: #e2efda;
+  color: #17352b;
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] .operation-sheet thead th[colspan] {
+  background: #d4e7c9;
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] col[data-compact-column="rowNumber"] {
+  --compact-column-width: var(--batch-stt-width);
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] .batch-sheet-frozen {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: #f3f8ef;
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] .batch-sheet-frozen:nth-child(2) {
+  inset-inline-start: var(--batch-stt-width);
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] .operation-sheet :is(input, select, textarea) {
+  min-height: 1.75rem;
+  padding: 0.25rem;
+  font-size: inherit;
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] .operation-sheet textarea {
+  min-height: 2.5rem;
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] .operation-sheet input[type="checkbox"] {
+  width: 1rem;
+  min-height: 1rem;
+  padding: 0;
+}
+
+.daily-batch-sheet .operation-sheet td:focus-within {
+  box-shadow: inset 0 0 0 2px #059669;
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] .operation-sheet input[type="number"] {
+  appearance: textfield;
+}
+
+.daily-batch-sheet [data-sheet-mode="excel"] .operation-sheet input[type="number"]::-webkit-inner-spin-button,
+.daily-batch-sheet [data-sheet-mode="excel"] .operation-sheet input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.daily-batch-sheet [data-sheet-mode="entry"] .batch-sheet-frozen input[type="checkbox"] {
+  width: 1.375rem;
+  min-height: 1.375rem;
+}

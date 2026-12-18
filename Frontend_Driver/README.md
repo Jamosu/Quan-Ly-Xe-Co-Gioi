@@ -12,7 +12,7 @@
 
 ## Cấu hình
 
-Sao chép `.env.example` thành `.env` và thay IP backend nếu địa chỉ Wi-Fi/LAN của máy chủ thay đổi. Bản APK hiện tại trỏ tới `http://10.23.3.8:3002/api`; máy ảo Android dùng `http://10.0.2.2:3002/api`.
+Đặt EXPO_PUBLIC_API_BASE_URL trong .env theo [hướng dẫn HTTPS](../DEPLOY_DOCKER.md) và build lại khi đổi máy chủ.
 
 ## Chạy và kiểm tra
 
@@ -36,4 +36,4 @@ adb install -r releases/THACO-AGRI-Driver.apk
 
 4. Đăng nhập bằng tài khoản đang hoạt động có vai trò `DRIVER` tại màn hình Quản lý người dùng.
 
-Nếu IP máy chạy backend không còn là `10.23.3.8`, sửa `EXPO_PUBLIC_API_BASE_URL` trong `.env` rồi build lại APK release.
+Đặt EXPO_PUBLIC_API_BASE_URL trong .env theo [hướng dẫn HTTPS](../DEPLOY_DOCKER.md) và build lại khi đổi máy chủ.

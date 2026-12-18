@@ -1,3 +1,4 @@
+import { gpsStatusText } from '../../utils/gpsPresentation';
 import { fuelQuotaForMeter } from '../../../../backend/src/common/utils/fuel-quota-meter';
 import React, { useEffect, useState } from 'react';
 import { GpsSourceDetails } from './GpsSourceDetails';
@@ -67,6 +68,7 @@ export const GpsVehicleProfileDetails: React.FC<{ vehicle: GpsVehicle }> = ({ ve
     <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">Thông tin hồ sơ chỉ đọc. Thay đổi tại trang Hồ sơ xe hoặc Danh sách GPS.</p>
     <dl className="grid gap-3 sm:grid-cols-2 text-xs"><div><dt className="text-slate-500">Đơn vị cấp trên</dt><dd className="mt-1 break-words font-semibold">{vehicle.managementUnit?.parent?.name || '—'}</dd></div><div><dt className="text-slate-500">Tài xế phụ trách</dt><dd className="mt-1 break-words font-semibold">{vehicle.defaultDriver ? `${vehicle.defaultDriver.fullName}${vehicle.defaultDriver.phone ? ` (${vehicle.defaultDriver.phone})` : ''}` : '—'}</dd></div></dl>
     {sections.map(section => <section key={section.title} className="rounded-xl border p-3"><h4 className="mb-3 text-sm font-bold text-emerald-800">{section.title}</h4><dl className="grid gap-3 sm:grid-cols-2">{section.fields.filter(([key]) => key !== 'supplier' || attributes?.ownership !== 'THUÊ').map(([key,label]) => <div key={key} className="min-w-0 text-xs"><dt className="text-slate-500">{label}</dt><dd className="mt-1 whitespace-pre-wrap break-words font-semibold text-slate-800">{display(key,info[key])}</dd></div>)}</dl></section>)}
+    <p className="text-xs font-semibold">Trạng thái GPS hiện tại · {gpsStatusText(vehicle)}</p>
     <GpsSourceDetails device={vehicle.tracksolidDevice} location={vehicle.tracksolidLocation} />
     <section className="rounded-xl border p-3"><h4 className="mb-3 text-sm font-bold text-emerald-800">Thuộc tính danh mục</h4><dl className="grid gap-3 sm:grid-cols-2">{FLEET_ATTRIBUTE_CATALOGS.filter(field => !['ownership', 'contractStatus'].includes(field.key)).map(field => <div key={field.key} className="min-w-0 text-xs"><dt className="text-slate-500">{field.title}</dt><dd className="mt-1 break-words font-semibold">{display(field.key,attributes?.[field.key])}</dd></div>)}</dl></section>
   </div>;

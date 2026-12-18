@@ -29,8 +29,8 @@ export class AlertsController {
 
   @Get('rules')
   @ApiOperation({ summary: 'Danh sách quy tắc cảnh báo đang hoạt động, nháp hoặc tắt' })
-  rules() {
-    return this.alertsService.getRules();
+  rules(@CurrentUser() actor: OperationalActor) {
+    return this.alertsService.getRules(actor);
   }
 
   @Post('rules')
@@ -43,11 +43,11 @@ export class AlertsController {
 
   @Delete('rules/:id')
   @CatalogWrite('delete')
-  removeRule(@Param('id', ParseIntPipe) id: number) { return this.alertsService.removeRule(id); }
+  removeRule(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.alertsService.removeRule(id, actor); }
 
   @Patch('rules/:id')
   @CatalogWrite()
-  @ApiOperation({ summary: 'Cập nhật quy tắc cảnh báo (chỉ SUPER_ADMIN)' })
+  @ApiOperation({ summary: 'Cập nhật quy tắc cảnh báo theo quyền được cấp' })
   updateRule(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateAlertRuleDto,

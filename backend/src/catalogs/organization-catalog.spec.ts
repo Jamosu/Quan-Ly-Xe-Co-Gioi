@@ -67,6 +67,41 @@ describe('Company organization catalog', () => {
     await expect(service.update('nt', { code: 'CHANGED' })).rejects.toThrow('Không đổi mã');
   });
 
+  it('renames an existing catalog code and blocks conflicts with another record', async () => {
+    const complex = { id: 'km', type: 'COMPLEX', code: 'KOUN_MOM', name: 'Koun Mom', metadataJson: {} };
+    catalogItem.findUnique.mockResolvedValue(complex);
+    catalogItem.findMany.mockResolvedValue([{ code: 'OTHER', metadataJson: { displayCode: 'KM-01' } }]);
+    await expect(service.update('km', { metadataJson: { displayCode: ' km-01 ' } })).rejects.toThrow('Mã đã tồn tại');
+    expect(catalogItem.update).not.toHaveBeenCalled();
+    await service.update('km', { metadataJson: { displayCode: ' K-MOM ' } });
+    expect(catalogItem.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'km' },
+      data: expect.objectContaining({ code: 'KOUN_MOM', metadataJson: { displayCode: 'K-MOM' } }),
+    }));
+  });
+
+  it('fills a missing legacy code without replacing the reference field', async () => {
+    const complex = { id: 'legacy', type: 'COMPLEX', code: '', name: 'KLH cũ', metadataJson: {} };
+    catalogItem.findUnique.mockResolvedValue(complex);
+    catalogItem.findMany.mockResolvedValue([]);
+    await expect(service.update('legacy', { metadataJson: { displayCode: '   ' } })).rejects.toThrow('Mã danh mục không hợp lệ');
+    await service.update('legacy', { metadataJson: { displayCode: 'KLH-01' } });
+    expect(catalogItem.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'legacy' },
+      data: expect.objectContaining({ code: '', metadataJson: { displayCode: 'KLH-01' } }),
+    }));
+  });
+
+  it('rejects saving an unchanged duplicate display code and accepts a correction', async () => {
+    const complex = { id: 'km', type: 'COMPLEX', code: 'KOUN_MOM', name: 'Koun Mom', metadataJson: { displayCode: 'KLH' } };
+    catalogItem.findUnique.mockResolvedValue(complex);
+    catalogItem.findMany.mockResolvedValue([{ code: 'OTHER', metadataJson: { displayCode: 'KLH' } }]);
+    await expect(service.update('km', { metadataJson: { displayCode: 'KLH' } })).rejects.toThrow('Mã đã tồn tại');
+    expect(catalogItem.update).not.toHaveBeenCalled();
+    await service.update('km', { metadataJson: { displayCode: 'KLH-KM' } });
+    expect(catalogItem.update).toHaveBeenCalled();
+  });
+
   it('keeps codes stable, checks duplicate company codes and returns missing companies clearly', async () => {
     await expect(service.createCompany({ code: ' ', name: 'Công ty' })).rejects.toThrow('hợp lệ');
     companyEntity.findUnique.mockResolvedValue({ id: 2, code: 'CT' });

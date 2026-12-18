@@ -1,5 +1,19 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, HttpException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { assertBorrowingResourceUse } from '../common/utils/fleet-borrowing';
+
+export async function assertWorkAssetUnit(field: 'vehicleCode' | 'supplementalCode', ...args: Parameters<typeof assertBorrowingResourceUse>) {
+  try {
+    await assertBorrowingResourceUse(...args);
+  } catch (error) {
+    if (!(error instanceof HttpException)) throw error;
+    const response = error.getResponse();
+    throw new HttpException({
+      ...(typeof response === 'object' ? response : { message: response }),
+      fieldErrors: { [field]: [error.message] },
+    }, error.getStatus());
+  }
+}
 
 export const primaryWorkGroups = ['MAY_CONG_TRINH', 'MAY_NONG_NGHIEP', 'XE_VAN_TAI_CONG_VU'];
 export const attachedWorkGroup = 'THIET_BI_PHU_TRO';

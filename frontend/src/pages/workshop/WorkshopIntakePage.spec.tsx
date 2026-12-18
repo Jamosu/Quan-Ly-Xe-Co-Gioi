@@ -30,7 +30,7 @@ it('separates approaching, due today, expired and missing expiry without fabrica
   expect(inspectionIntakeRow(vehicle, 30, now)).toMatchObject({ tone: 'gray', label: 'Chưa có hạn' });
 });
 it('uses recorded wear and never infers a percentage or wear from meters', () => {
-  expect(implementIntakeRow({ ...vehicle, status: 'BAO_DUONG', totalMachineHours: 9999, odoKm: 9999 })).toMatchObject({ label: 'Bảo dưỡng / Cần bảo dưỡng', content: 'Chưa có số đo hao mòn', tone: 'amber' });
+  expect(implementIntakeRow({ ...vehicle, status: 'BAO_DUONG', totalMachineHours: 9999, odoKm: 9999 })).toMatchObject({ label: 'Cần bảo dưỡng', content: 'Chưa có số đo hao mòn', tone: 'amber' });
   expect(implementIntakeRow({ ...vehicle, attachmentLogs: [{ endWearMm: 0, detachedAt: '2026-10-09' }] }).content).toBe('Hao mòn ghi nhận: 0 mm');
   expect(implementIntakeRow(vehicle).label).toBe('Chưa xác định');
 });

@@ -1,4 +1,5 @@
 import { mechanicalUnitOptions } from '../common/utils/mechanical-unit-options';
+import { DAILY_DIARY_WORKFLOW, diaryEntryDraftOnly, savedDiaryStatus, matchesDiaryRequestStatus } from '../common/utils/daily-diary-workflow';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { FleetVehicleDayReport, Prisma, Role } from '@prisma/client';
 import { activityEntry } from '../daily-reports/daily-report-activity';
@@ -7,7 +8,7 @@ import { OperationalActor } from '../common/utils/operational-access';
 import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/management-scope';
 import { requiresDiaryAllocation } from '../common/utils/allocation-effective';
 import { assertBorrowingResourceUse, borrowingResourceScope, lockBorrowingAsset } from '../common/utils/fleet-borrowing';
-import { assertLateEntryReason, reportDay, ReportValues } from '../daily-reports/daily-report-values';
+import { assertDiaryDate, reportDay, ReportValues } from '../daily-reports/daily-report-values';
 import { workDriverMatches } from '../fleet-work/fleet-work.service';
 import { DayReportDto, MeterChangeDto, OperationFilterDto, OperationTransitionDto, ReportWindowDto } from './fleet-operations.dto';
 import { operationJson, requireOperation } from './technical-standards.service';
@@ -28,13 +29,6 @@ export const hoursOf = (row: { meterType: string; valuesJson: unknown }) => { co
 @Injectable()
 export class DiaryControlsService {
   constructor(private readonly db: PrismaService, @Optional() private readonly exceptions?: WorkExceptionsService) {}
-  async writable(tx: Db, unitId: number, assetKey: string, dateText: string, now = new Date()) {
-    const date = reportDay(dateText), today = reportDay(new Date(now.getTime() + 7 * 3600000).toISOString().slice(0, 10));
-    if (date > today) throw new BadRequestException('Không nhập hoặc xác nhận nhật ký tương lai.');
-    if (today.getTime() - date.getTime() <= 3 * 86400000) return;
-    const window = await tx.fleetReportWindow.findFirst({ where: { managementUnitId: unitId, assetKey, reportDate: date, revokedAt: null, expiresAt: { gt: now } } });
-    if (!window) throw new BadRequestException('Nhật ký quá D+3. Chuyên viên Ban Cơ giới cần mở lại ngày và xe này, kèm lý do và hạn xử lý.');
-  }
   private async asset(tx: Db, unitId: number, key: string, dateText: string, actor: OperationalActor, assignedOnly = true) {
     const resource = assetResource(key), date = reportDay(dateText);
     const unit = actor.role === Role.DRIVER ? await tx.driverManagementUnit.findUnique({ where: { id: unitId } }) : await assertManagementUnitAccess(tx, actor, unitId);
@@ -196,27 +190,38 @@ export class DiaryControlsService {
     return this.db.$transaction(tx => this.saveDayRow(tx, dto, actor, id), { isolationLevel: 'Serializable' });
   }
   async saveDayRow(tx: Prisma.TransactionClient, dto: DayReportDto, actor: OperationalActor, id?: number) {
+    const planner = diaryEntryDraftOnly(actor.permissionGroup?.code);
+    if (planner) requireOperation(actor, 'vehicleDayReports', id ? 'edit' : 'create');
+    if (planner && dto.submit) throw new ForbiddenException('Kế hoạch lưu nháp. Trưởng Cơ giới hoàn thành nhật ký.');
+    if (!DAILY_DIARY_WORKFLOW.driverEntry && actor.role === Role.DRIVER) throw new ForbiddenException('Giai đoạn hiện tại nhật ký do đơn vị nhập.');
+    const directCompletion = DAILY_DIARY_WORKFLOW.staffDirectCompletion && !!dto.submit;
     if (!dto.reason.trim()) throw new BadRequestException('Nhập lý do xe không hoạt động.');
     if (dto.submit && dto.receivedFuel == null) throw new BadRequestException('Nhập nhiên liệu thực nhận trong ngày, kể cả bằng 0.');
       const resource = await this.asset(tx, dto.managementUnitId, dto.assetKey, dto.reportDate, actor);
       await lockBorrowingAsset(tx, resource.kind, resource.id);
-      await this.writable(tx, dto.managementUnitId, dto.assetKey, dto.reportDate);
+      assertDiaryDate(dto.reportDate);
       const old = await tx.fleetVehicleDayReport.findUnique({ where: id ? { id } : { clientRequestId: dto.clientRequestId } });
       if (id && !old) throw new NotFoundException('Không tìm thấy tình trạng xe-ngày.');
       if (old && (old.createdById !== actor.id && actor.role === Role.DRIVER || old.assetKey !== dto.assetKey || old.managementUnitId !== dto.managementUnitId || +old.reportDate !== +resource.date)) throw new ForbiddenException('Không đổi xe/ngày hoặc ghi thay tình trạng của người khác.');
-      if (id && old && actor.role !== Role.DRIVER && !(old.snapshotJson as Prisma.JsonObject).notes) throw new ForbiddenException('Nhật ký do tài xế lập cần trả lại để tài xế tự sửa.');
+      if (id && old && planner && !['DRAFT', 'REVISION_REQUESTED'].includes(old.status)) throw new ForbiddenException('Kế hoạch chỉ được sửa nhật ký nháp hoặc bị trả lại.');
+      if (id && old && actor.role !== Role.DRIVER && actor.permissionGroup?.code !== 'A04' && !planner && (old.snapshotJson as Prisma.JsonObject).entryMode !== 'ON_BEHALF' && !(old.snapshotJson as Prisma.JsonObject).notes) throw new ForbiddenException('Nhật ký do tài xế lập cần trả lại để tài xế tự sửa.');
       if (!id && old) {
         const saved = old.snapshotJson as Prisma.JsonObject;
-        if (old.createdById !== actor.id || old.version !== 1 || old.activity !== dto.activity || old.reason !== dto.reason.trim() || saved.receivedFuel !== (dto.receivedFuel ?? null) || (saved.lateEntryReason || '') !== (dto.lateEntryReason?.trim() || '') || old.status !== (dto.submit ? 'SUBMITTED_ON_TIME' : 'DRAFT')) throw new ConflictException('Mã yêu cầu đã có nội dung khác.');
+        if (old.createdById !== actor.id || old.version !== 1 || old.activity !== dto.activity || old.reason !== dto.reason.trim() || saved.receivedFuel !== (dto.receivedFuel ?? null) || (saved.lateEntryReason || '') !== (dto.lateEntryReason?.trim() || '') || !matchesDiaryRequestStatus(old.status, dto.submit)) throw new ConflictException('Mã yêu cầu đã có nội dung khác.');
         return old;
       }
-      if (old && (old.version !== dto.expectedVersion || !['DRAFT', 'REVISION_REQUESTED'].includes(old.status))) throw new ConflictException('Tình trạng đã gửi/duyệt hoặc vừa thay đổi.');
+      if (old && (old.version !== dto.expectedVersion || !(DAILY_DIARY_WORKFLOW.staffDirectCompletion ? ['DRAFT', 'REVISION_REQUESTED', 'SUBMITTED_ON_TIME'] : ['DRAFT', 'REVISION_REQUESTED']).includes(old.status))) throw new ConflictException('Tình trạng đã hoàn thành hoặc vừa thay đổi.');
       const priorSnapshot = old?.snapshotJson as Prisma.JsonObject | undefined;
-      assertLateEntryReason(dto.reportDate, dto.lateEntryReason, old ? { createdAt: old.createdAt, lateEntryReason: priorSnapshot?.lateEntryReason } : undefined);
       const snapshot = { ...(priorSnapshot || {}), receivedFuel: dto.receivedFuel ?? null, lateEntryReason: dto.lateEntryReason?.trim() ?? priorSnapshot?.lateEntryReason ?? '' };
-      const data = { snapshotJson: snapshot, activity: dto.activity, reason: dto.reason.trim(), status: dto.submit ? 'SUBMITTED_ON_TIME' as const : 'DRAFT' as const, submittedAt: dto.submit ? new Date() : null };
-      const row = old ? await tx.fleetVehicleDayReport.update({ where: { id: old.id, version: old.version }, data: { ...data, version: { increment: 1 } } }) : await tx.fleetVehicleDayReport.create({ data: { ...data, clientRequestId: dto.clientRequestId, managementUnitId: dto.managementUnitId, assetKey: dto.assetKey, ...resource.where, reportDate: resource.date, createdById: actor.id, snapshotJson: { ...snapshot, equipmentName: resource.asset.name, equipmentCode: resource.asset.code, unitName: resource.unit.name, notes: actor.role === Role.DRIVER ? '' : `${actor.fullName} Nhập Hộ.` } } });
+      if (directCompletion) {
+        const working = await tx.fleetDailyReport.findMany({ where: { ...resource.where, reportDate: resource.date, status: 'ACCEPTED' }, select: { meterType: true, valuesJson: true } });
+        if (working.some(row => hoursOf(row) > 0)) throw new ConflictException('Xe đã có nhật ký làm việc hoàn thành; không ghi đồng thời xe không hoạt động.');
+      }
+      const data = { snapshotJson: snapshot, activity: dto.activity, reason: dto.reason.trim(), status: savedDiaryStatus(dto.submit), submittedAt: dto.submit ? new Date() : null,
+        ...(directCompletion ? { confirmedAt: new Date(), confirmedById: actor.id } : {}) };
+      const row = old ? await tx.fleetVehicleDayReport.update({ where: { id: old.id, version: old.version }, data: { ...data, version: { increment: 1 } } }) : await tx.fleetVehicleDayReport.create({ data: { ...data, clientRequestId: dto.clientRequestId, managementUnitId: dto.managementUnitId, assetKey: dto.assetKey, ...resource.where, reportDate: resource.date, createdById: actor.id, snapshotJson: { ...snapshot, equipmentName: resource.asset.name, equipmentCode: resource.asset.code, unitName: resource.unit.name, notes: '', entryMode: actor.role === Role.DRIVER ? 'SELF' : 'ON_BEHALF', proxyEnteredByName: actor.role === Role.DRIVER ? null : actor.fullName, proxyEnteredById: actor.role === Role.DRIVER ? null : actor.id } } });
       await tx.operationalAuditLog.create({ data: { entityType: resource.kind === 'VEHICLE' ? 'VEHICLE' : 'IMPLEMENT', entityId: resource.id, actorId: actor.id, action: 'FLEET_DAY_STATUS_SAVE', oldValue: old ? operationJson(old) : Prisma.DbNull, newValue: operationJson(row), reason: dto.reason.trim() } });
+      if (directCompletion) await this.exceptions?.queueDiaryChange(tx, row.managementUnitId, row.reportDate);
       return row;
   }
   async transitionDay(id: number, dto: OperationTransitionDto, actor: OperationalActor) {
@@ -236,6 +241,9 @@ export class DiaryControlsService {
     return events.map(event => ({ ...event, oldValue: entry(event.oldValue), newValue: entry(event.newValue) }));
   }
   async transitionDayRow(tx: Prisma.TransactionClient, id: number, dto: OperationTransitionDto, actor: OperationalActor) {
+    if (diaryEntryDraftOnly(actor.permissionGroup?.code)) throw new ForbiddenException('Kế hoạch chỉ được nhập và lưu nháp nhật ký.');
+    if (!DAILY_DIARY_WORKFLOW.driverEntry && actor.role === Role.DRIVER) throw new ForbiddenException('Giai đoạn hiện tại nhật ký do đơn vị nhập.');
+    const completing = DAILY_DIARY_WORKFLOW.staffDirectCompletion && dto.action !== 'reject';
     if (!['submit', 'confirm', 'reject'].includes(dto.action)) throw new BadRequestException('Thao tác không hợp lệ.');
     if (actor.role === Role.DRIVER && dto.action !== 'submit') throw new ForbiddenException('Tài xế không được duyệt.');
     if (dto.action === 'reject' && !dto.reason?.trim()) throw new BadRequestException('Nhập lý do trả lại.');
@@ -245,18 +253,18 @@ export class DiaryControlsService {
       const unit = actor.role === Role.DRIVER ? null : await assertManagementUnitAccess(tx, actor, old.managementUnitId);
       const resource = assetResource(old.assetKey);
       await lockBorrowingAsset(tx, resource.kind, resource.id);
-      await this.writable(tx, old.managementUnitId, old.assetKey, old.reportDate.toISOString().slice(0, 10));
-      const allowed = dto.action === 'submit' ? ['DRAFT', 'REVISION_REQUESTED'] : dto.action === 'confirm' ? ['SUBMITTED_ON_TIME'] : ['SUBMITTED_ON_TIME', 'ACCEPTED'];
+      assertDiaryDate(old.reportDate.toISOString().slice(0, 10));
+      const allowed = completing ? ['DRAFT', 'REVISION_REQUESTED', 'SUBMITTED_ON_TIME'] : dto.action === 'submit' ? ['DRAFT', 'REVISION_REQUESTED'] : dto.action === 'confirm' ? ['SUBMITTED_ON_TIME'] : ['SUBMITTED_ON_TIME', 'ACCEPTED'];
       if (old.version !== dto.expectedVersion || !allowed.includes(old.status)) throw new ConflictException('Trạng thái hoặc phiên bản đã thay đổi.');
       if (dto.action === 'submit' || dto.action === 'confirm' && requiresDiaryAllocation(unit?.complexCode || '')) {
         await this.asset(tx, old.managementUnitId, old.assetKey, old.reportDate.toISOString().slice(0, 10), actor);
       }
-      if (dto.action === 'submit' && (old.snapshotJson as Prisma.JsonObject).receivedFuel == null) throw new BadRequestException('Bổ sung nhiên liệu thực nhận trước khi gửi.');
-      if (dto.action === 'confirm') {
+      if ((dto.action === 'submit' || completing) && (old.snapshotJson as Prisma.JsonObject).receivedFuel == null) throw new BadRequestException('Bổ sung nhiên liệu thực nhận trước khi hoàn thành.');
+      if (dto.action === 'confirm' || completing) {
         const working = await tx.fleetDailyReport.findMany({ where: { ...resource.where, reportDate: old.reportDate, status: 'ACCEPTED' }, select: { meterType: true, valuesJson: true } });
         if (working.some(row => hoursOf(row) > 0)) throw new ConflictException('Xe đã có nhật ký làm việc được duyệt; không duyệt xe không hoạt động.');
       }
-      const row = await tx.fleetVehicleDayReport.update({ where: { id, version: old.version }, data: { version: { increment: 1 }, status: dto.action === 'submit' ? 'SUBMITTED_ON_TIME' : dto.action === 'confirm' ? 'ACCEPTED' : 'REVISION_REQUESTED', confirmedById: dto.action === 'confirm' ? actor.id : null, confirmedAt: dto.action === 'confirm' ? new Date() : null, ...(dto.action === 'submit' ? { submittedAt: new Date() } : {}), snapshotJson: operationJson({ ...(old.snapshotJson as Prisma.JsonObject), ...(dto.action === 'reject' ? { returnReason: dto.reason } : dto.action === 'submit' && old.status === 'REVISION_REQUESTED' ? { revisionReason: dto.reason || old.reason } : {}) }) } });
+      const row = await tx.fleetVehicleDayReport.update({ where: { id, version: old.version }, data: { version: { increment: 1 }, status: completing || dto.action === 'confirm' ? 'ACCEPTED' : dto.action === 'submit' ? 'SUBMITTED_ON_TIME' : 'REVISION_REQUESTED', confirmedById: completing || dto.action === 'confirm' ? actor.id : null, confirmedAt: completing || dto.action === 'confirm' ? new Date() : null, ...(dto.action === 'submit' ? { submittedAt: new Date() } : {}), snapshotJson: operationJson({ ...(old.snapshotJson as Prisma.JsonObject), ...(dto.action === 'reject' ? { returnReason: dto.reason } : dto.action === 'submit' && old.status === 'REVISION_REQUESTED' ? { revisionReason: dto.reason || old.reason } : {}) }) } });
       await tx.operationalAuditLog.create({ data: { entityType: resource.kind === 'VEHICLE' ? 'VEHICLE' : 'IMPLEMENT', entityId: resource.id, actorId: actor.id, action: `FLEET_DAY_STATUS_${dto.action.toUpperCase()}`, oldValue: operationJson(old), newValue: operationJson(row), reason: dto.reason } });
       return row;
   }

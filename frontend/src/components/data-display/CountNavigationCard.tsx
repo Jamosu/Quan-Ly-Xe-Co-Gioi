@@ -8,11 +8,12 @@ interface CountNavigationCardProps {
   color: string;
   selected: boolean;
   compact?: boolean;
+  size?: 'sm' | 'md';
   tab?: { id: string; panel: string };
   onClick: () => void;
 }
 
-export function CountNavigationCard({ label, ariaLabel, value, icon: Icon, color, selected, compact = false, tab, onClick }: CountNavigationCardProps) {
+export function CountNavigationCard({ label, ariaLabel, value, icon: Icon, color, selected, compact = false, size = 'md', tab, onClick }: CountNavigationCardProps) {
   const count = value.toLocaleString('vi-VN');
 
   return <button
@@ -27,7 +28,7 @@ export function CountNavigationCard({ label, ariaLabel, value, icon: Icon, color
     onClick={onClick}
     className={`flex min-w-0 rounded-xl border text-left shadow-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${compact
       ? 'min-h-16 items-center gap-2 border-l-[3px] px-2.5 py-2'
-      : 'min-h-24 flex-col items-stretch justify-between gap-2 p-3'} ${selected
+      : size === 'sm' ? 'min-h-20 flex-col items-stretch justify-between gap-1.5 p-2.5' : 'min-h-24 flex-col items-stretch justify-between gap-2 p-3'} ${selected
       ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
       : 'border-slate-200 bg-white text-slate-900 hover:border-emerald-400 hover:bg-slate-50'}`}
   >
@@ -41,12 +42,12 @@ export function CountNavigationCard({ label, ariaLabel, value, icon: Icon, color
       </span>
     </> : <>
       <div className="flex items-center justify-between gap-2">
-        <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${selected ? 'bg-emerald-700 text-white' : color}`}>
-          <Icon className="size-4" aria-hidden="true" />
+        <span className={`grid shrink-0 place-items-center rounded-lg ${size === 'sm' ? 'size-8' : 'size-9'} ${selected ? 'bg-emerald-700 text-white' : color}`}>
+          <Icon className={size === 'sm' ? 'size-3.5' : 'size-4'} aria-hidden="true" />
         </span>
-        <span className="text-2xl font-bold leading-none tabular-nums">{count}</span>
+        <span className={`${size === 'sm' ? 'text-xl' : 'text-2xl'} font-bold leading-none tabular-nums`}>{count}</span>
       </div>
-      <span className="text-sm font-semibold leading-snug">{label}</span>
+      <span className={`${size === 'sm' ? 'text-xs' : 'text-sm'} font-semibold leading-snug`}>{label}</span>
     </>}
   </button>;
 }

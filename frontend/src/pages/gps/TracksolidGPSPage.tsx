@@ -1,12 +1,13 @@
+import { GpsStatusCards } from '../../components/fleet/GpsStatusSummary';
 import { PhoneDisclosure } from '../../components/common/PhoneDisclosure';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { ListToolbar } from '../../components/filters/ListToolbar';
-import { useGpsManagementAccess } from '../../store/usePermissions';
+import { canUseScreen, usePermissions, useGpsManagementAccess } from '../../store/usePermissions';
 import { SelectText } from '../../components/common/SelectText';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Link2, Radio, Search, Settings2 } from 'lucide-react';
-import { gpsApi, GpsAddress, GpsAddressParts, GpsLive, GpsVehicle, GpsFence, GpsFenceSpeedAlert, gpsStateLabels } from '../../api/gpsApi';
+import { gpsApi, GpsAddress, GpsAddressParts, GpsLive, GpsVehicle, GpsFenceSpeedAlert, gpsStateLabels } from '../../api/gpsApi';
 import { useAppStore } from '../../store/useAppStore';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
@@ -15,28 +16,16 @@ import { GpsVehicleSettingsModal } from '../../components/fleet/GpsVehicleSettin
 import { GpsSourceDetails } from '../../components/fleet/GpsSourceDetails';
 import { FleetGpsMap } from '../../components/maps/FleetGpsMap';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
-import { GpsFenceSpeedModal } from '../../components/fleet/GpsFenceSpeedModal';
 import { useGpsFences } from './useGpsFences';
 import { GpsHistorySettings } from './GpsHistorySettings';
 import { fencePopupHtml, fenceKindLabel } from '../../utils/gpsGeofences';
-import { GpsMotion, gpsMotion, gpsMotionStyles, xmlEscape } from '../../utils/gpsPresentation';
+import { gpsWarning, tracksolidStates, gpsMotion, gpsMotionStyles, validGpsPoint, xmlEscape } from '../../utils/gpsPresentation';
 import {
   VehicleIcon,
   resolveVehicleIconType,
 } from '../../utils/vehicleIcons';
 
 const displayTime = (value?: string | null) => (value ? new Date(value).toLocaleString('vi-VN') : 'Chưa nhận dữ liệu');
-
-export const validGpsPoint = (vehicle?: GpsVehicle) =>
-  !!vehicle?.gpsImei &&
-  !!vehicle.lastGpsUpdate &&
-  vehicle.currentLat != null &&
-  vehicle.currentLng != null &&
-  Number.isFinite(vehicle.currentLat) &&
-  Number.isFinite(vehicle.currentLng) &&
-  Math.abs(vehicle.currentLat) <= 90 &&
-  Math.abs(vehicle.currentLng) <= 180 &&
-  !(vehicle.currentLat === 0 && vehicle.currentLng === 0);
 
 const managerLabel = (vehicle: GpsVehicle) => {
   const manager = vehicle.managerName ? vehicle : vehicle.managementUnit;
@@ -47,8 +36,44 @@ const gpsAddress = (vehicle: GpsVehicle) => validGpsPoint(vehicle) ? vehicle.cur
 const googleMapsUrl = (vehicle: GpsVehicle) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${vehicle.currentLat},${vehicle.currentLng}`)}`;
 const addressFields = [['road', 'Đường'], ['commune', 'Xã / Phường'], ['district', 'Huyện / Quận'], ['province', 'Tỉnh / Thành phố'], ['country', 'Quốc gia']] as const;
 
+const assignmentQuantity = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 6 });
+const assignmentClock = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh' });
+const assignmentDate = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
+
+function assignmentTime(startAt: string, endAt: string) {
+  const start = new Date(startAt), end = new Date(endAt);
+  if (!Number.isFinite(+start) || !Number.isFinite(+end)) return '—';
+  const firstDay = assignmentDate.format(start), lastDay = assignmentDate.format(end);
+  const firstTime = assignmentClock.format(start), lastTime = assignmentClock.format(end);
+  return firstDay === lastDay ? `${firstTime} – ${lastTime}` : `${firstTime} ${firstDay} – ${lastTime} ${lastDay}`;
+}
+
+const workFrame = (fields: [string, string][]) => `
+  <dl style="display: grid; grid-template-columns: 43% minmax(0, 1fr); gap: 4px 5px; margin: 0; padding: 7px 8px; border: 1px solid #dbe7e1; border-radius: 6px; background: #f4f9f6; color: #0f172a; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere;">
+    ${fields.map(([label, value]) => `<dt style="color: #64748b;">${label}:</dt><dd style="margin: 0; font-weight: 600;">${xmlEscape(value)}</dd>`).join('')}
+  </dl>`;
+
+function workPopupHtml(assignments: GpsVehicle['assignmentsToday'], day: 'hôm nay' | 'ngày mai', defaultDriver?: string) {
+  if (!assignments) return defaultDriver ? `<div style="margin-top: 7px;">${workFrame([['Tài xế', defaultDriver]])}</div>` : '';
+  const label = 'Công việc ' + day;
+  return `<section aria-label="Công việc được giao ${day}" style="margin-top: 7px;">
+    ${assignments.length ? `
+      <ul tabindex="0" aria-label="Danh sách công việc ${day}" style="display: grid; gap: 5px; margin: 0; padding: 0; max-height: 186px; overflow-y: auto; list-style: none;">
+        ${assignments.map(work => `<li>${workFrame([
+          [label, work.title],
+          ['Khối lượng', work.plannedQuantity == null ? 'Chưa xác định' : [assignmentQuantity.format(work.plannedQuantity), work.outputUnit].filter(Boolean).join(' ')],
+          ['Vị trí được giao', work.workLocation || '—'],
+          ['Thời gian công việc', assignmentTime(work.startAt, work.endAt)],
+          ['Tài xế', work.driverName || '—'],
+        ])}</li>`).join('')}
+      </ul>` : workFrame([
+        [label, 'Chưa có công việc được giao'],
+        ...(defaultDriver && defaultDriver !== '—' ? [['Tài xế mặc định', defaultDriver] as [string, string]] : []),
+      ])}
+  </section>`;
+}
+
 const buildVehiclePopupHtml = (vehicle: GpsVehicle, mStyle: { label: string; color: string }, address?: string, googleAddress = false, parts?: GpsAddressParts | null) => {
-  const plateOrCode = vehicle.plate || vehicle.code;
   const name = vehicle.name || vehicle.code;
   const unit = vehicle.managementUnit?.name || vehicle.assignedUnitCode || vehicle.assignedUnit || 'Chưa gán đơn vị';
   const region = vehicle.managementUnit?.parent?.name || '—';
@@ -62,21 +87,22 @@ const buildVehiclePopupHtml = (vehicle: GpsVehicle, mStyle: { label: string; col
   const manager = managerLabel(vehicle);
 
   return `
-    <div style="font-family: system-ui, -apple-system, sans-serif; width: 260px; max-width: 100%;">
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 6px;">
-        <div>
-          <div style="font-size: 14px; font-weight: 800; color: #0f172a; font-family: ui-monospace, monospace; letter-spacing: -0.02em;">${xmlEscape(plateOrCode)}</div>
-          <div style="font-size: 10px; color: #64748b; margin-top: 1px;">${xmlEscape(name)}</div>
+    <div data-gps-popup-id="${vehicle.id}" style="font-family: system-ui, -apple-system, sans-serif; width: 285px; max-width: min(100%, calc(100vw - 64px));">
+      <div data-gps-popup-handle style="display: flex; align-items: center; justify-content: space-between; gap: 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 6px;">
+        <div style="flex: 1; min-width: 0;">
+          <div style="font-size: 15px; font-weight: 800; color: #0f172a; font-family: ui-monospace, monospace; letter-spacing: -0.02em; overflow-wrap: anywhere;">${xmlEscape(vehicle.code)}</div>
+          <div style="font-size: 11px; color: #64748b; margin-top: 1px;">${xmlEscape(name)}</div>
         </div>
-        <span style="display: inline-block; flex-shrink: 0; padding: 2px 6px; border-radius: 9999px; font-size: 10px; font-weight: 700; background: ${mStyle.color}15; color: ${mStyle.color}; border: 1px solid ${mStyle.color};">
+        <span style="display: inline-block; max-width: 54%; text-align: center; padding: 2px 6px; border-radius: 9999px; font-size: 11px; font-weight: 700; background: ${mStyle.color}15; color: ${mStyle.color}; border: 1px solid ${mStyle.color};">
           ${mStyle.label}
         </span>
+        <button type="button" class="gps-popup-grip" aria-label="Di chuyển thẻ thông tin xe" title="Kéo thả hoặc dùng phím mũi tên"><span aria-hidden="true">⠿</span></button>
       </div>
-      ${vehicle.offlineOver7Days ? '<div style="margin-bottom: 6px; color: #b91c1c; font-size: 11px; font-weight: 700;">⚠ Mất kết nối GPS quá 7 ngày</div>' : ''}
-      <table style="width: 100%; font-size: 10.5px; border-collapse: collapse; line-height: 1.3; table-layout: fixed; overflow-wrap: anywhere;">
+      ${gpsWarning(vehicle) === 'LONG_OFFLINE' ? '<div style="margin-bottom: 6px; color: #b91c1c; font-size: 12px; font-weight: 700;">⚠ Mất kết nối GPS quá 7 ngày</div>' : ''}
+      <table style="width: 100%; font-size: 12px; border-collapse: collapse; line-height: 1.35; table-layout: fixed; overflow-wrap: anywhere;">
         <tbody>
           <tr>
-            <td style="color: #64748b; padding: 2px 0; width: 36%;">🏢 Đơn vị:</td>
+            <td style="color: #64748b; padding: 2px 0; width: 39%;">🏢 Đơn vị:</td>
             <td style="font-weight: 700; color: #047857; padding: 2px 0;">${xmlEscape(unit)}</td>
           </tr>
           <tr>
@@ -96,16 +122,12 @@ const buildVehiclePopupHtml = (vehicle: GpsVehicle, mStyle: { label: string; col
             <td style="font-weight: 700; color: ${vehicle.currentSpeedKmH ? '#059669' : '#475569'}; padding: 2px 0;">${xmlEscape(speed)}</td>
           </tr>
           <tr>
-            <td style="color: #64748b; padding: 2px 0;">👨‍✈️ Tài xế:</td>
-            <td style="font-weight: 600; color: ${vehicle.defaultDriver ? '#0f172a' : '#94a3b8'}; padding: 2px 0;">${xmlEscape(driver)}</td>
-          </tr>
-          <tr>
             <td style="color: #64748b; padding: 2px 0;">👔 Nhân sự QL:</td>
             <td style="font-weight: 700; color: #0f172a; padding: 2px 0;">${xmlEscape(manager)}</td>
           </tr>
           <tr>
             <td style="color: #64748b; padding: 2px 0;">🕒 GPS gần nhất:</td>
-            <td style="color: #64748b; padding: 2px 0; font-size: 10px;">${xmlEscape(time)}</td>
+            <td style="color: #64748b; padding: 2px 0; font-size: 11px;">${xmlEscape(time)}</td>
           </tr>
           <tr>
             <td style="color: #64748b; padding: 2px 0; vertical-align: top;">📍 Địa chỉ:</td>
@@ -114,10 +136,12 @@ const buildVehiclePopupHtml = (vehicle: GpsVehicle, mStyle: { label: string; col
           ${parts ? addressFields.map(([key, label]) => `<tr><td style="color: #64748b; padding: 2px 0; vertical-align: top;">${label}:</td><td style="padding: 2px 0;">${xmlEscape(parts[key] || '—')}</td></tr>`).join('') : ''}
         </tbody>
       </table>
+      ${workPopupHtml(vehicle.assignmentsToday, 'hôm nay', driver)}
+      ${workPopupHtml(vehicle.assignmentsTomorrow, 'ngày mai')}
       <div style="margin-top: 6px; padding-top: 4px; border-top: 1px solid #f1f5f9; display: flex; justify-content: space-between; align-items: center; gap: 4px; flex-wrap: wrap;">
-        <span style="font-size: 10px; color: #94a3b8;">${vehicle.gpsImei ? `IMEI: ${xmlEscape(vehicle.gpsImei)}` : 'Chưa ghép GPS'}</span>
-        <a href="/gps/playback?vehicleId=${vehicle.id}" style="font-size: 11px; font-weight: 700; color: #0284c7; text-decoration: none;">Xem hành trình →</a>
-        <a href="${googleMapsUrl(vehicle)}" target="_blank" rel="noopener noreferrer" style="font-size: 10px; font-weight: 600; color: #0284c7; text-decoration: none;">Mở vị trí trên Google Maps ↗</a>
+        <span style="font-size: 11px; color: #64748b;">${vehicle.gpsImei ? `IMEI: ${xmlEscape(vehicle.gpsImei)}` : 'Chưa ghép GPS'}</span>
+        <a href="/gps/playback?vehicleId=${vehicle.id}" style="font-size: 12px; font-weight: 700; color: #0369a1; text-decoration: none;">Xem hành trình →</a>
+        <a href="${googleMapsUrl(vehicle)}" target="_blank" rel="noopener noreferrer" style="font-size: 11px; font-weight: 600; color: #0369a1; text-decoration: none;">Mở vị trí trên Google Maps ↗</a>
       </div>
     </div>
   `;
@@ -134,7 +158,7 @@ export const TracksolidGPSPage: React.FC = () => {
   const [error, setError] = useState('');
   const [savingPolling, setSavingPolling] = useState(false);
   const [search, setSearch] = useState('');
-  const [motion, setMotion] = useState<GpsMotion | 'ALL'>('ALL');
+  const [motion, setMotion] = useState<typeof tracksolidStates[number] | 'ALL'>('ALL');
   const [unit, setUnit] = useState('ALL');
   const [vehicleCategory, setVehicleCategory] = useState('ALL');
   const [follow, setFollow] = useState(true);
@@ -142,6 +166,7 @@ export const TracksolidGPSPage: React.FC = () => {
     return (localStorage.getItem('thaco_gps_popup_side') as 'right' | 'left') || 'right';
   });
   const [selectedId, setSelectedId] = useState<number | null>(Number(params.get('vehicleId')) || null);
+  const [popupRequest, setPopupRequest] = useState(0);
   const canEdit = ['SUPER_ADMIN', 'DISPATCHER', 'FARM_MANAGER', 'WORKSHOP_MANAGER'].includes(user?.role || '');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [connecting, setConnecting] = useState(params.get('connect') === '1');
@@ -151,7 +176,6 @@ export const TracksolidGPSPage: React.FC = () => {
   const [fenceSearch, setFenceSearch] = useState(''), [fenceIds, setFenceIds] = useState<string[]>([]);
   const [selectedFenceId, setSelectedFenceId] = useState(params.get('fenceId') || '');
   const [focusRegion, setFocusRegion] = useState<{ id: string; request: number }>();
-  const [speedFence, setSpeedFence] = useState<GpsFence | null>(null);
   const [eventAlert, setEventAlert] = useState<GpsFenceSpeedAlert | null>(null);
   const [eventFocusId, setEventFocusId] = useState<number | null>(null);
   const [eventError, setEventError] = useState('');
@@ -159,7 +183,7 @@ export const TracksolidGPSPage: React.FC = () => {
   const pendingLoad = useRef<number | null>(null);
   const refreshRequested = useRef(false);
   const googleMapRequired = useRef(false);
-  useEffect(() => { setFenceIds([]); setFenceSearch(''); setSelectedFenceId(params.get('fenceId') || ''); setSpeedFence(null); setEventAlert(null); }, [selectedKLH, selectedRegion]);
+  useEffect(() => { setFenceIds([]); setFenceSearch(''); setSelectedFenceId(params.get('fenceId') || ''); setEventAlert(null); }, [selectedKLH, selectedRegion]);
   useEffect(() => {
     const vehicleId = Number(params.get('vehicleId'));
     if (vehicleId) setSelectedId(vehicleId);
@@ -177,7 +201,7 @@ export const TracksolidGPSPage: React.FC = () => {
     const version = ++requestVersion.current;
     pendingLoad.current = version;
     try {
-      const result = linkedOnly ? await gpsApi.live(selectedKLH, selectedRegion, true) : await gpsApi.live(selectedKLH, selectedRegion);
+      const result = await gpsApi.live(selectedKLH, selectedRegion, linkedOnly || undefined, true);
       if (version !== requestVersion.current) return;
       setData(previous => linkedOnly && previous ? { ...result, vehicles: [...result.vehicles, ...previous.vehicles.filter(vehicle => !vehicle.gpsImei && !result.vehicles.some(current => current.id === vehicle.id))] } : result);
       setError('');
@@ -217,6 +241,8 @@ export const TracksolidGPSPage: React.FC = () => {
   }, [load]);
 
   const pollIntervalMs = data?.pollIntervalMs || 60000;
+  const gpsSettings = usePermissions(s => s.access);
+  const canConfigure = (action: string) => user?.role === 'SUPER_ADMIN' && !user.code?.startsWith('QLTH-') || !!gpsSettings?.groupId && canUseScreen('gpsPollingAdministration', action);
   const [historySettingsOpen, setHistorySettingsOpen] = useState(false);
   const refreshIntervalMs = data?.nextPollDelayMs || pollIntervalMs;
   useEffect(() => {
@@ -299,10 +325,7 @@ export const TracksolidGPSPage: React.FC = () => {
   const visibleFences = useMemo(() => fences.filter(fence => fence.active !== false && (!fenceIds.length || fenceIds.includes(fence.id)) && `${fence.name} ${fence.id}`.toLowerCase().includes(fenceSearch.trim().toLowerCase())), [fences, fenceIds, fenceSearch]);
   const regions = useMemo(() => showFences ? visibleFences.map(fence => ({ id: fence.id, type: fence.type, color: fence.color, label: fence.name, points: fence.points, radius: fence.type === 'circle' ? fence.radius : null, popupHtml: fencePopupHtml(fence) })) : [], [showFences, visibleFences]);
   const selectedFence = visibleFences.find(fence => fence.id === selectedFenceId);
-  const speedAlerts = data?.speedAlerts || [];
-  const linkedAlert = eventAlert || speedAlerts.find(alert => alert.vehicleId === Number(params.get('vehicleId')) && alert.sourceId === params.get('fenceId'));
   const showSpeedAlert = (alert: GpsFenceSpeedAlert) => { setEventAlert(alert); setEventFocusId(alert.id); setFollow(false); setSelectedId(alert.vehicleId); setUnit('ALL'); setVehicleCategory('ALL'); setMotion('ALL'); setSearch(''); setShowFences(true); setFenceSearch(''); setFenceIds([alert.sourceId]); setSelectedFenceId(alert.sourceId); };
-  useEffect(() => { if (params.get('fenceId') && linkedAlert) { setEventFocusId(linkedAlert.id); setFollow(false); } }, [params, linkedAlert?.id]);
   useEffect(() => {
     let active = true; const id = Number(params.get('alertId')); setEventError('');
     if (Number.isSafeInteger(id) && id > 0) void gpsApi.speedAlert(id, selectedKLH, selectedRegion).then(alert => { if (active) showSpeedAlert(alert); }).catch(() => { if (active) setEventError('Không tải được sự kiện tốc độ trong phạm vi đang xem.'); });
@@ -322,7 +345,7 @@ export const TracksolidGPSPage: React.FC = () => {
         lat: vehicle.currentLat!,
         lng: vehicle.currentLng!,
         headingDegrees: vehicle.headingDegrees,
-        label: vehicle.plate || vehicle.code,
+        label: vehicle.code,
         detail: `${mStyle.label} · ${vehicle.assignedUnitCode || vehicle.assignedUnit || ''}`,
         color: mStyle.color,
         iconType,
@@ -330,10 +353,10 @@ export const TracksolidGPSPage: React.FC = () => {
         popupHtml,
       };
     });
-    const evidence = linkedAlert?.metadataJson;
-    if (evidence && Number.isFinite(evidence.lat) && Number.isFinite(evidence.lng) && Math.abs(evidence.lat) <= 90 && Math.abs(evidence.lng) <= 180 && !(evidence.lat === 0 && evidence.lng === 0)) result.push({ id: -linkedAlert!.id, lat: evidence.lat, lng: evidence.lng, headingDegrees: null, label: 'Vị trí sự kiện tốc độ', detail: `${linkedAlert!.title} · ${displayTime(linkedAlert!.occurredAt)}`, color: '#d97706', iconType: 'tracker', imageDataUrl: null, popupHtml: `<div>${xmlEscape(linkedAlert!.message)}<br/>${xmlEscape(displayTime(linkedAlert!.occurredAt))}</div>` });
+    const evidence = eventAlert?.metadataJson;
+    if (evidence && Number.isFinite(evidence.lat) && Number.isFinite(evidence.lng) && Math.abs(evidence.lat) <= 90 && Math.abs(evidence.lng) <= 180 && !(evidence.lat === 0 && evidence.lng === 0)) result.push({ id: -eventAlert!.id, lat: evidence.lat, lng: evidence.lng, headingDegrees: null, label: 'Vị trí sự kiện tốc độ', detail: `${eventAlert!.title} · ${displayTime(eventAlert!.occurredAt)}`, color: '#d97706', iconType: 'tracker', imageDataUrl: null, popupHtml: `<div>${xmlEscape(eventAlert!.message)}<br/>${xmlEscape(displayTime(eventAlert!.occurredAt))}</div>` });
     return result;
-  }, [filtered, data?.icons, linkedAlert, selected?.id, selectedAddress, isGoogleAddress, addressParts]);
+  }, [filtered, data?.icons, eventAlert, selected?.id, selectedAddress, isGoogleAddress, addressParts]);
 
   const phone = usePhoneLayout();
   const [phoneGps, setPhoneGps] = useState<'map' | 'list'>('map');
@@ -365,40 +388,7 @@ export const TracksolidGPSPage: React.FC = () => {
 
       {/* KPI Stat Cards by Operational Motion */}
       <PhoneDisclosure label={`Tổng quan GPS · ${vehicles.length} xe`}>
-      <div className="mobile-summary-grid grid auto-rows-fr grid-cols-2 gap-2.5 lg:grid-cols-3 xl:grid-cols-6">
-        <button
-          onClick={() => setMotion('ALL')}
-          className={`flex h-full flex-col justify-between gap-1 rounded-xl border border-b-[3px] border-emerald-500 bg-white px-3 py-2.5 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm ${motion === 'ALL' ? 'ring-2 ring-emerald-600 bg-emerald-50/40' : ''}`}
-        >
-          <p className="flex w-full items-start justify-between gap-1.5 text-[11px] font-semibold text-slate-600"><span>Tổng số thiết bị</span><span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700"><Radio className="h-3.5 w-3.5" /></span></p>
-          <div>
-            <p className="text-xl font-extrabold tabular-nums tracking-tight text-emerald-800">{loading || !data ? '—' : new Set(vehicles.map(vehicle => vehicle.gpsImei)).size}</p>
-            <p className="mt-0.5 text-[10px] text-slate-500">Đã ghép xe trong phạm vi</p>
-          </div>
-        </button>
-        {(['MOVING', 'IDLE', 'STOPPED', 'OFFLINE', 'OFFLINE_LONG'] as GpsMotion[]).map((state) => (
-          <button
-            key={state}
-            onClick={() => setMotion(motion === state ? 'ALL' : state)}
-            style={{ borderColor: gpsMotionStyles[state].color }}
-            className={`flex h-full flex-col justify-between gap-1 rounded-xl border border-b-[3px] bg-white px-3 py-2.5 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm ${
-              motion === state ? 'ring-2 ring-emerald-600 bg-emerald-50/30' : ''
-            }`}
-          >
-            <p className="flex w-full items-start justify-between gap-1.5 text-[11px] font-semibold text-slate-600">
-              <span>{gpsMotionStyles[state].label}</span>
-              <span className="mt-0.5 h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: gpsMotionStyles[state].color }} />
-            </p>
-            <div>
-              <p className="text-xl font-extrabold tabular-nums tracking-tight" style={{ color: gpsMotionStyles[state].color }}>
-                {loading || !data ? '—' : vehicles.filter((vehicle) => gpsMotion(vehicle) === state).length}
-              </p>
-              {state === 'OFFLINE_LONG' && <p className="mt-0.5 text-[10px] text-rose-700">Mất kết nối quá 7 ngày</p>}
-            </div>
-          </button>
-        ))}
-      </div>
-
+        <GpsStatusCards vehicles={vehicles} loading={loading || !data} active={motion} onSelect={setMotion} />
       </PhoneDisclosure>
 
       {/* Filter Bar with Vehicle Type Selection */}
@@ -452,15 +442,11 @@ export const TracksolidGPSPage: React.FC = () => {
           <SelectText
             aria-label="Lọc trạng thái GPS"
             value={motion}
-            onChange={value => setMotion(value as GpsMotion | 'ALL')}
+            onChange={value => setMotion(value as typeof tracksolidStates[number] | 'ALL')}
             className="mt-1 block h-9 w-full rounded-lg border px-2 text-xs"
           >
             <option value="ALL">Tất cả xe đã ghép</option>
-            {Object.entries(gpsMotionStyles).filter(([value]) => value !== 'UNLINKED').map(([value, style]) => (
-              <option key={value} value={value}>
-                {style.label}
-              </option>
-            ))}
+            {tracksolidStates.map(key => <option key={key} value={key}>{gpsMotionStyles[key].label}</option>)}
           </SelectText>
         </label>
       <Button
@@ -487,7 +473,7 @@ export const TracksolidGPSPage: React.FC = () => {
     </>}
     actions={<PhoneDisclosure label="Cài đặt GPS">
       <div className="flex flex-wrap items-center gap-3">
-          {user?.role === 'SUPER_ADMIN' && (
+          {canConfigure('polling') && (
             <label className="flex items-center gap-2 text-xs text-slate-600">
               Chu kỳ cập nhật GPS
               <SelectText aria-label="Chu kỳ cập nhật GPS" title="Áp dụng chung cho hệ thống GPS. Khi Tracksolid giới hạn, thời gian chờ có thể lâu hơn." className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" value={pollIntervalMs / 1000} disabled={savingPolling || !data} onChange={value => { void savePolling(Number(value)); }}>
@@ -496,7 +482,7 @@ export const TracksolidGPSPage: React.FC = () => {
               {savingPolling && <span role="status">Đang lưu…</span>}
             </label>
           )}
-          {user?.role === 'SUPER_ADMIN' && <Button variant="outline" disabled={!data} onClick={() => setHistorySettingsOpen(true)}>Lưu trữ hành trình</Button>}
+          {canConfigure('retention') && <Button variant="outline" disabled={!data} onClick={() => setHistorySettingsOpen(true)}>Lưu trữ hành trình</Button>}
           {canConnect && (
             <Button icon={<Link2 className="h-4 w-4" />} onClick={() => { setConnectionVehicleId(undefined); setConnecting(true); }}>
               Kết nối xe mới
@@ -506,7 +492,7 @@ export const TracksolidGPSPage: React.FC = () => {
     </PhoneDisclosure>}
   />
       {historySettingsOpen && data && <GpsHistorySettings
-        value={{ historyFullResolutionDays: data.historyFullResolutionDays ?? 7, historyReductionPercent: data.historyReductionPercent ?? 30 }}
+        value={{ historyRetentionMonths: data.historyRetentionMonths, historyFullResolutionDays: data.historyFullResolutionDays ?? 7, historyReductionPercent: data.historyReductionPercent ?? 30 }}
         onSave={policy => {
           setData(previous => previous && { ...previous, ...policy });
           setHistorySettingsOpen(false);
@@ -523,12 +509,11 @@ export const TracksolidGPSPage: React.FC = () => {
           <div className="grid gap-3 md:grid-cols-2"><label>Tìm vùng<input aria-label="Tìm vùng trên bản đồ" value={fenceSearch} onChange={event => setFenceSearch(event.target.value)} placeholder="Tên hoặc mã vùng" className="mt-1 h-9 w-full rounded-lg border px-3" /></label><label>Vùng hiển thị<SearchableSelect multiple ariaLabel="Chọn vùng trên bản đồ" value={fenceIds} onChange={setFenceIds} options={fences.filter(fence => fence.active !== false).map(fence => ({ value: fence.id, label: fence.name }))} placeholder="Tất cả vùng trong phạm vi" /></label></div>
           <p className="text-slate-500">{visibleFences.length} vùng hoạt động · bỏ trống lựa chọn để hiện tất cả.</p>
           {visibleFences.length > 0 && <div className="flex flex-wrap gap-2">{visibleFences.map(fence => <button type="button" key={fence.id} aria-pressed={selectedFenceId === fence.id} onClick={() => setSelectedFenceId(fence.id)} className={`rounded-lg border px-3 py-2 ${selectedFenceId === fence.id ? 'border-violet-600 bg-violet-50 text-violet-800' : ''}`}>{fence.name}</button>)}</div>}
-          {selectedFence && <div className="flex flex-wrap items-center gap-3 rounded-lg bg-violet-50 p-3"><b>{selectedFence.name}</b><span>{fenceKindLabel(selectedFence)} · Hoạt động</span><Button size="sm" variant="outline" onClick={() => { setFollow(false); setFocusRegion({ id: selectedFence.id, request: Date.now() }); }}>Xem toàn vùng</Button>{canConnect && selectedFence.canDelete && <><Link to={`/gps/geofence?fenceId=${encodeURIComponent(selectedFence.id)}`} className="font-semibold text-primary">Điều chỉnh vùng →</Link>{selectedFence.vehicles.length > 0 && <Button size="sm" variant="outline" onClick={() => setSpeedFence(selectedFence)}>Giới hạn tốc độ</Button>}</>}</div>}
+          {selectedFence && <div className="flex flex-wrap items-center gap-3 rounded-lg bg-violet-50 p-3"><b>{selectedFence.name}</b><span>{fenceKindLabel(selectedFence)} · Hoạt động</span><Button size="sm" variant="outline" onClick={() => { setFollow(false); setFocusRegion({ id: selectedFence.id, request: Date.now() }); }}>Xem toàn vùng</Button>{canConnect && selectedFence.canDelete && <><Link to={`/gps/geofence?fenceId=${encodeURIComponent(selectedFence.id)}`} className="font-semibold text-primary">Điều chỉnh vùng →</Link></>}</div>}
         </>}
       </section>
       </PhoneDisclosure>
       {eventError && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-xs">{eventError}</p>}
-      {(data?.speedError || speedAlerts.length > 0) && <section className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs"><b>Thông báo tốc độ theo vùng · {speedAlerts.length} chưa xử lý</b>{data?.speedError && <p role="alert">{data.speedError}</p>}{speedAlerts.map(alert => <button key={alert.id} type="button" onClick={() => showSpeedAlert(alert)} className="block w-full rounded-lg bg-white p-3 text-left"><b>{alert.title}</b><span className="block">{alert.message}</span><span className="text-slate-500">{displayTime(alert.occurredAt)} · Xem xe và vùng →</span></button>)}</section>}
       {gpsSwitch}
       <div data-gps-view={phone ? phoneGps : undefined} className="gps-realtime-stage grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
         {/* Left Side: Vehicle List */}
@@ -543,7 +528,7 @@ export const TracksolidGPSPage: React.FC = () => {
             <span className="font-semibold text-emerald-700">{filtered.filter(validGpsPoint).length} xe có tọa độ</span>
           </div>
 
-          <div className="mt-3 max-h-[360px] lg:max-h-[620px] space-y-2 overflow-y-auto pr-1">
+          <div className="mt-3 max-h-[360px] lg:max-h-[680px] space-y-2 overflow-y-auto pr-1">
             {filtered.map((vehicle) => {
               const mState = gpsMotion(vehicle);
               const mStyle = gpsMotionStyles[mState];
@@ -553,7 +538,7 @@ export const TracksolidGPSPage: React.FC = () => {
               return (
                 <div key={vehicle.id} className="relative">
                 <button
-                  onClick={() => { setSelectedId(vehicle.id); setEventFocusId(null); if (phone) setPhoneGps('map'); }}
+                  onClick={() => { setSelectedId(vehicle.id); setPopupRequest(value => value + 1); setEventFocusId(null); if (phone) setPhoneGps('map'); }}
                   className={`w-full rounded-xl border p-3 text-left transition-all ${
                     isCurrent
                       ? 'border-primary bg-emerald-50/50 ring-2 ring-primary/40 shadow-sm'
@@ -561,18 +546,21 @@ export const TracksolidGPSPage: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <div
-                          className="flex h-6 w-6 items-center justify-center rounded-full border bg-white shadow-xs"
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border bg-white shadow-xs"
                           style={{ borderColor: mStyle.color }}
                         >
                           <VehicleIcon imageDataUrl={icons.find(icon => icon.code === vehicle.gpsIcon)?.imageDataUrl} type={iconType} color={mStyle.color} size={14} />
                         </div>
-                        <b className="font-mono text-sm font-extrabold text-slate-900">
-                          {vehicle.plate || vehicle.code}
+                        <b className="break-words font-mono text-sm font-extrabold text-slate-900">
+                          {vehicle.code}
                         </b>
                       </div>
+                      <span className="mt-1 block break-words text-xs text-slate-700">
+                        Biển số: {vehicle.plate || '—'}
+                      </span>
                       <span className="mt-1 block break-words text-xs text-slate-600">
                         {vehicle.name}
                       </span>
@@ -591,12 +579,12 @@ export const TracksolidGPSPage: React.FC = () => {
                         {vehicle.regionName || vehicle.regionCode}
                       </span>
                     )}
-                    {vehicle.currentSpeedKmH != null && vehicle.currentSpeedKmH > 0 && (
+                    {mState === 'MOVING' && vehicle.currentSpeedKmH != null && vehicle.currentSpeedKmH > 0 && (
                       <span className="font-bold text-emerald-700">{vehicle.currentSpeedKmH} km/h</span>
                     )}
                   </div>
 
-                  {vehicle.offlineOver7Days && <span className="mt-1 block text-[11px] font-bold text-rose-700">⚠ Mất kết nối GPS quá 7 ngày</span>}
+                  {gpsWarning(vehicle) === 'LONG_OFFLINE' && <span className="mt-1 block text-[11px] font-bold text-rose-700">⚠ Mất kết nối GPS quá 7 ngày</span>}
                   <span className="mt-1.5 block pr-24 font-mono text-[10px] text-slate-400">
                     GPS: {displayTime(vehicle.lastGpsUpdate)}
                   </span>
@@ -693,6 +681,7 @@ export const TracksolidGPSPage: React.FC = () => {
 
           {/* Interactive Map */}
           <FleetGpsMap
+            withKmzOverlays
             requireGoogleMap={googleMapRequired.current}
             markers={markers}
             regions={regions}
@@ -700,22 +689,21 @@ export const TracksolidGPSPage: React.FC = () => {
             onRegionSelect={setSelectedFenceId}
             focusRegion={focusRegion}
             preserveViewport
-            selectedId={eventFocusId && linkedAlert ? -eventFocusId : selected?.id}
+            selectedId={eventFocusId && eventAlert ? -eventFocusId : selected?.id}
             followSelected={follow}
             popupSide={popupSide}
+            popupRequest={popupRequest}
             onSelect={(id) => { if (Number(id) < 0) setEventFocusId(-Number(id)); else { setSelectedId(Number(id)); setEventFocusId(null); } }}
-            fitKey={`${selectedKLH}:${xmlEscape(unit)}:${motion}:${vehicleCategory}:${search}:${popupSide}`}
+            fitKey={`${selectedKLH}:${selectedRegion}:${xmlEscape(unit)}:${motion}:${vehicleCategory}:${search}:${popupSide}`}
           />
 
           {/* Map Legend */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3 text-[11px] text-slate-600 bg-slate-50/50">
             <div className="flex flex-wrap gap-3">
-              {Object.entries(gpsMotionStyles)
-                .filter(([key]) => key !== 'UNLINKED')
-                .map(([key, style]) => (
+              {tracksolidStates.map(key => (
                   <span key={key} className="flex items-center gap-1.5 font-medium">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: style.color }} />
-                    {style.label}
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: gpsMotionStyles[key].color }} />
+                    {gpsMotionStyles[key].label}
                   </span>
                 ))}
             </div>
@@ -752,7 +740,7 @@ export const TracksolidGPSPage: React.FC = () => {
                   <Badge variant={gpsMotionStyles[gpsMotion(selected)].variant} className="text-[11px]">
                     {gpsMotionStyles[gpsMotion(selected)].label}
                   </Badge>
-                  {selected.offlineOver7Days && <Badge variant="red">Mất kết nối GPS quá 7 ngày</Badge>}
+                  {gpsWarning(selected) === 'LONG_OFFLINE' && <Badge variant="red">Mất kết nối GPS quá 7 ngày</Badge>}
                 </div>
               </div>
 
@@ -825,7 +813,7 @@ export const TracksolidGPSPage: React.FC = () => {
                       </td>
                       <td className="px-3 py-2 text-slate-500">Khóa điện ACC / Vệ tinh</td>
                       <td className="px-3 py-2 text-slate-800">
-                        {selected.accOn === null ? 'Chưa có ACC' : selected.accOn ? '🟢 BẬT (Đang nổ máy)' : '⚪ TẮT máy'} ·{' '}
+                        {selected.accOn === null ? 'Chưa có ACC' : selected.accOn ? '🟢 BẬT' : '⚪ TẮT'} ·{' '}
                         {selected.satellites ?? '—'} vệ tinh
                       </td>
                     </tr>
@@ -901,7 +889,6 @@ export const TracksolidGPSPage: React.FC = () => {
         setEditingId(null);
         window.dispatchEvent(new Event('operational-data-updated'));
       }} />}
-      {speedFence && <GpsFenceSpeedModal key={speedFence.id} fence={speedFence} onClose={() => setSpeedFence(null)} onSaved={() => setSpeedFence(null)} />}
       {connecting && canConnect && (
         <GpsConnectionModal
           key={connectionVehicleId || 'new'}

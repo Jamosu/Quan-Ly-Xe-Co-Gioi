@@ -10,24 +10,17 @@
   cursor: grabbing;
 }
 
-.dispatch-report-excel .data-table[data-layout="table"][data-view="primary"] .data-table-grid {
-  border-collapse: collapse;
-}
-
 .dispatch-report-excel .data-table[data-layout="table"][data-view="primary"] .data-table-grid :is(th, td):not([hidden]),
-.dispatch-report-excel .data-table[data-view="all"] .data-table-grid :is(th, td),
-.dispatch-report-excel .data-table[data-layout="stacked"][data-view="primary"] .data-table-row td:not([hidden]) {
+.dispatch-report-excel .data-table[data-view="all"] .data-table-grid :is(th, td):not([hidden]) {
   border: 1px solid #94a38c;
 }
 
-.dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid {
+.dispatch-report-excel .data-table.data-plain-table[data-layout]:is([data-layout="table"], [data-view="all"]) .data-table-grid {
   display: table;
-  width: 100% !important;
-  min-width: 3000px !important;
-  table-layout: fixed;
+  width: max-content !important;
+  min-width: 100% !important;
+  table-layout: auto;
   border-collapse: collapse;
-  font-family: Cambria, Georgia, serif;
-  font-size: 13px;
 }
 
 .dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid thead {
@@ -38,7 +31,6 @@
   margin: 0;
   overflow: visible;
   clip-path: none;
-  background: #e2efda;
 }
 
 .dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid tbody {
@@ -50,38 +42,67 @@
   padding: 0;
 }
 
-.dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid th,
-.dispatch-report-excel .data-table[data-layout][data-view="all"] .data-table-grid td {
+.dispatch-report-excel .data-table.data-plain-table[data-layout]:is([data-layout="table"], [data-view="all"]) .data-table-grid :is(th, td):not([hidden]) {
   display: table-cell !important;
-  width: var(--compact-column-width, auto) !important;
-  min-width: 0 !important;
-  padding: 10px 8px;
+  width: var(--report-column-width, auto) !important;
+  min-width: var(--report-column-width, 0) !important;
+  box-sizing: border-box;
+  padding: 7px 6px;
   text-align: center;
   vertical-align: middle;
   white-space: normal;
 }
 
-.dispatch-report-excel th {
+.dispatch-report-excel .data-table-grid thead th {
+  background: #e2efda;
+  color: #263c30;
   font-weight: 700;
+  overflow-wrap: normal;
+}
+
+.dispatch-report-excel .data-table-grid th:is([data-field="equipmentCode"], [data-field="operatorName"], [data-field="teamLeaderName"]) {
+  background: #f0f1ef;
+}
+
+.dispatch-report-excel .data-table-grid :is(th, td)[data-field="stt"] {
+  padding-inline: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dispatch-report-excel .data-table-grid td:is([data-field="workDate"], [data-field="diaryCode"]) {
+  font-variant-numeric: tabular-nums;
+}
+
+.dispatch-report-excel .data-table[data-layout="stacked"][data-view="primary"] .data-table-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dispatch-report-excel .data-table[data-layout="stacked"][data-view="primary"] td:is([data-field="equipmentName"], [data-field="jobName"], [data-field="notes"]),
+.dispatch-report-excel .data-table[data-layout="stacked"][data-view="primary"] td.dispatch-report-empty-message {
+  grid-column: 1 / -1;
+}
+
+.dispatch-report-excel .data-table[data-view="primary"] .dispatch-report-source {
+  display: none;
 }
 
 .dispatch-report-excel .data-table[data-view="all"] td::before {
   display: none !important;
 }
 
-.dispatch-report-excel .dispatch-report-column-numbers td {
+.dispatch-report-excel .dispatch-report-column-numbers {
+  counter-reset: report-column;
+}
+
+.dispatch-report-excel .dispatch-report-column-numbers td:not([hidden]) {
   padding: 4px 8px !important;
   background: #f3f6e8;
   font-weight: 700;
+  counter-increment: report-column;
 }
 
-.dispatch-report-excel .dispatch-report-blank-row {
-  height: 38px;
-}
-
-.dispatch-report-excel .data-table[data-view="primary"] .dispatch-report-column-numbers,
-.dispatch-report-excel .data-table[data-view="primary"] .dispatch-report-blank-row {
-  display: none !important;
+.dispatch-report-excel .dispatch-report-column-numbers td::after {
+  content: counter(report-column);
 }
 
 .dispatch-report-excel .data-table td.dispatch-report-empty-message {

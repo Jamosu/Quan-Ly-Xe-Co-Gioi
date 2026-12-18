@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, MaxLength, Min, ValidateNested } from 'class-validator';
 
-export const organizationTypes = ['COMPLEX', 'ENTERPRISE', 'FARM', 'PLOT', 'LAND_PARCEL'] as const;
+export const organizationTypes = ['COMPLEX', 'REGION', 'ENTERPRISE', 'FARM', 'PLOT', 'LAND_PARCEL'] as const;
 export type OrganizationType = typeof organizationTypes[number];
 export class OrganizationRowDto {
   @IsIn(organizationTypes) type: OrganizationType;
@@ -12,6 +12,7 @@ export class OrganizationRowDto {
   @IsOptional() @IsString() @MaxLength(191) parentCode?: string;
   @IsOptional() @IsString() @MaxLength(191) enterpriseCode?: string;
   @IsOptional() @IsString() @MaxLength(191) farmCode?: string;
+  @IsOptional() @IsString() @MaxLength(191) vehicleRegionCode?: string;
   @IsOptional() @IsString() @MaxLength(191) address?: string;
   @IsOptional() @IsString() @MaxLength(191) managerName?: string;
   @IsOptional() @IsString() @MaxLength(191) phone?: string;

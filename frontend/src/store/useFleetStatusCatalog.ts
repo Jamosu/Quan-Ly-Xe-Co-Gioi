@@ -1,9 +1,13 @@
 import { create } from 'zustand';
 
+export const fleetProfileTechnicalStatus = {
+  BAO_DUONG: 'Bảo dưỡng', SUA_CHUA: 'Sửa chữa', DANG_XU_LY_XUONG: 'Đang sửa chữa / bảo dưỡng',
+} as const;
+
 export const defaultVehicleStatusNames = {
   HOAT_DONG: 'Đang làm việc', CHO_PHAN_CONG: 'Đang chờ vận hành',
-  BAO_DUONG: 'Bảo dưỡng / Cần bảo dưỡng', SUA_CHUA: 'Hư hỏng / Cần sửa chữa',
-  DANG_XU_LY_XUONG: 'Đang sửa chữa / Bảo dưỡng', TAM_DUNG: 'Tạm dừng',
+  BAO_DUONG: 'Cần bảo dưỡng', HU_HONG: 'Hư hỏng', SUA_CHUA: 'Hư hỏng / Cần sửa chữa',
+  DANG_XU_LY_XUONG: 'Đang sửa chữa / bảo dưỡng', TAM_DUNG: 'Tạm dừng',
 };
 export type VehicleStatusCode = keyof typeof defaultVehicleStatusNames;
 export const useFleetStatusCatalog = create<{

@@ -41,8 +41,8 @@ describe('updating a workshop inspection', () => {
     }) });
   });
 
-  it('records a Drive link and preserves it when only the next inspection date changes', async () => {
-    const link = 'https://drive.google.com/file/d/fleet-test-document/view?usp=sharing';
+  it('records a company link and preserves it when only the next inspection date changes', async () => {
+    const link = 'https://files.company.test/share/inspection-proof?view=1';
     const linked = await service.updateInspection(1, { inspectionDocumentUrl: `  ${link}  ` }, actor);
     expect(linked.catalogAttributes).toEqual({ ...asset.catalogAttributes, inspectionDocumentUrl: link });
     expect(db.operationalAuditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
@@ -64,7 +64,7 @@ describe('updating a workshop inspection', () => {
 
   it('rejects invalid, lookalike, and non-HTTPS links before writing', async () => {
     for (const link of [
-      'https://example.test/inspection',
+      'https:invalid',
       'https://drive.google.com.example.test/file/d/id/view',
       'https://drive.google.com@other.test/file/d/id/view',
       'http://drive.google.com/file/d/id/view',

@@ -256,7 +256,7 @@ export class CreateVehicleDto extends RentalFieldsDto {
   @IsString()
   notes?: string;
 
-  @ApiPropertyOptional({ example: 'https://...', description: 'Hình ảnh MMTB' })
+  @ApiPropertyOptional({ example: 'https://drive.google.com/file/d/abc/view', description: 'Liên kết HTTPS của ảnh MMTB' })
   @IsOptional()
   @IsString()
   imageUrl?: string;

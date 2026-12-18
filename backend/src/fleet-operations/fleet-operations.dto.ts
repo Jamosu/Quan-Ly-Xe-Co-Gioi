@@ -14,6 +14,13 @@ export class OperationFilterDto {
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) to?: string;
   @IsOptional() @Matches(/^(VEHICLE|IMPLEMENT):[1-9]\d{0,9}$/) assetKey?: string;
 }
+export class WorkPlanFilterDto extends OperationFilterDto {
+  @IsOptional() @IsIn(['1']) includeUnfinished?: '1';
+  @IsOptional() @IsString() @MaxLength(191) planCode?: string;
+  @IsOptional() @IsString() @MaxLength(191) planTitle?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) executionUnitId?: number;
+}
+
 export class OperationalReportFilterDto extends OperationFilterDto {
   @IsOptional() @Matches(/^BC(?:0[1-9]|10)$/) reportCode?: import('./operational-report-codes').ReportCode;
   @IsOptional() @IsIn(['WORKPLACE']) reportContext?: 'WORKPLACE';
@@ -80,6 +87,8 @@ export class DayReportDto {
   @IsOptional() @IsInt() @Min(1) expectedVersion?: number;
 }
 export class PlanItemDto {
+  @IsOptional() @IsBoolean() proposeWorkLocation?: boolean;
+  @IsOptional() @IsString() @MaxLength(191) workLocationId?: string;
   @IsUUID() key: string;
   @IsString() @MaxLength(191) title: string;
   @IsString() @MaxLength(191) jobId: string;
@@ -89,6 +98,10 @@ export class PlanItemDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/) startDate: string;
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) expectedEndDate?: string;
   @IsOptional() @IsString() @MaxLength(2000) notes?: string;
+}
+export class ReturnPlanDto {
+  @IsInt() @Min(1) expectedVersion: number;
+  @IsString() @MaxLength(2000) reason: string;
 }
 export class ReviewPlanDto {
   @IsInt() @Min(1) expectedVersion: number;

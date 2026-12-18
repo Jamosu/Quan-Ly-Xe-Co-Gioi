@@ -1,5 +1,6 @@
 import { matchesCatalogRegionOwner } from '../../../../backend/src/common/utils/catalog-region-owner';
 import { SelectText } from '../../components/common/SelectText';
+import { organizationDisplayCode } from '../../utils/organizationExcel';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
@@ -22,13 +23,14 @@ import {
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useAppStore } from '../../store/useAppStore';
 import { isCatalogAdmin, canEditCatalog } from '../../config/fleetCatalogs';
-import { canUseScreen, usePermissions } from '../../store/usePermissions';
+import { canUseMechanicalRoleAssignment, canUsePath, canUseScreen, usePermissions } from '../../store/usePermissions';
 import { apiClient, apiService } from '../../api/client';
 import {
-  DriverManagementUnit,
+  DriverManagementUnit, MechanicalDirectoryRow,
   DriverManagementUnitType,
   UnitPersonnelHistory,
   driverManagementApi,
+  isRegionalManagementUnit,
 } from '../../api/driverManagementApi';
 import { OperationalLocation, schedulingApi } from '../../api/scheduling';
 import { catalogsApi } from '../../api/catalogsApi';
@@ -36,28 +38,21 @@ import { CatalogItem } from '../../data/catalogData';
 import { AuditUserPopover } from '../../components/common/AuditUserPopover';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
-import { TableRowActions } from '../../components/common/TableRowActions';
+import { TableRowActions, tableRowActionButtons } from '../../components/common/TableRowActions';
 import { Column, DataTable } from '../../components/data-display/DataTable';
 import { CountNavigationCard } from '../../components/data-display/CountNavigationCard';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 
 import { isLiquidatedAssignedUnit } from '../../utils/vehicleLifecycle';
-import { eligibleUnitPersonnel } from '../../config/employeeActors';
+import { eligibleUnitPersonnel, isEmployeeDriver } from '../../config/employeeActors';
+import { MechanicalPersonnelTable, ScopedMechanicalPersonnelTable, isMechanicalPersonnel } from './MechanicalPersonnelTable';
+import { UnitRegionScope } from './UnitRegionScope';
+import { planningPersonnelOptions, ProfileField } from './MechanicalUnitProfile';
+import { MechanicalUnitDirectory } from './MechanicalUnitDirectory';
 
-type TabType = 'complexes' | 'regions' | 'units' | 'areas' | 'worksites' | 'managers';
+type TabType = 'complexes' | 'regions' | 'units' | 'areas' | 'worksites' | 'managers' | 'drivers';
 type ViewItem = { title: string; values: Array<[string, React.ReactNode]> };
 const emptyDetailFilters = { name: '', phone: '', address: '', notes: '' };
-
-const TEAM_TYPE_LABELS: Record<DriverManagementUnitType, string> = {
-  BAN: 'Ban', PHONG: 'Phòng', TRUNG_TAM: 'Trung tâm', XI_NGHIEP: 'Xí nghiệp',
-  NONG_TRUONG: 'Nông trường', DOI: 'Đội cơ giới', TO: 'Tổ cơ giới', KHAC: 'Khác',
-};
-
-const TEAM_UNIT_TYPES: Record<string, string> = {
-  DOI: 'Đội cơ giới',
-  TO: 'Tổ cơ giới',
-  KHAC: 'Khác (Bộ phận...)',
-};
 
 const inputClassName = 'w-full h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-100 disabled:text-slate-500';
 const textareaClassName = 'w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-800 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-100 disabled:text-slate-500';
@@ -66,7 +61,7 @@ const emptyComplexForm = {
   code: '', name: '', description: '', status: 'HOAT_DONG' as CatalogItem['status'],
 };
 const emptyUnitForm = {
-  complexCode: '', parentId: '', code: '', name: '', unitType: 'DOI' as DriverManagementUnitType,
+  complexCode: '', parentId: '', code: '', name: '', unitType: 'KHAC' as DriverManagementUnitType,
   mainDepotId: '', depotIds: [] as string[], description: '', status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE',
 };
 const emptyManagerForm = {
@@ -85,10 +80,8 @@ const errorMessage = (error: unknown, fallback: string) => {
   const message = (error as { response?: { data?: { message?: string | string[] } } })?.response?.data?.message;
   return Array.isArray(message) ? message.join(', ') : message || fallback;
 };
+const scopeLabel = (name: string) => name.replace(/\s+\([A-Z0-9_-]+\)\s*$/, '').trim();
 const personKey = (value?: string | null) => (value || '').normalize('NFC').trim().toLocaleLowerCase('vi-VN');
-const isEnterpriseUnit = (unit: DriverManagementUnit) => unit.unitType === 'XI_NGHIEP'
-  || /^(?:CG-[A-Z0-9]+-)?XN(?:[-_]|$)/i.test(unit.code || '')
-  || /^(?:xn\b|xí nghiệp\b)/.test(personKey(unit.name));
 
 const statusBadge = (active: boolean) => (
   <span className={`inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${active
@@ -110,22 +103,42 @@ const exportCsv = (name: string, header: string[], rows: Array<Array<string | nu
 };
 
 export const CGManagersManagementPage: React.FC = () => {
+  const [params] = useSearchParams();
+  usePermissions(state => state.access);
+  if (params.get('tab') === 'managers' && canUseMechanicalRoleAssignment('view') && !canUsePath('/danh-muc/co-cau-don-vi')) {
+    return <ScopedMechanicalPersonnelTable />;
+  }
+  return <MechanicalOrganizationPage />;
+};
+
+const MechanicalOrganizationPage: React.FC = () => {
   const currentUser = useAppStore((state) => state.currentUser);
-  usePermissions();
-  const canEdit = canEditCatalog(currentUser, true) && canUseScreen('catalogs', 'edit');
-  const canCreate = canEditCatalog(currentUser, true) && canUseScreen('catalogs', 'create');
-  const canDelete = isCatalogAdmin(currentUser);
+  const { access, userId } = usePermissions();
+  const canEdit = ((currentUser?.role === 'FARM_MANAGER' && !!currentUser.permissionGroupId && canUseScreen('menuCatalogUnits', 'edit')) || canEditCatalog(currentUser, true) && canUseScreen('catalogs', 'edit'));
+  const canCreate = ((currentUser?.role === 'FARM_MANAGER' && !!currentUser.permissionGroupId && canUseScreen('menuCatalogUnits', 'create')) || canEditCatalog(currentUser, true) && canUseScreen('catalogs', 'create'));
+  const canDelete = isCatalogAdmin(currentUser) || (currentUser?.role === 'FARM_MANAGER' && !!currentUser.permissionGroupId && canUseScreen('menuCatalogUnits', 'delete'));
+  const canGrant = isCatalogAdmin(currentUser) || !!currentUser?.permissionGroupId && (canUseScreen('menuCatalogUnits', 'assign') || canUseScreen('menuAdminGroups', 'assign') || canUseScreen('menuAdminUsers', 'assign'));
+  const canReadOrganization = currentUser?.role === 'SUPER_ADMIN' || canUsePath('/danh-muc/co-cau-don-vi');
+  const canViewWorksites = canUseScreen('worksites');
+  const canCreateWorksite = canUseScreen('worksites', 'create');
+  const canEditWorksite = canUseScreen('worksites', 'edit');
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get('tab');
-  const validTabs: TabType[] = ['complexes', 'regions', 'units', 'areas', 'worksites', 'managers'];
+  const validTabs: TabType[] = ['complexes', 'regions', 'units', 'areas', 'worksites', 'managers', 'drivers'];
   const activeTab: TabType = requestedTab && validTabs.includes(requestedTab as TabType)
     ? (requestedTab as TabType)
     : 'complexes';
+  const unitEditor = currentUser?.role === 'FARM_MANAGER' && ['A02', 'A03', 'A04'].includes(access?.groupCode || '');
+  const canCreateDepot = unitEditor ? canUseScreen('unitDepots', 'create') : canCreate;
+  const canEditDepot = unitEditor ? canUseScreen('unitDepots', 'edit') : canEdit;
+  const canDeleteDepot = unitEditor ? canUseScreen('unitDepots', 'delete') : isCatalogAdmin(currentUser);
 
   useEffect(() => {
     if (!requestedTab || !validTabs.includes(requestedTab as TabType)) {
-      if (requestedTab === 'owners') {
+      if (requestedTab === 'owners' || requestedTab === 'teams') {
         setParams({ tab: 'units' }, { replace: true });
+      } else if (requestedTab === 'leaders') {
+        setParams({ tab: 'drivers' }, { replace: true });
       } else if (requestedTab !== 'personnel') {
         setParams({ tab: 'complexes' }, { replace: true });
       }
@@ -138,8 +151,11 @@ export const CGManagersManagementPage: React.FC = () => {
   const [teams, setTeams] = useState<DriverManagementUnit[]>([]);
   const [locations, setLocations] = useState<OperationalLocation[]>([]);
   const [worksites, setWorksites] = useState<OperationalLocation[]>([]);
+  const [worksiteUnits, setWorksiteUnits] = useState<Awaited<ReturnType<typeof schedulingApi.worksiteUnits>>>([]);
   const [employees, setEmployees] = useState<any[]>([]);
+  const [directoryRows, setDirectoryRows] = useState<MechanicalDirectoryRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [locationNotice, setLocationNotice] = useState('');
   const [error, setError] = useState('');
   const [deactivating, setDeactivating] = useState(false);
   const headerComplex = useAppStore(state => state.selectedKLH);
@@ -167,7 +183,7 @@ export const CGManagersManagementPage: React.FC = () => {
       : activeTab === 'areas'
         ? [{ key: 'name', label: 'Mã / tên bãi xe', placeholder: 'Nhập mã hoặc tên bãi' }, { key: 'address', label: 'Địa chỉ bãi xe', placeholder: 'Nhập một phần địa chỉ' }]
         : activeTab === 'worksites'
-          ? [{ key: 'name', label: 'Mã / tên khu vực làm việc', placeholder: 'Nhập mã hoặc tên địa điểm' }, { key: 'address', label: 'Địa chỉ / chi tiết vị trí', placeholder: 'Nhập một phần nội dung' }]
+          ? [{ key: 'name', label: 'Mã / tên vị trí làm việc', placeholder: 'Nhập mã hoặc tên địa điểm' }, { key: 'address', label: 'Địa chỉ / chi tiết vị trí', placeholder: 'Nhập một phần nội dung' }]
           : [{ key: 'name', label: activeTab === 'complexes' ? 'Mã / tên Khu liên hợp' : 'Mã / tên khu vực', placeholder: 'Nhập mã hoặc tên' }, { key: 'notes', label: 'Ghi chú', placeholder: 'Nhập nội dung ghi chú' }];
 
   // Tab 0: Complexes Modal State
@@ -192,6 +208,7 @@ export const CGManagersManagementPage: React.FC = () => {
 
   // Tab 3: Regions Modal State
   const [regionModal, setRegionModal] = useState(false);
+  const [regionReadOnly, setRegionReadOnly] = useState(false);
   const [editingRegion, setEditingRegion] = useState<CatalogItem | null>(null);
   const [regionForm, setRegionForm] = useState(emptyRegionForm);
   const [regionSaving, setRegionSaving] = useState(false);
@@ -216,14 +233,16 @@ export const CGManagersManagementPage: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const [complexData, regionData, ownerData, teamData, locationData, employeesData, worksiteData] = await Promise.all([
+      const [complexData, regionData, ownerData, teamData, locationData, employeesData, worksiteData, directoryData, siteUnits] = await Promise.all([
         catalogsApi.getCatalogs('COMPLEX', 'CATALOG_COMPLEX_DATA'),
         catalogsApi.getCatalogs('REGION'),
-        driverManagementApi.getUnits({ level: 'OWNER', status: 'ACTIVE' }),
-        driverManagementApi.getUnits({ level: 'TEAM', status: 'ACTIVE' }),
-        schedulingApi.locations({ type: 'DEPOT', active: true }),
-        apiService.getEmployees(),
-        schedulingApi.locations({ type: 'WORKSITE' }),
+        canReadOrganization ? driverManagementApi.getUnits({ level: 'OWNER', status: 'ACTIVE' }) : [],
+        canReadOrganization ? driverManagementApi.getUnits({ level: 'TEAM', status: 'ACTIVE' }) : [],
+        canReadOrganization ? schedulingApi.locations({ type: 'DEPOT', active: true }) : [],
+        canReadOrganization ? apiService.getEmployees() : [],
+        canViewWorksites ? schedulingApi.worksites() : [],
+        canReadOrganization ? driverManagementApi.unitDirectory() : [],
+        canViewWorksites ? schedulingApi.worksiteUnits() : [],
       ]);
       const resolvedComplexes = Array.isArray(complexData) ? complexData.filter(item => item.status === 'HOAT_DONG') : [];
       setComplexes(resolvedComplexes);
@@ -236,7 +255,10 @@ export const CGManagersManagementPage: React.FC = () => {
       setTeams(Array.isArray(teamData) ? withPersonnel(teamData.filter(team => team.status === 'ACTIVE' && !isLiquidatedAssignedUnit(team.name))) : []);
       setLocations(Array.isArray(locationData) ? locationData.filter(item => item.active) : []);
       setWorksites(Array.isArray(worksiteData) ? worksiteData.filter(item => item.type === 'WORKSITE') : []);
+      setWorksiteUnits(Array.isArray(siteUnits) ? siteUnits : []);
       setEmployees(Array.isArray(employeesData) ? employeesData : []);
+      if (!Array.isArray(directoryData)) throw new Error('Dữ liệu đơn vị cơ giới không hợp lệ.');
+      setDirectoryRows(directoryData);
     } catch (loadError) {
       console.error('[CGManagersManagementPage] loadData error:', loadError);
       setError(errorMessage(loadError, 'Không tải được dữ liệu quản lý cơ giới từ hệ thống.'));
@@ -250,7 +272,7 @@ export const CGManagersManagementPage: React.FC = () => {
     const refresh = () => void loadData();
     window.addEventListener('thaco_refresh_current_page', refresh);
     return () => window.removeEventListener('thaco_refresh_current_page', refresh);
-  }, []);
+  }, [canReadOrganization, canViewWorksites, userId]);
 
   const complexName = useMemo(() => new Map(complexes.map((item) => [item.code, item.name])), [complexes]);
   const activeComplexes = complexes.filter(item => item.status === 'HOAT_DONG');
@@ -268,12 +290,14 @@ export const CGManagersManagementPage: React.FC = () => {
   const selectedManagerEmployee = employees.find(employee => String(employee.id) === managerForm.employeeId);
 
   const regionForOwner = (owner?: DriverManagementUnit) => {
-    if (!owner) return undefined;
+    if (!owner || owner.enterpriseCatalogId) return undefined;
     return regions.find(region => region.parentCode === owner.complexCode && matchesCatalogRegionOwner(owner, region));
   };
   const regionOwner = (region: CatalogItem) => owners.find(unit => regionForOwner(unit)?.id === region.id);
+  const editedRegionOwner = editingRegion ? regionOwner(editingRegion) : undefined;
   const parentRegion = (unit: DriverManagementUnit) => {
-    const declared = regions.find(region => region.parentCode === unit.complexCode && region.code === unit.managementRegion?.code);
+    const declared = regions.find(region => region.parentCode === unit.complexCode &&
+      (region.code === unit.managementRegion?.code || region.id === unit.regionCatalogId));
     if (declared) return declared;
     let current: DriverManagementUnit | undefined = unit;
     const visited = new Set<number>();
@@ -281,7 +305,8 @@ export const CGManagersManagementPage: React.FC = () => {
       visited.add(current.id);
       const region = regionForOwner(current);
       if (region) return region;
-      current = allUnits.find(parent => parent.id === current?.parentId && parent.complexCode === unit.complexCode);
+      current = allUnits.find(parent => parent.id === current?.parentId && parent.complexCode === unit.complexCode)
+        || worksiteUnits.find(parent => parent.id === current?.parentId && parent.complexCode === unit.complexCode);
     }
     return undefined;
   };
@@ -322,14 +347,14 @@ export const CGManagersManagementPage: React.FC = () => {
   const unitRows = scopedUnits.filter(unit => !regionForOwner(unit));
   useEffect(() => { setComplexFilter(headerComplex); setRegionFilter('ALL'); }, [headerComplex, headerRegion]);
   const unitsForDepot = (depot: OperationalLocation) => allUnits.filter(unit => unit.complexCode === depot.complexCode && (unit.depots?.some(link => link.depotId === depot.id) || unit.mainDepotId === depot.id || !!depot.enterpriseCode && unit.code === depot.enterpriseCode));
-  const depotScopeNames = (depot: OperationalLocation) => unitsForDepot(depot).map(unit => unit.name).join(' · ') || depot.enterpriseCode || '—';
+  const depotScopeNames = (depot: OperationalLocation) => unitsForDepot(depot).map(unit => unit.name).join(' · ') || '—';
   const depotRegionName = (depot: OperationalLocation) => regions.find(region => region.parentCode === depot.complexCode && [region.code, region.name, region.metadataJson?.vehicleRegionCode].some(value => !!value && personKey(value) === personKey(depot.regionName)))?.name || depot.regionName || '—';
   const scopedLocations = locations.filter(item => (complexFilter === 'ALL' || item.complexCode === complexFilter) && (regionFilter === 'ALL' || !!selectedRegion && item.complexCode === selectedRegion.parentCode && (
     [selectedRegion.code, selectedRegion.name, selectedRegion.metadataJson?.vehicleRegionCode].some(value => !!value && personKey(value) === personKey(item.regionName))
     || unitsForDepot(item).some(matchesRegion))));
   const filterEmployees = [...new Map(scopedUnits.filter(unit => unit.responsibleEmployee && unit.managerName).map(unit => [unit.responsibleEmployeeId, unit.responsibleEmployee!])).values()];
-  const filteredComplexes = scopedComplexes.filter(item => matchField(`${item.code} ${item.name}`, 'name') && matchField(item.description, 'notes') && matchText([item.code, item.name, item.description]));
-  const filteredRegions = scopedRegions.filter(region => matchField(`${region.code} ${region.name}`, 'name') && matchField(region.description, 'notes') && matchText([region.code, region.name, region.description, region.metadataJson?.vehicleRegionCode]));
+  const filteredComplexes = scopedComplexes.filter(item => matchField(`${item.code} ${item.name}`, 'name') && matchField(item.description, 'notes') && matchText([organizationDisplayCode(item), item.code, item.name, item.description]));
+  const filteredRegions = scopedRegions.filter(region => matchField(`${region.code} ${region.name}`, 'name') && matchField(region.description, 'notes') && matchText([organizationDisplayCode(region), region.code, region.name, region.description, region.metadataJson?.vehicleRegionCode]));
   const filteredTeams = (activeTab === 'units' ? unitRows : scopedUnits).filter(item => (assignmentFilter === 'ALL' || (assignmentFilter === 'ASSIGNED') === !!item.managerName)
     && (unitFilter === 'ALL' || String(item.id) === unitFilter) && (employeeFilter === 'ALL' || String(item.responsibleEmployeeId) === employeeFilter)
     && matchField(`${item.code} ${item.name}`, 'name') && matchField(depotSearchText(item), 'address')
@@ -339,14 +364,14 @@ export const CGManagersManagementPage: React.FC = () => {
   const filteredLocations = scopedLocations.filter(item => (unitFilter === 'ALL' || unitsForDepot(item).some(unit => String(unit.id) === unitFilter))
     && matchField(`${item.code} ${item.name}`, 'name') && matchField(item.address, 'address')
     && matchText([item.code, item.name, item.enterpriseCode, item.regionName, item.address, ...unitsForDepot(item).flatMap(unit => [unit.name, unit.code])]));
-  const worksiteUnits = allUnits.filter(unit => !isEnterpriseUnit(unit) && (unit.level !== 'OWNER' || !regionForOwner(unit)));
   const worksiteUnit = (location: OperationalLocation) => worksiteUnits.find(unit =>
     unit.complexCode === location.complexCode && unit.code === location.enterpriseCode,
   );
   const scopedWorksites = worksites.filter(location => {
     const unit = worksiteUnit(location);
-    return unit && (complexFilter === 'ALL' || unit.complexCode === complexFilter)
-      && (regionFilter === 'ALL' || !!selectedRegion && unitInRegion(unit, selectedRegion));
+    return (complexFilter === 'ALL' || location.complexCode === complexFilter)
+      && (regionFilter === 'ALL' || !!selectedRegion && location.complexCode === selectedRegion.parentCode
+        && (unit ? unitInRegion(unit, selectedRegion) : [selectedRegion.code, selectedRegion.name].includes(location.regionName || '')));
   });
   const filteredWorksites = scopedWorksites.filter(location => {
     const unit = worksiteUnit(location);
@@ -355,10 +380,23 @@ export const CGManagersManagementPage: React.FC = () => {
       && matchText([location.code, location.name, location.address, depotRegionName(location), unit?.name, unit?.code]);
   });
   const locationIsWorksite = editingLocation ? editingLocation.type === 'WORKSITE' : activeTab === 'worksites';
+  const accountUnits: typeof worksiteUnits = canViewWorksites ? worksiteUnits : allUnits;
+  const hasAccountScope = unitEditor && userId === String(currentUser.id);
+  const locationInAccountScope = hasAccountScope && !editingLocation;
+  const worksiteRegion = (unit: DriverManagementUnit) => unit.managementRegion || parentRegion(unit);
+  const worksiteComplexUnits = accountUnits.filter(unit => unit.complexCode === locationForm.complexCode);
+  const locationRegions = locationInAccountScope
+    ? [...new Map(worksiteComplexUnits.map(worksiteRegion).flatMap(region => region ? [[region.code, region.name] as const] : [])).entries()]
+        .map(([code, name]) => ({ code, name }))
+    : regions.filter(region => region.parentCode === locationForm.complexCode);
   const locationRegion = regions.find(region => region.parentCode === locationForm.complexCode && region.code === locationForm.regionName);
-  const locationUnits = locationIsWorksite
-    ? worksiteUnits.filter(unit => locationRegion && unitInRegion(unit, locationRegion))
-    : owners.filter(unit => unit.complexCode === locationForm.complexCode);
+  const locationUnits = locationIsWorksite || unitEditor && (canViewWorksites || locationInAccountScope)
+    ? worksiteComplexUnits.filter(unit => locationInAccountScope
+        ? !locationForm.regionName || worksiteRegion(unit)?.code === locationForm.regionName
+        : !locationRegion || unitInRegion(unit, locationRegion))
+    : allUnits.filter(unit => unit.complexCode === locationForm.complexCode);
+  const lockLocationUnit = locationInAccountScope && accountUnits.length === 1;
+  const lockLocationRegion = locationInAccountScope && locationRegions.length === 1 && !!locationForm.regionName;
 
   // ==================== TAB 0: COMPLEXES HANDLERS ====================
   const openCreateComplex = () => {
@@ -371,7 +409,7 @@ export const CGManagersManagementPage: React.FC = () => {
   const openEditComplex = (complex: CatalogItem) => {
     setEditingComplex(complex);
     setComplexForm({
-      code: complex.code,
+      code: organizationDisplayCode(complex),
       name: complex.name,
       description: complex.description || '',
       status: complex.status || 'HOAT_DONG',
@@ -388,11 +426,12 @@ export const CGManagersManagementPage: React.FC = () => {
     setComplexSaving(true);
     setError('');
     try {
-      const item: CatalogItem = {
+      const item = {
         ...editingComplex,
         id: editingComplex?.id || crypto.randomUUID(),
         type: 'COMPLEX',
-        code: complexForm.code.trim().toUpperCase(),
+        code: editingComplex ? (editingComplex.code.trim() ? editingComplex.code : undefined) : complexForm.code.trim(),
+        ...(editingComplex ? { metadataJson: { ...editingComplex.metadataJson, displayCode: complexForm.code.trim() } } : {}),
         name: complexForm.name.trim(),
         status: complexForm.status,
         description: complexForm.description.trim(),
@@ -452,16 +491,17 @@ export const CGManagersManagementPage: React.FC = () => {
   };
 
   const openEditUnit = (unit: DriverManagementUnit) => {
+    const mainDepotId = String(unit.mainDepotId ?? unit.mainDepot?.id ?? '');
     setCreatingRegionScope(null);
     setEditingUnit(unit);
     setUnitForm({
       complexCode: unit.complexCode,
       parentId: String(unit.parentId || ''),
-      code: unit.code,
+      code: unit.managementCode ?? unit.code,
       name: unit.name,
       unitType: unit.unitType,
-      mainDepotId: String(unit.mainDepotId || unit.mainDepot?.id || ''),
-      depotIds: (unit.depots?.map(link => String(link.depotId)) || (unit.mainDepotId ? [String(unit.mainDepotId)] : [])),
+      mainDepotId,
+      depotIds: unit.depots?.length ? unit.depots.map(link => String(link.depotId)) : mainDepotId ? [mainDepotId] : [],
       description: unit.description || '',
       status: unit.status,
     });
@@ -486,15 +526,18 @@ export const CGManagersManagementPage: React.FC = () => {
       return;
     }
     if (!unitForm.depotIds.length) { setError('Gắn ít nhất một bãi giữ xe cho phạm vi trước khi lưu.'); return; }
+    const mainDepotId = unitForm.depotIds.length === 1 ? unitForm.depotIds[0] : unitForm.mainDepotId;
+    if (!unitForm.depotIds.includes(mainDepotId)) { setError('Chọn bãi chính trong các bãi giữ xe đã chọn.'); return; }
     setUnitSaving(true);
     setError('');
     try {
-      const resolvedDepotId = unitForm.mainDepotId ? Number(unitForm.mainDepotId) : null;
+      const resolvedDepotId = Number(mainDepotId);
 
       if (editingUnit) {
         await driverManagementApi.updateUnit(editingUnit.id, {
-          name: unitForm.name.trim(),
-          unitType: unitForm.unitType,
+          ...(unitForm.code.trim() !== (editingUnit.managementCode ?? editingUnit.code) ? { code: unitForm.code.trim() } : {}),
+          ...(editingUnit.enterpriseCatalogId ? {} : { name: unitForm.name.trim() }),
+          ...(unitForm.unitType !== editingUnit.unitType ? { unitType: unitForm.unitType } : {}),
           status: unitForm.status,
           description: unitForm.description.trim(),
           mainDepotId: resolvedDepotId,
@@ -506,6 +549,7 @@ export const CGManagersManagementPage: React.FC = () => {
           code: unitForm.code.trim(),
           name: unitForm.name.trim(),
           level: 'OWNER',
+          regionCatalogId: creatingRegionScope?.id,
           unitType: unitForm.unitType,
           description: unitForm.description.trim(),
           mainDepotId: resolvedDepotId || undefined,
@@ -522,24 +566,12 @@ export const CGManagersManagementPage: React.FC = () => {
   };
 
   const deleteUnit = async (unit: DriverManagementUnit) => {
-    if (!window.confirm(`Xóa khu vực quản lý "${unit.name}"? Dữ liệu đã có lịch sử sẽ không được phép xóa.`)) return;
+    if (!window.confirm(`Xóa phạm vi quản lý "${unit.name}"? Dữ liệu đã có lịch sử sẽ không được phép xóa.`)) return;
     try { await driverManagementApi.deleteUnit(unit.id); await loadData(); }
     catch (deleteError) { setError(errorMessage(deleteError, 'Không thể xóa. Hãy chuyển bản ghi sang Ngưng hoạt động.')); }
   };
 
   // ==================== TAB 2: MANAGERS HANDLERS ====================
-  const openCreateManager = () => {
-    setEditingManagerUnit(null);
-    setManagerForm({
-      ...emptyManagerForm,
-      complexCode: selectedRegion?.parentCode || (defaultComplex),
-      regionId: selectedRegion?.id || '',
-      unitId: '',
-    });
-    setError('');
-    setManagerModal(true);
-  };
-
   const openEditManager = (unit: DriverManagementUnit) => {
     setEditingManagerUnit(unit);
     setPlannerIds(unit.planningPersonnel?.map(person => person.id) || []);
@@ -616,6 +648,7 @@ export const CGManagersManagementPage: React.FC = () => {
 
   // ==================== TAB 3: REGIONS HANDLERS ====================
   const openCreateRegion = () => {
+    setRegionReadOnly(false);
     setEditingRegion(null);
     setRegionForm({
       ...emptyRegionForm,
@@ -625,16 +658,39 @@ export const CGManagersManagementPage: React.FC = () => {
     setRegionModal(true);
   };
 
-  const openEditRegion = (region: CatalogItem) => {
+  const openEditRegion = (region: CatalogItem, readOnly = false) => {
+    setRegionReadOnly(readOnly);
     setEditingRegion(region);
-    setRegionForm({ complexCode: region.parentCode || '', code: region.code, name: region.name, vehicleRegionCode: region.metadataJson?.vehicleRegionCode || region.code, description: region.description || '', status: region.status });
+    setRegionForm({ complexCode: region.parentCode || '', code: organizationDisplayCode(region), name: region.name, vehicleRegionCode: region.metadataJson?.vehicleRegionCode || region.code, description: region.description || '', status: region.status });
     setError(''); setRegionModal(true);
   };
   const saveRegion = async () => {
+    if (regionReadOnly) return;
     if (!(editingRegion ? canEdit : canCreate) || regionSaving || !regionForm.complexCode || !regionForm.code.trim() || !regionForm.name.trim()) { setError('Chọn KLH và nhập mã, tên khu vực.'); return; }
     setRegionSaving(true); setError('');
     try {
-      const item: CatalogItem = { ...editingRegion, id: editingRegion?.id || crypto.randomUUID(), type: 'REGION', code: regionForm.code.trim(), name: regionForm.name.trim(), parentCode: regionForm.complexCode, parentName: complexName.get(regionForm.complexCode), status: regionForm.status, description: regionForm.description.trim(), metadataJson: { ...editingRegion?.metadataJson, vehicleRegionCode: regionForm.vehicleRegionCode.trim() || regionForm.code.trim() }, createdUser: editingRegion?.createdUser || currentUser?.username, createdDate: editingRegion?.createdDate || new Date().toISOString().slice(0,10), updatedUser: currentUser?.username, updatedDate: new Date().toISOString().slice(0,10) };
+      const code = regionForm.code.trim();
+      const item = {
+        ...editingRegion,
+        id: editingRegion?.id || crypto.randomUUID(),
+        type: 'REGION',
+        code: editingRegion ? (editingRegion.code.trim() ? editingRegion.code : undefined) : code,
+        name: regionForm.name.trim(),
+        parentCode: regionForm.complexCode,
+        parentName: complexName.get(regionForm.complexCode),
+        status: regionForm.status,
+        description: regionForm.description.trim(),
+        metadataJson: {
+          ...editingRegion?.metadataJson,
+          ...(editingRegion ? { displayCode: code } : {}),
+          ...(!editingRegion ? { organizationVisibility: 'MECHANICAL_ONLY' as const } : {}),
+          vehicleRegionCode: regionForm.vehicleRegionCode.trim() || editingRegion?.code || code,
+        },
+        createdUser: editingRegion?.createdUser || currentUser?.username,
+        createdDate: editingRegion?.createdDate || new Date().toISOString().slice(0, 10),
+        updatedUser: currentUser?.username,
+        updatedDate: new Date().toISOString().slice(0, 10),
+      };
       if (editingRegion) await apiClient.put(`/catalogs/${editingRegion.id}`, item);
       else await apiClient.post('/catalogs', item);
       setRegionModal(false); await loadData();
@@ -656,22 +712,64 @@ export const CGManagersManagementPage: React.FC = () => {
 
   const openCreateLocation = () => {
     setEditingLocation(null);
+    if (hasAccountScope) {
+      const assigned = accountUnits.filter(unit => unit.assignedToAccount && !isRegionalManagementUnit(unit));
+      const unit = assigned.length === 1 ? assigned[0] : accountUnits.length === 1 ? accountUnits[0] : undefined;
+      const complexCodes = [...new Set(accountUnits.map(row => row.complexCode))];
+      const regionCodes = [...new Set(accountUnits.map(row => worksiteRegion(row)?.code || ''))];
+      setLocationForm({ ...emptyLocationForm, complexCode: unit?.complexCode || (complexCodes.length === 1 ? complexCodes[0] : ''),
+        regionName: unit ? worksiteRegion(unit)?.code || '' : complexCodes.length === 1 && regionCodes.length === 1 ? regionCodes[0] : '',
+        enterpriseCode: unit?.code || '' });
+      setError('');
+      setLocationModal(true);
+      return;
+    }
     const region = activeTab === 'worksites' ? selectedRegion : undefined;
     setLocationForm({
       ...emptyLocationForm,
-      complexCode: region?.parentCode || (defaultComplex),
+      complexCode: region?.parentCode || (activeTab === 'worksites' ? worksiteUnits.find(unit => unit.complexCode === defaultComplex)?.complexCode || worksiteUnits[0]?.complexCode || '' : defaultComplex),
       regionName: region?.code || '',
     });
     setError('');
     setLocationModal(true);
   };
 
+  const inferDepotUnit = (name: string, address: string, units: DriverManagementUnit[]) => {
+    const normalize = (value: string) => personKey(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd').replace(/\bxi nghiep\b/g, 'xn').replace(/\bdaun penh\s*(?=\d)/g, 'dp')
+      .replace(/\blumphat\s*(?=\d)/g, 'lp').replace(/\bandong meas\b/g, 'ad').replace(/[^a-z0-9]+/g, ' ').trim();
+    const notes = ' ' + normalize(address) + ' ';
+    const matches = units.filter(unit => {
+      const label = normalize(unit.name);
+      return label.startsWith('xn ') && notes.includes(' ' + label + ' ');
+    });
+    if (matches.length !== 1) return;
+    const suffix = normalize(matches[0].name).split(' ').pop();
+    if ([...normalize(name).matchAll(/\b(?:dp|lp)\d+\b/g)].some(match => match[0] !== suffix)) return;
+    return matches[0];
+  };
+  const suggestDepotUnit = () => {
+    if (locationIsWorksite || locationForm.enterpriseCode || !locationForm.complexCode) return;
+    const linked = editingLocation ? unitsForDepot(editingLocation) : [];
+    const unit = inferDepotUnit(locationForm.name, locationForm.address, locationUnits);
+    if (unit && (!linked.length || linked.length === 1 && linked[0].id === unit.id)) {
+      setLocationForm(form => ({ ...form, enterpriseCode: unit.code, regionName: worksiteRegion(unit)?.code || form.regionName }));
+    }
+  };
+
   const openEditLocation = (location: OperationalLocation) => {
     setEditingLocation(location);
-    const unit = location.type === 'WORKSITE' ? worksiteUnit(location) : undefined;
+    const linked = unitsForDepot(location);
+    const region = regions.find(item => item.parentCode === location.complexCode &&
+      [item.code, item.name, item.metadataJson?.vehicleRegionCode].some(value => value && personKey(value) === personKey(location.regionName)));
+    const unit = location.type === 'WORKSITE' ? worksiteUnit(location)
+      : location.enterpriseCode ? linked.find(row => row.code === location.enterpriseCode)
+      : linked.length === 1 ? linked[0]
+      : linked.length ? undefined : inferDepotUnit(location.name, location.address || '', allUnits.filter(item =>
+        item.complexCode === location.complexCode && (!region || unitInRegion(item,region))));
     setLocationForm({
       code: location.code, name: location.name, complexCode: location.complexCode || '',
-      enterpriseCode: location.enterpriseCode || '', regionName: (unit && parentRegion(unit)?.code) || location.regionName || '', address: location.address || '',
+      enterpriseCode: location.enterpriseCode || unit?.code || '', regionName: region?.code || (unit && worksiteRegion(unit)?.code) || location.regionName || '', address: location.address || '',
       lat: location.lat == null ? '' : String(location.lat), lng: location.lng == null ? '' : String(location.lng),
       geofenceRadiusM: String(location.geofenceRadiusM || 300), active: location.active,
     });
@@ -680,15 +778,15 @@ export const CGManagersManagementPage: React.FC = () => {
   };
 
   const saveLocation = async () => {
-    if (!(editingLocation ? canEdit : canCreate) || locationSaving || deactivating) return;
+    if (!(locationIsWorksite ? (editingLocation ? canEditWorksite : canCreateWorksite) : (editingLocation ? canEditDepot : canCreateDepot)) || locationSaving || deactivating) return;
     const lat = locationForm.lat === '' ? undefined : Number(locationForm.lat);
     const lng = locationForm.lng === '' ? undefined : Number(locationForm.lng);
     const radius = Number(locationForm.geofenceRadiusM);
-    if (!locationForm.code.trim() || !locationForm.name.trim() || !locationForm.complexCode || !locationForm.regionName) {
-      setError('Vui lòng nhập mã, tên, KLH và khu vực quản lý.'); return;
+    if (!locationForm.code.trim() || !locationForm.name.trim() || !locationForm.complexCode || (!locationIsWorksite && !locationForm.regionName)) {
+      setError(locationIsWorksite ? 'Vui lòng nhập mã, tên và chọn KLH.' : 'Vui lòng nhập mã, tên, KLH và khu vực quản lý.'); return;
     }
-    if (locationIsWorksite && !locationUnits.some(unit => unit.code === locationForm.enterpriseCode)) {
-      setError('Chọn đơn vị thuộc khu vực đã chọn. Xí nghiệp dùng danh mục lô/thửa trong Cơ cấu công ty.');
+    if ((locationIsWorksite || unitEditor) && !locationUnits.some(unit => unit.code === locationForm.enterpriseCode)) {
+      setError('Chọn đơn vị hoặc xí nghiệp trong danh sách.');
       return;
     }
     if ((lat !== undefined && (!Number.isFinite(lat) || lat < -90 || lat > 90)) || (lng !== undefined && (!Number.isFinite(lng) || lng < -180 || lng > 180)) || !Number.isInteger(radius) || radius <= 0) {
@@ -697,17 +795,20 @@ export const CGManagersManagementPage: React.FC = () => {
     setLocationSaving(true);
     const payload = { ...locationForm, code: locationForm.code.trim(), name: locationForm.name.trim(), address: locationForm.address.trim(), type: locationIsWorksite ? 'WORKSITE' : 'DEPOT', lat, lng, geofenceRadiusM: radius };
     try {
-      if (editingLocation) await schedulingApi.updateLocation(editingLocation.id, payload);
+      if (locationIsWorksite) {
+        if (editingLocation) await schedulingApi.updateWorksite(editingLocation.id, payload);
+        else { await schedulingApi.proposeWorksite(payload); if (!unitEditor) setLocationNotice('Đã gửi đề xuất vị trí, chờ duyệt trước khi thêm vào Vị trí làm việc.'); }
+      } else if (editingLocation) await schedulingApi.updateLocation(editingLocation.id, payload);
       else await schedulingApi.createLocation(payload);
       setLocationModal(false);
       await loadData();
-    } catch (saveError) { setError(errorMessage(saveError, locationIsWorksite ? 'Không lưu được khu vực làm việc.' : 'Không lưu được bãi xe.')); }
+    } catch (saveError) { setError(errorMessage(saveError, locationIsWorksite ? 'Không lưu được vị trí làm việc.' : 'Không lưu được bãi xe.')); }
     finally { setLocationSaving(false); }
   };
 
   const deleteLocation = async (location: OperationalLocation) => {
-    if (!window.confirm(`Xóa ${location.type === 'WORKSITE' ? 'khu vực làm việc' : 'bãi'} "${location.name}"?`)) return;
-    try { await apiClient.delete(`/operational-locations/${location.id}`); await loadData(); }
+    if (!window.confirm(`Xóa ${location.type === 'WORKSITE' ? 'vị trí làm việc' : 'bãi'} "${location.name}"?`)) return;
+    try { await apiClient.delete(`/operational-locations/${location.type === 'WORKSITE' ? 'worksites/' : ''}${location.id}`); await loadData(); }
     catch (deleteError) { setError(errorMessage(deleteError, 'Không xóa được địa điểm đang có dữ liệu tham chiếu.')); }
   };
 
@@ -719,281 +820,18 @@ export const CGManagersManagementPage: React.FC = () => {
     finally { setDeactivating(false); }
   };
   const deactivateLocation = async (row: OperationalLocation) => {
-    if (!canEdit || deactivating || complexSaving || locationSaving) return;
+    if (!(row.type === 'WORKSITE' ? canEditWorksite : canEditDepot) || deactivating || complexSaving || locationSaving) return;
     setDeactivating(true); setError('');
-    try { await apiClient.post(`/operational-locations/${row.id}/deactivate`); setLocationModal(false); await loadData(); }
+    try {
+      if (row.type === 'WORKSITE') await schedulingApi.updateWorksite(row.id, { active: false });
+      else await schedulingApi.deactivateLocation(row.id);
+      setLocationModal(false); await loadData();
+    }
     catch (error) { setError(errorMessage(error, 'Không ngưng hoạt động được.')); }
     finally { setDeactivating(false); }
   };
-  const unitColumns = (compact: boolean = false): Column<DriverManagementUnit>[] => {
-    if (compact) {
-      return [
-        {
-          key: 'code',
-          title: 'Mã phạm vi',
-          width: '150px',
-          sortable: true,
-          render: (row) => <span className="font-mono font-bold text-emerald-800">{row.code}</span>,
-        },
-        {
-          key: 'name',
-          title: 'Phạm vi phụ trách',
-          width: '230px',
-          sortable: true,
-          render: (row) => (
-            <div>
-              <span className="font-semibold text-slate-900">{row.name}</span>
-              {row.parent?.name && (
-                <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                  <span>Cấp trên:</span>
-                  <span className="font-medium text-slate-700">{row.parent.name}</span>
-                </div>
-              )}
-            </div>
-          ),
-        },
-        { key: 'regionNames', title: 'Khu vực', width: '180px', render: unitRegionNames },
-        {
-          key: 'complexCode',
-          title: 'KLH',
-          width: '130px',
-          render: (row) => complexName.get(row.complexCode) || row.complexCode,
-        },
-        {
-          key: 'manager',
-          title: 'Người phụ trách',
-          width: '180px',
-          render: (row) => {
-            const mgrName = row.managerName;
-            const mgrPhone = row.managerPhone;
-            if (!mgrName) return <span className="text-slate-400 font-medium">—</span>;
-            return (
-              <div>
-                <div className="font-semibold text-slate-800">{mgrName}</div>
-                {mgrPhone && <div className="text-[11px] text-slate-500 font-mono">{mgrPhone}</div>}
-              </div>
-            );
-          },
-        },
-        {
-          key: 'totalEquipmentCount',
-          title: 'Tổng quy mô TB',
-          align: 'center',
-          width: '125px',
-          render: (row) => (
-            <span className="font-bold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
-              {row.totalEquipmentCount || ((row.vehicleCount || 0) + (row.implementCount || 0))}
-            </span>
-          ),
-        },
-        {
-          key: 'status',
-          title: 'Trạng thái',
-          align: 'center',
-          width: '130px',
-          render: (row) => statusBadge(row.status === 'ACTIVE'),
-        },
-        {
-          key: 'user',
-          title: 'User',
-          align: 'center',
-          width: '70px',
-          render: (row) => <AuditUserPopover title={`Thông tin cập nhật ${row.name}`} />,
-        },
-        {
-          key: 'actions',
-          title: 'Tác vụ',
-          align: 'center',
-          width: '110px',
-          render: (row) => (
-            <TableRowActions
-              onView={() =>
-                setViewItem({
-                  title: row.name,
-                  values: [
-                    ['Mã phạm vi', row.code],
-                    ['Khu vực', unitRegionNames(row)],
-                    ['KLH', complexName.get(row.complexCode) || row.complexCode],
-                    ['Người phụ trách', row.managerName || '—'],
-                    ['Nơi tập kết / Bãi xe', depotNames(row)],
-                    ['Xe / máy', row.vehicleCount || 0],
-                    ['Thiết bị phụ trợ', row.implementCount || 0],
-                    ['Tổng quy mô TB', row.totalEquipmentCount || 0],
-                  ],
-                })
-              }
-              onEdit={() => openEditUnit(row)} onDelete={() => void deleteUnit(row)}
-              requireAdminToDelete={true} disabledEdit={!canEdit} disabledDelete={!canDelete}
-            />
-          ),
-        },
-      ];
-    }
-
-    return [
-      { key: 'code', title: 'Mã phạm vi', width: '150px', sortable: true, render: (row) => <span className="font-mono font-bold text-emerald-800">{row.code}</span> },
-      { key: 'name', title: 'Phạm vi phụ trách', width: '220px', sortable: true, render: (row) => <span className="font-semibold text-slate-900">{row.name}</span> },
-      { key: 'regionNames', title: 'Khu vực', width: '180px', render: unitRegionNames },
-      { key: 'complexCode', title: 'KLH', width: '130px', render: (row) => complexName.get(row.complexCode) || row.complexCode },
-      { key: 'parent', title: 'Phạm vi cấp trên', width: '200px', render: (row: DriverManagementUnit) => row.parent?.name || '—' },
-      {
-        key: 'manager',
-        title: 'Người phụ trách',
-        width: '180px',
-        render: (row) => {
-          const mgrName = row.managerName;
-          const mgrPhone = row.managerPhone;
-          return (
-            <div className="space-y-2">
-              <div className={mgrName ? 'font-semibold' : 'text-slate-400'}>{mgrName || 'Chưa phân công'}</div>
-              {mgrPhone && <div className="text-[11px] text-slate-500 font-mono">{mgrPhone}</div>}
-              {canEdit && <Button size="sm" variant="outline" icon={<Users size={15} />} onClick={() => openEditManager(row)}>{mgrName ? 'Cập nhật người phụ trách' : row.level === 'OWNER' && regionForOwner(row) ? 'Gán phụ trách toàn khu vực' : 'Gán người phụ trách'}</Button>}
-            </div>
-          );
-        },
-      },
-      {
-        key: 'mainDepot',
-        title: 'Nơi tập kết / Bãi xe',
-        width: '180px',
-        render: (row) => {
-          if (!row.depots?.length && !row.mainDepot?.name) return <span className="text-slate-400">—</span>;
-          return (
-            <div>
-              <div>{depotNames(row)}</div>
-              {row.mainDepot?.regionName && <div className="text-[11px] text-slate-500">{row.mainDepot.regionName}</div>}
-            </div>
-          );
-        },
-      },
-      { key: 'vehicleCount', title: 'Xe / máy', align: 'center', width: '90px', render: (row) => row.vehicleCount || 0 },
-      { key: 'implementCount', title: 'TB phụ trợ', align: 'center', width: '90px', render: (row) => row.implementCount || 0 },
-      { key: 'totalEquipmentCount', title: 'Tổng quy mô', align: 'center', width: '100px', render: (row) => <span className="font-bold text-emerald-800">{row.totalEquipmentCount || 0}</span> },
-      { key: 'status', title: 'Trạng thái', align: 'center', width: '130px', render: (row) => statusBadge(row.status === 'ACTIVE') },
-      { key: 'user', title: 'User', align: 'center', width: '70px', render: (row) => <AuditUserPopover title={`Thông tin cập nhật ${row.name}`} />, },
-      {
-        key: 'actions',
-        title: 'Tác vụ',
-        align: 'center',
-        width: '110px',
-        render: (row) => (
-          <TableRowActions
-            onView={() =>
-              setViewItem({
-                title: row.name,
-                values: [
-                  ['Mã phạm vi', row.code],
-                  ['Khu vực', unitRegionNames(row)],
-                  ['KLH', complexName.get(row.complexCode) || row.complexCode],
-                  ['Người phụ trách', row.managerName || '—'],
-                  ['Nơi tập kết / Bãi xe', depotNames(row)],
-                  ['Xe / máy', row.vehicleCount || 0],
-                  ['Thiết bị phụ trợ', row.implementCount || 0],
-                  ['Tổng quy mô TB', row.totalEquipmentCount || 0],
-                ],
-              })
-            }
-            onEdit={() => openEditUnit(row)} onDelete={() => void deleteUnit(row)}
-            requireAdminToDelete={true} disabledEdit={!canEdit} disabledDelete={!canDelete}
-          />
-        ),
-      },
-    ];
-  };
-
-  const managerColumns = (): Column<DriverManagementUnit>[] => [
-    {
-      key: 'manager',
-      title: 'Trưởng cơ giới',
-      width: '240px',
-      sortable: true,
-      render: (row) => {
-        const mgrName = row.managerName;
-        const mgrPhone = row.managerPhone;
-        if (!mgrName) return <span className="text-slate-400 italic font-medium">Chưa phân công</span>;
-
-        return (
-          <div>
-            <div className="font-bold text-slate-900">{mgrName}</div>
-            {mgrPhone && <div className="text-xs text-emerald-700 font-mono font-semibold mt-0.5">📞 {mgrPhone}</div>}
-          </div>
-        );
-      },
-    },
-    { key: 'planningPersonnel', title: 'Nhân sự kế hoạch', render: row => row.planningPersonnel?.map(person => person.fullName).join(', ') || '—' },
-    {
-      key: 'name',
-      title: 'Phạm vi phụ trách',
-      width: '210px',
-      sortable: true,
-      render: (row) => (
-        <div>
-          <span className="font-semibold text-slate-800">{row.name}</span>
-          <div className="text-[11px] font-mono text-slate-400">{row.code}</div>
-        </div>
-      ),
-    },
-    {
-      key: 'parent',
-      title: 'Khu vực quản lý',
-      width: '190px',
-      render: (row) => parentRegion(row)?.name || unitRegionNames(row),
-    },
-    {
-      key: 'mainDepot',
-      title: 'Địa chỉ / Nơi tập kết',
-      width: '180px',
-      render: (row) => row.depots?.length || row.mainDepot?.name ? (
-        <span className="text-xs text-slate-800 flex items-center gap-1">
-          <MapPin className="h-3.5 w-3.5 text-rose-500 shrink-0" />
-          {depotNames(row)}
-        </span>
-      ) : <span className="text-slate-400">—</span>,
-    },
-    {
-      key: 'totalEquipmentCount',
-      title: 'Tổng quy mô TB',
-      align: 'center',
-      width: '125px',
-      render: (row) => (
-        <span className="font-bold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
-          {row.totalEquipmentCount || ((row.vehicleCount || 0) + (row.implementCount || 0))}
-        </span>
-      ),
-    },
-    {
-      key: 'status',
-      title: 'Trạng thái',
-      align: 'center',
-      width: '130px',
-      render: (row) => statusBadge(row.status === 'ACTIVE'),
-    },
-    {
-      key: 'user',
-      title: 'User',
-      align: 'center',
-      width: '70px',
-      render: (row) => <AuditUserPopover title={`Thông tin cập nhật ${row.managerName || row.name}`} />,
-    },
-    {
-      key: 'actions',
-      title: 'Tác vụ',
-      align: 'center',
-      width: '110px',
-      render: (row) => (
-        <div className="flex items-center justify-center gap-2"><TableRowActions
-          onView={() =>
-            void openPersonnelHistory(row)
-          }
-          onEdit={() => openEditManager(row)} editTitle="Thay thế / cập nhật nhân sự" disabledEdit={!canEdit}
-        />
-        {canEdit && (row.managerName) && <button type="button" disabled={deactivating} title="Ngưng phân công" className="rounded p-1 text-amber-700 hover:bg-amber-50" onClick={() => void endManager(row)}><Power className="h-3.5 w-3.5" /></button>}</div>
-      ),
-    },
-  ];
-
   const complexColumns = (compact: boolean = false): Column<CatalogItem>[] => [
-    { key: 'code', title: 'Mã KLH', sortable: true, width: '140px', render: (row) => <span className="font-mono font-bold text-emerald-800">{row.code}</span> },
+    { key: 'displayCode', title: 'Mã KLH', sortable: true, width: '140px', render: (row) => <span className="font-mono font-bold text-emerald-800">{organizationDisplayCode(row)}</span> },
     { key: 'name', title: 'Tên Khu liên hợp', sortable: true, width: '260px', render: (row) => <b>{row.name}</b> },
     ...(!compact ? [
       { key: 'regionsCount', title: 'Khu vực trực thuộc', width: '160px', render: (row: CatalogItem) => <span className="font-semibold text-slate-700">{regions.filter((r) => r.parentCode === row.code).length} khu vực</span> },
@@ -1002,11 +840,13 @@ export const CGManagersManagementPage: React.FC = () => {
     ] : []),
     { key: 'status', title: 'Trạng thái', align: 'center', width: '130px', render: (row) => statusBadge(row.status === 'HOAT_DONG') },
     { key: 'user', title: 'User', align: 'center', width: '70px', render: (row) => <AuditUserPopover createdDate={row.createdDate || row.createdAt || '—'} createdUser={row.createdUser || '—'} updatedDate={row.updatedDate || '—'} updatedUser={row.updatedUser || '—'} title={`Thông tin cập nhật ${row.name}`} /> },
-    { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: (row) => <TableRowActions onView={() => setViewItem({ title: row.name, values: [['Mã KLH', row.code], ['Tên Khu liên hợp', row.name], ['Số khu vực', `${regions.filter((r) => r.parentCode === row.code).length} khu vực`], ['Số phạm vi quản lý', `${teams.filter((t) => t.complexCode === row.code).length} phạm vi`], ['Ghi chú', row.description || '—'], ['Trạng thái', row.status === 'HOAT_DONG' ? 'Còn hoạt động' : 'Ngưng hoạt động']] })} onEdit={() => openEditComplex(row)} onDelete={canDelete ? () => void deleteComplex(row) : undefined} disabledEdit={!canEdit} requireAdminToDelete /> },
+    { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: (row) => <TableRowActions requireAdminToDelete={false} onView={() => setViewItem({ title: row.name, values: [['Mã KLH', organizationDisplayCode(row)], ['Tên Khu liên hợp', row.name], ['Số khu vực', `${regions.filter((r) => r.parentCode === row.code).length} khu vực`], ['Số phạm vi quản lý', `${teams.filter((t) => t.complexCode === row.code).length} phạm vi`], ['Ghi chú', row.description || '—'], ['Trạng thái', row.status === 'HOAT_DONG' ? 'Còn hoạt động' : 'Ngưng hoạt động']] })} onEdit={() => openEditComplex(row)} onDelete={canDelete ? () => void deleteComplex(row) : undefined} disabledEdit={!canEdit} /> },
   ];
 
+  const viewRegion = (region: CatalogItem) => openEditRegion(region, true);
+
   const regionColumns = (): Column<CatalogItem>[] => [
-    { key: 'code', title: 'Mã khu vực', sortable: true, width: '130px' },
+    { key: 'displayCode', title: 'Mã khu vực', sortable: true, width: '130px' },
     { key: 'name', title: 'Khu vực', sortable: true, width: '220px', render: row => <b>{row.name}</b> },
     { key: 'parentCode', title: 'KLH', width: '140px', render: row => complexName.get(row.parentCode || '') || row.parentCode || '—' },
     { key: 'manager', title: 'Phụ trách toàn khu vực', width: '240px', render: row => {
@@ -1020,14 +860,14 @@ export const CGManagersManagementPage: React.FC = () => {
     { key: 'description', title: 'Ghi chú', width: '160px', render: row => <span className="line-clamp-2" title={row.description || undefined}>{row.description || '—'}</span> },
     { key: 'status', title: 'Trạng thái', align: 'center', width: '130px', render: row => statusBadge(row.status === 'HOAT_DONG') },
     { key: 'user', title: 'User', align: 'center', width: '70px', render: row => <AuditUserPopover createdDate={row.createdDate || row.createdAt || '—'} createdUser={row.createdUser || '—'} updatedDate={row.updatedDate || '—'} updatedUser={row.updatedUser || '—'} title={'Thông tin cập nhật ' + row.name} /> },
-    { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: row => <TableRowActions onView={() => setViewItem({ title: row.name, values: [['Mã khu vực', row.code], ['KLH', complexName.get(row.parentCode || '') || row.parentCode || '—'], ['Phụ trách toàn khu vực', regionOwner(row)?.managerName || 'Chưa phân công'], ['Mã vùng trên xe', row.metadataJson?.vehicleRegionCode || row.code], ['Ghi chú', row.description || '—']] })} onEdit={() => openEditRegion(row)} onDelete={canDelete ? () => void deleteRegion(row) : undefined} disabledEdit={!canEdit} requireAdminToDelete /> },
+    { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: row => <TableRowActions requireAdminToDelete={false} onView={() => viewRegion(row)} onEdit={() => openEditRegion(row)} onDelete={canDelete ? () => void deleteRegion(row) : undefined} disabledEdit={!canEdit} /> },
   ];
 
   const areaColumns = (worksite = false): Column<OperationalLocation>[] => {
     const scopeName = worksite ? (row: OperationalLocation) => worksiteUnit(row)?.name || '—' : depotScopeNames;
     return [
       { key: 'code', title: worksite ? 'Mã vị trí' : 'Mã bãi', width: '130px', sortable: true, render: (row) => <span className="font-mono font-bold text-emerald-800">{row.code}</span> },
-      { key: 'name', title: worksite ? 'Khu vực làm việc' : 'Bãi xe / Nơi tập kết', width: '220px', sortable: true, render: (row) => <span className="font-semibold">{row.name}</span> },
+      { key: 'name', title: worksite ? 'Vị trí làm việc' : 'Bãi xe / Nơi tập kết', width: '220px', sortable: true, render: (row) => <span className="font-semibold">{row.name}</span> },
       ...(worksite ? [{ key: 'complexCode', title: 'KLH', width: '150px', render: (row: OperationalLocation) => complexName.get(row.complexCode || '') || row.complexCode || '—' }] : []),
       { key: 'regionName', title: 'Khu vực quản lý', width: '180px', render: depotRegionName },
       { key: 'enterpriseCode', title: worksite ? 'Đơn vị' : 'Khu vực phụ trách', width: '200px', render: scopeName },
@@ -1035,7 +875,13 @@ export const CGManagersManagementPage: React.FC = () => {
       { key: 'gps', title: 'GPS / Geofence', width: '170px', render: (row) => row.lat !== undefined && row.lng !== undefined ? `${row.lat}, ${row.lng} · ${row.geofenceRadiusM}m` : `Chưa có tọa độ · ${row.geofenceRadiusM}m` },
       { key: 'status', title: 'Trạng thái', align: 'center', width: '130px', render: (row) => statusBadge(row.active) },
       { key: 'user', title: 'User', align: 'center', width: '70px', render: (row) => <AuditUserPopover title={`Thông tin cập nhật ${row.name}`} /> },
-      { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: (row) => <TableRowActions onView={() => setViewItem({ title: row.name, values: [['Mã', row.code], ['Khu vực', depotRegionName(row)], [worksite ? 'Đơn vị' : 'Phạm vi phụ trách', scopeName(row)], [worksite ? 'Địa chỉ / Chi tiết vị trí' : 'Địa chỉ', row.address || '—']] })} onEdit={() => openEditLocation(row)} onDelete={() => void deleteLocation(row)} requireAdminToDelete={true} disabledEdit={!canEdit} disabledDelete={!canDelete} /> },
+      { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: (row) => <div className="table-row-actions flex items-center justify-center gap-2" onClick={event => event.stopPropagation()}>
+        {tableRowActionButtons({
+          onView: () => setViewItem({ title: row.name, values: [['Mã', row.code], ['Khu vực', depotRegionName(row)], [worksite ? 'Đơn vị' : 'Phạm vi phụ trách', scopeName(row)], [worksite ? 'Địa chỉ / Chi tiết vị trí' : 'Địa chỉ', row.address || '—']] }),
+          onEdit: () => openEditLocation(row), onDelete: () => void deleteLocation(row), requireAdminToDelete: false,
+        }, { isAdmin: isCatalogAdmin(currentUser), canEdit: worksite ? canEditWorksite : canEditDepot,
+          canDelete: worksite ? canUseScreen('worksites','delete') : canDeleteDepot })}
+      </div> },
     ];
   };
 
@@ -1057,7 +903,7 @@ export const CGManagersManagementPage: React.FC = () => {
     {
       id: 'units' as const,
       label: 'Phạm vi quản lý cơ giới',
-      value: unitRows.length,
+      value: directoryRows.filter(row => complexFilter === 'ALL' || !complexFilter || row.complexCode === complexFilter).length,
       icon: Wrench,
       color: 'text-blue-700 bg-blue-50',
     },
@@ -1070,17 +916,24 @@ export const CGManagersManagementPage: React.FC = () => {
     },
     {
       id: 'worksites' as const,
-      label: 'Khu vực làm việc',
+      label: 'Vị trí làm việc',
       value: scopedWorksites.length,
       icon: MapPin,
       color: 'text-amber-700 bg-amber-50',
     },
     {
       id: 'managers' as const,
-      label: 'Nhân sự phụ trách',
-      value: new Set(scopedUnits.flatMap(unit => unit.managerName && unit.responsibleEmployeeId ? [unit.responsibleEmployeeId] : [])).size,
+      label: 'Nhân sự có vai trò',
+      value: new Set(employees.filter(isMechanicalPersonnel).filter(employee => complexFilter === 'ALL' || !complexFilter || employee.complex === complexFilter).map(employee => employee.id)).size,
       icon: Users,
       color: 'text-indigo-700 bg-indigo-50',
+    },
+    {
+      id: 'drivers' as const,
+      label: 'Tài xế',
+      value: new Set(employees.filter(isEmployeeDriver).filter(employee => complexFilter === 'ALL' || !complexFilter || employee.complex === complexFilter).map(employee => employee.id)).size,
+      icon: Truck,
+      color: 'text-cyan-700 bg-cyan-50',
     },
   ];
 
@@ -1090,7 +943,7 @@ export const CGManagersManagementPage: React.FC = () => {
         'danh-muc-khu-lien-hop',
         ['Mã KLH', 'Tên Khu liên hợp', 'Số khu vực', 'Số phạm vi QL', 'Ghi chú', 'Trạng thái'],
         filteredComplexes.map((item) => [
-          item.code,
+          organizationDisplayCode(item),
           item.name,
           regions.filter((r) => r.parentCode === item.code).length,
           teams.filter((t) => t.complexCode === item.code).length,
@@ -1106,7 +959,7 @@ export const CGManagersManagementPage: React.FC = () => {
       );
     } else if (activeTab === 'worksites') {
       exportCsv('khu-vuc-lam-viec',
-        ['Mã vị trí', 'Khu vực làm việc', 'KLH', 'Khu vực', 'Đơn vị', 'Địa chỉ / Chi tiết vị trí', 'Trạng thái'],
+        ['Mã vị trí', 'Vị trí làm việc', 'KLH', 'Khu vực', 'Đơn vị', 'Địa chỉ / Chi tiết vị trí', 'Trạng thái'],
         filteredWorksites.map(item => [item.code, item.name, complexName.get(item.complexCode || '') || item.complexCode || '',
           depotRegionName(item), worksiteUnit(item)?.name || '', item.address || '', item.active ? 'Còn hoạt động' : 'Ngưng hoạt động']),
       );
@@ -1114,35 +967,7 @@ export const CGManagersManagementPage: React.FC = () => {
       exportCsv(
         'khu-vuc-quan-ly-chung',
         ['Mã', 'Tên Khu vực', 'KLH', 'Phụ trách toàn khu vực', 'Mã vùng trên xe', 'Ghi chú'],
-        filteredRegions.map(item => [item.code, item.name, complexName.get(item.parentCode || '') || item.parentCode || '', regionOwner(item)?.managerName || '', item.metadataJson?.vehicleRegionCode || item.code, item.description || ''])
-      );
-    } else if (activeTab === 'managers') {
-      exportCsv(
-        'doi-truong-quan-ly-co-gioi',
-        ['Trưởng cơ giới', 'SĐT / Zalo', 'Phạm vi phụ trách', 'Khu vực', 'Nơi tập kết', 'Tổng quy mô TB'],
-        filteredTeams.map((item) => [
-          item.managerName || '',
-          item.managerPhone || '',
-          item.name,
-          unitRegionNames(item),
-          depotNames(item),
-          item.totalEquipmentCount || 0,
-        ])
-      );
-    } else {
-      exportCsv(
-        'don-vi-quan-ly-co-gioi',
-        ['Mã', 'Tên phạm vi phụ trách', 'Khu vực QL', 'Người phụ trách', 'Bãi xe', 'Xe / máy', 'Thiết bị phụ trợ', 'Tổng quy mô'],
-        filteredTeams.map((item) => [
-          item.code,
-          item.name,
-          unitRegionNames(item),
-          item.managerName || '',
-          depotNames(item),
-          item.vehicleCount || 0,
-          item.implementCount || 0,
-          item.totalEquipmentCount || 0,
-        ])
+        filteredRegions.map(item => [organizationDisplayCode(item), item.name, complexName.get(item.parentCode || '') || item.parentCode || '', regionOwner(item)?.managerName || '', item.metadataJson?.vehicleRegionCode || item.code, item.description || ''])
       );
     }
   };
@@ -1151,14 +976,22 @@ export const CGManagersManagementPage: React.FC = () => {
 
   return <div className="space-y-5 pb-8">
     <h1 className="sr-only">Cơ cấu tổ chức cơ giới</h1>
-    <section aria-label="Các mục cơ cấu cơ giới" className="grid auto-rows-fr grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-      {cards.map(card => <CountNavigationCard key={card.id} label={card.label} value={card.value} icon={card.icon}
+    <section aria-label="Các mục cơ cấu cơ giới" className="grid auto-rows-fr grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+      {cards.filter(card => card.id === 'worksites' ? canViewWorksites : canReadOrganization).map(card => <CountNavigationCard key={card.id} size="sm" label={card.label} value={card.value} icon={card.icon}
         color={card.color} selected={activeTab === card.id} onClick={() => setParams({ tab: card.id })} />)}
     </section>
 
+    {locationNotice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{locationNotice} <a className="font-semibold underline" href="/danh-muc/de-xuat-vi-tri">Xem đề xuất vị trí</a></div>}
     {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>}
 
-    <section className="space-y-4 rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+    {activeTab === 'managers' && canUseMechanicalRoleAssignment('view') ? <ScopedMechanicalPersonnelTable />
+      : activeTab === 'drivers' ? <MechanicalPersonnelTable key="drivers" mode="drivers" units={worksiteUnits.length ? worksiteUnits : allUnits}
+          onChanged={loadData} employees={employees} complexes={complexes} complex={complexFilter} loading={loading} />
+      : activeTab === 'managers' ? <MechanicalPersonnelTable key={activeTab} onChanged={loadData} employees={employees} complexes={complexes} complex={complexFilter} loading={loading} />
+      : activeTab === 'units' ? <MechanicalUnitDirectory units={allUnits} regions={regions} complexes={complexes} employees={employees} depots={locations}
+        complex={complexFilter} initialRegion={headerRegion === 'ALL' ? '' : regions.find(region => (complexFilter === 'ALL' || region.parentCode === complexFilter) && [region.id, region.code, region.metadataJson?.vehicleRegionCode].includes(headerRegion))?.id || ''}
+        canEdit={canEdit} canCreate={canCreate} canDelete={canDelete} canGrant={canGrant} onChanged={loadData} onCreate={openCreateUnit} onDeleteLegacy={deleteUnit} />
+      : <section className="space-y-4 rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
       {/* ACTION & CONTEXT FILTER TOOLBAR: Hàng trên là Bộ lọc xếp đều, Hàng dưới là Cụm nút tác vụ */}
       <div className="space-y-3 border-b border-slate-100 p-4 pb-3">
         {/* HÀNG TRÊN: TÌM KIẾM CHÍNH + NÚT TÌM KIẾM NÂNG CAO */}
@@ -1173,8 +1006,6 @@ export const CGManagersManagementPage: React.FC = () => {
               placeholder={
                 activeTab === 'complexes'
                   ? 'Mã, tên, ghi chú…'
-                  : activeTab === 'units'
-                  ? 'Phạm vi, người phụ trách, bãi xe…'
                   : activeTab === 'regions'
                   ? 'Tìm khu vực…'
                   : activeTab === 'areas'
@@ -1201,7 +1032,7 @@ export const CGManagersManagementPage: React.FC = () => {
               </span>
             )}
           </Button>
-          {(activeFilterCount > 0 || search) && <Button variant="outline" size="sm" onClick={resetFilters}>Xóa bộ lọc</Button>}
+          {(activeFilterCount > 0 || search.trim()) && <Button variant="outline" size="sm" onClick={resetFilters}>Xóa bộ lọc</Button>}
         </div>
 
         {/* BỘ LỌC NÂNG CAO */}
@@ -1211,24 +1042,12 @@ export const CGManagersManagementPage: React.FC = () => {
               placeholder={field.placeholder} value={detailFilters[field.key]}
               onChange={event => setDetailFilters({ ...detailFilters, [field.key]: event.target.value })} />
           </label>)}
-          {(activeTab === 'units' || activeTab === 'managers') && <label className="min-w-0 text-xs font-semibold text-slate-600">Nhân sự phụ trách<SearchableSelect
-            className="w-full" heightClass="h-10" roundedClass="rounded-xl" bgClass="bg-white"
-            ariaLabel="Lọc nhân sự phụ trách" emptyOptionLabel="Tất cả nhân sự" emptyValue="ALL"
-            value={employeeFilter} onChange={value => setEmployeeFilter(value || 'ALL')}
-            options={filterEmployees.map(employee => ({ value: String(employee.id), label: employee.fullName, subLabel: `${employee.empCode}${employee.phone ? ` · ${employee.phone}` : ''}` }))}
-          /></label>}
-          {(activeTab === 'managers' || activeTab === 'areas' || activeTab === 'worksites') && <label className="min-w-0 text-xs font-semibold text-slate-600">{activeTab === 'worksites' ? 'Đơn vị' : 'Phạm vi phụ trách'}<SearchableSelect
+          {(activeTab === 'areas' || activeTab === 'worksites') && <label className="min-w-0 text-xs font-semibold text-slate-600">{activeTab === 'worksites' ? 'Đơn vị' : 'Phạm vi phụ trách'}<SearchableSelect
             className="w-full" heightClass="h-10" roundedClass="rounded-xl" bgClass="bg-white"
             ariaLabel={activeTab === 'worksites' ? 'Lọc đơn vị làm việc' : 'Lọc phạm vi phụ trách'} placeholder="Tất cả phạm vi" emptyOptionLabel="Tất cả phạm vi" emptyValue="ALL"
             value={unitFilter} onChange={value => setUnitFilter(value || 'ALL')}
-            options={scopedUnits.filter(unit => activeTab !== 'worksites' || worksiteUnits.includes(unit))
-              .map(unit => ({ value: String(unit.id), label: unit.name, subLabel: unit.code }))}
-          /></label>}
-          {activeTab === 'managers' && <label className="min-w-0 text-xs font-semibold text-slate-600">Tình trạng phân công<SearchableSelect
-            className="w-full" heightClass="h-10" roundedClass="rounded-xl" bgClass="bg-white"
-            ariaLabel="Lọc tình trạng phân công" placeholder="Tất cả phân công" emptyOptionLabel="Tất cả phân công" emptyValue="ALL"
-            value={assignmentFilter} onChange={value => setAssignmentFilter(value || 'ALL')}
-            options={[{ value: 'ASSIGNED', label: 'Đã phân công' }, { value: 'UNASSIGNED', label: 'Chưa phân công' }]}
+            options={(activeTab === 'worksites' ? worksiteUnits.filter(unit => (complexFilter === 'ALL' || unit.complexCode === complexFilter) && matchesRegion(unit)) : scopedUnits)
+              .map(unit => ({ value: String(unit.id), label: scopeLabel(unit.name), searchText: unit.code }))}
           /></label>}
           {activeTab !== 'complexes' && (
             <label className="min-w-0 text-xs font-semibold text-slate-600">Khu liên hợp<SearchableSelect
@@ -1304,26 +1123,6 @@ export const CGManagersManagementPage: React.FC = () => {
                 Thêm Khu liên hợp
               </Button>
             )}
-            {canCreate && activeTab === 'units' && (
-              <Button
-                size="sm"
-                className="h-9 text-xs font-semibold rounded-xl bg-primary hover:bg-primary-dark text-white cursor-pointer shadow-xs"
-                onClick={openCreateUnit}
-                icon={<Plus className="h-3.5 w-3.5" />}
-              >
-                Thêm phạm vi phụ trách
-              </Button>
-            )}
-            {canEdit && activeTab === 'managers' && (
-              <Button
-                size="sm"
-                className="h-9 text-xs font-semibold rounded-xl bg-primary hover:bg-primary-dark text-white cursor-pointer shadow-xs"
-                onClick={openCreateManager}
-                icon={<Plus className="h-3.5 w-3.5" />}
-              >
-                Phân công Người phụ trách
-              </Button>
-            )}
             {canCreate && activeTab === 'regions' && (
               <Button
                 size="sm"
@@ -1334,14 +1133,15 @@ export const CGManagersManagementPage: React.FC = () => {
                 Thêm Khu vực
               </Button>
             )}
-            {canCreate && (activeTab === 'areas' || activeTab === 'worksites') && (
+            {(activeTab === 'areas' && canCreateDepot || activeTab === 'worksites' && canCreateWorksite) && (
               <Button
                 size="sm"
                 className="h-9 text-xs font-semibold rounded-xl bg-primary hover:bg-primary-dark text-white cursor-pointer shadow-xs"
+                disabled={loading}
                 onClick={openCreateLocation}
                 icon={<Plus className="h-3.5 w-3.5" />}
               >
-                {activeTab === 'worksites' ? 'Thêm khu vực làm việc' : 'Thêm Nơi tập kết'}
+                {activeTab === 'worksites' ? 'Thêm vị trí làm việc' : 'Thêm Nơi tập kết'}
               </Button>
             )}
           </div>
@@ -1352,31 +1152,8 @@ export const CGManagersManagementPage: React.FC = () => {
         {activeTab === 'complexes' && (
           <DataTable
             title="Khu liên hợp"
-            data={filteredComplexes}
+            data={filteredComplexes.map(item => ({ ...item, displayCode: organizationDisplayCode(item) }))}
             columns={complexColumns(false)}
-            isLoading={loading}
-            showSearch={false}
-            showExport={false}
-            useGlobalFilters={false}
-          />
-        )}
-        {activeTab === 'units' && (
-          <DataTable
-            title="Phạm vi quản lý cơ giới"
-            data={filteredTeams}
-            columns={unitColumns(false)}
-            primaryColumns={['code', 'name', 'regionNames', 'manager']}
-            isLoading={loading}
-            showSearch={false}
-            showExport={false}
-            useGlobalFilters={false}
-          />
-        )}
-        {activeTab === 'managers' && (
-          <DataTable
-            title="Nhân sự phụ trách"
-            data={filteredTeams}
-            columns={managerColumns()}
             isLoading={loading}
             showSearch={false}
             showExport={false}
@@ -1386,8 +1163,9 @@ export const CGManagersManagementPage: React.FC = () => {
         {activeTab === 'regions' && (
           <DataTable
             title="Khu vực"
-            data={filteredRegions}
+            data={filteredRegions.map(item => ({ ...item, displayCode: organizationDisplayCode(item) }))}
             columns={regionColumns()}
+            onRowClick={viewRegion}
             primaryColumns={['code', 'name', 'parentCode', 'manager']}
             isLoading={loading}
             showSearch={false}
@@ -1398,7 +1176,7 @@ export const CGManagersManagementPage: React.FC = () => {
         {(activeTab === 'areas' || activeTab === 'worksites') && (
           <DataTable
             key={activeTab}
-            title={activeTab === 'worksites' ? 'Khu vực làm việc' : 'Khu vực & Bãi xe'}
+            title={activeTab === 'worksites' ? 'Vị trí làm việc' : 'Khu vực & Bãi xe'}
             data={activeTab === 'worksites' ? filteredWorksites : filteredLocations}
             columns={areaColumns(activeTab === 'worksites')}
             primaryColumns={activeTab === 'worksites' ? ['code', 'name', 'complexCode', 'regionName', 'enterpriseCode'] : undefined}
@@ -1411,6 +1189,7 @@ export const CGManagersManagementPage: React.FC = () => {
       </div>
     </section>
 
+    }
     {/* MODAL 1: ĐƠN VỊ QUẢN LÝ CƠ GIỚI (TAB UNITS) */}
     <Modal
       isOpen={unitModal}
@@ -1431,6 +1210,7 @@ export const CGManagersManagementPage: React.FC = () => {
         <span>Quản lý theo khu vực và nơi tập kết.</span>
       </div>
 
+      {editingUnit?.enterpriseCatalogId && <p className="mb-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">Tên đơn vị lấy từ <Link to="/danh-muc/co-cau-cong-ty?tab=ENTERPRISE" className="font-semibold text-emerald-800 underline">Cơ cấu công ty</Link>. Có thể sửa thông tin quản lý, bãi và trạng thái tại đây.</p>}
       {creatingRegionScope && <p role="status" className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Khu vực này chưa có phạm vi quản lý. Chọn bãi và lưu trước khi gán phụ trách.</p>}
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -1445,7 +1225,7 @@ export const CGManagersManagementPage: React.FC = () => {
               onChange={(val) => setUnitForm({ ...unitForm, complexCode: val, parentId: '', mainDepotId: '', depotIds: [] })}
               options={complexes.map((item) => ({
                 value: item.code,
-                label: `${item.name} (${item.code})`,
+                label: scopeLabel(item.name),
               }))}
               placeholder="-- Gõ tìm kiếm hoặc chọn Khu liên hợp --"
               heightClass="h-10"
@@ -1464,7 +1244,7 @@ export const CGManagersManagementPage: React.FC = () => {
             className={`${inputClassName} mt-1 font-mono uppercase font-bold`}
             placeholder="VD: CG-KM-01"
             value={unitForm.code}
-            disabled={!!editingUnit || !!creatingRegionScope}
+            maxLength={191}
             onChange={(event) => setUnitForm({ ...unitForm, code: event.target.value.toUpperCase() })}
           />
         </label>
@@ -1475,7 +1255,7 @@ export const CGManagersManagementPage: React.FC = () => {
             type="text"
             className={`${inputClassName} mt-1 font-medium`}
             placeholder="VD: Phạm vi cơ giới Koun Mom"
-            value={unitForm.name}
+            readOnly={!!editingUnit?.enterpriseCatalogId} value={unitForm.name}
             disabled={!!creatingRegionScope}
             onChange={(event) => setUnitForm({ ...unitForm, name: event.target.value })}
           />
@@ -1484,17 +1264,18 @@ export const CGManagersManagementPage: React.FC = () => {
         <label className="text-xs font-bold text-slate-700 sm:col-span-2">
           Các bãi giữ xe của phạm vi *
           <SearchableSelect multiple ariaLabel="Các bãi giữ xe của phạm vi" value={unitForm.depotIds}
-            onChange={ids => setUnitForm({ ...unitForm, depotIds: ids, mainDepotId: ids.includes(unitForm.mainDepotId) ? unitForm.mainDepotId : ids[0] || '' })}
-            options={locations.filter(item => item.complexCode === unitForm.complexCode && item.active).map(item => ({ value: String(item.id), label: item.name, subLabel: item.code }))}
+            onChange={ids => setUnitForm({ ...unitForm, depotIds: ids, mainDepotId: ids.length > 1 && ids.includes(unitForm.mainDepotId) ? unitForm.mainDepotId : '' })}
+            options={locations.filter(item => item.complexCode === unitForm.complexCode && item.active).map(item => ({ value: String(item.id), label: item.name, searchText: item.code }))}
             placeholder="Chọn một hoặc nhiều bãi giữ xe" emptyOptionLabel="Bỏ chọn các bãi" />
         </label>
-        <label className="text-xs font-bold text-slate-700">
-          Bãi chính
+        {unitForm.depotIds.length === 1 && <p className="text-xs text-slate-600 sm:col-span-2">Bãi đã chọn sẽ là bãi chính của đơn vị.</p>}
+        {unitForm.depotIds.length > 1 && <label className="text-xs font-bold text-slate-700">
+          Bãi chính *
           <SelectText aria-label="Bãi chính" className={inputClassName + ' mt-1'} value={unitForm.mainDepotId} onChange={value => setUnitForm({ ...unitForm, mainDepotId: value })}>
-            {!unitForm.depotIds.length && <option value="">Chọn bãi trước</option>}
+            <option value="" disabled>Chọn bãi chính</option>
             {unitForm.depotIds.map(id => <option key={id} value={id}>{locations.find(item => String(item.id) === id)?.name || 'Bãi đang lưu'}</option>)}
           </SelectText>
-        </label>
+        </label>}
 
         <label className="text-xs font-bold text-slate-700">
           Trạng thái
@@ -1529,7 +1310,7 @@ export const CGManagersManagementPage: React.FC = () => {
       </div>
     </Modal>
 
-    {/* MODAL 2: ĐỘI TRƯỞNG & NGƯỜI PHỤ TRÁCH (TAB MANAGERS) */}
+    {/* PHÂN CÔNG PHỤ TRÁCH TOÀN KHU VỰC */}
     <Modal
       isOpen={managerModal}
       onClose={() => setManagerModal(false)}
@@ -1572,7 +1353,7 @@ export const CGManagersManagementPage: React.FC = () => {
               }}
               options={complexes.map((item) => ({
                 value: item.code,
-                label: `${item.name} (${item.code})`,
+                label: scopeLabel(item.name),
               }))}
               placeholder="-- Gõ tìm kiếm hoặc chọn Khu liên hợp --"
               heightClass="h-10"
@@ -1605,7 +1386,7 @@ export const CGManagersManagementPage: React.FC = () => {
           <div className="mt-1">
             <SearchableSelect
               ariaLabel="Phạm vi phân công"
-              value={managerForm.unitId}
+              value={managerForm.unitId} hideUnknownValue
               disabled={!!editingManagerUnit}
               emptyValue=""
               emptyOptionLabel="-- Chọn Phạm vi phụ trách cơ giới --"
@@ -1630,10 +1411,7 @@ export const CGManagersManagementPage: React.FC = () => {
                   const region = item.level === 'OWNER' ? parentRegion(item) : undefined;
                   return {
                     value: String(item.id),
-                    label: region
-                      ? `Toàn khu vực ${region.name.replace(/^khu vực\s+/i, '')} (${item.code})`
-                      : `${item.name} (${item.code})`,
-                    subLabel: item.parent?.name,
+                    label: scopeLabel(region?.name || item.name), searchText: item.code,
                   };
                 })}
               placeholder="-- Gõ tìm kiếm hoặc chọn Phạm vi phụ trách cơ giới --"
@@ -1653,7 +1431,7 @@ export const CGManagersManagementPage: React.FC = () => {
             </div>
         )}
 
-        {/* 3. HỌ VÀ TÊN ĐỘI TRƯỞNG / NGƯỜI PHỤ TRÁCH (Lấy từ API /phan-quyen/nhan-vien) */}
+        {/* Chọn hồ sơ Trưởng cơ giới hiện có */}
         <label className="text-xs font-bold text-slate-700">
           Họ và tên Trưởng cơ giới *
           <div className="mt-1">
@@ -1669,7 +1447,7 @@ export const CGManagersManagementPage: React.FC = () => {
               options={availableEmployees.map((emp) => ({
                 value: String(emp.id),
                 label: emp.fullName,
-                subLabel: `${emp.empCode} · ${emp.position || 'Nhân sự'}${emp.isTeamLeader ? ' · Đội trưởng quản lý' : ''}${emp.phone ? ` · SĐT: ${emp.phone}` : ''}`,
+                subLabel: `${emp.empCode} · ${emp.position || 'Nhân sự'}${emp.phone ? ` · SĐT: ${emp.phone}` : ''}`,
               }))}
               placeholder="-- Gõ tìm kiếm hoặc chọn Trưởng cơ giới --"
               heightClass="h-10"
@@ -1706,9 +1484,8 @@ export const CGManagersManagementPage: React.FC = () => {
         {editingManagerUnit?.level === 'TEAM' && <div className="space-y-2 sm:col-span-2">
           <label className="block text-xs font-bold text-slate-700">Nhân sự kế hoạch</label>
           <SearchableSelect ariaLabel="Thêm nhân sự kế hoạch" key={plannerIds.join(',')} value="" emptyValue=""
-            placeholder="Tìm nhân viên để thêm" options={employees.filter(emp => emp.complex === editingManagerUnit.complexCode &&
-              ['Hoạt động', 'Đang làm việc'].includes(emp.status) && !plannerIds.includes(emp.id))
-              .map(emp => ({ value: String(emp.id), label: emp.fullName, subLabel: emp.empCode }))}
+            placeholder="Tìm nhân viên để thêm" options={planningPersonnelOptions(employees, editingManagerUnit,
+              [...allUnits, ...directoryRows.flatMap(row => row.unit ?? [])]).filter(option => !plannerIds.includes(Number(option.value)))}
             onChange={value => { if (value) setPlannerIds(current => [...current, Number(value)]); }} />
           {plannerIds.length > 0 && <ul className="flex flex-wrap gap-2">{plannerIds.map(id => {
             const name = employees.find(emp => emp.id === id)?.fullName || editingManagerUnit.planningPersonnel?.find(emp => emp.id === id)?.fullName || String(id);
@@ -1729,34 +1506,59 @@ export const CGManagersManagementPage: React.FC = () => {
       </div>
     </Modal>
 
-    <Modal hideFooter isOpen={regionModal} onClose={() => { if (!regionSaving && !deactivating) setRegionModal(false); }} title={editingRegion ? 'Chỉnh sửa khu vực' : 'Thêm khu vực'} size="lg">
-      <form className="space-y-4" onSubmit={event => { event.preventDefault(); void saveRegion(); }}>
-        <p className="text-xs text-slate-500">Khu vực thuộc KLH. Tên A/B là tên tạm.</p>
+    <Modal hideFooter isOpen={regionModal} onClose={() => { if (!regionSaving && !deactivating) setRegionModal(false); }}
+      title={editingRegion ? `${regionReadOnly ? 'Xem' : 'Chỉnh sửa'} · ${editingRegion.name}` : 'Thêm khu vực'} size="lg">
+      <div className="space-y-4">
         {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
-        <fieldset disabled={regionSaving || deactivating || !canEdit} className="grid gap-3 sm:grid-cols-2">
-          <label className="text-xs font-semibold">Khu liên hợp *<SelectText required disabled={!!editingRegion} className={inputClassName} value={regionForm.complexCode} onChange={value => setRegionForm({ ...regionForm, complexCode: value })}>{complexes.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}</SelectText></label>
-          <label className="text-xs font-semibold">Mã khu vực *<input required disabled={!!editingRegion} className={inputClassName} value={regionForm.code} onChange={event => setRegionForm({ ...regionForm, code: event.target.value.toUpperCase() })} /></label>
-          <label className="text-xs font-semibold">Tên khu vực *<input required className={inputClassName} value={regionForm.name} onChange={event => setRegionForm({ ...regionForm, name: event.target.value })} /></label>
-          <label className="text-xs font-semibold">Mã vùng trên hồ sơ xe<input className={inputClassName} value={regionForm.vehicleRegionCode} onChange={event => setRegionForm({ ...regionForm, vehicleRegionCode: event.target.value.trim() })} /></label>
-          <label className="text-xs font-semibold">Trạng thái<SelectText className={inputClassName} value={regionForm.status} onChange={value => setRegionForm({ ...regionForm, status: value as CatalogItem['status'] })}><option value="HOAT_DONG">Còn hoạt động</option><option value="TAM_DUNG">Ngưng hoạt động</option></SelectText></label>
-          <label className="text-xs font-semibold sm:col-span-2">Ghi chú<textarea className={textareaClassName} value={regionForm.description} onChange={event => setRegionForm({ ...regionForm, description: event.target.value })} /></label>
-        </fieldset>
-        <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={regionSaving || deactivating} onClick={() => setRegionModal(false)}>Đóng</Button>{(editingRegion ? canEdit : canCreate) && <Button type="submit" disabled={regionSaving || deactivating}>Lưu khu vực</Button>}{canEdit && editingRegion?.status === 'HOAT_DONG' && <Button type="button" variant="outline" disabled={regionSaving || deactivating} onClick={() => void deactivateRegion(editingRegion)}>Ngưng hoạt động</Button>}</div>
-      </form>
+        <section aria-label="Thông tin khu vực" className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
+          <ProfileField label="Khu liên hợp">{regionReadOnly || editingRegion ? complexName.get(regionForm.complexCode) || regionForm.complexCode
+            : <SelectText aria-label="Khu liên hợp *" required className={inputClassName} value={regionForm.complexCode} onChange={value => setRegionForm({ ...regionForm, complexCode: value })}>
+              {complexes.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}
+            </SelectText>}</ProfileField>
+          <ProfileField label="Mã khu vực">{regionReadOnly ? regionForm.code
+            : <input aria-label="Mã khu vực *" required maxLength={191} className={inputClassName} value={regionForm.code} onChange={event => setRegionForm({ ...regionForm, code: event.target.value.toUpperCase() })} />}</ProfileField>
+          <ProfileField label="Tên khu vực">{regionReadOnly ? regionForm.name
+            : <input aria-label="Tên khu vực *" required className={inputClassName} value={regionForm.name} onChange={event => setRegionForm({ ...regionForm, name: event.target.value })} />}</ProfileField>
+          <ProfileField label="Mã vùng trên hồ sơ xe">{regionReadOnly ? regionForm.vehicleRegionCode
+            : <input aria-label="Mã vùng trên hồ sơ xe" className={inputClassName} value={regionForm.vehicleRegionCode} onChange={event => setRegionForm({ ...regionForm, vehicleRegionCode: event.target.value.trim() })} />}</ProfileField>
+          <ProfileField label="Trạng thái">{regionReadOnly ? (regionForm.status === 'HOAT_DONG' ? 'Còn hoạt động' : 'Ngưng hoạt động')
+            : <SelectText aria-label="Trạng thái khu vực" className={inputClassName} value={regionForm.status} onChange={value => setRegionForm({ ...regionForm, status: value as CatalogItem['status'] })}>
+              <option value="HOAT_DONG">Còn hoạt động</option><option value="TAM_DUNG">Ngưng hoạt động</option>
+            </SelectText>}</ProfileField>
+          {editingRegion && <ProfileField label="Phụ trách toàn khu vực">
+            {editedRegionOwner?.managerName || 'Chưa phân công'}
+            {!regionReadOnly && canEdit && (editedRegionOwner || canCreate) && <div className="mt-2">
+              <Button size="sm" variant="outline" onClick={() => {
+                setRegionModal(false);
+                if (editedRegionOwner) openEditManager(editedRegionOwner);
+                else openRegionScope(editingRegion);
+              }}>Cập nhật người phụ trách</Button>
+            </div>}
+          </ProfileField>}
+          <ProfileField label="Ghi chú" wide>{regionReadOnly ? regionForm.description
+            : <textarea aria-label="Ghi chú" className={textareaClassName} value={regionForm.description} onChange={event => setRegionForm({ ...regionForm, description: event.target.value })} />}</ProfileField>
+        </section>
+        {editedRegionOwner && canGrant && <UnitRegionScope key={editedRegionOwner.id} unitId={editedRegionOwner.id} editable={!regionReadOnly} />}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" disabled={regionSaving || deactivating} onClick={() => setRegionModal(false)}>Đóng</Button>
+          {!regionReadOnly && (editingRegion ? canEdit : canCreate) && <Button disabled={regionSaving || deactivating} onClick={() => void saveRegion()}>Lưu khu vực</Button>}
+          {!regionReadOnly && canEdit && editingRegion?.status === 'HOAT_DONG' && <Button variant="outline" disabled={regionSaving || deactivating} onClick={() => void deactivateRegion(editingRegion)}>Ngưng hoạt động</Button>}
+        </div>
+      </div>
     </Modal>
 
     {/* MODAL 4: BÃI XE / NƠI TẬP KẾT (TAB AREAS) */}
     <Modal
       isOpen={locationModal}
       onClose={() => setLocationModal(false)}
-      title={locationIsWorksite ? (editingLocation ? 'Chỉnh sửa khu vực làm việc' : 'Thêm khu vực làm việc') : (editingLocation ? 'Chỉnh sửa Bãi xe / Nơi tập kết' : 'Thêm Bãi xe / Nơi tập kết')}
+      title={locationIsWorksite ? (editingLocation ? 'Chỉnh sửa vị trí làm việc' : 'Thêm vị trí làm việc') : (editingLocation ? 'Chỉnh sửa Bãi xe / Nơi tập kết' : 'Thêm Bãi xe / Nơi tập kết')}
       size="lg"
       footer={
         <div className="flex flex-wrap gap-2">
           {error && <p role="alert" className="w-full text-sm text-rose-700">{error}</p>}
           <Button variant="outline" onClick={() => setLocationModal(false)}>Hủy</Button>
-          <Button onClick={() => void saveLocation()} disabled={locationSaving || deactivating}>{locationSaving ? 'Đang lưu...' : locationIsWorksite ? 'Lưu khu vực làm việc' : 'Lưu Bãi xe'}</Button>
-          {canEdit && editingLocation?.active && <Button variant="outline" disabled={locationSaving || deactivating} onClick={() => void deactivateLocation(editingLocation)}>Ngưng hoạt động</Button>}
+          <Button onClick={() => void saveLocation()} disabled={locationSaving || deactivating}>{locationSaving ? 'Đang lưu...' : locationIsWorksite ? (editingLocation || unitEditor ? 'Lưu vị trí làm việc' : 'Gửi đề xuất vị trí') : 'Lưu Bãi xe'}</Button>
+          {(locationIsWorksite ? canEditWorksite : canEditDepot) && editingLocation?.active && <Button variant="outline" disabled={locationSaving || deactivating} onClick={() => void deactivateLocation(editingLocation)}>Ngưng hoạt động</Button>}
         </div>
       }
     >
@@ -1765,14 +1567,15 @@ export const CGManagersManagementPage: React.FC = () => {
           Khu liên hợp *
           <div className="mt-1">
             <SearchableSelect
-              ariaLabel={locationIsWorksite ? 'KLH của khu vực làm việc' : undefined}
+              ariaLabel={locationIsWorksite ? 'KLH của vị trí làm việc' : 'Khu liên hợp'}
+              disabled={locationIsWorksite && !!editingLocation || lockLocationUnit}
               value={locationForm.complexCode}
               emptyValue=""
               emptyOptionLabel="-- Chọn Khu liên hợp --"
               onChange={(val) => setLocationForm({ ...locationForm, complexCode: val, enterpriseCode: '', regionName: '' })}
-              options={complexes.map((item) => ({
+              options={locationIsWorksite || locationInAccountScope ? [...new Set(accountUnits.map(unit => unit.complexCode))].map(code => ({ value: code, label: complexName.get(code) || code })) : complexes.map((item) => ({
                 value: item.code,
-                label: `${item.name} (${item.code})`,
+                label: scopeLabel(item.name),
               }))}
               placeholder="-- Gõ tìm kiếm hoặc chọn Khu liên hợp --"
               heightClass="h-10"
@@ -1783,19 +1586,19 @@ export const CGManagersManagementPage: React.FC = () => {
         </label>
 
         <label className="text-xs font-bold text-slate-700">
-          Khu vực quản lý *
+          {locationIsWorksite ? 'Khu vực quản lý (tùy chọn)' : 'Khu vực quản lý *'}
           <div className="mt-1">
             <SearchableSelect
-              ariaLabel={locationIsWorksite ? 'Khu vực của đơn vị làm việc' : undefined}
+              ariaLabel={locationIsWorksite ? 'Khu vực của đơn vị làm việc' : 'Khu vực quản lý'}
               value={locationForm.regionName}
               emptyValue=""
               emptyOptionLabel="-- Chọn khu vực --"
-              onChange={(val) => setLocationForm({ ...locationForm, regionName: val, ...(locationIsWorksite ? { enterpriseCode: '' } : {}) })}
-              options={regions
-                .filter((item) => item.parentCode === locationForm.complexCode)
+              disabled={locationIsWorksite && !!editingLocation || lockLocationRegion}
+              onChange={(val) => setLocationForm({ ...locationForm, regionName: val, ...(locationIsWorksite || locationInAccountScope ? { enterpriseCode: '' } : {}) })}
+              options={locationRegions
                 .map((item) => ({
                   value: item.code,
-                  label: item.name,
+                  label: scopeLabel(item.name),
                 }))}
               placeholder="-- Gõ tìm kiếm hoặc chọn Khu vực quản lý --"
               heightClass="h-10"
@@ -1806,18 +1609,21 @@ export const CGManagersManagementPage: React.FC = () => {
         </label>
 
         <label className="text-xs font-bold text-slate-700">
-          {locationIsWorksite ? 'Đơn vị *' : 'Phạm vi phụ trách'}
+          {locationIsWorksite || unitEditor ? 'Đơn vị *' : 'Phạm vi phụ trách'}
           <div className="mt-1">
             <SearchableSelect
-              ariaLabel={locationIsWorksite ? 'Đơn vị của khu vực làm việc' : undefined}
-              value={locationForm.enterpriseCode}
-              disabled={locationIsWorksite && !locationRegion}
+              ariaLabel={locationIsWorksite ? 'Đơn vị của vị trí làm việc' : 'Phạm vi phụ trách'}
+              value={locationForm.enterpriseCode} hideUnknownValue
+              disabled={locationIsWorksite && (!locationForm.complexCode || !!editingLocation) || lockLocationUnit}
               emptyValue=""
-              emptyOptionLabel={locationIsWorksite ? 'Chọn đơn vị' : '-- Chưa gắn Xí nghiệp --'}
-              onChange={(val) => setLocationForm({ ...locationForm, enterpriseCode: val })}
+              emptyOptionLabel={locationIsWorksite || unitEditor ? 'Chọn đơn vị' : '-- Chưa gắn Xí nghiệp --'}
+              onChange={(val) => {
+                const unit = locationInAccountScope ? locationUnits.find(row => row.code === val) : undefined;
+                setLocationForm({ ...locationForm, enterpriseCode: val, ...(unit ? { regionName: worksiteRegion(unit)?.code || '' } : {}) });
+              }}
               options={locationUnits.map((item) => ({
                   value: item.code,
-                  label: `${item.code} · ${item.name}`,
+                  label: scopeLabel(item.name),
                 }))}
               placeholder="-- Gõ tìm kiếm hoặc chọn phạm vi phụ trách --"
               heightClass="h-10"
@@ -1834,13 +1640,13 @@ export const CGManagersManagementPage: React.FC = () => {
             className={`${inputClassName} mt-1 font-mono uppercase font-bold`}
             placeholder={locationIsWorksite ? 'VD: LV-KM-01' : 'VD: LOC-KM-01'}
             value={locationForm.code}
-            disabled={!!editingLocation}
+            maxLength={191}
             onChange={(event) => setLocationForm({ ...locationForm, code: event.target.value.toUpperCase() })}
           />
         </label>
 
         <label className="text-xs font-bold text-slate-700 sm:col-span-2">
-          {locationIsWorksite ? 'Tên khu vực làm việc *' : 'Tên Bãi / Nơi tập kết *'}
+          {locationIsWorksite ? 'Tên vị trí làm việc *' : 'Tên Bãi / Nơi tập kết *'}
           <input
             type="text"
             className={`${inputClassName} mt-1 font-medium`}
@@ -1856,6 +1662,7 @@ export const CGManagersManagementPage: React.FC = () => {
             rows={2}
             className={`${textareaClassName} mt-1`}
             value={locationForm.address}
+            onBlur={suggestDepotUnit}
             onChange={(event) => setLocationForm({ ...locationForm, address: event.target.value })}
           />
         </label>
@@ -1921,7 +1728,7 @@ export const CGManagersManagementPage: React.FC = () => {
         <p className="text-xs text-slate-500">Ví dụ: Koun Mom, Snuol, Ia Puch.</p>
         {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
         <fieldset disabled={complexSaving || deactivating || !canEdit} className="grid gap-3 sm:grid-cols-2">
-          <label className="text-xs font-semibold">Mã Khu liên hợp *<input required disabled={!!editingComplex} className={inputClassName} placeholder="Nhập mã Khu liên hợp" value={complexForm.code} onChange={event => setComplexForm({ ...complexForm, code: event.target.value.toUpperCase() })} /></label>
+          <label className="text-xs font-semibold">Mã Khu liên hợp *<input required maxLength={191} className={inputClassName} placeholder="Nhập mã Khu liên hợp" value={complexForm.code} onChange={event => setComplexForm({ ...complexForm, code: event.target.value.toUpperCase() })} /></label>
           <label className="text-xs font-semibold">Tên Khu liên hợp *<input required className={inputClassName} placeholder="Nhập tên Khu liên hợp" value={complexForm.name} onChange={event => setComplexForm({ ...complexForm, name: event.target.value })} /></label>
           <label className="text-xs font-semibold sm:col-span-2">Trạng thái<SelectText className={inputClassName} value={complexForm.status} onChange={value => setComplexForm({ ...complexForm, status: value as CatalogItem['status'] })}><option value="HOAT_DONG">Còn hoạt động</option><option value="TAM_DUNG">Ngưng hoạt động</option></SelectText></label>
           <label className="text-xs font-semibold sm:col-span-2">Ghi chú / Địa bàn<textarea className={textareaClassName} placeholder="Thông tin địa bàn, vị trí, ghi chú..." value={complexForm.description} onChange={event => setComplexForm({ ...complexForm, description: event.target.value })} /></label>
@@ -1930,7 +1737,7 @@ export const CGManagersManagementPage: React.FC = () => {
       </form>
     </Modal>
 
-    {viewItem && <Modal isOpen title={viewItem.title} onClose={() => setViewItem(null)} size="md" hideFooter><dl className="grid grid-cols-[150px_1fr] gap-y-3 text-sm">{viewItem.values.map(([label, value]) => <React.Fragment key={label}><dt className="text-slate-500">{label}</dt><dd className="font-medium text-slate-900">{value}</dd></React.Fragment>)}</dl></Modal>}
+    {viewItem && <Modal isOpen title={viewItem.title} onClose={() => setViewItem(null)} size="md" hideFooter><dl className="grid grid-cols-[minmax(6rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-3 text-sm">{viewItem.values.map(([label, value]) => <React.Fragment key={label}><dt className="text-slate-500">{label}</dt><dd className="font-medium text-slate-900">{value}</dd></React.Fragment>)}</dl></Modal>}
     <Modal isOpen={!!historyUnit} onClose={() => setHistoryUnit(null)} title="Nhân sự phụ trách và lịch sử" size="lg" closeLabel="Đóng" footer={<Button variant="outline" onClick={() => setHistoryUnit(null)}>Đóng</Button>}>
       {historyUnit && <div className="space-y-4 text-sm">
         <p className="font-semibold">{historyUnit.name}</p>

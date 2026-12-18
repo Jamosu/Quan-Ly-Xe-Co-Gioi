@@ -1,4 +1,4 @@
-import { compareFuel, emptyExceptionConfig, fuelTotals, localToday, missingReport, periodFor, revisionOn } from './work-exceptions.rules';
+import { compareFuel, emptyExceptionConfig, fuelTotals, localToday, missingReport, periodFor, reportFollowUp, revisionOn } from './work-exceptions.rules';
 describe('UC19 — tháng nhiên liệu và xe-ngày quá D+3', () => {
   it('shows the monthly negative and positive differences requested by the user', () => {
     expect(fuelTotals([{ standardFuel: 175, receivedFuel: 200 }, { standardFuel: 175, receivedFuel: 200 }], [])).toEqual({ standard: 350, actual: 400, difference: -50 });
@@ -47,5 +47,10 @@ describe('UC19 — tháng nhiên liệu và xe-ngày quá D+3', () => {
     expect(revisionOn(versions, '2026-09-30')).toBeUndefined();
     expect(revisionOn(versions, '2026-10-31')?.config.fuelTolerancePercent).toBe(10);
     expect(revisionOn(versions, '2026-11-14')?.config.fuelTolerancePercent).toBe(20);
+  });
+  it('preserves the D+3 violation when the report has been added late', () => {
+    const now = new Date('2026-11-13T17:00:00Z');
+    expect(reportFollowUp('2026-11-10', true, undefined, now, false)).toMatchObject({ state: 'VIOLATION', reportOverdue: true, reason: expect.stringContaining('đã bổ sung') });
+    expect(reportFollowUp('2026-11-10', true, undefined, now, true)).toMatchObject({ state: 'NORMAL', reportOverdue: false });
   });
 });

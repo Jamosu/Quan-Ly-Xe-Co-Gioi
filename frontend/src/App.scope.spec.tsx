@@ -11,8 +11,8 @@ vi.mock('./pages/auth/LoginPage', () => ({ LoginPage: () => <p>Đăng nhập Xe 
 vi.mock('./pages/master-data/FleetCatalogsPage', () => ({ FleetCatalogsPage: () => <p>Danh mục Xe cơ giới</p> }));
 vi.mock('./pages/reports/DispatchOrderReportPage', () => ({ DispatchOrderReportPage: () => <h1>Báo cáo ngày tổng hợp</h1> }));
 vi.mock('./pages/reports/DailyReportCreatePage', () => ({ DailyReportCreatePage: () => <h1>Lập báo cáo hoạt động theo ngày</h1> }));
+vi.mock('./pages/reports/DailyReportBatchPage', () => ({ DailyReportBatchPage: () => <h1>Nhập nhật ký hàng loạt</h1> }));
 vi.mock('./pages/reports/DailyReportEntryPage', () => ({ DailyReportEntryPage: () => <h1>Nhập báo cáo ngày</h1> }));
-vi.mock('./pages/reports/WorkDailyReportsPage', () => ({ WorkDailyReportsPage: () => <h1>Nhật ký công việc tài xế</h1> }));
 
 afterEach(cleanup);
 it('opens the separate daily-entry menu without restoring dispatch administration', async () => {
@@ -25,6 +25,14 @@ it('redirects the former plan diary route to the daily report list', async () =>
   render(<App />);
   expect(await screen.findByRole('heading', { name: 'Nhập báo cáo ngày' })).toBeInTheDocument();
   expect(window.location.pathname).toBe('/nhap-bao-cao-ngay');
+});
+it('redirects an old single-assignment journal URL to the batch entry sheet', async () => {
+  window.history.replaceState({}, '', '/nhap-bao-cao-ngay/theo-cong-viec?assignmentId=8&date=2026-12-11&unit=10');
+  render(<App />);
+  expect(await screen.findByRole('heading', { name: 'Nhập nhật ký hàng loạt' })).toBeInTheDocument();
+  expect(window.location.pathname).toBe('/nhap-bao-cao-ngay/nhap-hang-loat');
+  const query = new URLSearchParams(window.location.search);
+  expect(Object.fromEntries(query)).toEqual({ month: '2026-12', unit: '10' });
 });
 it('opens the separate multirow daily-entry route and keeps its month', async () => {
   window.history.replaceState({}, '', '/nhap-bao-cao-ngay/tao-moi?month=2026-11&unit=10');
@@ -44,11 +52,10 @@ it.each(['/nhien-lieu', '/nhien-lieu/ton-kho', '/nhien-lieu/dinh-muc', '/nhien-l
   expect(await screen.findByText('Danh sách xe')).toBeInTheDocument();
   expect(window.location.pathname).toBe('/doi-xe');
 });
-it('mounts the Fleet driver diary route without restoring driver administration', async () => {
+it('points the legacy Fleet driver route to the standalone driver work page', async () => {
   window.history.replaceState({}, '', '/mobile/driver');
   render(<App />);
-  expect(await screen.findByRole('heading', { name: 'Nhật ký công việc tài xế' })).toBeInTheDocument();
-  expect(window.location.pathname).toBe('/mobile/driver');
+  expect(await screen.findByRole('link', { name: 'Mở trang công việc tài xế' })).toHaveAttribute('href', '/nhat-ky-tai-xe.html');
 });
 it('keeps the old driver management URLs outside Fleet', async () => {
   window.history.replaceState({}, '', '/lai-xe/ho-so');

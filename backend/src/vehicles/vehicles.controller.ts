@@ -1,11 +1,8 @@
-import { documentUrl, driveDocumentUrl } from '../common/utils/document-url';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { assetStatusInput } from '../vehicles/asset-status';
+import { httpsDocumentUrl } from '../common/utils/document-url';
 import { createReadStream } from 'fs';
-import { unlink } from 'fs/promises';
-import { createHash } from 'crypto';
-import { BadRequestException, ForbiddenException, ValidationPipe, UploadedFile, UseInterceptors, Res, StreamableFile } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, ValidationPipe, Res, StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
-import { privateDocumentPath, storePlanDocument } from '../fleet-operations/plan-extraction';
 import {
   Body,
   Controller,
@@ -69,8 +66,8 @@ export class VehiclesController {
   @Post('import-row')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)
   importRow(@Body() dto: ImportVehicleDto, @CurrentUser() actor: OperationalActor) {
-    const {initialUnitId,initialUnitDate,...profile}=dto;
-    return this.vehiclesService.create(profile, actor, {initialUnitId,initialUnitDate});
+    const {initialUnitId,initialUnitDate,receiptSource,...profile}=dto;
+    return this.vehiclesService.create(profile, actor, {initialUnitId,initialUnitDate,receiptSource});
   }
 
   @Get()
@@ -220,6 +217,13 @@ export class VehiclesController {
     return this.vehiclesService.findOne(id, actor, true);
   }
 
+  @Patch(':id/status')
+  @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
+  changeStatus(@Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown>, @CurrentUser() actor: OperationalActor) {
+    const { status, statusChangeReason } = assetStatusInput(body);
+    return this.vehiclesService.update(id, { status, statusChangeReason }, actor, undefined, true);
+  }
+
   @Patch(':id')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER, Role.WORKSHOP_MANAGER)
   @ApiOperation({ summary: 'Cập nhật thông tin xe cơ giới' })
@@ -240,31 +244,23 @@ export class VehiclesController {
 
   @Patch(':id/fuel-evidence')
   @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER, Role.DISPATCHER)
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 15 * 1024 * 1024, files: 1 } }))
-  async updateWithFuelEvidence(@Param('id', ParseIntPipe) id: number, @Body('data') data: unknown, @Body('reason') reason: string, @Body('documentUrl') link: string | undefined, @Body('expectedUpdatedAt') expectedUpdatedAt: string, @UploadedFile() file: Express.Multer.File, @CurrentUser() actor: OperationalActor) {
+  async updateWithFuelEvidence(@Param('id', ParseIntPipe) id: number, @Body('data') data: unknown, @Body('reason') reason: string, @Body('documentUrl') link: string | undefined, @Body('expectedUpdatedAt') expectedUpdatedAt: string, @CurrentUser() actor: OperationalActor) {
     if (actor.role !== Role.SUPER_ADMIN && actor.permissionGroup?.code !== 'A03') throw new ForbiddenException('Chỉ A03 – Chuyên viên Ban Cơ giới được sửa định mức nhiên liệu.');
     let parsed: unknown; try { parsed = typeof data === 'string' ? JSON.parse(data) : data; } catch { throw new BadRequestException('Thông tin xe không hợp lệ.'); }
     const dto = await new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }).transform(parsed, { type: 'body', metatype: UpdateVehicleDto });
-    if (link !== undefined && typeof link !== 'string') throw new BadRequestException('Đường dẫn minh chứng không hợp lệ.');
-    if (file && link?.trim()) throw new BadRequestException('Chọn file hoặc đường dẫn minh chứng.');
-    const document = link?.trim() ? { url: (actor.application === 'FLEET' ? driveDocumentUrl : documentUrl)(link), name: 'Biên bản trực tuyến', key: undefined } : await storePlanDocument(file);
-    try { return await this.vehiclesService.update(id, dto, actor, { ...document, reason, expectedUpdatedAt }); }
-    catch (error) { if (document.key) await unlink(privateDocumentPath(document.key)).catch(() => {}); throw error; }
+    const document = { url: httpsDocumentUrl(link), name: 'Biên bản trực tuyến' };
+    return this.vehiclesService.update(id, dto, actor, { ...document, reason, expectedUpdatedAt });
   }
   @Get(':id/fuel-history')
   fuelHistory(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.vehiclesService.fuelHistory(id, actor); }
   @Patch(':id/meter-evidence')
   @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER, Role.DISPATCHER)
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 15 * 1024 * 1024, files: 1 } }))
-  async changeMeter(@Param('id', ParseIntPipe) id: number, @Body('data') data: unknown, @Body('reason') reason: string, @Body('documentUrl') link: string | undefined, @Body('expectedUpdatedAt') expectedUpdatedAt: string, @UploadedFile() file: Express.Multer.File, @CurrentUser() actor: OperationalActor) {
+  async changeMeter(@Param('id', ParseIntPipe) id: number, @Body('data') data: unknown, @Body('reason') reason: string, @Body('documentUrl') link: string | undefined, @Body('expectedUpdatedAt') expectedUpdatedAt: string, @CurrentUser() actor: OperationalActor) {
     if (actor.role !== Role.SUPER_ADMIN && actor.permissionGroup?.code !== 'A03') throw new ForbiddenException('Chỉ Chuyên viên Ban Cơ giới được điều chỉnh đồng hồ.');
     let parsed: unknown; try { parsed = typeof data === 'string' ? JSON.parse(data) : data; } catch { throw new BadRequestException('Thông tin đồng hồ không hợp lệ.'); }
     const dto = await new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }).transform(parsed, { type: 'body', metatype: VehicleMeterChangeDto });
-    if (link !== undefined && typeof link !== 'string') throw new BadRequestException('Đường dẫn minh chứng không hợp lệ.');
-    if (file && link?.trim()) throw new BadRequestException('Chọn file hoặc đường dẫn minh chứng.');
-    const document = link?.trim() ? { url: (actor.application === 'FLEET' ? driveDocumentUrl : documentUrl)(link), name: 'Biên bản trực tuyến', key: undefined } : await storePlanDocument(file);
-    try { return await this.vehiclesService.changeMeter(id, dto, { ...document, ...(file ? { sha256: createHash('sha256').update(file.buffer).digest('hex') } : {}), reason, expectedUpdatedAt }, actor); }
-    catch (error) { if (document.key) await unlink(privateDocumentPath(document.key)).catch(() => {}); throw error; }
+    const document = { url: httpsDocumentUrl(link), name: 'Biên bản trực tuyến' };
+    return this.vehiclesService.changeMeter(id, dto, { ...document, reason, expectedUpdatedAt }, actor);
   }
   @Get(':id/meter-history')
   meterHistory(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.vehiclesService.meterHistory(id, actor); }

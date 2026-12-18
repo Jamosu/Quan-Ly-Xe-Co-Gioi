@@ -1,4 +1,5 @@
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { excelMaxBytes, excelSizeMessage } from './excel-import';
 import { driveDocumentUrl } from './document-url';
 
 export type DriveSource = 'excel' | 'icon' | 'plan';
@@ -23,14 +24,15 @@ export function driveDownloadTarget(value: unknown, kind: DriveSource): URL {
   return target;
 }
 
-const limits: Record<DriveSource, number> = { excel: 100 * 1024 * 1024, icon: 65536, plan: 15 * 1024 * 1024 };
+const limits: Record<DriveSource, number> = { excel: excelMaxBytes, icon: 65536, plan: excelMaxBytes };
 const extensions: Record<string, string> = {
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
   'application/vnd.ms-excel': '.xls', 'application/pdf': '.pdf',
   'image/png': '.png', 'image/webp': '.webp', 'image/jpeg': '.jpg', 'text/csv': '.csv',
 };
 
-export async function downloadDriveFile(value: unknown, kind: DriveSource, limit = limits[kind]) {
+export async function downloadDriveFile(value: unknown, kind: DriveSource, maxBytes = limits[kind]) {
+  const limit = Math.min(maxBytes, limits[kind]);
   let url = driveDownloadTarget(value, kind);
   const inaccessible = () => new BadRequestException('Fleet chưa đọc được tệp này trên Drive. Kiểm tra liên kết và quyền tải xuống.');
   const signal = AbortSignal.timeout(45000);
@@ -51,7 +53,7 @@ export async function downloadDriveFile(value: unknown, kind: DriveSource, limit
         await response.body?.cancel();
         throw inaccessible();
       }
-      const tooLarge = () => new BadRequestException('Tệp Drive vượt giới hạn dung lượng của chức năng này.');
+      const tooLarge = () => new BadRequestException(kind === 'icon' ? 'Ảnh Drive vượt giới hạn dung lượng 64 KB.' : excelSizeMessage);
       if (Number(response.headers.get('content-length') || 0) > limit) {
         await response.body.cancel();
         throw tooLarge();

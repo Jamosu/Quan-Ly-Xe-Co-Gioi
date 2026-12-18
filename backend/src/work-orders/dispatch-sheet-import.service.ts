@@ -10,6 +10,7 @@ import { fleetReportRange } from '../dashboard/fleet-report.service';
 import { dailyReportSnapshot } from './daily-report-snapshot';
 import { isLiquidatedAssignedUnit } from '../common/utils/vehicle-lifecycle';
 import { withDiaryCode } from '../common/utils/fleet-record-code';
+import { withDiaryUserNotes } from '../daily-reports/daily-report-values';
 
 export const SHEET_FIELDS = ['workDate', 'equipmentName', 'equipmentCode', 'operatorName', 'teamLeaderName', 'workLocation', 'jobCode', 'jobName', 'meterStart', 'meterEnd', 'operatingTotal', 'outputUnit', 'actualOutput', 'actualHours', 'idleHours', 'fuelRate', 'standardFuel', 'receivedFuel', 'notes'] as const;
 export type SheetValues = Record<typeof SHEET_FIELDS[number], string | number | null>;
@@ -37,11 +38,11 @@ const diaryPeople = {
   managementUnit: { select: { name: true } },
 } as const;
 function diaryReportRow(report: Prisma.FleetDailyReportGetPayload<{ include: typeof diaryPeople }>): SheetReportRow {
-  const stored = jsonObject(report.valuesJson);
+  const stored = jsonObject(withDiaryUserNotes(report).valuesJson);
   const values = { ...Object.fromEntries(SHEET_FIELDS.map(key => [key, stored[key] ?? null])), workDate: report.reportDate.toISOString().slice(0, 10), actualHours: numeric(stored.actualHours) ?? (report.meterType === 'HOURS' ? numeric(stored.operatingTotal) : null) } as SheetValues;
   const onBehalf = stored.entryMode === 'ON_BEHALF';
   return { id: `FLEET-DIARY-${report.id}`, firstEnteredAt: report.createdAt.toISOString(), values, enteredBy: report.createdBy.fullName,
-    source: onBehalf ? 'Nhật ký nhập hộ đã duyệt' : 'Nhật ký tài xế đã duyệt', unitName: report.managementUnit.name, managementUnitId: report.managementUnitId,
+    source: !report.assignmentId && report.operatorEmployeeId ? 'Nhật ký nhập trực tiếp đã duyệt' : onBehalf ? 'Nhật ký nhập hộ đã duyệt' : 'Nhật ký tài xế đã duyệt', unitName: report.managementUnit.name, managementUnitId: report.managementUnitId,
     status: report.status, reportStatus: report.status,
     fleetDiary: { reportId: report.id, displayCode: withDiaryCode(report).displayCode, approvedBy: report.confirmedBy!.fullName, approvedAt: report.confirmedAt!.toISOString(), onBehalf,
       implementName: stored.supplementalAssetName ? [stored.supplementalAssetCode, stored.supplementalAssetName].filter(Boolean).join(' · ') : null, assignmentTitle: stringValue(stored.assignmentTitle),
@@ -231,7 +232,7 @@ export class DispatchSheetImportService {
     const reportStart = new Date(new Date(range.start.getTime() + 7 * 3600000).toISOString().slice(0, 10));
     const reportEnd = new Date(new Date(range.end.getTime() + 7 * 3600000).toISOString().slice(0, 10));
     const diaries = await this.prisma.fleetDailyReport.findMany({ where: {
-      ...unitFilter, assignmentId: { not: null }, operatorEmployeeId: { not: null }, status: 'ACCEPTED',
+      ...unitFilter, operatorEmployeeId: { not: null }, status: 'ACCEPTED',
       confirmedById: { not: null }, confirmedAt: { not: null }, reportDate: { gte: reportStart, lt: reportEnd },
     }, include: diaryPeople, take: 10001, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
     // shortcut: cap each source at 10,000 records; narrow the date range for larger exports.
@@ -290,7 +291,8 @@ export class DispatchSheetImportService {
     const diaryCode = filter.diaryCode?.trim();
     const filtered = rows.filter(row => !diaryCode || row.fleetDiary?.displayCode === diaryCode)
       .filter(row => ['equipmentCode', 'equipmentName', 'operatorName', 'teamLeaderName', 'workLocation', 'jobCode', 'jobName'].every(field => !(filter as unknown as Record<string, string>)[field] || String(row.values[field as keyof SheetValues] ?? '').toLocaleLowerCase('vi').includes((filter as unknown as Record<string, string>)[field].trim().toLocaleLowerCase('vi'))))
-      .sort((a, b) => (a.firstEnteredAt ?? '\uffff').localeCompare(b.firstEnteredAt ?? '\uffff') || a.id.localeCompare(b.id, 'en', { numeric: true }))
+      .sort((a, b) => String(a.values.workDate ?? '\uffff').localeCompare(String(b.values.workDate ?? '\uffff')) ||
+        (a.firstEnteredAt ?? '\uffff').localeCompare(b.firstEnteredAt ?? '\uffff') || a.id.localeCompare(b.id, 'en', { numeric: true }))
       .map((row, index) => ({ ...row, sequence: index + 1 }));
     if (filter.sortDirection === 'desc') filtered.reverse();
     const availableUnits = await this.prisma.driverManagementUnit.findMany({ where: { ...(ids !== null ? { id: { in: ids } } : {}), status: 'ACTIVE' }, select: { name: true }, orderBy: { name: 'asc' } });

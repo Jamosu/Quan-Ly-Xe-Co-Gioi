@@ -1,3 +1,4 @@
+import { workflowNotices } from '../common/utils/workflow-notices';
 import { Prisma } from '@prisma/client';
 import { effectiveContacts } from './data-contacts.rules';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
@@ -10,7 +11,7 @@ import { requireOperation } from './technical-standards.service';
 import { OperationalInsightsService } from './operational-insights.service';
 import { ContactDto, ComplianceRemindDto } from './diary-compliance.dto';
 import { complianceDeadline } from './report-compliance';
-import { permits } from '../permissions/permission-catalog';
+import { permits, receivesDailyWorkNotices, isFleetAdmin } from '../permissions/permission-catalog';
 
 @Injectable()
 export class DiaryComplianceService implements OnModuleInit, OnModuleDestroy {
@@ -88,12 +89,9 @@ export class DiaryComplianceService implements OnModuleInit, OnModuleDestroy {
     return { sourceType: 'FLEET_COMPLIANCE', driverId: actor.id, ...(scope ? { managementUnitId: { in: scope } } : {}) };
   }
   async personalReminders(actor: OperationalActor) {
-    const items = await this.db.alertEvent.findMany({
-      where: { ...await this.personalReminderScope(actor), status: { in: ['OPEN', 'IN_PROGRESS'] }, readReceipts: { none: { userId: actor.id } } },
-      select: { id: true, sourceType: true, sourceId: true, title: true, message: true, severity: true, category: true, targetUrl: true, occurredAt: true, createdAt: true },
-      orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
-      take: 50,
-    });
+    const items = await workflowNotices(this.db, actor.id, {
+      ...await this.personalReminderScope(actor), status: { in: ['OPEN', 'IN_PROGRESS'] },
+    }, [{ occurredAt: 'desc' }, { id: 'desc' }]);
     return { items };
   }
   async markPersonalReminderRead(id: number, actor: OperationalActor) {
@@ -121,6 +119,7 @@ export class DiaryComplianceService implements OnModuleInit, OnModuleDestroy {
     const eligible = [];
     for (const contact of effectiveContacts(contacts, now)) {
       const recipient = contacts.find(row => row.id === contact.id)?.user;
+      if (!isFleetAdmin(recipient) && !receivesDailyWorkNotices(recipient?.permissionGroup?.code)) continue;
       if (!recipient?.permissionGroup?.isActive || !permits(recipient.permissionGroup.permissions, 'dailyReports', 'view')) continue;
       const scope = await scopedManagementUnitIds(this.db, recipient);
       if (!scope || scope.includes(dto.managementUnitId)) eligible.push(contact);

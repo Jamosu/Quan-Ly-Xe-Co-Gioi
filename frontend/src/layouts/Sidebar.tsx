@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
+  BookOpen,
   LayoutDashboard,
   Briefcase,
   Navigation,
@@ -14,12 +15,13 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronLeft,
-  BellRing,
+  History,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
-import { canUsePath, usePermissions } from '../store/usePermissions';
+import { canUsePath, MECHANICAL_PERSONNEL_PATH, usePermissions } from '../store/usePermissions';
 import { WORKSHOP_ROUTES } from '../config/workshopRoutes';
-import { FLEET_CATALOGS, isCatalogAdmin } from '../config/fleetCatalogs';
+import { isFleetAdmin, showsDailyWorkMenu, WORKSHOP_TICKET_TRACKING_ENABLED } from '../../../backend/src/permissions/permission-catalog';
+import { fleetCatalogLinks } from '../config/fleetCatalogs';
 
 interface NavSubItem {
   label: string;
@@ -32,7 +34,7 @@ interface NavItem {
   children?: NavSubItem[];
 }
 
-interface NavGroup {
+export interface NavGroup {
   id: string;
   icon: React.ReactNode;
   title: string;
@@ -42,12 +44,15 @@ interface NavGroup {
   children?: NavItem[];
 }
 
+const UserGuide = React.lazy(() => import('./UserGuide'));
+
 export const Sidebar: React.FC = () => {
   const isSidebarCollapsed = useAppStore(state => state.isSidebarCollapsed);
   const toggleSidebar = useAppStore(state => state.toggleSidebar);
-  const activeEmergencyCount = useAppStore(state => state.activeEmergencyCount);
   const currentUser = useAppStore(state => state.currentUser);
   const setSidebarCollapsed = useAppStore(state => state.setSidebarCollapsed);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const loadedId = usePermissions(state => state.userId);
   const sidebarRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (isSidebarCollapsed || !window.matchMedia('(max-width: 767px)').matches) return;
@@ -67,7 +72,6 @@ export const Sidebar: React.FC = () => {
     return () => { document.body.style.overflow = previousOverflow; document.removeEventListener('keydown', onKey); previousFocus?.focus(); };
   }, [isSidebarCollapsed, setSidebarCollapsed]);
   const access = usePermissions(state => state.access);
-  const navigate = useNavigate();
   const location = useLocation();
 
   const NAV_MODULES: NavGroup[] = [
@@ -78,18 +82,17 @@ export const Sidebar: React.FC = () => {
     ...([{
       id: 'allocation', icon: <FileSpreadsheet className="w-4 h-4" />, title: 'Phân bổ & Mượn Xe/MMTB', children: [
         { label: 'Phân xe', path: '/doi-xe/phan-xe' },
-        { label: 'Quyết định TGĐ', path: '/doi-xe/quyet-dinh-tgd' },
         { label: 'Lịch sử biến động xe', path: '/doi-xe/lich-su' },
         { label: 'Nhu cầu bổ sung xe', path: '/doi-xe/nhu-cau-bo-sung' },
-        { label: 'Mượn / Cho mượn Xe/MMTB', path: '/doi-xe/tiep-nhan' },
+        { label: 'Mượn xe MMTB', path: '/doi-xe/tiep-nhan' },
       ]
     }]),
     {
       id: 'daily-work', icon: <ClipboardCheck className="w-4 h-4" />, title: 'Công việc hằng ngày', children: [
         { label: 'Kế hoạch đơn vị', path: '/ke-hoach-xi-nghiep' },
         { label: 'Giao công việc', path: '/giao-cong-viec' },
-        { label: 'Đợt & Lũy kế', path: '/giao-cong-viec/dot-cong-viec' },
         { label: 'Nhập báo cáo ngày', path: '/nhap-bao-cao-ngay' },
+        { label: 'Đợt & Lũy kế', path: '/giao-cong-viec/dot-cong-viec' },
         { label: 'Ngoại lệ vận hành', path: '/ngoai-le-van-hanh' },
         { label: 'Kiểm tra hiện trường', path: '/kiem-tra-hien-truong' },
         { label: 'Giải trình ngoại lệ', path: '/giai-trinh-ngoai-le' },
@@ -108,26 +111,31 @@ export const Sidebar: React.FC = () => {
     {
       id: 'workshop', icon: <Wrench className="w-4 h-4" />, title: 'Theo dõi trạng thái xe', children: [
         { label: 'Đăng kiểm', path: WORKSHOP_ROUTES.inspection },
-        { label: 'Sửa chữa', path: WORKSHOP_ROUTES.repairTracking },
-        { label: 'Bảo dưỡng', path: WORKSHOP_ROUTES.maintenanceTracking },
+        ...(WORKSHOP_TICKET_TRACKING_ENABLED ? [
+          { label: 'Sửa chữa', path: WORKSHOP_ROUTES.repairTracking },
+          { label: 'Bảo dưỡng', path: WORKSHOP_ROUTES.maintenanceTracking },
+        ] : []),
       ]
     },
     {
       id: 'reports', icon: <BarChart3 className="w-4 h-4" />, title: 'Báo cáo', children: [
-        { label: 'Tổng hợp Xe/MMTB theo KLH', path: '/bao-cao/so-sanh-klh' },
+        { label: 'Tổng hợp', path: '/bao-cao/so-sanh-klh' },
         { label: 'Báo cáo ngày tổng hợp', path: '/bao-cao/danh-sach-lenh-dieu-xe' },
         { label: 'Hiệu quả, năng suất & nhu cầu', path: '/bao-cao/hieu-qua-van-hanh' },
         { label: 'Nhật ký hoạt động xe', path: '/bao-cao/xe-ngay' },
-        { label: 'Lịch sử từng xe', path: '/bao-cao/lich-su-xe' },
         { label: 'Bảng kê nhiên liệu xe', path: '/bao-cao/nhien-lieu-theo-xe' },
+        { label: 'Lịch sử từng xe', path: '/bao-cao/lich-su-xe' },
       ]
     },
-    { id: 'master-data', icon: <Database className="w-4 h-4" />, title: 'Danh mục', children: FLEET_CATALOGS.map((item) => ({ label: item.title, path: item.path })) },
     {
-      id: 'alerts', icon: <BellRing className="w-4 h-4" />, title: 'Cảnh báo & Thông báo', children: [
-        { label: 'Cảnh báo chưa xử lý', path: '/canh-bao/chua-xu-ly' },
-        { label: 'Lịch sử xử lý', path: '/canh-bao/lich-su' },
+      id: 'master-data', icon: <Database className="w-4 h-4" />, title: 'Danh mục', children: [
+        ...fleetCatalogLinks(canUsePath).map(item => ({ label: item.title, path: item.path })),
+        ...(!canUsePath('/danh-muc/co-cau-don-vi') && canUsePath(MECHANICAL_PERSONNEL_PATH)
+          ? [{ label: 'Nhân sự phụ trách', path: MECHANICAL_PERSONNEL_PATH }] : []),
       ]
+    },
+    {
+      id: 'alerts', icon: <History className="w-4 h-4" />, title: 'Lịch sử cảnh báo', path: '/canh-bao/lich-su'
     },
     {
       id: 'permissions', icon: <ShieldCheck className="w-4 h-4" />, title: 'Quản trị hệ thống', children: [
@@ -137,9 +145,10 @@ export const Sidebar: React.FC = () => {
       ]
     },
   ];
-  const visibleModules = NAV_MODULES.map(module => ({ ...module, children: module.children?.map(child => ({ ...child, children: child.children?.filter(sub => canUsePath(sub.path)) })).filter(child => child.children ? !!child.children.length : canUsePath(child.path) && (child.path !== '/kiem-tra-hien-truong' || currentUser?.role === 'SUPER_ADMIN' || !!access?.groupId)) })).filter(module => module.path ? canUsePath(module.path) : !!module.children?.length).filter((module) =>
-    module.id !== 'permissions' || isCatalogAdmin(currentUser)
-  );
+  const visibleModules = NAV_MODULES
+    .filter(module => module.id !== 'daily-work' || isFleetAdmin(currentUser) || showsDailyWorkMenu(access?.groupCode))
+    .map(module => ({ ...module, children: module.children?.map(child => ({ ...child, children: child.children?.filter(sub => canUsePath(sub.path)) })).filter(child => child.children ? !!child.children.length : canUsePath(child.path) && (child.path !== '/kiem-tra-hien-truong' || currentUser?.role === 'SUPER_ADMIN' || !!access?.groupId)) })).filter(module => module.path ? canUsePath(module.path) : !!module.children?.length);
+  const showGuide = !!currentUser && loadedId === String(currentUser.id) && !!access && (access.isActive || isFleetAdmin(currentUser)) && visibleModules.length > 0;
   const isActivePath = (path: string) => {
     const basePath = path.split('?')[0];
     return location.pathname === basePath ||
@@ -245,12 +254,12 @@ export const Sidebar: React.FC = () => {
         id="main-navigation"
         aria-label="Menu chính"
         onClick={event => { if ((event.target as Element).closest('a[href]') && window.matchMedia('(max-width: 767px)').matches) setSidebarCollapsed(true); }}
-        className={`fixed inset-y-0 left-0 z-50 md:z-30 flex-col bg-[#0A321A] text-slate-200 transition-all duration-250 ease-in-out border-r border-[#134D2A] ${isSidebarCollapsed ? 'hidden md:flex w-[80px]' : 'flex w-[var(--fleet-sidebar-width,252px)] max-w-[85vw]'
+        className={`fixed inset-y-0 left-0 z-50 md:z-30 flex-col bg-[#1D513E] text-slate-200 transition-all duration-250 ease-in-out border-r border-[#346550] ${isSidebarCollapsed ? 'hidden md:flex w-[80px]' : 'flex w-[var(--fleet-sidebar-width,252px)] max-w-[85vw]'
           }`}
       >
         {/* Brand Header */}
         {isSidebarCollapsed ? (
-          <div className="h-16 relative flex items-center justify-center border-b border-white/10 shrink-0 bg-[#082815] px-2">
+          <div className="h-16 relative flex items-center justify-center border-b border-white/10 shrink-0 bg-[#184936] px-2">
             <NavLink
               to="/dashboard"
               onClick={() => setOpenGroups({})}
@@ -266,14 +275,14 @@ export const Sidebar: React.FC = () => {
 
             <button
               onClick={toggleSidebar}
-              className="absolute -right-3.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-full bg-[#154E2C] hover:bg-[#1e6b3d] text-white border border-[#2a7a49] shadow-md transition-all hover:scale-110 z-30 focus:outline-none cursor-pointer"
+              className="absolute -right-3.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-full bg-[#32684F] hover:bg-[#39795C] text-white border border-[#52836B] shadow-md transition-all hover:scale-110 z-30 focus:outline-none cursor-pointer"
               title="Mở rộng menu"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         ) : (
-          <div className="h-16 flex items-center px-3.5 border-b border-white/10 shrink-0 justify-between bg-[#082815]">
+          <div className="h-16 flex items-center px-3.5 border-b border-white/10 shrink-0 justify-between bg-[#184936]">
             <NavLink
               to="/dashboard"
               onClick={() => setOpenGroups({})}
@@ -288,7 +297,7 @@ export const Sidebar: React.FC = () => {
 
             <button
               onClick={toggleSidebar}
-              className="w-7 h-7 flex items-center justify-center rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white transition-colors shrink-0 cursor-pointer"
+              className="w-7 h-7 flex items-center justify-center rounded-lg bg-white/5 hover:bg-white/15 text-emerald-50/90 hover:text-white transition-colors shrink-0 cursor-pointer"
               title="Thu gọn menu"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -296,6 +305,18 @@ export const Sidebar: React.FC = () => {
           </div>
         )}
 
+        {!isSidebarCollapsed && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[min(36%,260px)] overflow-hidden">
+            <div
+              className="absolute -right-6 w-[220px] max-w-full aspect-[76/61] bg-[#A5D487] opacity-[0.14]"
+              style={{
+                bottom: showGuide ? 48 : -12,
+                mask: 'url(/favicon.png) center / contain no-repeat',
+                WebkitMask: 'url(/favicon.png) center / contain no-repeat',
+              }}
+            />
+          </div>
+        )}
         {/* Navigation Links Scrollable Area */}
         <nav className="flex-1 overflow-y-auto sidebar-scrollbar px-2 py-2.5 space-y-0.5">
           {visibleModules.map((group) => {
@@ -316,12 +337,12 @@ export const Sidebar: React.FC = () => {
                       ? 'w-11 h-11 mx-auto justify-center'
                       : 'w-full justify-between px-3 py-2'
                       } ${isDirectActive
-                        ? 'bg-[#154E2C] text-[#B8D83D] font-bold shadow-sm'
-                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                        ? 'bg-[#32684F] text-[#E1F4AA] font-bold shadow-sm'
+                        : 'text-emerald-50/90 hover:bg-white/5 hover:text-white'
                       }`}
                   >
                     <div className={`flex items-center min-w-0 ${isSidebarCollapsed ? 'justify-center' : 'gap-2.5'}`}>
-                      <span className={`shrink-0 ${isDirectActive ? 'text-[#B8D83D]' : 'text-slate-400'} ${isSidebarCollapsed ? '[&>svg]:w-5 [&>svg]:h-5' : ''}`}>
+                      <span className={`shrink-0 ${isDirectActive ? 'text-[#E1F4AA]' : 'text-emerald-50/90'} ${isSidebarCollapsed ? '[&>svg]:w-5 [&>svg]:h-5' : ''}`}>
                         {group.icon}
                       </span>
                       {!isSidebarCollapsed && <span className="whitespace-nowrap">{group.title}</span>}
@@ -353,21 +374,16 @@ export const Sidebar: React.FC = () => {
                     ? 'w-11 h-11 mx-auto justify-center'
                     : 'w-full justify-between'
                     } ${hasActiveChild
-                      ? 'bg-[#154E2C] text-[#B8D83D] font-bold shadow-sm'
+                      ? 'bg-[#32684F] text-[#E1F4AA] font-bold shadow-sm'
                       : isGroupOpen
                         ? 'bg-white/[0.06] text-white'
-                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                        : 'text-emerald-50/90 hover:bg-white/5 hover:text-white'
                     }`}
                 >
                   <button
                     type="button"
                     title={isSidebarCollapsed ? group.title : undefined}
                     onClick={() => {
-                      if (group.id === 'alerts') {
-                        navigate(group.children?.[0]?.path || '/canh-bao/chua-xu-ly');
-                        setOpenGroups({ alerts: true });
-                        return;
-                      }
                       if (isSidebarCollapsed) toggleSidebar();
                       toggleGroup(group.id);
                     }}
@@ -376,7 +392,7 @@ export const Sidebar: React.FC = () => {
                       : 'flex-1 gap-2 px-2.5 py-2 text-left'
                       }`}
                   >
-                    <span className={`shrink-0 ${hasActiveChild ? 'text-[#B8D83D]' : 'text-slate-400'} ${isSidebarCollapsed ? '[&>svg]:w-5 [&>svg]:h-5' : ''}`}>
+                    <span className={`shrink-0 ${hasActiveChild ? 'text-[#E1F4AA]' : 'text-emerald-50/90'} ${isSidebarCollapsed ? '[&>svg]:w-5 [&>svg]:h-5' : ''}`}>
                       {group.icon}
                     </span>
                     {!isSidebarCollapsed && <span className="whitespace-nowrap">{group.title}</span>}
@@ -399,7 +415,7 @@ export const Sidebar: React.FC = () => {
                         </span>
                       )}
                       <ChevronDown
-                        className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${isGroupOpen ? 'rotate-180 text-white' : ''
+                        className={`w-3.5 h-3.5 text-emerald-50/90 transition-transform duration-200 ${isGroupOpen ? 'rotate-180 text-white' : ''
                           }`}
                       />
                     </button>
@@ -429,13 +445,13 @@ export const Sidebar: React.FC = () => {
                                 }));
                               }}
                               className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13px] leading-[18px] font-semibold transition-all focus:outline-none ${isSubGroupActive
-                                ? 'text-[#B8D83D] font-bold bg-white/10 border border-white/20 shadow-xs'
-                                : 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent'
+                                ? 'text-[#E1F4AA] font-bold bg-white/10 border border-white/20 shadow-xs'
+                                : 'text-emerald-50/90 hover:text-white hover:bg-white/5 border border-transparent'
                                 }`}
                             >
                               <span className="truncate">{child.label}</span>
                               <ChevronDown
-                                className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${isSubGroupOpen ? 'rotate-180 text-[#B8D83D]' : ''
+                                className={`w-3.5 h-3.5 text-emerald-50/90 transition-transform duration-200 ${isSubGroupOpen ? 'rotate-180 text-[#E1F4AA]' : ''
                                   }`}
                               />
                             </NavLink>
@@ -452,8 +468,8 @@ export const Sidebar: React.FC = () => {
                                       key={sub.path}
                                       to={sub.path}
                                       className={`block px-2.5 py-1 rounded-md text-[13px] leading-[18px] transition-all relative focus:outline-none ${isSubActive
-                                        ? 'text-white font-bold bg-white/15 before:content-[""] before:absolute before:left-[-15px] before:top-1/2 before:-translate-y-1/2 before:w-1.5 before:h-1.5 before:rounded-full before:bg-[#B8D83D]'
-                                        : 'text-slate-300 hover:text-white hover:bg-white/5 font-normal'
+                                        ? 'text-white font-bold bg-white/15 before:content-[""] before:absolute before:left-[-15px] before:top-1/2 before:-translate-y-1/2 before:w-1.5 before:h-1.5 before:rounded-full before:bg-[#E1F4AA]'
+                                        : 'text-emerald-50/90 hover:text-white hover:bg-white/5 font-normal'
                                         }`}
                                     >
                                       {sub.label}
@@ -475,8 +491,8 @@ export const Sidebar: React.FC = () => {
                           aria-current={isChildActive ? 'page' : false}
                           to={child.path}
                           className={`block px-2.5 py-1.5 rounded-lg text-[13px] leading-[18px] font-semibold transition-all relative focus:outline-none ${isChildActive
-                            ? 'text-[#B8D83D] font-bold bg-white/10 border border-white/20 shadow-xs before:content-[""] before:absolute before:left-[-15px] before:top-1/2 before:-translate-y-1/2 before:w-1.5 before:h-1.5 before:rounded-full before:bg-[#B8D83D]'
-                            : 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent'
+                            ? 'text-[#E1F4AA] font-bold bg-white/10 border border-white/20 shadow-xs before:content-[""] before:absolute before:left-[-15px] before:top-1/2 before:-translate-y-1/2 before:w-1.5 before:h-1.5 before:rounded-full before:bg-[#E1F4AA]'
+                            : 'text-emerald-50/90 hover:text-white hover:bg-white/5 border border-transparent'
                             }`}
                         >
                           {child.label}
@@ -490,7 +506,20 @@ export const Sidebar: React.FC = () => {
           })}
         </nav>
 
+        {showGuide && <div className="shrink-0 p-3 border-t border-white/10">
+          <button type="button" aria-label="Hướng dẫn sử dụng" title="Hướng dẫn sử dụng" aria-haspopup="dialog"
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-white/10 text-white hover:bg-white/20 py-3 text-sm font-semibold"
+            onClick={() => {
+              if (window.matchMedia('(max-width: 767px)').matches) setSidebarCollapsed(true);
+              setGuideOpen(true);
+            }}>
+            <BookOpen size={18} />{!isSidebarCollapsed && 'Hướng dẫn sử dụng'}
+          </button>
+        </div>}
       </aside>
+      {showGuide && guideOpen && <React.Suspense fallback={<div role="status" className="fixed inset-0 z-50 grid place-items-center bg-white">Đang tải hướng dẫn…</div>}>
+        <UserGuide modules={visibleModules} onClose={() => setGuideOpen(false)} />
+      </React.Suspense>}
     </>
   );
 };

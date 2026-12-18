@@ -33,7 +33,4 @@ export function fenceLabelPoint(region: { type?: string; points: GpsPoint[]; rad
   return { lat: (Math.min(...points.map(point => point.lat)) + Math.max(...points.map(point => point.lat))) / 2, lng: (Math.min(...points.map(point => point.lng)) + Math.max(...points.map(point => point.lng))) / 2 };
 }
 
-export const fenceSpeedLabel = (fence: GpsFence) => fence.minSpeedKmH == null && fence.maxSpeedKmH == null ? 'Chưa cấu hình tốc độ'
-  : [fence.minSpeedKmH == null ? '' : `Tối thiểu ${fence.minSpeedKmH} km/h`, fence.maxSpeedKmH == null ? '' : `Tối đa ${fence.maxSpeedKmH} km/h`].filter(Boolean).join(' · ');
-
-export const fencePopupHtml = (fence: GpsFence) => `<div style="max-width:260px;font-size:12px;overflow-wrap:anywhere"><b>${xmlEscape(fence.name)}</b><p>${fenceKindLabel(fence)} · ${fenceShapeLabel(fence)}</p><p>${fence.active === false ? 'Ngưng hoạt động' : 'Hoạt động'}</p>${fence.type !== 'polyline' && (fence.minSpeedKmH != null || fence.maxSpeedKmH != null) ? `<p>${xmlEscape(fenceSpeedLabel(fence))}</p>` : ''}<p>${xmlEscape(fence.alerts.map(alert => alert === 'in' ? 'Cảnh báo vào vùng' : alert === 'out' ? 'Cảnh báo ra vùng' : alert).join(' · '))}</p><a href="/gps/geofence?fenceId=${encodeURIComponent(fence.id)}">Mở quản lý vùng →</a></div>`;
+export const fencePopupHtml = (fence: GpsFence) => `<div style="max-width:260px;font-size:12px;overflow-wrap:anywhere"><b>${xmlEscape(fence.name)}</b><p>${fenceKindLabel(fence)} · ${fenceShapeLabel(fence)}</p><p>${fence.active === false ? 'Ngưng hoạt động' : 'Hoạt động'}</p><a href="/gps/geofence?fenceId=${encodeURIComponent(fence.id)}">Mở quản lý vùng →</a></div>`;

@@ -1,16 +1,21 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { assignmentReferenceUnits } from '../fleet-operations/work-plan-references';
+import { resolveWorkLocation, unitLocationChoices } from '../operational-locations/work-locations';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { canExportWorkBatch, outsideWorkTemplate, workPlanAssignmentWorkbook } from '../fleet-operations/work-plan-template';
+import { requireOperation } from '../fleet-operations/technical-standards.service';
+import { permits } from '../permissions/permission-catalog';
 import { FleetWorkAssignment, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
 import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/management-scope';
 import { CloseFleetWorkBatchDto, FleetWorkBatchFilterDto, RescheduleFleetWorkDto, SaveFleetWorkBatchDto, SaveFleetWorkDto } from './fleet-work.dto';
-import { FleetWorkService, workPeople, workPeriod } from './fleet-work.service';
-import { reportDay, ReportValues } from '../daily-reports/daily-report-values';
-import { workDayWindow } from './fleet-work-schedule';
+import { FleetWorkService, workPeople } from './fleet-work.service';
+import { reportDay, ReportValues, withDiaryUserNotes } from '../daily-reports/daily-report-values';
 import { withdrawFleetAssignments } from '../common/utils/withdraw-fleet-work';
 import { withFleetCode, withPlanCode, withWorkCode, withDiaryCode } from '../common/utils/fleet-record-code';
-import { approvedWorkDiary, workBatchProgress, workDisplayStatus } from './fleet-work-status';
+import { approvedWorkDiary, workBatchDisplayStatus, workBatchProgress, workDisplayStatus, workStatusFields } from './fleet-work-status';
 import { workSupplementalKey } from './fleet-work-assets';
+import { workDayWindow } from './fleet-work-schedule';
 
 class SchedulePreview { constructor(readonly items: unknown[]) {} }
 const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonObject;
@@ -19,26 +24,73 @@ const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.Inp
 export class FleetWorkBatchesService {
   constructor(private readonly db: PrismaService, private readonly work: FleetWorkService) {}
 
-  async list(query: FleetWorkBatchFilterDto, actor: OperationalActor) {
+  async outsideWorkWorkbook(actor: OperationalActor, managementUnitId?: number) {
+    requireOperation(actor, 'workAssignments', 'create');
+    if (managementUnitId) {
+      const unit = await assertManagementUnitAccess(this.db, actor, managementUnitId);
+      if (unit.level !== 'TEAM') throw new BadRequestException('Chọn đơn vị thực hiện để tải mẫu giao việc.');
+    }
+    const scope = managementUnitId ? [managementUnitId] : await scopedManagementUnitIds(this.db, actor);
+    const units = await this.db.driverManagementUnit.findMany({
+      where: { status: 'ACTIVE', level: 'TEAM', ...(scope ? { id: { in: scope } } : {}) },
+      select: { id: true, code: true, name: true }, orderBy: { name: 'asc' },
+    });
+    const references = await assignmentReferenceUnits(this.db, actor, units.map(unit => unit.id), { skipInaccessible: true, includeOtherAssets: true });
+    const allowed = new Set(references.map(unit => unit.id));
+    const jobs = await this.db.catalogItem.findMany({
+      where: { type: 'DISPATCH_JOB_ITEM', status: 'HOAT_DONG', metadataJson: { path: '$.usage', equals: 'WORK' } },
+      select: { code: true, name: true, parentCode: true, parentName: true, metadataJson: true }, orderBy: { code: 'asc' },
+    });
+    const locations = await Promise.all(units.filter(unit => allowed.has(unit.id)).map(async unit => ({
+      ...unit, locations: await unitLocationChoices(this.db, unit.id),
+    })));
+    return outsideWorkTemplate(jobs.map(job => ({ code: job.code, name: job.name, parentCode: job.parentCode, parentName: job.parentName, outputUnit: String((job.metadataJson as Prisma.JsonObject)?.targetUnit || '') })), locations, references);
+  }
+
+  async assignmentWorkbook(batchIds: number[], actor: OperationalActor) {
+    requireOperation(actor, actor.permissionGroup?.isActive && permits(actor.permissionGroup.permissions, 'workPlans', 'view') ? 'workPlans' : 'workAssignments', 'view');
+    const rows = await this.list({}, actor, batchIds);
+    if (rows.length !== batchIds.length) throw new ForbiddenException('Có đợt không tồn tại hoặc ngoài phạm vi được xem.');
+    const byId = new Map(rows.map(row => [row.id, row]));
+    const selected = batchIds.map(id => byId.get(id)!);
+    const eligible = selected.filter(canExportWorkBatch);
+    return workPlanAssignmentWorkbook(selected, await assignmentReferenceUnits(this.db, actor, eligible.map(batch => batch.managementUnitId)));
+  }
+
+  async list(query: FleetWorkBatchFilterDto, actor: OperationalActor, batchIds?: number[]) {
+    const from = query.fromDate ? workDayWindow(query.fromDate).start : undefined;
+    const until = query.toDate ? workDayWindow(query.toDate).end : undefined;
+    if (from && until && from >= until) throw new BadRequestException('Đến ngày phải từ ngày bắt đầu.');
+    const carryFrom = query.includeUnfinished === '1' ? from : undefined;
     if (query.managementUnitId && !actor.enterpriseId) await assertManagementUnitAccess(this.db, actor, query.managementUnitId);
     const scope = await scopedManagementUnitIds(this.db, actor);
     const batches = await this.db.fleetWorkBatch.findMany({
       where: {
+        ...(batchIds ? { id: { in: batchIds } } : {}),
         ...(scope ? { OR: [{ managementUnitId: { in: scope } }, ...(actor.enterpriseId ? [{ plan: { requestingEnterpriseId: actor.enterpriseId } }] : [])] } : {}),
         managementUnitId: query.managementUnitId,
         planId: query.planId,
+        ...(from || until ? { createdAt: { gte: carryFrom ? undefined : from, lt: until } } : {}),
+        ...(carryFrom ? { AND: { OR: [{ createdAt: { gte: carryFrom } }, { closedAt: null }] } } : {}),
       },
       include: {
-        managementUnit: { select: { name: true, complexCode: true } },
+        managementUnit: { select: { name: true, complexCode: true, status: true } },
         job: { select: { name: true } },
-        plan: { select: { id: true, createdAt: true, title: true, requestingEnterprise: { select: { name: true, parentCode: true, parentName: true } }, requestingUnit: { select: { name: true, complexCode: true } } } },
+        plan: { select: { id: true, createdAt: true, title: true, extractionStatus: true, requestingEnterprise: { select: { name: true, parentCode: true, parentName: true } }, requestingUnit: { select: { name: true, complexCode: true } } } },
         ...workPeople,
+        assignments: { select: {
+          ...workStatusFields,
+          dailyReports: {
+            ...workStatusFields.dailyReports,
+            ...(query.date ? { where: { reportDate: { lte: reportDay(query.date) } } } : {}),
+          },
+        } },
       },
       orderBy: { id: 'desc' },
     });
     if (!batches.length) return [];
     const reports = await this.db.fleetDailyReport.findMany({ where: { assignment: { batchId: { in: batches.map(row => row.id) } }, ...(query.date ? { reportDate: { lte: reportDay(query.date) } } : {}) }, include: { assignment: { select: { batchId: true } } } });
-    return batches.map(batch => {
+    return batches.map(({ assignments, ...batch }) => {
       const rows = reports.filter(row => row.assignment.batchId === batch.id);
       const accepted = rows.filter(approvedWorkDiary);
       const submitted = rows.filter(row => row.status === 'SUBMITTED_ON_TIME');
@@ -46,10 +98,11 @@ export class FleetWorkBatchesService {
       const acceptedQuantity = total(accepted, 'actualOutput');
       const acceptedHours = accepted.reduce((sum, row) => { const values = row.valuesJson as ReportValues; return sum + Number(values.actualHours ?? (row.meterType === 'HOURS' ? values.operatingTotal ?? 0 : 0)); }, 0);
       const workingDays = new Set(accepted.filter(row => { const values = row.valuesJson as ReportValues; return Number(values.actualHours ?? (row.meterType === 'HOURS' ? values.operatingTotal ?? 0 : 0)) > 0; }).map(row => row.reportDate.toISOString().slice(0, 10))).size;
-      return { ...withFleetCode(batch), plan: batch.plan ? withPlanCode(batch.plan) : null, acceptedQuantity, pendingQuantity: total(submitted, 'actualOutput'), ...workBatchProgress(batch.targetQuantity, acceptedQuantity),
+      return { ...withFleetCode(batch), plan: batch.plan ? withPlanCode(batch.plan) : null, acceptedQuantity, canExportAssignments: canExportWorkBatch({ ...batch, acceptedQuantity }), pendingQuantity: total(submitted, 'actualOutput'), ...workBatchProgress(batch.targetQuantity, acceptedQuantity),
+        displayStatus: workBatchDisplayStatus(assignments, batch.targetQuantity, acceptedQuantity),
         acceptedHours, workingDays, reportDays: new Set(accepted.map(row => row.reportDate.toISOString().slice(0, 10))).size, productivity: acceptedHours > 0 ? acceptedQuantity / acceptedHours : null,
         standardFuel: total(accepted, 'standardFuel'), receivedFuel: total(accepted, 'receivedFuel'), reportCount: rows.length, acceptedCount: accepted.length };
-    });
+    }).filter(batch => !carryFrom || batch.createdAt >= carryFrom || batch.displayStatus !== 'COMPLETED');
   }
   async detail(id: number, actor: OperationalActor, date?: string) {
     const batch = await this.db.fleetWorkBatch.findUnique({ where: { id } });
@@ -60,7 +113,7 @@ export class FleetWorkBatchesService {
     const assignments = await this.db.fleetWorkAssignment.findMany({ where: { batchId: id }, include: { ...workPeople, schedules: { orderBy: { id: 'desc' } }, dailyReports: { include: { ...workPeople, confirmedBy: { select: { fullName: true } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } }, orderBy: { id: 'asc' } });
     return { ...summary, assignments: assignments.map(({ dailyReports, ...work }) => {
       const coded = withWorkCode(work);
-      return { ...coded, displayStatus: workDisplayStatus({ schedules: work.schedules, dailyReports }), dailyReports: dailyReports.map(report => ({ ...withDiaryCode(report), workCode: coded.displayCode })) };
+      return { ...coded, displayStatus: workDisplayStatus({ schedules: work.schedules, dailyReports }), dailyReports: dailyReports.map(report => ({ ...withDiaryCode(withDiaryUserNotes(report)), workCode: coded.displayCode })) };
     }) };
   }
   create(dto: SaveFleetWorkBatchDto, actor: OperationalActor) {
@@ -77,7 +130,8 @@ export class FleetWorkBatchesService {
       }
       const job = await tx.catalogItem.findUnique({ where: { id: data.jobId } });
       if (!job || job.type !== 'DISPATCH_JOB_ITEM' || job.status !== 'HOAT_DONG' || (job.metadataJson as Prisma.JsonObject)?.usage !== 'WORK') throw new BadRequestException('Chọn công việc đang hoạt động trong danh mục.');
-      const row = await tx.fleetWorkBatch.create({ data: { ...data, clientRequestId: dto.clientRequestId, createdById: actor.id, updatedById: actor.id } });
+      const workLocationId = await resolveWorkLocation(tx, actor, { ...dto, ...data }, 'Đợt công việc · ' + data.title);
+      const row = await tx.fleetWorkBatch.create({ data: { ...data, workLocationId, clientRequestId: dto.clientRequestId, createdById: actor.id, updatedById: actor.id } });
       await tx.operationalAuditLog.create({ data: { entityType: 'WORK_ORDER', actorId: actor.id, action: 'FLEET_WORK_BATCH_CREATE', newValue: json({ batchId: row.id, ...row }) } });
       return row;
     });
@@ -120,6 +174,7 @@ export class FleetWorkBatchesService {
           if (!row) throw new NotFoundException('Không tìm thấy công việc cần dời.');
           await assertManagementUnitAccess(tx, actor, row.managementUnitId);
           if (row.version !== dto.items.find(item => item.id === id).expectedVersion) throw new ConflictException('Lịch hoặc nhật ký vừa thay đổi. Tải lại trước khi điều chỉnh.');
+          await this.work.assertAdjustable(tx, id);
           if (!await tx.fleetWorkSchedule.count({ where: { assignmentId: id, active: true } })) throw new ConflictException('Phân công này chỉ còn lịch sử. Chọn phần tiếp tục đang có lịch để điều chỉnh.');
           rows.push(row);
         }
@@ -129,31 +184,10 @@ export class FleetWorkBatchesService {
         const results = [];
         for (const item of dto.items) {
           const old = rows.find(row => row.id === item.id);
-          const { startAt, endAt } = workPeriod(item);
-          const reports = await tx.fleetDailyReport.findMany({ where: { assignmentId: old.id }, select: { reportDate: true }, orderBy: { reportDate: 'desc' } });
+          if (item.continueFromAt || item.remainingQuantity != null) throw new BadRequestException('Điều chỉnh chỉ áp dụng cho phân công chưa nhận việc trong một ngày. Giao việc ngày sau bằng phân công mới trong cùng đợt.');
           const data: SaveFleetWorkDto = { clientRequestId: old.clientRequestId, batchId: old.batchId, managementUnitId: old.managementUnitId, driverEmployeeId: old.driverEmployeeId, vehicleId: old.vehicleId, implementId: old.implementId, supplementalAssetKey: workSupplementalKey(old.snapshotJson), jobId: old.jobId, title: old.title, workLocation: old.workLocation, plannedQuantity: old.plannedQuantity, outputUnit: old.outputUnit, notes: old.notes || '', startAt: item.startAt, endAt: item.endAt, expectedVersion: old.version };
-          let result: FleetWorkAssignment;
-          if (reports.length && item.continueFromAt) {
-            const cut = new Date(item.continueFromAt);
-            const lastDayEnd = new Date(`${reports[0].reportDate.toISOString().slice(0, 10)}T00:00:00+07:00`);
-            if (cut <= lastDayEnd || startAt < cut || item.remainingQuantity == null) throw new BadRequestException('Phần tiếp tục phải sau ngày/giờ đã ghi nhật ký, có khối lượng còn lại và giờ bắt đầu từ mốc cắt lịch.');
-            const slots = await tx.fleetWorkSchedule.findMany({ where: { assignmentId: old.id, reportable: true } });
-            if (reports.some(report => {
-              const { start, end } = workDayWindow(report.reportDate.toISOString().slice(0, 10));
-              return !slots.some(slot => slot.startAt < cut && slot.startAt < end && (slot.endAt < cut ? slot.endAt : cut) > start);
-            })) throw new BadRequestException('Mốc cắt làm mất ngày có nhật ký cũ. Chọn mốc sau phần lịch đã ghi nhận.');
-            for (const slot of slots) await tx.fleetWorkSchedule.update({ where: { id: slot.id }, data: slot.startAt >= cut ? { reportable: false, reason: dto.reason } : { endAt: slot.endAt > cut ? cut : slot.endAt, reason: dto.reason } });
-            const leader = (old.snapshotJson as Prisma.JsonObject).teamLeaderEmployeeId;
-            result = await this.work.saveRow(tx, { ...data, clientRequestId: item.clientRequestId, plannedQuantity: item.remainingQuantity, expectedVersion: undefined, ...(typeof leader === 'number' ? { teamLeaderEmployeeId: leader } : {}) }, actor);
-            result = await tx.fleetWorkAssignment.update({ where: { id: result.id }, data: { continuationOfId: old.id } });
-            await tx.fleetWorkAssignment.update({ where: { id: old.id }, data: { version: { increment: 1 }, updatedById: actor.id } });
-          } else {
-            const historical = await tx.fleetWorkSchedule.findMany({ where: { assignmentId: old.id, reportable: true } });
-            if (reports.length && (startAt > old.startAt || endAt < old.endAt)) throw new ConflictException('Công việc đã có nhật ký: dùng phần tiếp tục để dời lịch, giữ nguyên lịch sử.');
-            if (!reports.length) await tx.fleetWorkSchedule.updateMany({ where: { assignmentId: old.id }, data: { reportable: false } });
-            result = await this.work.saveRow(tx, data, actor, old.id, true);
-            if (reports.length && !historical.length) throw new ConflictException('Không tìm thấy lịch sử hợp lệ của công việc.');
-          }
+          await tx.fleetWorkSchedule.updateMany({ where: { assignmentId: old.id }, data: { reportable: false } });
+          const result = await this.work.saveRow(tx, data, actor, old.id, true);
           results.push(result);
         }
         if (dto.preview) throw new SchedulePreview(results.map((row, index) => ({ ...row, id: dto.items[index].id, isContinuation: !!dto.items[index].continueFromAt })));

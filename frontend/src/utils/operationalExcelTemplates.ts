@@ -1,4 +1,5 @@
-﻿import * as XLSX from 'xlsx';
+﻿import { checkExcelFile } from './excelImport';
+import * as XLSX from 'xlsx';
 
 export type OperationalTemplateType = 'VEHICLE' | 'IMPLEMENT' | 'ASSIGNMENT' | 'DRIVER';
 
@@ -118,6 +119,7 @@ export const toIsoDate = (value: unknown): string | undefined => {
 
 export const parseOperationalImport = async (file: File, type: OperationalTemplateType): Promise<Record<string, unknown>[]> => {
   const definition = definitions[type];
+  checkExcelFile(file);
   const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
   const sheet = workbook.Sheets[definition.dataSheet] || workbook.Sheets[workbook.SheetNames.find((name) => name !== 'Huong_Dan' && name !== 'Danh_Muc_Chuan') || ''];
   if (!sheet) throw new Error(`Không tìm thấy sheet dữ liệu ${definition.dataSheet}.`);

@@ -42,47 +42,38 @@ export function TodayAssignmentGaps({ managementUnitId }: { managementUnitId?: n
     return () => controller.abort();
   }, [today, managementUnitId, selectedKLH, selectedRegion, selectedManagementUnit, currentUser?.id, access, revision, allowed]);
   const cards = [
-    { key: 'assignments', label: 'Việc đã giao', icon: ClipboardCheck, tone: 'is-tone-green', iconTone: 'is-green' },
-    { key: 'vehicles', label: 'Xe chưa giao việc hôm nay', icon: Truck, tone: 'is-tone-blue', iconTone: 'is-blue' },
-    { key: 'drivers', label: 'Tài xế chưa được giao việc', icon: Users, tone: 'is-tone-amber', iconTone: 'is-amber' },
+    { key: 'assignments', label: 'Việc đã giao', icon: ClipboardCheck },
+    { key: 'vehicles', label: 'Xe chưa giao việc hôm nay', icon: Truck },
+    { key: 'drivers', label: 'Tài xế chưa được giao việc', icon: Users },
   ] as const;
 
   return (
     <section className="fleet-home-gaps" aria-label="Giao việc">
-      <div className="fleet-home-gaps-heading"><h2>Giao việc</h2></div>
-      <div className="fleet-home-gaps-cards">
-        {cards.map(item => (
-          <button key={item.key} type="button" className={item.tone} disabled={!data} aria-expanded={expanded === item.key} onClick={() => setExpanded(expanded === item.key ? null : item.key)}>
-            <span className={`fleet-home-metric-icon ${item.iconTone}`}><item.icon size={20} aria-hidden="true" /></span>
-            <span>
-              <span>{item.label}</span>
+      <div className="workplace-dispatch">
+        {cards.map(item => {
+          const count = data?.[item.key].length;
+          const total = item.key === 'vehicles' ? data?.vehicleTotal : item.key === 'drivers' ? data?.driverTotal : undefined;
+          const assigned = total != null && count != null ? total - count : 0;
+          return (
+            <button key={item.key} type="button" disabled={!data} aria-expanded={expanded === item.key}
+              onClick={() => setExpanded(expanded === item.key ? null : item.key)}>
+              <span className="workplace-resource"><item.icon size={18} aria-hidden="true" />{item.label}<ChevronRight size={16} aria-hidden="true" /></span>
+              <span className="workplace-quantity">
+                <strong>{count?.toLocaleString('vi-VN') ?? '—'}</strong>
+                {total != null && <span>trên {total.toLocaleString('vi-VN')} {item.key === 'vehicles' ? 'xe' : 'tài xế'}</span>}
+              </span>
+              {total != null && <span className="workplace-capacity">
+                <span className="workplace-meter" aria-hidden="true">
+                  <span style={{ width: total ? assigned / total * 100 + '%' : 0 }} />
+                  <span style={{ width: total && count ? count / total * 100 + '%' : 0 }} />
+                </span>
+                <span>Đã giao <b>{assigned.toLocaleString('vi-VN')}</b></span>
+              </span>}
               {!data && <small>{!allowed ? 'Chưa được cấp quyền Giao việc' : error || 'Đang tải lịch hôm nay…'}</small>}
-            </span>
-            <b>{data ? data[item.key].length.toLocaleString('vi-VN') : '—'}</b>
-            <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-slate-400" />
-          </button>
-        ))}
+            </button>
+          );
+        })}
       </div>
-      {data && (
-        <div className="workplace-assignment-chart" aria-label="Tình hình giao việc theo nguồn lực">
-          {([
-            { label: 'Xe', total: data.vehicleTotal, remaining: data.vehicles.length },
-            { label: 'Tài xế', total: data.driverTotal, remaining: data.drivers.length },
-          ]).map(({ label, total, remaining }) => (
-            <div key={label} className="workplace-assignment-row">
-              <b>{label}</b>
-              <div className="workplace-assignment-track" aria-hidden="true">
-                <span style={{ width: `${total ? (total - remaining) / total * 100 : 0}%` }} />
-                <span style={{ width: `${total ? remaining / total * 100 : 0}%` }} />
-              </div>
-              <div className="workplace-assignment-legend">
-                <span><i className="bg-emerald-600" /> Đã giao <b>{(total - remaining).toLocaleString('vi-VN')}</b></span>
-                <span><i className="bg-amber-500" /> Chưa giao <b>{remaining.toLocaleString('vi-VN')}</b></span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
       {expanded && data && (
         <div className="fleet-home-panel p-3">
           <div className="flex items-center justify-between gap-2 pb-3">

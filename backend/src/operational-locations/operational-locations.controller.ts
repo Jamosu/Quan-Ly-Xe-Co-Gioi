@@ -17,6 +17,21 @@ import { OperationalLocationsService } from './operational-locations.service';
 export class OperationalLocationsController {
   constructor(private readonly service: OperationalLocationsService) {}
 
+  @Get('worksites/units')
+  worksiteUnits(@CurrentUser() actor: OperationalActor) { return this.service.worksiteUnits(actor); }
+
+  @Get('worksites')
+  worksites(@CurrentUser() actor: OperationalActor) { return this.service.worksites(actor); }
+
+  @Post('worksites')
+  proposeWorksite(@Body() dto: CreateOperationalLocationDto, @CurrentUser() actor: OperationalActor) { return this.service.createWorksite(dto, actor); }
+
+  @Patch('worksites/:id')
+  updateWorksite(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateOperationalLocationDto, @CurrentUser() actor: OperationalActor) { return this.service.updateWorksite(id, dto, actor); }
+
+  @Delete('worksites/:id')
+  removeWorksite(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.service.remove(id, actor, true); }
+
   @Get()
   findAll(@Query('type') type: OperationalLocationType | undefined, @Query('unit') unit: Unit | undefined, @Query('complexCode') complexCode: string | undefined, @Query('enterpriseCode') enterpriseCode: string | undefined, @Query('farmCode') farmCode: string | undefined, @Query('search') search: string | undefined, @Query('active') active: string | undefined, @CurrentUser() actor: OperationalActor) {
     return this.service.findAll({ type, unit, complexCode, enterpriseCode, farmCode, search, active: active === undefined ? undefined : active === 'true' }, actor);
@@ -39,5 +54,5 @@ export class OperationalLocationsController {
   @Delete(':id')
   @CatalogWrite('delete')
   @Roles(Role.SUPER_ADMIN)
-  deactivate(@Param('id', ParseIntPipe) id: number) { return this.service.remove(id); }
+  remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.service.remove(id, actor); }
 }

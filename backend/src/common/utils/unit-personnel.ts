@@ -4,17 +4,31 @@ import { Prisma } from '@prisma/client';
 export const UNIT_MANAGER_TITLE = 'Trưởng cơ giới XN';
 export const employed = (status: string) => ['Hoạt động', 'Đang làm việc'].includes(status);
 export const employeeIsDriver = (position?: string | null) => /tài xế|lái xe|thợ lái/.test((position || '').normalize('NFC').trim().toLocaleLowerCase('vi-VN'));
-export const eligibleUnitPersonnel = (employee: { position?: string | null; isTeamLeader?: boolean }) => employee.position === UNIT_MANAGER_TITLE;
+export const eligibleUnitPersonnel = (employee: { softwareRole?: string; position?: string | null; isTeamLeader?: boolean }) => employee.softwareRole === 'A04';
+
+export async function assertPlannerUnit(tx: Prisma.TransactionClient, employeeIds: number[], unitId: number, complexCode?: string) {
+  if (!employeeIds.length) return;
+  const complexFilter = complexCode ? Prisma.sql`AND complex = ${complexCode}` : Prisma.empty;
+  await tx.$queryRaw`SELECT id FROM employees WHERE id IN (${Prisma.join(employeeIds)}) ${complexFilter} ORDER BY id FOR UPDATE`;
+  const conflict = await tx.unitPersonnelAssignment.findFirst({
+    where: { employeeId: { in: employeeIds }, kind: 'PLANNER', endedAt: null, managementUnitId: { not: unitId },
+      ...(complexCode ? { employee: { complex: complexCode } } : {}) },
+    select: { employeeName: true, managementUnit: { select: { name: true } } },
+    orderBy: { id: 'asc' },
+  });
+  if (conflict) throw new ConflictException(`${conflict.employeeName} đã được phân công tại ${conflict.managementUnit.name}. Kết thúc phân công hiện tại trước khi chọn đơn vị khác.`);
+}
 
 export async function setUnitDepots(tx: Prisma.TransactionClient, unitId: number, complexCode: string, depotIds: number[], mainDepotId?: number | null) {
   const ids = [...new Set(depotIds)];
   if (!ids.length) throw new BadRequestException('Phạm vi phụ trách phải có ít nhất một bãi giữ xe.');
+  if (ids.length > 1 && mainDepotId == null) throw new BadRequestException('Chọn một bãi chính trong danh sách bãi giữ xe.');
+  const primary = mainDepotId ?? ids[0];
+  if (!ids.includes(primary)) throw new BadRequestException('Bãi chính phải nằm trong danh sách bãi của phạm vi.');
   const depots = await tx.operationalLocation.findMany({ where: { id: { in: ids } } });
   if (depots.length !== ids.length || depots.some(depot => depot.type !== 'DEPOT' || depot.complexCode !== complexCode || !depot.active)) {
     throw new BadRequestException('Chọn bãi giữ xe đang hoạt động trong cùng Khu liên hợp.');
   }
-  const primary = mainDepotId || ids[0];
-  if (!ids.includes(primary)) throw new BadRequestException('Bãi chính phải nằm trong danh sách bãi của phạm vi.');
   await tx.managementUnitDepot.deleteMany({ where: { managementUnitId: unitId, depotId: { notIn: ids } } });
   await tx.managementUnitDepot.createMany({ data: ids.map(depotId => ({ managementUnitId: unitId, depotId })), skipDuplicates: true });
   await tx.driverManagementUnit.update({ where: { id: unitId }, data: { mainDepotId: primary } });
@@ -54,15 +68,15 @@ export async function setUnitPersonnel(tx: Prisma.TransactionClient, unitId: num
   } });
 }
 
-export async function syncEmployeePersonnel(tx: Prisma.TransactionClient, employee: { id: number; position: string; isTeamLeader?: boolean; status: string; fullName: string; phone: string }, managementUnitId?: number) {
+export async function syncEmployeePersonnel(tx: Prisma.TransactionClient, employee: { id: number; softwareRole?: string; position: string; isTeamLeader?: boolean; status: string; fullName: string; phone: string; complex?: string }, _managementUnitId?: number) {
+  await tx.unitPersonnelAssignment.updateMany({ where: { employeeId: employee.id, kind: 'PLANNER', endedAt: null,
+    ...(employee.softwareRole !== 'A05' || !employed(employee.status) ? {} : { managementUnit: { complexCode: { not: employee.complex } } }) },
+    data: { endedAt: new Date() } });
   const current = await tx.driverManagementUnit.findMany({ where: { responsibleEmployeeId: employee.id }, orderBy: { id: 'asc' } });
   if (!eligibleUnitPersonnel(employee) || !employed(employee.status)) {
-    for (const unit of current) await setUnitPersonnel(tx, unit.id, null, { expectedEmployeeId: employee.id, reason: 'Nhân viên đổi chức danh hoặc ngưng làm việc' });
+    for (const unit of current) await setUnitPersonnel(tx, unit.id, null, { expectedEmployeeId: employee.id, reason: 'Nhân viên đổi vai trò hoặc ngưng làm việc' });
     return;
   }
-  if (managementUnitId !== undefined) {
-    await setUnitPersonnel(tx, managementUnitId, employee.id, { reason: 'Phân công từ hồ sơ nhân viên' });
-    for (const unit of current) if (unit.id !== managementUnitId) await setUnitPersonnel(tx, unit.id, null, { expectedEmployeeId: employee.id, reason: 'Điều chuyển phạm vi phụ trách từ hồ sơ nhân viên' });
-  }
+  for (const unit of current) if (employee.complex && unit.complexCode !== employee.complex) await setUnitPersonnel(tx, unit.id, null, { expectedEmployeeId: employee.id, reason: 'Nhân viên đổi KLH' });
   await tx.driverManagementUnit.updateMany({ where: { responsibleEmployeeId: employee.id }, data: { managerName: employee.fullName, managerPhone: employee.phone || null } });
 }

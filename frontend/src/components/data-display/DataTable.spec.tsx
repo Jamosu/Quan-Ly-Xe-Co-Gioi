@@ -5,6 +5,24 @@ import { DataTable } from './DataTable';
 afterEach(cleanup);
 
 describe('DataTable server pagination', () => {
+  it('renders only records or one status row for an empty or loading page', () => {
+    const data = [{ id: 1, name: 'Xe A' }, { id: 2, name: 'Xe B' }];
+    const visible = vi.fn();
+    const props = { columns: [{ key: 'name', title: 'Xe' }], data, onVisibleDataChange: visible, showSearch: false, showExport: false, useGlobalFilters: false };
+    const { container, rerender } = render(<DataTable {...props} />);
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(visible).toHaveBeenLastCalledWith(data);
+    expect(container.querySelector('.data-table-pagination')).toHaveTextContent('1–2 / 2 bản ghi');
+    fireEvent.click(screen.getByRole('switch', { name: 'Sắp xếp giảm dần' }));
+    expect(visible).toHaveBeenLastCalledWith([...data].reverse());
+    expect(container.querySelector('tbody tr:last-child')).toHaveTextContent('Xe A');
+    rerender(<DataTable {...props} data={[]} />);
+    expect(screen.getByText('Không có bản ghi phù hợp')).toBeVisible();
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
+    rerender(<DataTable {...props} isLoading />);
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(screen.getByText('Đang tải dữ liệu...')).toBeVisible();
+  });
   it('passes only the current sorted page to header controls and visible-data callbacks', () => {
     const data = Array.from({ length: 65 }, (_, index) => ({ id: index + 1, name: `Xe ${String(index + 1).padStart(2, '0')}` }));
     const visible = vi.fn();

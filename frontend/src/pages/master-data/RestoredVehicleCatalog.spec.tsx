@@ -24,6 +24,24 @@ vi.mock('../../api/client', () => ({ apiClient: {
 afterEach(() => { cleanup(); vi.clearAllMocks(); usePermissions.setState({ userId: '', access: null }); window.history.replaceState({}, '', '/'); });
 const operator = { id: 133, code: 'QLTH-DEMO', role: 'SUPER_ADMIN', username: 'quanly.toanhe', fullName: 'Điều hành' };
 
+it('loads only types and groups for a TCG viewer on open and refresh', async () => {
+  window.history.replaceState({}, '', '/danh-muc/loai-xe');
+  useAppStore.setState({ currentUser: { ...operator, id: 4, role: 'FARM_MANAGER', permissionGroupId: 4 } as any, selectedKLH: 'ALL' });
+  usePermissions.setState({ userId: '4', access: { groupId: 4, groupCode: 'A04', isActive: true, permissions: { catalogs: ['view'], menuCatalogVehicles: ['view'] }, screens: [], actions: {} } });
+  render(<MemoryRouter initialEntries={['/danh-muc/loai-xe']}><VehicleTypesPage reportCatalog /></MemoryRouter>);
+  await screen.findByRole('row', { name: /Máy đào/ });
+  fireEvent(window, new Event('thaco_refresh_current_page'));
+  await screen.findByRole('row', { name: /Máy đào/ });
+  expect(apiService.getVehicleTypes).toHaveBeenCalledTimes(2);
+  expect(apiService.getVehicleTypes).toHaveBeenCalledWith({ catalogSource: 'LP_DP_REPORT', active: true });
+  expect(apiClient.get).toHaveBeenCalledTimes(2);
+  for (const args of vi.mocked(apiClient.get).mock.calls) expect(args).toEqual(['/catalogs', { params: { type: 'VEHICLE_GROUP' } }]);
+  expect(apiService.getManufacturers).not.toHaveBeenCalled();
+  expect(apiService.getModels).not.toHaveBeenCalled();
+  expect(apiService.getVehicleFilterOptions).not.toHaveBeenCalled();
+  expect(screen.queryByTitle('Sửa thông tin chủng loại')).toBeNull();
+});
+
 it('allows a delegated catalog editor to save selected work capabilities while keeping delete restricted', async () => {
   window.history.replaceState({}, '', '/danh-muc/loai-xe');
   useAppStore.setState({ currentUser: { ...operator, id: 3, role: 'FARM_MANAGER', permissionGroupId: 3 } as any, selectedKLH: 'ALL' });
@@ -169,15 +187,16 @@ it('confirms a group move for the reference type alone', async () => {
 it('edits a restored supplier without creating a new ID and leaves failed saves visible', async () => {
   useAppStore.setState({ currentUser: operator, selectedKLH: 'ALL' });
   vi.mocked(apiClient.get).mockImplementation(async (_url, options: any) => ({ data: { data: options?.params?.type === 'SUPPLIER' ? [{ id: 'supplier-old', code: 'SUPPLIER_OLD', type: 'SUPPLIER', name: 'Nhà cung cấp cũ', description: 'Thông tin gốc', status: 'TAM_DUNG' }] : [] } }));
-  vi.mocked(apiClient.post).mockRejectedValueOnce(new Error('Save failed'));
+  vi.mocked(apiClient.put).mockRejectedValueOnce(new Error('Save failed'));
   render(<MemoryRouter initialEntries={['/danh-muc/loai-xe?tab=suppliers']}><VehicleTypesPage /></MemoryRouter>);
   expect(await screen.findByText('Nhà cung cấp cũ')).toBeTruthy();
-  expect(screen.queryByTitle('Xóa lựa chọn')).toBeNull();
+  expect(screen.getByTitle('Xóa lựa chọn')).toBeDisabled();
   fireEvent.click(screen.getByTitle('Chỉnh sửa'));
+  fireEvent.change(screen.getByLabelText('Mã *'), { target: { value: 'NCC01' } });
   fireEvent.change(screen.getByDisplayValue('Nhà cung cấp cũ'), { target: { value: 'Nhà cung cấp đã sửa' } });
   chooseSelect(screen.getByLabelText('Trạng thái'), 'HOAT_DONG');
   fireEvent.click(screen.getByRole('button', { name: 'Cập nhật mục' }));
-  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/catalogs', expect.objectContaining({ id: 'supplier-old', code: 'SUPPLIER_OLD', name: 'Nhà cung cấp đã sửa', status: 'HOAT_DONG', description: 'Thông tin gốc' })));
+  await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith('/catalogs/supplier-old', expect.objectContaining({ metadataJson: { displayCode: 'NCC01' }, id: 'supplier-old', code: 'SUPPLIER_OLD', name: 'Nhà cung cấp đã sửa', status: 'HOAT_DONG', description: 'Thông tin gốc' })));
   expect(await screen.findByRole('button', { name: 'Cập nhật mục' })).toBeTruthy();
   await waitFor(() => expect(screen.getAllByText('Không lưu được danh mục.').length).toBeGreaterThan(0));
   expect(screen.getByText('Nhà cung cấp cũ')).toBeTruthy();

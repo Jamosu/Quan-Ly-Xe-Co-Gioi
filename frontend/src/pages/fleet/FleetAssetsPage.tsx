@@ -1,12 +1,12 @@
 import { PhoneDisclosure } from '../../components/common/PhoneDisclosure';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
-import { useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
+import { fleetProfileTechnicalStatus, useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
 import { ASSET_CODE_LABEL, assetCodeDisplay, vehicleCondition } from '../../utils/fleetReception';
 import { rentalDay, rentalDuration, vietnamToday } from '../../utils/fleetRental';
 import { RentalActionsModal } from '../../components/fleet/RentalActionsModal';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Activity, Boxes, Building2, CalendarClock, CheckCircle2, ChevronDown, Database, FileSpreadsheet, PauseCircle, Plus, RadioTower, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Tractor, Truck, Wrench, X } from 'lucide-react';
+import { Activity, ArrowRightLeft, Boxes, Building2, CalendarClock, CheckCircle2, ChevronDown, Database, FileSpreadsheet, PauseCircle, Plus, RadioTower, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Tractor, Truck, Wrench, X } from 'lucide-react';
 import { apiClient, apiService } from '../../api/client';
 import { canUseScreen, usePermissions } from '../../store/usePermissions';
 import { Badge, BadgeProps } from '../../components/common/Badge';
@@ -21,15 +21,15 @@ import { CatalogItem } from '../../data/catalogData';
 import { VehicleTypeMaster } from '../../types';
 import { useAppStore } from '../../store/useAppStore';
 import { FLEET_ARCHIVED_LABEL, mergeFleetAssets, withFleetStatusNames, FleetAssetRow, fleetDeadlineWarnings, isRentalRetired, rentalContractStatus, summarizeRentalContracts, RENTAL_CONTRACT_LABELS, RentalContractStatus } from '../../utils/fleetAssets';
-import { downloadFleetAssetTemplate, styledFleetAssetWorkbook, AssetKind } from '../../utils/fleetAssetExcel';
+import { buildFleetAssetTemplate, styledFleetAssetWorkbook, AssetKind } from '../../utils/fleetAssetExcel';
 import { CreateFleetAssetModal } from '../../components/fleet/CreateFleetAssetModal';
 import { FleetAssetImportButton } from '../../components/fleet/FleetAssetImportButton';
 import { fleetImportUnits } from '../../utils/fleetImportReferences';
 import { parseEquipmentTab } from '../../utils/equipmentNavigation';
 import { VehiclesPage } from './VehiclesPage';
 import { EquipmentPage } from './EquipmentPage';
-import { Modal } from '../../components/common/Modal';
-import { FleetSummaryCards, InspectionSummaryCards, RentalContractSummaryCards } from '../../components/fleet/FleetSummaryCards';
+import { FleetStatusModal } from '../../components/fleet/FleetStatusModal';
+import { FleetSummaryCards, FleetTechnicalStatusCards, InspectionSummaryCards, RentalContractSummaryCards } from '../../components/fleet/FleetSummaryCards';
 import { matchesFleetMetric, summarizeFleet, FleetFilterId, FleetGroupKind, FleetMetricId, fleetOperatingLabels, isEquipmentAttached } from '../../utils/fleetSummary';
 import './fleet-assets.css';
 
@@ -38,14 +38,14 @@ const isArchivedAsset = (row: FleetAssetRow) => row.state === 'paused' || isRent
 
 
 
-export const FleetAssetsPage: React.FC = () => {
+export const FleetAssetsPage: React.FC<{ defaultCollapsed?: boolean }> = ({ defaultCollapsed }) => {
   const statusNames = useFleetStatusCatalog(state => state.names);
 const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
   { value: 'active', label: fleetOperatingLabels.ACTIVE },
   { value: 'idle', label: fleetOperatingLabels.READY },
-  { value: 'maintenance', label: fleetOperatingLabels.MAINTENANCE },
-  { value: 'repair', label: fleetOperatingLabels.REPAIR },
-  { value: 'workshop', label: fleetOperatingLabels.WORKSHOP },
+  { value: 'maintenance', label: fleetProfileTechnicalStatus.BAO_DUONG },
+  { value: 'repair', label: fleetProfileTechnicalStatus.SUA_CHUA },
+  { value: 'workshop', label: fleetProfileTechnicalStatus.DANG_XU_LY_XUONG },
   { value: 'paused', label: FLEET_ARCHIVED_LABEL },
 ];
   const location = useLocation();
@@ -55,7 +55,7 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
   const [rentalFilter, setRentalFilter] = useState<Exclude<RentalContractStatus, 'RETIRED'> | 'ALL'>('ALL');
   const phone = usePhoneLayout();
   const [showMobileOverview, setShowMobileOverview] = useState(false);
-  const [hiddenOverview, setHiddenOverview] = useState<string[]>([]);
+  const [hiddenOverview, setHiddenOverview] = useState<string[]>(defaultCollapsed ? ['groups', 'operation', 'rental', 'inspection', 'maintenance'] : []);
   const overviewToggle = (key: string, title: string) => <button
     type="button"
     aria-label={`${hiddenOverview.includes(key) ? 'Hiện' : 'Ẩn'} ${title}`}
@@ -66,11 +66,13 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
   >{hiddenOverview.includes(key) ? 'Hiện' : 'Ẩn'} <ChevronDown aria-hidden="true" size={14} /></button>;
   const [warningDay, setWarningDay] = useState(() => vietnamToday());
   useEffect(() => { const timer = window.setInterval(() => setWarningDay(vietnamToday()), 60_000); return () => window.clearInterval(timer); }, []);
+  const [statusAsset, setStatusAsset] = useState<FleetAssetRow | null>(null);
   const [rentalAction, setRentalAction] = useState<{ row: FleetAssetRow; action: 'renew' | 'pause' } | null>(null);
   const [params, setParams] = useSearchParams();
   const complex = useAppStore((state) => state.selectedKLH);
   const region = useAppStore((state) => state.selectedRegion);
   const user = useAppStore((state) => state.currentUser);
+  const workshopView = params.get('list') === 'workshop';
   const group = params.get('group') || 'ALL';
   const manufacturer = params.get('manufacturer');
   const model = params.get('model');
@@ -104,8 +106,20 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
   const [showAdvancedFilter, setShowAdvancedFilter] = useState(false);
   const [active, setActive] = useState<{ type: 'VEHICLE' | 'IMPLEMENT'; id?: number; scope?: 'FLEET' | 'OTHER'; action: 'view' | 'edit' | 'create' } | null>(null);
   const [creating, setCreating] = useState(false);
-  const showArchived = stateFilter === 'paused';
+  const showArchived = !workshopView && stateFilter === 'paused';
+  const setListView = (showWorkshop: boolean) => {
+    if (showWorkshop === workshopView) return;
+    const next = new URLSearchParams(params);
+    if (showWorkshop) next.set('list', 'workshop');
+    else next.delete('list');
+    setParams(next);
+  };
+  const toggleWorkshopView = () => {
+    setStateFilter('ALL');
+    setListView(!workshopView);
+  };
   const selectStateFilter = (next: FleetFilterId) => {
+    setListView(false);
     setStateFilter(next);
     if (next === 'paused') setRentalFilter('ALL');
   };
@@ -128,11 +142,11 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
     else if (key === 'unassigned') setAllocationFilter(allocationFilter === 'UNASSIGNED' ? 'ALL' : 'UNASSIGNED');
     else selectStateFilter(stateFilter === key ? 'ALL' : key);
   };
-  const summarySelected = stateFilter !== 'ALL' ? stateFilter : gpsFilter === 'WITH' ? 'gps' : allocationFilter === 'UNASSIGNED' ? 'unassigned' : gpsFilter !== 'ALL' || inspectionFilter !== 'ALL' || allocationFilter !== 'ALL' ? '' : 'ALL';
+  const summarySelected = stateFilter !== 'ALL' ? stateFilter : gpsFilter === 'WITH' ? 'gps' : allocationFilter === 'UNASSIGNED' ? 'unassigned' : gpsFilter !== 'ALL' || inspectionFilter !== 'ALL' || workshopView || allocationFilter !== 'ALL' ? '' : 'ALL';
   usePermissions();
   const permissionScreen = rented ? 'rental' : 'fleet';
   const canReviewAllSources = location.pathname === '/doi-xe' && canUseScreen('rental');
-  const namedAssetRows = useMemo(() => withFleetStatusNames(assetRows), [assetRows, statusNames]);
+  const namedAssetRows = useMemo(() => withFleetStatusNames(assetRows, true), [assetRows, statusNames]);
   const rows = useMemo(() => namedAssetRows.filter(row => row.ownership === ownership), [namedAssetRows, ownership]);
   const currentRows = useMemo(() => rows.filter(row => !isArchivedAsset(row)), [rows]);
   const canEditVehicle = ['SUPER_ADMIN', 'DISPATCHER', 'FARM_MANAGER', 'WORKSHOP_MANAGER'].includes(user?.role || '') && canUseScreen(permissionScreen,'edit');
@@ -194,7 +208,8 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
     : rows.filter(row => group === 'ALL' || row.group === group), [rows, group, missingGroupRows]);
   const currentInGroup = useMemo(() => inGroup.filter(row => !isArchivedAsset(row)), [inGroup]);
   const archivedInGroup = useMemo(() => inGroup.filter(isArchivedAsset), [inGroup]);
-  const visibleInGroup = showArchived ? archivedInGroup : currentInGroup;
+  const workshopRows = useMemo(() => currentInGroup.filter(row => row.state === 'workshop'), [currentInGroup]);
+  const visibleInGroup = workshopView ? workshopRows : showArchived ? archivedInGroup : currentInGroup;
   const typeOptions = useMemo(() => Array.from(new Map([
     ...vehicleTypes.filter((item) => group === 'ALL' || item.assetGroup === group).map((item) => ({ value: item.code, label: item.name })),
     ...categories.filter((item) => !vehicleTypes.some(type => type.code === item.code) && (group === 'ALL' || item.metadataJson?.assetGroup === group)).map((item) => ({ value: item.code, label: item.name })),
@@ -222,7 +237,7 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
       (typeFilter === 'ALL' || row.typeCode === typeFilter || row.vehicle?.categoryCode === typeFilter) &&
       (unitFilter === 'ALL' || row.assignedUnit === unitFilter) &&
       matchesFleetMetric(row, groupKindFilter) &&
-      (showArchived || matchesFleetMetric(row, stateFilter)) &&
+      (showArchived || workshopView || matchesFleetMetric(row, stateFilter)) &&
       (gpsFilter === 'ALL' || row.hasGps === (gpsFilter === 'WITH')) &&
       matchesFleetMetric(row, inspectionFilter) &&
       (allocationFilter === 'ALL' || row.unassigned === (allocationFilter === 'UNASSIGNED')) &&
@@ -240,7 +255,7 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
       (equipmentTab === 'all' || (!!row.implement && (equipmentTab === 'attached' ? isEquipmentAttached(row.implement) : equipmentTab === 'in_depot' ? row.state === 'ready' && !isEquipmentAttached(row.implement) : row.state === equipmentTab))) &&
       (!term || [row.code, row.name, row.plate, row.typeName, row.assignedUnit, row.location, row.manager, row.phone, row.oldCode, row.bravoCode].filter(Boolean).some(v => normalizeSearch(String(v)).includes(term)))
     );
-  }, [visibleInGroup, reviewOnly, warningDay, typeFilter, unitFilter, groupKindFilter, showArchived, stateFilter, gpsFilter, inspectionFilter, allocationFilter, manufacturer, model, origin, linkedUnit, linkedVehicle, equipmentTab, rented, rentalFilter, nameSearch, colCode, colTechnical, colLocation, colYear, colManager, colPhone]);
+  }, [visibleInGroup, reviewOnly, warningDay, typeFilter, unitFilter, groupKindFilter, showArchived, stateFilter, gpsFilter, inspectionFilter, workshopView, allocationFilter, manufacturer, model, origin, linkedUnit, linkedVehicle, equipmentTab, rented, rentalFilter, nameSearch, colCode, colTechnical, colLocation, colYear, colManager, colPhone]);
   const closeProfile = () => { setActive(null); const next = new URLSearchParams(params);['assetId', 'assetType', 'view'].forEach((key) => next.delete(key)); setParams(next, { replace: true }); };
   const openProfile = (row: FleetAssetRow, action: 'view' | 'edit') => {
     if (!rented && row.ownership === 'THUÊ') {
@@ -258,23 +273,30 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
     try { await apiClient.delete(`/${row.assetType === 'VEHICLE' ? 'vehicles' : 'implements'}/${row.assetId}`, { data: { reason } }); await load(); }
     catch (err: any) { setError(err.response?.data?.message || 'Không thể loại biên hồ sơ.'); }
   };
-  const downloadTemplate = async (kind: AssetKind | 'ALL') => {
-    try {
+  const loadTemplate = async (kind: AssetKind | 'ALL') => {
       const referenceTypes=['VEHICLE_ORIGIN','SUPPLIER','COMPANY_OWNER','PURCHASE_CONDITION','FUEL_TYPE','METER_STATUS','COMPLEX', ...(ownership === 'THUÊ' ? ['RENTAL_CONTRACTOR'] : [])];
       const [units,manufacturers,models,...catalogs]=await Promise.all([fleetImportUnits(complex),apiClient.get('/vehicles/manufacturers/list'),apiClient.get('/vehicles/models/list'),...referenceTypes.map(type=>apiClient.get('/catalogs',{params:{type}}))]);
       const items=(response:any)=>response.data?.data||response.data;
       const references={MANUFACTURER:items(manufacturers).filter(item=>item.active!==false),MODEL:items(models).filter(item=>item.active!==false),...Object.fromEntries(referenceTypes.map((type,index)=>[type,items(catalogs[index]).filter(item=>item.status==='HOAT_DONG')]))};
-      await downloadFleetAssetTemplate(kind,vehicleTypes,categories,ownership,groups,units,references,rows);
+      return buildFleetAssetTemplate(kind,vehicleTypes,categories,ownership,groups,units,references,rows);
+  };
+  const downloadTemplate = async (kind: AssetKind | 'ALL') => {
+    try {
+      const { book, filename } = await loadTemplate(kind);
+      const url = URL.createObjectURL(new Blob([await book.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
     catch { setError('Không tải được file mẫu. Vui lòng thử lại.'); }
   };
 
   const activeFilterCount = [
+    workshopView,
     reviewOnly,
     typeFilter !== 'ALL',
     unitFilter !== 'ALL',
     groupKindFilter !== 'ALL',
-    stateFilter !== 'ALL',
+    !workshopView && stateFilter !== 'ALL',
     gpsFilter !== 'ALL',
     inspectionFilter !== 'ALL',
     allocationFilter !== 'ALL',
@@ -301,7 +323,13 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
     setColYear('');
     setColManager('');
     setColPhone('');
-    if (group !== 'ALL') selectGroup('ALL');
+    if (group !== 'ALL' || workshopView || params.has('category')) {
+      const next = new URLSearchParams(params);
+      next.delete('group');
+      next.delete('category');
+      next.delete('list');
+      setParams(next);
+    }
   };
 
   const statusColumn: Column<FleetAssetRow> = {
@@ -327,14 +355,14 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
   const deadlineColumn: Column<FleetAssetRow> = {
     key: 'deadlineWarnings', title: 'CẢNH BÁO HẠN',
     render: row => {
-      const warnings = isArchivedAsset(row) ? [] : fleetDeadlineWarnings(row, new Date(`${warningDay}T00:00:00+07:00`));
+      const warnings = isArchivedAsset(row) ? [] : fleetDeadlineWarnings(row, new Date(`${warningDay}T00:00:00+07:00`), false);
       return warnings.length ? <div className="flex flex-wrap gap-1">{warnings.map(item => <Badge key={item.label} variant={item.variant}>{item.label}</Badge>)}</div> : '—';
     },
   };
   const ending: Column<FleetAssetRow>[] = [statusColumn,
     { key: 'user', title: 'USER', width: '50px', render: (row) => <AuditUserPopover createdDate={row.createdAt || 'Chưa có dữ liệu'} updatedDate={row.updatedAt || 'Chưa có dữ liệu'} createdUser={'Chưa có dữ liệu'} updatedUser={'Chưa có dữ liệu'} /> },
     {
-      key: 'actions', title: 'TÁC VỤ', width: rented ? '140px' : '100px', render: (row) => (
+      key: 'actions', title: 'TÁC VỤ', width: '100px', className: 'fleet-asset-actions', render: (row) => (
         <div className="flex items-center gap-1">
           <TableRowActions
             onView={() => openProfile(row, 'view')}
@@ -346,6 +374,16 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
             disabledDelete={!!row.liquidated}
             deleteTitle={row.liquidated ? 'Đã loại biên' : 'Loại biên'}
           />
+          {!row.liquidated && row.ownership === ownership && canUseScreen(permissionScreen, 'status') &&
+            <button
+              type="button"
+              className="fleet-status-action rounded p-1 transition-colors"
+              onClick={() => setStatusAsset(row)}
+              aria-label="Đổi trạng thái"
+              title="Đổi trạng thái"
+            >
+              <ArrowRightLeft aria-hidden="true" className="h-4 w-4" />
+            </button>}
           {rented && !isRentalRetired(row) && (row.assetType === 'VEHICLE' ? canEditVehicle : canEditImplement) && (
             <>
               <button
@@ -411,7 +449,7 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
       const exportRows = showArchived
         ? exported.map(row => ({ ...row, operatingState: undefined, status: FLEET_ARCHIVED_LABEL }))
         : exported;
-      const workbook = await styledFleetAssetWorkbook(exportRows, label, canReviewAllSources && exported.some(row => row.ownership === 'THUÊ') ? undefined : ownership);
+      const workbook = await styledFleetAssetWorkbook(exportRows, label, canReviewAllSources && exported.some(row => row.ownership === 'THUÊ') ? undefined : ownership, true);
       const scope = rented ? 'Thue' : exported.some(row => row.ownership === 'THUÊ') ? 'Tong_hop' : 'KLH';
       const buffer = await workbook.xlsx.writeBuffer();
       await advance('download');
@@ -424,9 +462,9 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
 
   return <div className="space-y-3 sm:space-y-4">
     <h1 className="sr-only">{rented ? 'Quản lý Xe & MMTB thuê' : 'Quản lý Xe & MMTB'}</h1>
-    {phone && <Button type="button" variant="outline" className="w-full" aria-expanded={showMobileOverview}
+    {!defaultCollapsed && phone && <Button type="button" variant="outline" className="w-full" aria-expanded={showMobileOverview}
       onClick={() => setShowMobileOverview(value => !value)}>Tổng quan Xe/MMTB</Button>}
-    <section aria-label="Tổng quan Xe/MMTB" aria-busy={loading} className="fleet-assets-overview" hidden={phone && !showMobileOverview}>
+    <section aria-label="Tổng quan Xe/MMTB" aria-busy={loading} className="fleet-assets-overview" hidden={!defaultCollapsed && phone && !showMobileOverview}>
       <section className="fleet-assets-panel">
         <header className="fleet-assets-panel-heading">
           <h2><Boxes aria-hidden="true" />Nhóm danh mục Xe & MMTB</h2>
@@ -491,21 +529,21 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
           {overviewToggle('operation', 'Tình trạng vận hành')}
         </header>
         <div id="fleet-overview-operation" hidden={hiddenOverview.includes('operation')}>
-          <FleetSummaryCards summary={summary} loading={loading} error={error} selected={summarySelected} onSelect={selectSummary} groupKindFilter={groupKindFilter} archivedCount={archivedInGroup.length} omitInspection />
+          <FleetSummaryCards summary={summary} loading={loading} error={error} selected={summarySelected} onSelect={selectSummary} groupKindFilter={groupKindFilter} archivedCount={archivedInGroup.length} omitInspection omitWorkshopCards />
         </div>
       </section>
+      {rented && (
+        <section aria-label="Tình trạng hợp đồng thuê" className="fleet-assets-panel">
+          <header className="fleet-assets-panel-heading">
+            <h2><CalendarClock aria-hidden="true" />Tình trạng hợp đồng thuê</h2>
+            {overviewToggle('rental', 'Tình trạng hợp đồng thuê')}
+          </header>
+          <div id="fleet-overview-rental" hidden={hiddenOverview.includes('rental')}>
+            <RentalContractSummaryCards summary={rentalSummary} loading={loading} error={error} selected={selectedRentalFilter} onSelect={key => selectRentalFilter(selectedRentalFilter === key ? 'ALL' : key)} />
+          </div>
+        </section>
+      )}
       <div className="fleet-assets-deadlines">
-        {rented && (
-          <section aria-label="Tình trạng hợp đồng thuê" className="fleet-assets-panel">
-            <header className="fleet-assets-panel-heading">
-              <h2><CalendarClock aria-hidden="true" />Tình trạng hợp đồng thuê</h2>
-              {overviewToggle('rental', 'Tình trạng hợp đồng thuê')}
-            </header>
-            <div id="fleet-overview-rental" hidden={hiddenOverview.includes('rental')}>
-              <RentalContractSummaryCards summary={rentalSummary} loading={loading} error={error} selected={selectedRentalFilter} onSelect={key => selectRentalFilter(selectedRentalFilter === key ? 'ALL' : key)} />
-            </div>
-          </section>
-        )}
         <section aria-label="Hạn đăng kiểm / Kiểm định" className="fleet-assets-panel">
           <header className="fleet-assets-panel-heading">
             <h2><ShieldCheck aria-hidden="true" />Hạn đăng kiểm / Kiểm định</h2>
@@ -513,6 +551,20 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
           </header>
           <div id="fleet-overview-inspection" hidden={hiddenOverview.includes('inspection')}>
             <InspectionSummaryCards summary={summary} inspectionTotal={summary.inspection} loading={loading} error={error} selected={inspectionFilter === 'inspectionUnknown' ? 'unknown' : inspectionFilter} onSelect={key => { const next = (key === 'unknown' ? 'inspectionUnknown' : key) as FleetFilterId; setInspectionFilter(inspectionFilter === next ? 'ALL' : next); }} />
+          </div>
+        </section>
+        <section aria-label="Sửa chữa / bảo dưỡng" className="fleet-assets-panel">
+          <header className="fleet-assets-panel-heading">
+            <h2><Wrench aria-hidden="true" />Sửa chữa / bảo dưỡng</h2>
+            {overviewToggle('maintenance', 'Sửa chữa / bảo dưỡng')}
+          </header>
+          <div id="fleet-overview-maintenance" hidden={hiddenOverview.includes('maintenance')}>
+            <FleetTechnicalStatusCards counts={{ maintenance: summary.maintenance, repair: summary.repair, workshop: workshopRows.length }}
+              loading={loading} error={error} selected={workshopView ? 'workshop' : stateFilter}
+              onSelect={key => {
+                if (key === 'workshop') toggleWorkshopView();
+                else selectStateFilter(stateFilter === key ? 'ALL' : key);
+              }} />
           </div>
         </section>
       </div>
@@ -735,7 +787,7 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
         {canCreate && <Button icon={<Plus className="h-4 w-4" />} disabled={loading || !!error} onClick={() => setCreating(true)}>Thêm Xe/MMTB</Button>}
         <PhoneDisclosure label="Tệp Xe/MMTB"><div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" icon={<FileSpreadsheet className="h-4 w-4" />} disabled={loading || !!error} onClick={() => void downloadTemplate('ALL')}>File mẫu Xe/MMTB</Button>
-        {canCreate && canUseScreen(permissionScreen,'import') && <FleetAssetImportButton key={`assets-${complex}-${ownership}`} kind="ALL" complex={complex} types={vehicleTypes} categories={categories} ownership={ownership} disabled={loading || !!error} onSaved={load} />}
+        {canCreate && canUseScreen(permissionScreen,'import') && <FleetAssetImportButton key={`assets-${complex}-${ownership}`} kind="ALL" complex={complex} types={vehicleTypes} categories={categories} ownership={ownership} disabled={loading || !!error} onSaved={load} loadTemplate={() => loadTemplate('ALL')} />}
         </div></PhoneDisclosure>
 
         <span className="order-first mr-auto text-xs text-slate-500">
@@ -746,10 +798,15 @@ const FLEET_STATUS_OPTIONS: { value: FleetFilterId; label: string }[] = [
 
     {rented && !showArchived && currentRows.some(row => rentalContractStatus(row) === 'EXPIRED') && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Có {currentRows.filter(row => rentalContractStatus(row) === 'EXPIRED').length} tài sản hết hạn thuê. Chọn Gia hạn hoặc Tạm dừng thuê ở cột Tác vụ để xử lý.</p>}
     {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
-    <DataTable key={`${group}-${typeFilter}-${unitFilter}-${groupKindFilter}-${stateFilter}-${gpsFilter}-${inspectionFilter}-${allocationFilter}-${rentalFilter}-${nameSearch}`} title={showArchived ? 'Hồ sơ Xe & MMTB đã loại biên' : group === MISSING_FLEET_GROUP.value ? "Xe & MMTB chưa có nhóm danh mục" : rented ? "Danh sách Xe & MMTB thuê ngoài" : "Danh sách Xe & MMTB KLH"} subtitle={group === 'ALL' ? 'Trong phạm vi được cấp quyền' : label(group)} columns={[...identity, ...details, ...rentalColumns, deadlineColumn, ...ending]} primaryColumns={['code', 'name', 'plate', 'assignedUnit', 'deadlineWarnings', ...(rented ? ['rentalContractor', 'rentalContractNumber', 'rentalPeriod'] : [])]} data={filtered} isLoading={loading} useGlobalFilters={false} showSearch={false} minWidth={2600} compact onExport={group === MISSING_FLEET_GROUP.value && canReviewAllSources && !canUseScreen('rental', 'export') ? undefined : exportExcel} exportHasDownloadStep exportLabel="Xuất Excel" />
+    <DataTable key={`${workshopView}-${group}-${typeFilter}-${unitFilter}-${groupKindFilter}-${stateFilter}-${gpsFilter}-${inspectionFilter}-${allocationFilter}-${rentalFilter}-${nameSearch}`} title={workshopView ? 'Xe đi sửa chữa / bảo dưỡng' : showArchived ? 'Hồ sơ Xe & MMTB đã loại biên' : group === MISSING_FLEET_GROUP.value ? "Xe & MMTB chưa có nhóm danh mục" : rented ? "Danh sách Xe & MMTB thuê ngoài" : "Danh sách Xe & MMTB KLH"} subtitle={group === 'ALL' ? 'Trong phạm vi được cấp quyền' : label(group)} columns={[...identity, ...details, ...rentalColumns, deadlineColumn, ...ending]} primaryColumns={['code', 'name', 'plate', 'assignedUnit', 'deadlineWarnings', ...(rented ? ['rentalContractor', 'rentalContractNumber', 'rentalPeriod'] : [])]} data={filtered} isLoading={loading} useGlobalFilters={false} showSearch={false} minWidth={2600} compact onExport={group === MISSING_FLEET_GROUP.value && canReviewAllSources && !canUseScreen('rental', 'export') ? undefined : exportExcel} exportHasDownloadStep exportLabel="Xuất Excel" />
     {canCreate && creating && <CreateFleetAssetModal existingAssets={namedAssetRows} groups={groups} vehicleTypes={vehicleTypes} categories={categories} defaultGroup={group === MISSING_FLEET_GROUP.value ? 'ALL' : group} ownership={ownership} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); void load(); }} />}
     {active?.type === 'VEHICLE' && <VehiclesPage key={`${active.id}-${active.action}`} profileOnly groups={groups} defaultOwnership={ownership} profileId={active.id} profileAction={active.action} assetScope={active.scope} onProfileClose={closeProfile} onProfileSaved={() => { closeProfile(); void load(); }} />}
     {active?.type === 'IMPLEMENT' && <EquipmentPage key={`${active.id}-${active.action}`} profileOnly groups={groups} defaultOwnership={ownership} profileId={active.id} profileAction={active.action} onProfileClose={closeProfile} onProfileSaved={() => { closeProfile(); void load(); }} />}
+    {statusAsset && <FleetStatusModal
+      asset={statusAsset}
+      onClose={() => setStatusAsset(null)}
+      onSaved={() => { setStatusAsset(null); void load(); }}
+    />}
     {rentalAction && <RentalActionsModal asset={rentalAction.row} action={rentalAction.action} onClose={() => { setRentalAction(null); const next = new URLSearchParams(params); next.delete('rentalAction'); next.delete('assetId'); setParams(next, { replace: true }); }} onSaved={() => void load()} />}
   </div>;
 };

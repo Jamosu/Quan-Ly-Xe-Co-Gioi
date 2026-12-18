@@ -1,7 +1,7 @@
-name: fleet
+name: fleet-public
 services:
   db:
-    image: mysql:8.4
+    image: mariadb:10.11
     restart: unless-stopped
     environment:
       MYSQL_DATABASE: fleet
@@ -11,7 +11,7 @@ services:
     volumes:
       - db:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 5s
       retries: 30
   api:
@@ -19,16 +19,24 @@ services:
       context: .
       target: api
     restart: unless-stopped
+    env_file: ./.fleet/integrations.env
     environment:
       DATABASE_URL: mysql://fleet:${DB_PASS:?}@db:3306/fleet
       JWT_SECRET: ${JWT_SECRET:?}
       JWT_EXPIRES_IN: 7d
       CORS_ORIGIN: https://${HOST_IP:?}:3120
+      BACKEND_APPLICATION: FLEET
+      ALLOW_DEMO_AUTH: 'false'
+      GPS_HISTORY_PURGE_AFTER_TWO_MONTHS: 'false'
+      FLEET_HRM_DIRECTORY_FILE: /app/config/hrm.json
       PORT: "3001"
     depends_on:
       db:
         condition: service_healthy
     volumes:
+      - runtime:/app/var
+      - ./.fleet/config:/app/config:ro
+      - ./.fleet/references:/app/docs/references:ro
       - uploads:/app/uploads
   web:
     build:
@@ -41,9 +49,13 @@ services:
       - "${HOST_IP:?}:3120:3120"
     volumes:
       - tls:/data
+      - ./.fleet/guide:/srv/user-guide:ro
+      - ./.fleet/driver:/etc/fleet-driver:ro
+      - ./.fleet/login:/etc/fleet-login:ro
     depends_on:
       - api
 volumes:
   db:
+  runtime:
   uploads:
   tls:

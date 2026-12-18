@@ -40,7 +40,7 @@ const exportStatusLabels = new Map([
   ['Hư hỏng', 'Hư hỏng / Cần sửa chữa'],
 ]);
 
-export function fleetAssetWorkbook(rows: FleetAssetRow[], groupLabel: (code: string) => string, ownership?: 'KLH' | 'THUÊ') {
+export function fleetAssetWorkbook(rows: FleetAssetRow[], groupLabel: (code: string) => string, ownership?: 'KLH' | 'THUÊ', profileStatuses = false) {
   const book = XLSX.utils.book_new();
   const headers = ['STT', 'MÃ XE/MMTB', 'TÊN XE/MMTB', 'BIỂN SỐ', 'NHÓM DANH MỤC', 'LOẠI XE/MMTB', 'KHU LIÊN HỢP', 'ĐƠN VỊ SỬ DỤNG', 'NƠI TẬP KẾT', 'NGƯỜI PHỤ TRÁCH', 'SĐT', 'MÃ CŨ', 'MÃ BRAVO', 'MÃ TÀI SẢN', 'NHÃN HIỆU', 'MODEL', 'XUẤT XỨ', 'NĂM SẢN XUẤT', 'SỐ KHUNG', 'SỐ MÁY', 'GIỜ MÁY', 'ODO KM', 'HẠN KIỂM ĐỊNH', 'TRẠNG THÁI', 'CHẾ ĐỘ THIẾT BỊ'];
   const data = rows.map((r, i) => {
@@ -49,7 +49,7 @@ export function fleetAssetWorkbook(rows: FleetAssetRow[], groupLabel: (code: str
       r.manager, r.phone, r.oldCode, r.bravoCode, r.assetCode, r.manufacturer, r.modelName, r.origin,
       r.year, r.frame, r.engine, r.hours, r.km,
       r.inspectionExpiryDate ? new Date(r.inspectionExpiryDate).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '',
-      r.operatingState && !r.liquidated && !isLiquidatedAssignedUnit(r.implement?.assignedUnitCode) ? fleetOperatingLabels[r.operatingState] : exportStatusLabels.get(r.status) ?? r.status, r.implement?.usageMode,
+      profileStatuses ? r.status : r.operatingState && !r.liquidated && !isLiquidatedAssignedUnit(r.implement?.assignedUnitCode) ? fleetOperatingLabels[r.operatingState] : exportStatusLabels.get(r.status) ?? r.status, r.implement?.usageMode,
     ];
     return Object.fromEntries(headers.map((header, index) => [header, values[index] ?? '']));
   });
@@ -67,7 +67,7 @@ export function fleetAssetWorkbook(rows: FleetAssetRow[], groupLabel: (code: str
   headers.push('GHI NHẬN KỸ THUẬT', 'CẢNH BÁO HẠN');
   data.forEach((row, index) => {
     row['GHI NHẬN KỸ THUẬT'] = rows[index].vehicle?.conditionStatus || '';
-    row['CẢNH BÁO HẠN'] = fleetDeadlineWarnings(rows[index]).map(item => item.label).join('; ');
+    row['CẢNH BÁO HẠN'] = fleetDeadlineWarnings(rows[index], undefined, !profileStatuses).map(item => item.label).join('; ');
   });
   headers.push('THUỘC', 'SỐ HỢP ĐỒNG THUÊ', 'ĐƠN VỊ CHO THUÊ XE', 'NGÀY BẮT ĐẦU THUÊ', 'NGÀY KẾT THÚC THUÊ', 'TRẠNG THÁI THUÊ');
   data.forEach((row, index) => Object.assign(row, { 'THUỘC': rows[index].ownership || '', 'SỐ HỢP ĐỒNG THUÊ': rows[index].rentalContractNumber || '', 'ĐƠN VỊ CHO THUÊ XE': rows[index].rentalContractor || '', 'NGÀY BẮT ĐẦU THUÊ': rows[index].rentalStartDate?.slice(0, 10) || '', 'NGÀY KẾT THÚC THUÊ': rows[index].rentalEndDate?.slice(0, 10) || '', 'TRẠNG THÁI THUÊ': rows[index].rentalState === 'PAUSED' ? 'Tạm dừng thuê' : rows[index].rentalState === 'ACTIVE' ? 'Chưa tạm dừng' : '' }));
@@ -125,6 +125,12 @@ export async function styledFleetAssetWorkbook(...args: Parameters<typeof fleetA
 }
 
 export const assetFieldLabel = (field: string, kind: AssetKind) => getOperationalTemplateDefinition(kind).columns.find(c => c.field === field)?.header.replace(' (*)', '') || ({ unit: 'Khu liên hợp', status: 'Trạng thái khi tạo', vehicleTypeId: 'ID chủng loại', sourceGroup: 'Nhóm tài sản', assetType: 'Loại hồ sơ' } as Record<string, string>)[field] || Object.entries(aliases).find(([, value]) => value === field)?.[0] || field;
+export function assetImportField(header: string, kind: AssetKind) {
+  const definition = getOperationalTemplateDefinition(kind);
+  const field = definition.columns.find(column => excelHeader(column.header) === excelHeader(header))?.field
+    || Object.entries(aliases).find(([label]) => excelHeader(label) === excelHeader(header))?.[1] || header;
+  return { key: header, sourceKey: ({ groupLabel: 'assetGroup', typeLabel: 'category' } as Record<string, string>)[field] || field, label: header, aliases: [field, assetFieldLabel(field, kind), ...(['manufacturer', 'brand'].includes(field) ? ['Hãng sản xuất'] : []), ...Object.entries(aliases).filter(([, value]) => value === field).map(([label]) => label)] };
+}
 
 const templateRows = 50;
 const catalogTabs: Record<string, { sheet: string; label: string }> = {
@@ -409,11 +415,17 @@ export async function readFleetAssetFile(file: File, kind: AssetKind) {
   if (!inputFields.has('category') && !inputFields.has('typeLabel')) throw new Error('File thiếu cột Mã chủng loại hoặc Loại Xe/MMTB.');
   return worksheetRows(sheet).map(({ line, values }) => {
     const source: Record<string, unknown> = {};
+    const parseErrors: string[] = [];
+    const parseFieldErrors: Record<string, string[]> = {};
     for (const [header, value] of Object.entries(values)) {
       const field = fields.get(excelHeader(header));
       if (!field) continue;
       const text = typeof value === 'string' ? excelText(value) : value;
-      if (source[field] != null && source[field] !== '' && text != null && text !== '' && String(source[field]) !== String(text)) throw new Error(`Dòng ${line}: các cột cùng nghĩa ${assetFieldLabel(field, kind)} có giá trị khác nhau.`);
+      if (source[field] != null && source[field] !== '' && text != null && text !== '' && String(source[field]) !== String(text)) {
+        const message = `Các cột cùng nghĩa ${assetFieldLabel(field, kind)} có giá trị khác nhau.`;
+        parseErrors.push(message); (parseFieldErrors[field] ||= []).push(message);
+        continue;
+      }
       // Older templates contained both contractor aliases; an empty alias must not erase a supplied value.
       if (source[field] == null || source[field] === '' || text != null && text !== '') source[field] = text;
     }
@@ -427,6 +439,6 @@ export async function readFleetAssetFile(file: File, kind: AssetKind) {
       source.gatheringLocation ??= source.currentLocationName;
       source.brand ??= source.manufacturer; source.model ??= source.modelName; source.year ??= source.manufactureYear;
     }
-    return { line, source, original: values };
+    return { line, source, original: values, parseErrors, parseFieldErrors };
   }).filter(({ source }) => !String(source.code || '').startsWith('<'));
 }

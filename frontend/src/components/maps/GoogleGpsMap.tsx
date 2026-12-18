@@ -1,4 +1,3 @@
-import { playbackTimeLabel } from '../../utils/gpsMapLabels';
 import React, { useEffect, useRef, useState } from 'react';
 import type { GpsMapLayerId } from '../../api/gpsApi';
 import type { FleetGpsMapProps } from './FleetGpsMap';
@@ -6,7 +5,9 @@ import { vehicleIconContent } from '../../utils/vehicleIcons';
 import { validPoint } from '../../utils/gpsPresentation';
 import { gpsFollowOffset, GpsFollowState, nextGpsFollowState } from '../../utils/gpsFollow';
 import { fenceLabelPoint, fenceLabelsVisible, fenceMapStyle } from '../../utils/gpsGeofences';
-import { placeMapLabels } from '../../utils/gpsMapLabels';
+import { placeMapLabels, playbackTimeLabel } from '../../utils/gpsMapLabels';
+import { kmzGeoJson } from './useKmzOverlays';
+import { bindGpsPopupDrag } from './gpsPopupDrag';
 
 let sdk: Promise<typeof google> | undefined;
 function loadGoogleMaps(key: string) {
@@ -26,12 +27,17 @@ function loadGoogleMaps(key: string) {
 }
 export const googleMapType = (layer: GpsMapLayerId) => layer === 'GOOGLE_TERRAIN' ? 'terrain' : layer === 'GOOGLE_SATELLITE' ? 'satellite' : layer === 'GOOGLE_HYBRID' ? 'hybrid' : 'roadmap';
 const empty: never[] = [];
-export const GoogleGpsMap: React.FC<FleetGpsMapProps & { layer: GpsMapLayerId; apiKey: string }> = ({ apiKey, layer, markers = empty, regions = empty, path = empty, progressPath, selectedId, followSelected, onSelect, onMapClick, fitKey = '', className, selectedRegionId, onRegionSelect, focusRegion, preserveViewport }) => {
+export const GoogleGpsMap: React.FC<FleetGpsMapProps & { layer: GpsMapLayerId; apiKey: string }> = ({ apiKey, layer, markers = empty, regions = empty, path = empty, pathColor = '#0ea5e9', progressPath, selectedId, popupRequest, followSelected, onSelect, onMapClick, fitKey = '', className, selectedRegionId, onRegionSelect, focusRegion, preserveViewport, overlayLayers = empty, overlayFocus, overlayOpacity = 1 }) => {
   const element = useRef<HTMLDivElement>(null), map = useRef<google.maps.Map>(), traffic = useRef<google.maps.TrafficLayer>(), info = useRef<google.maps.InfoWindow>();
   const staticBounds = useRef<google.maps.LatLngBounds>(), circles = useRef<Array<google.maps.Circle | google.maps.Marker>>([]), lastFit = useRef('');
+  const overlayData = useRef<{ data: google.maps.Data; color: string; ignoreOpacity?: boolean }[]>([]);
+  const overlayBounds = useRef(new Map<string, google.maps.LatLngBounds>());
   const selectRef = useRef(onSelect), clickRef = useRef(onMapClick);
   const followRef = useRef<() => void>(() => {});
   const tracking = useRef<GpsFollowState>();
+  const popupDrag = useRef<ReturnType<typeof bindGpsPopupDrag>>();
+  const openedPopup = useRef<{ id: string | number; request?: number }>();
+  const dismissedPopup = useRef<typeof openedPopup.current>();
   const regionPopupId = useRef<string>();
   const layoutLabelsRef = useRef<() => void>(() => {}), markersRef = useRef(markers);
   const labelOffsets = useRef(new Map<string, { x: number; y: number }>()), regionSelectRef = useRef(onRegionSelect);
@@ -40,7 +46,18 @@ export const GoogleGpsMap: React.FC<FleetGpsMapProps & { layer: GpsMapLayerId; a
   const [ready, setReady] = useState(false), [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    const clearRegion = () => { regionPopupId.current = undefined; info.current?.close(); regionSelectRef.current?.(''); };
+    const drag = bindGpsPopupDrag(element.current!, root => {
+      const outer = root.closest<HTMLElement>('.gm-style-iw-t');
+      return outer?.offsetWidth && outer.offsetHeight ? outer : root.closest('[role="dialog"]');
+    });
+    popupDrag.current = drag;
+    const dismissPopup = () => {
+      regionPopupId.current = undefined;
+      dismissedPopup.current = openedPopup.current;
+      openedPopup.current = undefined;
+      drag.reset();
+    };
+    const clearRegion = () => { dismissPopup(); info.current?.close(); regionSelectRef.current?.(''); };
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && document.body.style.overflow !== 'hidden' && !clickRef.current && !document.querySelector('[role="dialog"], [aria-modal="true"]')) clearRegion(); };
     window.addEventListener('keydown', escape, true);
     const authFailed = () => setError('Google Maps từ chối API key. Admin cần kiểm tra key, thanh toán và tên miền trong danh mục bản đồ.');
@@ -48,22 +65,63 @@ export const GoogleGpsMap: React.FC<FleetGpsMapProps & { layer: GpsMapLayerId; a
     void loadGoogleMaps(apiKey).then(() => {
       if (!active) return;
       const view = new google.maps.Map(element.current!, { center: { lat: 14, lng: 106 }, zoom: 6, mapTypeControl: false, streetViewControl: false, fullscreenControl: false, scaleControl: true, zoomControlOptions: { position: google.maps.ControlPosition.LEFT_TOP } });
-      map.current = view; traffic.current = new google.maps.TrafficLayer(); info.current = new google.maps.InfoWindow({ disableAutoPan: true, maxWidth: 280 });
-      info.current.addListener('closeclick', () => { regionPopupId.current = undefined; });
+      map.current = view; traffic.current = new google.maps.TrafficLayer(); info.current = new google.maps.InfoWindow({ disableAutoPan: true, maxWidth: 310 });
+      info.current.addListener('closeclick', dismissPopup);
+      info.current.addListener('domready', drag.restore);
+      view.addListener('bounds_changed', drag.restore);
+      view.addListener('idle', drag.restore);
       view.addListener('click', (event: google.maps.MapMouseEvent) => { if (clickRef.current) { if (event.latLng) clickRef.current(event.latLng.toJSON()); } else clearRegion(); });
       view.addListener('zoom_changed', () => circles.current.forEach(circle => { if (circle instanceof google.maps.Circle) circle.setRadius(156543.03392 * Math.cos(circle.getCenter()!.lat() * Math.PI / 180) / 2 ** (view.getZoom() || 6) * (circle.get('zIndex') === 2 ? 9 : 7)); }));
       view.addListener('projection_changed', () => followRef.current());
       setReady(true);
     }).catch(err => { if (active) setError(err.message); });
-    return () => { active = false; window.removeEventListener('keydown', escape, true); window.removeEventListener('gps-google-auth-failed', authFailed); info.current?.close(); traffic.current?.setMap(null); if (map.current) google.maps.event.clearInstanceListeners(map.current); map.current = undefined; };
+    return () => { active = false; drag.dispose(); popupDrag.current = undefined; window.removeEventListener('keydown', escape, true); window.removeEventListener('gps-google-auth-failed', authFailed); info.current?.close(); traffic.current?.setMap(null); if (map.current) google.maps.event.clearInstanceListeners(map.current); map.current = undefined; };
   }, [apiKey]);
   useEffect(() => {
     if (!ready || !element.current) return;
-    const observer = new ResizeObserver(() => { if (map.current) { google.maps.event.trigger(map.current, 'resize'); followRef.current(); layoutLabelsRef.current(); } });
+    const observer = new ResizeObserver(() => { if (map.current) { google.maps.event.trigger(map.current, 'resize'); followRef.current(); popupDrag.current?.restore(); layoutLabelsRef.current(); } });
     observer.observe(element.current);
     return () => observer.disconnect();
   }, [ready]);
   useEffect(() => { if (!ready || !map.current) return; map.current.setMapTypeId(googleMapType(layer)); traffic.current?.setMap(layer === 'GOOGLE_TRAFFIC' ? map.current : null); }, [layer, ready]);
+  useEffect(() => {
+    const view = map.current;
+    if (!ready || !view || !overlayLayers.length) return;
+    const items = overlayLayers.map(layer => {
+      const data = new google.maps.Data({ map: view });
+      const bounds = new google.maps.LatLngBounds();
+      const features = data.addGeoJson(kmzGeoJson(layer.data));
+      for (const feature of features) feature.getGeometry()?.forEachLatLng(point => bounds.extend(point));
+      overlayBounds.current.set(layer.key, bounds);
+      const listener = data.addListener('click', (event: google.maps.Data.MouseEvent) => {
+        const name = event.feature.getProperty('name');
+        if (!name || !event.latLng) return;
+        const text = document.createElement('div'); text.textContent = String(name);
+        const description = event.feature.getProperty('description');
+        if (description) {
+          const detail = document.createElement('p'); detail.className = 'whitespace-pre-wrap'; detail.textContent = String(description); text.append(detail);
+        }
+        info.current?.setContent(text); info.current?.setPosition(event.latLng); info.current?.open({ map: view });
+      });
+      return { data, listener, color: layer.color, ignoreOpacity: layer.ignoreOpacity };
+    });
+    overlayData.current = items;
+    return () => { for (const { data, listener } of items) { listener.remove(); data.setMap(null); } overlayData.current = []; overlayBounds.current.clear(); };
+  }, [ready, overlayLayers]);
+  useEffect(() => {
+    for (const { data, color, ignoreOpacity } of overlayData.current) {
+      const opacity = ignoreOpacity ? 1 : overlayOpacity;
+      data.setStyle(feature => ({
+        visible: opacity > 0, clickable: feature.getGeometry()?.getType() === 'Point',
+        strokeColor: color, strokeOpacity: opacity, fillColor: color, strokeWeight: 2, fillOpacity: 0.14 * opacity,
+        title: String(feature.getProperty('name') || ''), icon: { path: google.maps.SymbolPath.CIRCLE, fillColor: color, fillOpacity: 0.9 * opacity, strokeOpacity: opacity, strokeWeight: 1, scale: 5 },
+      }));
+    }
+  }, [ready, overlayLayers, overlayOpacity]);
+  useEffect(() => {
+    const bounds = overlayFocus && overlayBounds.current.get(overlayFocus.key);
+    if (ready && bounds && !bounds.isEmpty()) map.current?.fitBounds(bounds, 35);
+  }, [ready, overlayFocus]);
   useEffect(() => {
     if (!ready || !map.current) return;
     const view = map.current, bounds = new google.maps.LatLngBounds(), objects: Array<google.maps.Polyline | google.maps.Polygon | google.maps.Circle | google.maps.Marker> = [];
@@ -71,7 +129,7 @@ export const GoogleGpsMap: React.FC<FleetGpsMapProps & { layer: GpsMapLayerId; a
     const labels: Array<{ id: string; center: google.maps.LatLngLiteral; dot: google.maps.Marker; icon: google.maps.Icon; label: google.maps.MarkerLabel; width: number; height: number; hovered: boolean; nearby: () => boolean; line?: google.maps.Polyline }> = [];
     if (regionPopupId.current) { const region = regions.find(item => item.id === regionPopupId.current); if (region?.popupHtml) info.current?.setContent(region.popupHtml); else { regionPopupId.current = undefined; info.current?.close(); } }
     const route = path.filter(validPoint);
-    if (route.length) { objects.push(new google.maps.Polyline({ map: view, path: route, strokeColor: '#0ea5e9', strokeWeight: 4 })); route.forEach(point => bounds.extend(point)); }
+    if (route.length) { objects.push(new google.maps.Polyline({ map: view, path: route, strokeColor: pathColor, strokeWeight: 4 })); route.forEach(point => bounds.extend(point)); }
     for (const region of regions) {
       const points = region.points.filter(validPoint); if (!points.length) continue;
       const appearance = fenceMapStyle(region, regions.some(item => item.id === selectedRegionId) ? selectedRegionId : undefined);
@@ -133,7 +191,7 @@ export const GoogleGpsMap: React.FC<FleetGpsMapProps & { layer: GpsMapLayerId; a
     const zoomListener = view.addListener('zoom_changed', () => { updateLabels.forEach(update => update()); layout(); });
     const idleListener = view.addListener('idle', layout); layout();
     return () => { zoomListener.remove(); idleListener.remove(); layoutLabelsRef.current = () => {}; objects.forEach(object => { google.maps.event.clearInstanceListeners(object); object.setMap(null); }); };
-  }, [ready, path, regions, selectedRegionId, onRegionSelect]);
+  }, [ready, path, pathColor, regions, selectedRegionId, onRegionSelect]);
   useEffect(() => {
     if (!ready || !map.current || !progressPath) return;
     const line = new google.maps.Polyline({
@@ -153,7 +211,9 @@ export const GoogleGpsMap: React.FC<FleetGpsMapProps & { layer: GpsMapLayerId; a
   }, [ready, focusRegion]);
   useEffect(() => {
     if (!ready || !map.current) return;
-    const view = map.current, bounds = new google.maps.LatLngBounds(); if (staticBounds.current && !staticBounds.current.isEmpty()) bounds.union(staticBounds.current);
+    const view = map.current, bounds = new google.maps.LatLngBounds();
+    // Live GPS waits for vehicles even when geofences arrive first.
+    if ((!preserveViewport || path.length) && staticBounds.current && !staticBounds.current.isEmpty()) bounds.union(staticBounds.current);
     circles.current = markers.filter(validPoint).map(marker => {
       const point = { lat: marker.lat, lng: marker.lng }, selected = marker.id === selectedId;
       const circle = marker.iconType ? new google.maps.Marker({
@@ -162,9 +222,13 @@ export const GoogleGpsMap: React.FC<FleetGpsMapProps & { layer: GpsMapLayerId; a
       }) : new google.maps.Circle({ map: view, center: point, radius: 156543.03392 * Math.cos(point.lat * Math.PI / 180) / 2 ** (view.getZoom() || 6) * (selected ? 9 : 7), fillColor: marker.color || '#16a34a', fillOpacity: 1, strokeColor: selected ? '#0f172a' : '#fff', strokeWeight: 2, zIndex: selected ? 2 : 1 });
       const open = () => {
         regionPopupId.current = undefined;
+        if (openedPopup.current?.id !== marker.id) popupDrag.current?.reset();
+        openedPopup.current = { id: marker.id, request: popupRequest };
+        dismissedPopup.current = undefined;
         if (marker.popupHtml) {
           info.current?.setContent(marker.popupHtml);
-        } else if (marker.playbackTime) { info.current?.setContent(playbackTimeLabel(marker.playbackTime));
+        } else if (marker.playbackTime) {
+          info.current?.setContent(playbackTimeLabel(marker.playbackTime));
         } else {
           const label = document.createElement('span');
           label.textContent = `${marker.label}${marker.detail ? ' · ' + marker.detail : ''}`;
@@ -173,10 +237,14 @@ export const GoogleGpsMap: React.FC<FleetGpsMapProps & { layer: GpsMapLayerId; a
         info.current?.setPosition(point);
         info.current?.open({ map: view, shouldFocus: false });
       };
-      circle.addListener('click', () => { selectRef.current?.(marker.id); open(); }); if (selected) open(); bounds.extend(point); return circle;
+      circle.addListener('click', () => { selectRef.current?.(marker.id); open(); });
+      const dismissed = dismissedPopup.current;
+      if (selected && !(dismissed?.id === marker.id && dismissed.request === popupRequest)) open();
+      bounds.extend(point); return circle;
     });
     const version = `${fitKey}:${selectedId ?? ''}:${path.length}:${preserveViewport ? '' : regions.map(region => region.id).join(',')}`;
     let focusSelection = lastFit.current !== version && markers.some(marker => marker.id === selectedId && validPoint(marker)) && !path.length && (!regions.length || preserveViewport);
+    if (preserveViewport && bounds.isEmpty()) lastFit.current = '';
     if (!bounds.isEmpty() && lastFit.current !== version) { const selected = markers.find(marker => marker.id === selectedId && validPoint(marker)); if (selected && !path.length && (!regions.length || preserveViewport)) { view.setCenter(selected); view.setZoom(16); } else { view.fitBounds(bounds, 40); const listener = google.maps.event.addListenerOnce(view, 'idle', () => { if ((view.getZoom() || 0) > 17) view.setZoom(17); }); void listener; } lastFit.current = version; }
     const selected = markers.find(marker => marker.id === selectedId && validPoint(marker));
     tracking.current = selected ? nextGpsFollowState(tracking.current, selected, !!followSelected) : undefined;
@@ -193,7 +261,7 @@ export const GoogleGpsMap: React.FC<FleetGpsMapProps & { layer: GpsMapLayerId; a
     followRef.current();
     layoutLabelsRef.current();
     return () => { circles.current.forEach(circle => { google.maps.event.clearInstanceListeners(circle); circle.setMap(null); }); circles.current = []; if (!regionPopupId.current) info.current?.close(); };
-  }, [ready, markers, selectedId, path, regions, fitKey, followSelected, preserveViewport]);
+  }, [ready, markers, selectedId, popupRequest, path, regions, fitKey, followSelected, preserveViewport]);
   const fitAll = () => { if (!map.current) return; const bounds = new google.maps.LatLngBounds(); if (staticBounds.current && !staticBounds.current.isEmpty()) bounds.union(staticBounds.current); markers.filter(validPoint).forEach(marker => bounds.extend(marker)); if (!bounds.isEmpty()) map.current.fitBounds(bounds, 40); };
   return <div className={`relative ${className}`}><div ref={element} role="region" aria-label="Bản đồ GPS Google Maps" className="h-full w-full" />{error ? <p role="alert" className="absolute inset-x-3 bottom-16 rounded bg-rose-50 p-3 text-xs text-rose-900">{error}</p> : !ready ? <p className="absolute bottom-16 left-3 rounded bg-white p-3 text-xs">Đang tải Google Maps…</p> : <button className="absolute bottom-7 left-3 rounded border bg-white px-3 py-2 text-xs font-semibold shadow" onClick={fitAll}>Xem tất cả</button>}</div>;
 };

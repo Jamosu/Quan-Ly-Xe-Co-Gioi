@@ -7,7 +7,7 @@ import { devicePlates, gpsDate, gpsOfflineOver7Days, normalizeLocation } from '.
 import { GpsConnectionDto } from './dto/gps-connection.dto';
 import { GpsPollingDto } from './dto/gps-polling.dto';
 
-const imei = '100000000017296';
+const imei = '351510093667296';
 const device = { imei, deviceName: 'QTVP_2A-0490_XN-DP1', vehicleNumber: '', mcType: 'Wetrack Lite' };
 const actor = { id: 1, role: Role.SUPER_ADMIN, unit: Unit.TOAN_KLH, application: Application.FLEET };
 const fix = { imei, lat: '13.1', lng: '106.2', speed: '0', gpsTime: '2026-01-22 06:00:00', status: '1', expireFlag: '1', activationFlag: '1' };
@@ -23,7 +23,7 @@ describe('Tracksolid boundaries', () => {
     expect(gpsOfflineOver7Days('OFFLINE', null, old, now)).toBe(true);
     expect(gpsOfflineOver7Days('OFFLINE', null, null, now)).toBe(false);
     expect(gpsOfflineOver7Days('OFFLINE', new Date('invalid'), new Date(now + 86400_000), now)).toBe(false);
-    for (const state of ['ONLINE', 'UNAVAILABLE', 'UNLINKED', 'NO_FIX']) expect(gpsOfflineOver7Days(state, old, old, now)).toBe(false);
+    for (const state of ['ONLINE', 'UNAVAILABLE', 'UNLINKED', 'NO_FIX', 'EXPIRED', 'INACTIVE']) expect(gpsOfflineOver7Days(state, old, old, now)).toBe(false);
   });
   it('signs sorted unescaped key/value pairs in uppercase without the sign field', () => {
     expect(tracksolidSign({ b: '2', a: '1', sign: 'ignored' }, 'secret')).toBe(createHash('md5').update('secreta1b2secret').digest('hex').toUpperCase());
@@ -82,7 +82,7 @@ describe('Tracksolid client', () => {
   });
   it('coalesces token/device requests and fetches the account once even for over 100 linked IMEIs', async () => {
     const calls: URLSearchParams[] = [];
-    const linkedImeis = Array.from({ length: 201 }, (_, index) => String(100000000010000 + index));
+    const linkedImeis = Array.from({ length: 201 }, (_, index) => String(351510093660000 + index));
     const linkedFix = { ...fix, imei: linkedImeis[200], locDesc: 'Source address', currentMileage: 123 };
     global.fetch = jest.fn(async (_url, options) => {
       const body = options!.body as URLSearchParams; calls.push(body);
@@ -122,6 +122,7 @@ describe('GPS pairing and synchronization', () => {
     const db = {
       vehicle: { findMany: jest.fn().mockResolvedValue([vehicle]), findFirst: jest.fn().mockImplementation(async ({ where }) => where.id?.not ? null : vehicle), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       vehicleType: { findMany: jest.fn().mockResolvedValue([]) },
+      fleetWorkAssignment: { findMany: jest.fn().mockResolvedValue([]) },
       gpsTrackPoint: { createMany: jest.fn() },
       catalogItem: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
       operationalAuditLog: { create: jest.fn() },
@@ -134,16 +135,62 @@ describe('GPS pairing and synchronization', () => {
     const speed = { active: jest.fn().mockResolvedValue([]), rules: jest.fn().mockResolvedValue([]), evaluate: jest.fn().mockResolvedValue(undefined) };
     return { db, provider, speed, service: new GpsService(db as never, provider as never, speed as never, { syncLinked: jest.fn() } as never) };
   }
-  it('shares concurrent live GPS requests only inside one scope and retries after failures', async () => {
+  it('isolates live GPS reads by scope and access to assignments, including pending reads', async () => {
     const { db, service } = fixture();
-    await Promise.all([service.live(actor), service.live(actor), service.live(actor, 'KOUN_MOM'),
-      service.live(actor, undefined, undefined, true)]);
-    expect(db.vehicle.findMany).toHaveBeenCalledTimes(3);
+    const results = await Promise.all([
+      service.live(actor), service.live(actor), service.live(actor, 'KOUN_MOM'),
+      service.live(actor, undefined, undefined, true),
+      service.live(actor, undefined, undefined, false, true),
+    ]);
+    expect(db.vehicle.findMany).toHaveBeenCalledTimes(4);
+    expect(results[0].vehicles[0]).not.toHaveProperty('assignmentsToday');
+    expect(results[4].vehicles[0]).toHaveProperty('assignmentsToday');
     db.vehicle.findMany.mockRejectedValueOnce(new Error('temporary'));
     await expect(service.live(actor)).rejects.toThrow('temporary');
     await expect(service.live(actor)).resolves.toHaveProperty('vehicles');
   });
 
+  it('enriches only requested GPS cards with in-scope work for the Fleet local day', async () => {
+    const { db, service } = fixture();
+    const scoped = { ...actor, role: Role.FARM_MANAGER, permissionGroupId: 4,
+      permissionGroup: { code: 'A04', isActive: true, permissions: { workAssignments: ['view'] } } };
+    db.vehicle.findMany.mockResolvedValueOnce([{ ...vehicle, gpsImei: imei, lastGpsUpdate: new Date('2026-11-07T06:00:00Z') }]);
+    db.driverManagementAccessScope.findMany.mockResolvedValue([{ managementUnitId: 11, complexCode: 'KOUN_MOM' }]);
+    db.driverManagementUnit.findMany.mockResolvedValue([{ id: 11, complexCode: 'KOUN_MOM' }]);
+    const schedule = { startAt: new Date('2026-11-08T00:30:00Z'), endAt: new Date('2026-11-08T02:30:00Z') };
+    const next = { startAt: new Date('2026-11-08T17:00:00Z'), endAt: new Date('2026-11-08T18:30:00Z') };
+    const details = { workLocation: 'Lô 17', driverEmployee: { fullName: 'Tài xế được giao' }, schedules: [schedule] };
+    db.fleetWorkAssignment.findMany.mockResolvedValue([
+      { ...details, id: 5, title: 'Vận chuyển', plannedQuantity: 0, outputUnit: 'tấn', vehicleId: 143, snapshotJson: {} },
+      { ...details, id: 6, title: 'San đường', plannedQuantity: null, outputUnit: 'km', vehicleId: 50, snapshotJson: { supplementalAssetKey: 'VEHICLE:143' } },
+      { ...details, id: 8, title: 'Ca đêm', schedules: [next], vehicleId: 143, snapshotJson: {} },
+      { ...details, id: 7, title: 'Ngoài bản đồ', plannedQuantity: 3, outputUnit: 'km', vehicleId: 51, snapshotJson: { supplementalAssetKey: 'VEHICLE:50' } },
+    ]);
+    jest.useFakeTimers().setSystemTime(new Date('2026-11-07T17:01:00Z'));
+    try {
+      const payload = await service.live(scoped, 'KOUN_MOM', undefined, false, true);
+      expect(db.fleetWorkAssignment.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+        managementUnitId: { in: [11] },
+        schedules: { some: { active: true, startAt: { lt: new Date('2026-11-09T17:00:00Z') }, endAt: { gt: new Date('2026-11-07T17:00:00Z') } } },
+      }), select: expect.objectContaining({ schedules: {
+        where: { active: true, startAt: { lt: new Date('2026-11-09T17:00:00Z') }, endAt: { gt: new Date('2026-11-07T17:00:00Z') } },
+        orderBy: { startAt: 'asc' }, select: { startAt: true, endAt: true },
+      } }) }));
+      const expectedDetails = { ...schedule, workLocation: 'Lô 17', driverName: 'Tài xế được giao' };
+      expect(payload.vehicles[0].assignmentsToday).toEqual([
+        { ...expectedDetails, id: 5, title: 'Vận chuyển', plannedQuantity: 0, outputUnit: 'tấn' },
+        { ...expectedDetails, id: 6, title: 'San đường', plannedQuantity: null, outputUnit: 'km' },
+      ]);
+      const denied = await service.live({ ...actor, role: Role.DISPATCHER }, undefined, undefined, false, true);
+      const standard = await service.live(actor);
+      expect(payload.vehicles[0].assignmentsTomorrow).toEqual([{ ...expectedDetails, ...next, id: 8, title: 'Ca đêm' }]);
+      expect(denied.vehicles[0]).not.toHaveProperty('assignmentsTomorrow');
+      expect(standard.vehicles[0]).not.toHaveProperty('assignmentsTomorrow');
+      expect(denied.vehicles[0]).not.toHaveProperty('assignmentsToday');
+      expect(standard.vehicles[0]).not.toHaveProperty('assignmentsToday');
+      expect(db.fleetWorkAssignment.findMany).toHaveBeenCalledTimes(1);
+    } finally { jest.useRealTimers(); }
+  });
   it('validates, authorizes and persists the shared interval without changing it after a failed save', async () => {
     const { db, service } = fixture();
     for (const intervalSeconds of [30, 45, 60, 120]) expect(await validate(Object.assign(new GpsPollingDto(), { intervalSeconds }))).toEqual([]);
@@ -202,7 +249,7 @@ describe('GPS pairing and synchronization', () => {
     expect((await service.devices(actor))[0]).toMatchObject({ imei, suggestedVehicleId: 143, detectedPlates: ['2A0490'] });
     db.vehicle.findMany.mockResolvedValueOnce([vehicle, { ...vehicle, id: 144 }]);
     expect((await service.devices(actor))[0]).toMatchObject({ suggestedVehicleId: null, ambiguous: true });
-    provider.listDevices.mockResolvedValueOnce([device, { ...device, imei: '100000000017297' }]);
+    provider.listDevices.mockResolvedValueOnce([device, { ...device, imei: '351510093667297' }]);
     expect((await service.devices(actor))[0]).toMatchObject({ suggestedVehicleId: null, ambiguous: true });
   });
   it('connects only an account-owned device with an audit event in a serializable transaction', async () => {
@@ -216,7 +263,7 @@ describe('GPS pairing and synchronization', () => {
     const { db, service } = fixture();
     db.vehicle.findFirst.mockResolvedValueOnce(vehicle).mockResolvedValueOnce(vehicle).mockResolvedValueOnce({ id: 999 });
     await expect(service.connect(143, { imei, expectedImei: null }, actor)).rejects.toThrow('xe khác');
-    await expect(service.connect(143, { imei, expectedImei: '100000000017297' }, actor)).rejects.toThrow('đã thay đổi');
+    await expect(service.connect(143, { imei, expectedImei: '351510093667297' }, actor)).rejects.toThrow('đã thay đổi');
     await expect(service.connect(143, { imei: '000000000000000', expectedImei: null }, actor)).rejects.toThrow('không thuộc');
     db.$transaction.mockRejectedValueOnce({ code: 'P2034' });
     await expect(service.connect(143, { imei, expectedImei: null }, actor)).rejects.toThrow('người khác');
@@ -275,7 +322,7 @@ describe('GPS pairing and synchronization', () => {
     await service.synchronize();
     expect((await service.live(actor)).vehicles[0].connectionState).toBe('UNAVAILABLE');
   });
-  it('does not write a repeated fix and evaluates a newly accepted delayed fix once, retrying failed evaluation', async () => {
+  it('deduplicates polling and persists newly accepted GPS fixes without evaluating geofence alerts', async () => {
     const { db, provider, speed, service } = fixture();
     const oldTime = new Date('2026-01-22T06:00:00Z');
     db.vehicle.findMany.mockResolvedValue([{ ...vehicle, gpsImei: imei, lastGpsUpdate: oldTime }]);
@@ -283,17 +330,14 @@ describe('GPS pairing and synchronization', () => {
     expect(db.vehicle.updateMany).not.toHaveBeenCalled();
     expect(speed.evaluate).not.toHaveBeenCalled();
     provider.locations.mockResolvedValue([{ ...fix, gpsTime: '2026-01-22 06:00:01', locDesc: 'Nguồn', humidity: 0 }] as never);
-    speed.evaluate.mockRejectedValueOnce(new Error('temporary DB failure'));
     await Promise.all([service.synchronize(), service.synchronize()]);
     expect(provider.locations).toHaveBeenCalledTimes(2);
-    expect(speed.evaluate).toHaveBeenCalledTimes(1);
-    expect(speed.evaluate.mock.calls[0][0].get(imei)).toMatchObject({ gpsTime: new Date('2026-01-22T06:00:01Z') });
+    expect(db.vehicle.updateMany).toHaveBeenCalledTimes(1);
+    expect(speed.evaluate).not.toHaveBeenCalled();
     db.vehicle.findMany.mockResolvedValue([{ ...vehicle, gpsImei: imei, lastGpsUpdate: new Date('2026-01-22T06:00:01Z'), currentLat: 13.1, currentLng: 106.2 }]);
     await service.synchronize();
     expect(db.vehicle.updateMany).toHaveBeenCalledTimes(1);
-    expect(speed.evaluate).toHaveBeenCalledTimes(2);
-    await service.synchronize();
-    expect(speed.evaluate).toHaveBeenCalledTimes(2);
+    expect(speed.evaluate).not.toHaveBeenCalled();
     expect((await service.live(actor)).vehicles[0]).toMatchObject({ currentLocationName: 'Nguồn', tracksolidLocation: { humidity: 0 } });
   });
   it('polls sixty seconds after completion, prevents overlap, and stops its timer on shutdown', async () => {

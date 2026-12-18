@@ -5,6 +5,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ResponsiveTable } from './ResponsiveTable';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+it('allows a diary to start with all columns while keeping the primary view available', () => {
+  render(<ResponsiveTable defaultColumnView="all" primaryColumns={[0]}><thead><tr><th>Mã</th><th>Ghi chú</th></tr></thead><tbody><tr><td>XE1</td><td>Nội dung đủ</td></tr></tbody></ResponsiveTable>);
+  expect(screen.getByRole('tab', { name: 'Hiện tất cả' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('cell', { name: 'Nội dung đủ' })).toBeVisible();
+  fireEvent.click(screen.getByRole('tab', { name: 'Cột chính' }));
+  expect(screen.queryByRole('cell', { name: 'Nội dung đủ' })).toBeNull();
+});
 it('does not rewrite unchanged table attributes on parent rerenders', () => {
   const sheet = () => <ResponsiveTable primaryColumns={[0, 2]}><thead><tr><th>Mã</th><th>Đơn vị</th><th>Tên</th></tr></thead><tbody>{Array.from({ length: 200 }, (_, index) => <tr key={index}><td>{index}</td><td>Cơ giới {index}</td><td>Xe {index}</td></tr>)}</tbody></ResponsiveTable>;
   const { container, rerender } = render(sheet());

@@ -9,8 +9,6 @@
 .daily-list-sheet th { background: #e2efda; }
 .daily-list-sheet td, .daily-list-sheet th { border: 1px solid #94a38c; padding: 8px 5px; }
 .daily-list-sheet .daily-report-number { min-height: 32px; min-width: 32px; }
-.daily-list-sheet .daily-report-empty-row { height: 40px; }
-.daily-list-sheet .daily-report-empty-row td::before { display: none !important; }
 .daily-entry-sheet input:focus, .daily-entry-sheet textarea:focus, .daily-entry-sheet select:focus { outline: none !important; box-shadow: none !important; }
 .daily-entry-sheet td input, .daily-entry-sheet td textarea, .daily-entry-sheet td select { border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
 .daily-entry-sheet td:focus-within { outline: 1px solid #059669; outline-offset: -1px; }
@@ -21,7 +19,7 @@
   .daily-list-sheet .data-table[data-view="all"] thead { display: table-header-group; position: sticky; top: 0; z-index: 3; clip-path: none; width: auto; height: auto; overflow: visible; }
   .daily-list-sheet .data-table[data-view="all"] tbody { display: table-row-group; }
   .daily-list-sheet .data-table[data-view="all"] tr { display: table-row; padding: 0; }
-  .daily-list-sheet .data-table[data-view="all"] th:not([hidden]), .daily-list-sheet .data-table[data-view="all"] td:not([hidden]) { display: table-cell !important; width: var(--compact-column-width, auto) !important; min-width: 0 !important; vertical-align: top; }
+  .daily-list-sheet .data-table[data-view="all"] th:not([hidden]), .daily-list-sheet .data-table[data-view="all"] td:not([hidden]) { display: table-cell !important; width: var(--compact-column-width, auto) !important; min-width: 0 !important; vertical-align: middle; }
   .daily-list-sheet .data-table[data-view="all"] td::before { display: none !important; }
   .daily-list-sheet .data-table[data-view="all"] td:first-child, .daily-list-sheet .data-table[data-view="all"] thead tr:first-child th:first-child { position: sticky; left: 0; width: var(--compact-column-width, 48px) !important; background: #f0fdf4; z-index: 2; }
   .daily-list-sheet .data-table[data-view="all"] .data-table-grid .daily-entry-actions { position: sticky; right: 0; width: 150px !important; background: white; z-index: 2; box-shadow: -2px 0 4px #0001; }
@@ -42,7 +40,6 @@
 }
 @media (max-width: 1023px) {
   .daily-list-sheet .data-table-grid { zoom: 1 !important; }
-  .daily-list-sheet .daily-report-empty-row td:not(:first-child) { display: none !important; }
   .daily-list-sheet .data-table-scroll { max-height: none; }
   .daily-list-sheet .daily-report-number, .daily-list-sheet .daily-entry-actions button { min-height: 44px; min-width: 44px; }
   .daily-entry-sheet .data-table-grid { zoom: 1 !important; }
@@ -52,4 +49,49 @@
   .daily-entry-sheet .data-table-grid .searchable-select-control { min-height: 44px; }
   .daily-entry-sheet .data-table-grid .searchable-select-control > span { font-size: 16px; }
   .daily-entry-sheet .daily-entry-actions button { min-height: 44px; min-width: 44px; }
+}
+
+/* Complete diary grid on laptop, readable cards on phones. */
+.daily-report-todo th { color: #234331; font-size: 11px; font-weight: 700; }
+.daily-report-todo td { font-size: 12px; vertical-align: middle; }
+.daily-report-todo :is([data-field="actualHours"], [data-field="idleHours"]) { font-variant-numeric: tabular-nums; }
+@media (min-width: 768px) {
+  .daily-report-todo { --diary-actions-width: 0px; --diary-status-width: 112px; --diary-index-width: 48px; }
+  .daily-report-todo[data-show-actions="true"] { --diary-actions-width: 104px; }
+  .daily-report-todo[data-selecting="true"] { --diary-index-width: 70px; }
+  .daily-report-todo .data-table-scroll { max-height: 70vh; }
+  .daily-report-todo .data-table[data-layout][data-view] .data-table-grid { display: table; width: max-content !important; min-width: max(100%, 1700px) !important; table-layout: auto; border-collapse: collapse; }
+  .daily-report-todo .data-table[data-layout][data-view="all"] .data-table-grid { min-width: max(100%, 3500px) !important; }
+  .daily-report-todo .data-table[data-layout][data-view] thead { display: table-header-group; position: sticky; top: 0; z-index: 3; clip-path: none; width: auto; height: auto; overflow: visible; }
+  .daily-report-todo .data-table[data-layout][data-view] tbody { display: table-row-group; }
+  .daily-report-todo .data-table[data-layout][data-view] tr { display: table-row; padding: 0; }
+  .daily-report-todo .data-table[data-layout][data-view] :is(th,td):not([hidden]) { display: table-cell !important; width: auto !important; min-width: 0; padding: 8px; white-space: nowrap; }
+  .daily-report-todo .data-table[data-layout] .data-table-row td { text-align: center; }
+  .daily-report-todo .data-table[data-layout] .data-table-row td:is([data-field="notes"], [data-field="workLocation"], .daily-report-reason) { text-align: left; }
+  .daily-report-todo .data-table[data-view] td::before { display: none !important; }
+  .daily-report-todo .data-table[data-layout][data-view] .data-table-grid .daily-user { position: sticky; right: calc(var(--diary-actions-width) + var(--diary-status-width)); width: 48px !important; min-width: 48px !important; box-sizing: border-box; background: white; z-index: 2; }
+  .daily-report-todo .data-table[data-layout][data-view] .data-table-grid .daily-status { position: sticky; right: var(--diary-actions-width); width: var(--diary-status-width) !important; min-width: var(--diary-status-width) !important; max-width: var(--diary-status-width); box-sizing: border-box; background: white; z-index: 2; box-shadow: -2px 0 4px #0001; }
+  .daily-report-todo .data-table[data-layout][data-view] .data-table-grid .daily-entry-actions { position: sticky; right: 0; width: var(--diary-actions-width) !important; min-width: var(--diary-actions-width) !important; max-width: var(--diary-actions-width); box-sizing: border-box; background: white; z-index: 2; }
+  .daily-report-todo .data-table[data-layout][data-view] .data-table-grid thead :is(.daily-user,.daily-status,.daily-entry-actions) { background: #e2efda; z-index: 4; }
+  .daily-report-todo .data-table[data-layout][data-view] .data-table-grid :is(td:first-child:not([colspan]),thead tr:first-child th:first-child) { width: var(--diary-index-width) !important; min-width: var(--diary-index-width) !important; white-space: nowrap; text-align: center; }
+  .daily-report-todo .data-table[data-layout][data-view] th[data-field="jobName"] { width: 240px !important; }
+  .daily-report-todo .daily-status > span { max-width: 100%; font-size: 10px; padding: 4px 6px; justify-content: center; white-space: nowrap; }
+  .daily-report-todo th { background-color: #e2f0d9; }
+  .daily-report-todo .data-table[data-layout][data-view] thead .daily-extra { background-color: #e7e6e6; }
+  .daily-report-todo .data-table[data-layout][data-view] .daily-column-numbers th { padding: 2px 5px; font-size: 10px; font-weight: 500; }
+  .daily-report-todo .data-table[data-layout][data-view] .data-table-grid .daily-number-stt { position: sticky; left: 0; width: var(--diary-index-width) !important; min-width: var(--diary-index-width) !important; background: #e2f0d9; z-index: 4; }
+}
+@media (max-width: 767px) {
+  .daily-report-todo .data-table-scroll { max-height: none; overflow: visible; }
+  .daily-report-todo .data-table-grid tbody { padding: 10px; background: #f4f7f5; }
+  .daily-report-todo .data-table[data-layout="stacked"] tr { padding: 14px; margin-bottom: 12px; border: 1px solid #d7e3db; border-radius: 16px; background: white; box-shadow: 0 2px 6px #153d2410; gap: 12px; }
+  .daily-report-todo .data-table[data-layout="stacked"] :is(th,td) { border: 0 !important; padding: 0 !important; font-size: 13px; }
+  .daily-report-todo .data-table[data-layout="stacked"] td::before { color: #688273; font-size: 11px; font-weight: 600; margin-bottom: 3px; }
+  .daily-report-todo .data-table[data-layout="stacked"] :is([data-field="equipmentName"],[data-field="jobName"],[data-field="workLocation"],[data-field="notes"],.daily-entry-actions) { grid-column: 1 / -1; }
+  .daily-report-todo .data-table[data-layout="stacked"] [data-field="equipmentName"] { font-size: 15px; font-weight: 700; color: #174e31; }
+  .daily-report-todo .data-table[data-layout="stacked"] .daily-entry-actions { border-top: 1px solid #e2e8e4 !important; padding-top: 12px !important; }
+}
+
+@media (min-width: 768px) {
+  .daily-report-todo .data-table[data-layout] .data-table-grid { zoom: var(--data-table-zoom, 1) !important; }
 }

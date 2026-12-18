@@ -1,7 +1,9 @@
 import { BrdOperationalSummary } from './BrdOperationalSummary';
 import { TodayAssignmentGaps } from './TodayAssignmentGaps';
 import { useAppStore } from '../../store/useAppStore';
-import { canUseScreen, usePermissions } from '../../store/usePermissions';
+import { Link } from 'react-router-dom';
+import { ArrowUpRight, CalendarDays } from 'lucide-react';
+import { canUsePath, canUseScreen, usePermissions } from '../../store/usePermissions';
 import { reportToday } from '../../utils/dailyReportForm';
 import './dashboard.css';
 
@@ -13,7 +15,16 @@ export function WorkplacePage() {
 
   return (
     <div className="fleet-home workplace">
-      <h1 className="sr-only">Workplace</h1>
+      <header className="workplace-title">
+        <div>
+          <h1>Công việc hôm nay</h1>
+          <time dateTime={date}><CalendarDays size={15} aria-hidden="true" />{date.split('-').reverse().join('/')}</time>
+        </div>
+        <div>
+          {canUsePath('/nhap-bao-cao-ngay') && <Link to="/nhap-bao-cao-ngay">Nhật ký ngày <ArrowUpRight size={15} /></Link>}
+          {canUsePath('/giao-cong-viec') && <Link to="/giao-cong-viec" className="workplace-primary">Giao công việc <ArrowUpRight size={15} /></Link>}
+        </div>
+      </header>
       {canUseScreen('workAssignments') && <TodayAssignmentGaps managementUnitId={managementUnitId} />}
       <BrdOperationalSummary date={date} managementUnitId={managementUnitId} />
     </div>

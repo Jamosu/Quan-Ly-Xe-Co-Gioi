@@ -30,7 +30,7 @@ it('rejects more than 200 data rows and oversized files', () => {
     ['Mã MMTB', 'Thời gian', 'Phân loại', 'Tóm tắt nội dung'],
     ...Array.from({ length: 201 }, () => ['XE-01', '14/11/2026', 'Khác', 'Kiểm tra hồ sơ']),
   ]))).toThrow('tối đa 200');
-  expect(() => readInspectionWorkbook({ originalname: 'large.xlsx', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) } as Express.Multer.File)).toThrow('tối đa 5 MB');
+  expect(() => readInspectionWorkbook({ originalname: 'large.xlsx', buffer: Buffer.alloc(10 * 1024 * 1024 + 1) } as Express.Multer.File)).toThrow('tối đa 10 MB');
 });
 it.each([
   ['29/02/2026', ''], ['31/11/2026', ''], ['15/11/2026', '2026-11-15T00:00:00+07:00'],

@@ -18,11 +18,12 @@ type DashboardDonutProps = {
   error?: boolean | string;
   children?: ReactNode;
   ariaLabel?: string;
+  showZeroPercent?: boolean;
 };
 
 const number = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 });
 
-export function DashboardDonut({ title, totalLabel, segments, loading, error, children, ariaLabel }: DashboardDonutProps) {
+export function DashboardDonut({ title, totalLabel, segments, loading, error, children, ariaLabel, showZeroPercent }: DashboardDonutProps) {
   const available = !loading && !error;
   const total = available ? segments.reduce((sum, segment) => sum + segment.value, 0) : 0;
   let end = 0;
@@ -34,11 +35,11 @@ export function DashboardDonut({ title, totalLabel, segments, loading, error, ch
 
   return (
     <section aria-label={ariaLabel || title} aria-busy={loading} className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-      <h2 className="text-sm font-bold text-slate-800">{title}</h2>
+      {title && <h2 className="text-sm font-bold text-slate-800">{title}</h2>}
       {children}
       <div className="mt-2 flex grow flex-wrap items-center justify-center gap-x-3 gap-y-2">
         <div
-          className="grid h-[92px] w-[92px] shrink-0 place-items-center rounded-full bg-slate-100 ring-1 ring-slate-200/70"
+          className="dashboard-donut grid h-[92px] w-[92px] shrink-0 place-items-center rounded-full bg-slate-100 ring-1 ring-slate-200/70"
           style={stops ? { backgroundImage: `conic-gradient(${stops})` } : undefined}
         >
           <div className="flex h-[64px] w-[64px] flex-col items-center justify-center rounded-full bg-white text-center leading-tight shadow-xs">
@@ -50,7 +51,7 @@ export function DashboardDonut({ title, totalLabel, segments, loading, error, ch
           {segments.map(segment => {
             const ratio = total ? segment.value / total * 100 : 0;
             const value = available ? number.format(segment.value) : '—';
-            const percent = ratio ? ` (${ratio < 0.1 ? '<0,1' : number.format(ratio)}%)` : '';
+            const percent = ratio || (total && showZeroPercent) ? ` (${ratio > 0 && ratio < 0.1 ? '<0,1' : number.format(ratio)}%)` : '';
             const contents = <>
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: segment.color }} aria-hidden="true" />
               <span className="min-w-0 grow break-words text-slate-700">{segment.label}</span>

@@ -23,7 +23,7 @@ it('manages common codes with zero defaults and keeps the required ending column
     expect(screen.getByTitle('Xóa triệt để danh mục')).toBeVisible();
   }
   fireEvent.click(screen.getByTitle('Chỉnh sửa'));
-  expect(screen.getByLabelText('Mã *')).toBeDisabled();
+  expect(screen.getByLabelText('Mã *')).toBeEnabled();
   fireEvent.change(screen.getByLabelText('Định mức nhiên liệu chung'), { target: { value: '' } });
   fireEvent.click(screen.getByRole('button', { name: 'Lưu danh mục' }));
   await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith('/catalogs/prefix', expect.objectContaining({ id: 'prefix', code: 'CHT-MĐA', metadataJson: { defaultFuelQuotaRate: null, defaultFuelQuotaUnit: 'L_PER_HOUR' } })));

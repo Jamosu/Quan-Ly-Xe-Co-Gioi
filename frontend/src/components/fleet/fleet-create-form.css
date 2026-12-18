@@ -1,0 +1,82 @@
+/* Keep the compact layout local to the create dialogs. */
+.fleet-create-form :is(fieldset, .grid > *) { min-width: 0; }
+.fleet-create-form :is(label, .fleet-contractor, .fleet-condition > p:first-child) {
+  display: block;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.fleet-create-form :is(input:not(.searchable-select-control input), textarea, .searchable-select-control) {
+  display: flex;
+  min-width: 0;
+  width: 100%;
+  border-radius: 8px;
+  padding: 6px 10px;
+  line-height: 20px;
+  font-size: 14px;
+  font-weight: 400;
+  color: #0f172a;
+}
+.fleet-create-form :is(input:not(.searchable-select-control input), textarea):not(:read-only) { background: white; }
+.fleet-create-form :is(input:not(.searchable-select-control input), textarea):focus {
+  outline: 2px solid #a7f3d0;
+  border-color: #059669;
+}
+.fleet-create-form :is(input:not(.searchable-select-control input), .searchable-select-control) {
+  height: 36px;
+  min-height: 36px;
+}
+.fleet-create-form :is(label, .fleet-contractor) > :is(input, .relative, .flex) { margin-top: 4px; }
+.fleet-create-form .searchable-select-control input { font-weight: 400; font-size: 14px; }
+.fleet-create-form .fleet-profile-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
+.fleet-create-form .fleet-profile-tabs button { justify-content: center; padding: 7px 4px; line-height: 18px; }
+.fleet-create-form .fleet-profile-tabs button[aria-pressed="true"] { box-shadow: 0 1px 3px #0f172a1a; color: #06654c; }
+.fleet-create-form :is(.fleet-reception, .fleet-operations, .fleet-rental-fields) {
+  border-radius: 10px;
+  margin-top: 12px;
+  padding: 6px 12px 12px;
+}
+.fleet-create-form legend { font-size: 13px; color: #065f46; }
+.fleet-create-form .fleet-rental-fields { background: #f4fbf8; border-color: #b5e6d3; }
+.fleet-create-form .fleet-rental-fields > p { font-size: 12px; }
+.fleet-create-form .fleet-rental-fields details { padding: 6px 10px; margin-top: 6px; background: white; }
+.fleet-create-form .fleet-condition > p + p { line-height: 36px; margin-top: 4px; font-size: 13px; }
+.fleet-create-form .grid { gap: 10px 12px; }
+@media (min-width: 768px) {
+  .fleet-create-form .fleet-reception > .grid { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .fleet-create-form .fleet-operations > .grid { grid-template-columns: 1.5fr 1fr 1fr; }
+  .fleet-create-form .fleet-rental-fields > .grid { grid-template-columns: 1fr 1.35fr 1fr 1fr; }
+  .fleet-create-form .fleet-profile-tabs button { font-size: 13px; }
+}
+@media (min-width: 900px) {
+  .fleet-create-form .fleet-identifiers { grid-template-columns: 1.3fr 1.15fr .85fr 1fr 1fr; }
+}
+@media (max-width: 767px) {
+  .fleet-create-form .fleet-profile-tabs button { font-size: 12px; min-height: 44px; }
+  .fleet-create-form .fleet-profile-tabs svg { display: none; }
+  .fleet-create-form :is(input:not(.searchable-select-control input), .searchable-select-control) { min-height: 44px; }
+  .fleet-create-form .fleet-condition > p + p { line-height: 20px; }
+  .fleet-create-form .vehicle-profile-fields > .grid { grid-template-columns: minmax(0,1fr); }
+  .fleet-create-form .vehicle-profile-fields > .grid > * { grid-column: 1 / -1; }
+}
+
+@media (min-width: 375px) and (max-width: 767px) {
+  .fleet-create-form .fleet-classification,
+  .fleet-create-form .vehicle-profile-fields > .fleet-identifiers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fleet-create-form .fleet-classification > label:first-child { grid-column: 1 / -1; }
+  .fleet-create-form .vehicle-profile-fields > .fleet-identifiers > :not(:first-child) { grid-column: auto; }
+  .fleet-create-form .fleet-identifiers button { font-size: 0; padding-inline: 5px; }
+  .fleet-create-form .fleet-identifiers button svg { width: 15px; height: 15px; }
+}
+.fleet-create-form .fleet-equipment-footer {
+  position: sticky;
+  bottom: -14px;
+  padding: 10px 0;
+  background: white;
+  z-index: 1;
+}

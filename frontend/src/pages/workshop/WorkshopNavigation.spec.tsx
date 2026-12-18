@@ -25,11 +25,11 @@ const openInspection = (path = '/xuong-btsc/dang-kiem?section=expiry') => {
   return render(<MemoryRouter initialEntries={[path]}><InspectionInsurancePage /></MemoryRouter>);
 };
 
-it('keeps expiry lookup and restores repair and maintenance navigation for a permitted user', () => {
+it('keeps inspection visible while temporarily hiding repair and maintenance navigation', () => {
   render(<MemoryRouter initialEntries={['/xuong-btsc/dang-kiem']}><Sidebar /></MemoryRouter>);
   const nav = screen.getByRole('navigation');
-  expect(within(nav).getByRole('link', { name: /^Bảo dưỡng$/ })).toHaveAttribute('href', '/xuong-btsc/bao-duong');
-  expect(within(nav).getByRole('link', { name: /^Sửa chữa$/ })).toHaveAttribute('href', '/xuong-btsc/sua-chua');
+  expect(within(nav).queryByRole('link', { name: /^Bảo dưỡng$/ })).toBeNull();
+  expect(within(nav).queryByRole('link', { name: /^Sửa chữa$/ })).toBeNull();
   expect(within(nav).getByRole('link', { name: 'Đăng kiểm' }).getAttribute('href')).toBe('/xuong-btsc/dang-kiem');
   expect(screen.queryByRole('button', { name: 'Xe/MMTB hư hỏng' })).toBeNull();
 });
@@ -94,8 +94,8 @@ it('attaches a compatible inspection type and dates from the workshop table', as
   expect(row.getByRole('button', { name: 'Cập nhật đăng kiểm' })).toBeVisible();
 });
 
-it('saves an inspection document as a Drive link and opens it from the record', async () => {
-  const link = 'https://drive.google.com/file/d/fleet-test-document/view?usp=sharing';
+it('saves an inspection document as a company link and opens it from the record', async () => {
+  const link = 'https://files.company.test/share/inspection-proof?view=1';
   openInspection();
   vi.mocked(apiClient.get).mockImplementation(async (path) => ({ data: { data: path === '/vehicles' ? { items: assets } : [] } }));
   vi.mocked(apiClient.patch).mockResolvedValueOnce({ data: { data: { id: 3, catalogAttributes: { inspectionDocumentUrl: link } } } });
@@ -103,7 +103,7 @@ it('saves an inspection document as a Drive link and opens it from the record', 
   fireEvent.click(row.getByRole('button', { name: 'Gắn đăng kiểm' }));
   const dialogEl = screen.getByRole('dialog');
   const dialog = within(dialogEl);
-  const url = dialog.getByLabelText('Liên kết Google Drive');
+  const url = dialog.getByLabelText('Liên kết HTTPS của chứng từ');
   const save = dialog.getByRole('button', { name: 'Lưu đăng kiểm' });
   expect(dialogEl.querySelector('input[type="file"]')).toBeNull();
   fireEvent.change(url, { target: { value: 'https://drive.google.com.example.test/document' } });
@@ -112,13 +112,13 @@ it('saves an inspection document as a Drive link and opens it from the record', 
   expect(apiClient.patch).not.toHaveBeenCalled();
 
   fireEvent.change(url, { target: { value: link } });
-  expect(dialog.getByRole('link', { name: 'Mở trên Google Drive' })).toHaveAttribute('href', link);
+  expect(dialog.getByRole('link', { name: 'Mở chứng từ' })).toHaveAttribute('href', link);
   fireEvent.click(save);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(apiClient.patch).toHaveBeenCalledWith('/vehicles/3/inspection', { inspectionDocumentUrl: link });
 
   fireEvent.click(row.getByRole('button', { name: 'XE-03' }));
-  expect(screen.getByRole('link', { name: 'Mở trên Google Drive' })).toHaveAttribute('href', link);
+  expect(screen.getByRole('link', { name: 'Mở chứng từ' })).toHaveAttribute('href', link);
 });
 
 it('shows inspection details without write controls for a group granted view only', async () => {
@@ -170,3 +170,4 @@ it('classifies expiry day boundaries in Vietnam time and respects the selected v
   expect(inspectionStatus(undefined, 30, now)).toBe('unknown');
   expect(inspectionStatus('invalid', 30, now)).toBe('unknown');
 });
+

@@ -16,6 +16,13 @@ describe('Fleet import identities and short catalog codes',()=>{
  it('detects legacy equipment identities across both asset kinds',async()=>{
    await expect(assertFleetIdentity(db([],[{id:1,code:'TB1',standardPurpose:'Số khung: 000AB · Số máy: 00077 · Mã Bravo ERP: B01'}]),'VEHICLE',{frameNumber:'000ab'})).rejects.toThrow('số khung');
  });
+ it('receipt checks only MMTB codes across both kinds while normal creation keeps all identity checks',async()=>{
+   const source=db([{id:1,code:'V1',plate:'51A12345',frameNumber:'F1',bravoCode:'B1'}],[{id:2,code:'NC1'}]);
+   const values={code:'NEW',plate:'51A12345',frameNumber:'F1',bravoCode:'B1',assetCode:'OTHER'};
+   await expect(assertFleetIdentity(source,'VEHICLE',values,undefined,true)).resolves.toBeUndefined();
+   await expect(assertFleetIdentity(source,'VEHICLE',values)).rejects.toThrow('cần đối chiếu');
+   await expect(assertFleetIdentity(source,'VEHICLE',{code:'nc1'},undefined,true)).rejects.toThrow('mã MMTB');
+ });
  it('allows repeated names, blanks and unchanged historical identifiers',async()=>{
    const source=db([{id:1,code:'V1',bravoCode:'LEGACY'},{id:2,bravoCode:'LEGACY'}]);
    await expect(assertFleetIdentity(source,'VEHICLE',{code:'V1',bravoCode:'LEGACY'},{id:1,code:'V1',bravoCode:'LEGACY'})).resolves.toBeUndefined();

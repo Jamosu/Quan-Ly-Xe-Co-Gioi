@@ -1,3 +1,4 @@
+import { delegatedAdministration } from '../permissions/permission-catalog';
 import { randomUUID } from 'crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { CatalogType, Prisma, Role } from '@prisma/client';
@@ -29,7 +30,7 @@ export class GpsVehicleIconsService {
     return rows.map(row => ({ ...gpsIconData(row), createdUser: row.createdUser, createdAt: row.createdAt, updatedUser: row.updatedUser, updatedAt: row.updatedAt }));
   }
   async create(dto: GpsVehicleIconDto, actor: OperationalActor) {
-    if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chỉ Admin được thêm biểu tượng GPS.');
+    if (actor.role !== Role.SUPER_ADMIN && !delegatedAdministration(actor, 'gpsIconAdministration', 'create')) throw new ForbiddenException('Chỉ Admin được thêm biểu tượng GPS.');
     if (!dto.name.trim() || !dto.imageDataUrl) throw new BadRequestException('Nhập tên và tải ảnh cho biểu tượng mới.');
     validateGpsIconImage(dto.imageDataUrl);
     const code = `icon-${randomUUID().replace(/-/g, '').slice(0, 26)}`;
@@ -41,7 +42,7 @@ export class GpsVehicleIconsService {
   }
 
   async remove(code: string, actor: OperationalActor) {
-    if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chỉ Admin được xóa biểu tượng GPS.');
+    if (actor.role !== Role.SUPER_ADMIN && !delegatedAdministration(actor, 'gpsIconAdministration', 'delete')) throw new ForbiddenException('Chỉ Admin được xóa biểu tượng GPS.');
     try {
       await this.prisma.$transaction(async tx => {
         const row = await tx.catalogItem.findFirst({ where: { type: CatalogType.GPS_VEHICLE_ICON, code, deletedUser: null } });
@@ -58,7 +59,7 @@ export class GpsVehicleIconsService {
   }
 
   async save(code: string, dto: GpsVehicleIconDto, actor: OperationalActor) {
-    if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chỉ Admin được sửa danh mục biểu tượng GPS.');
+    if (actor.role !== Role.SUPER_ADMIN && !delegatedAdministration(actor, 'gpsIconAdministration', 'edit')) throw new ForbiddenException('Chỉ Admin được sửa danh mục biểu tượng GPS.');
     if (!dto.name.trim()) throw new BadRequestException('Nhập tên biểu tượng.');
     validateGpsIconImage(dto.imageDataUrl);
     try {

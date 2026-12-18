@@ -1,4 +1,4 @@
-import { chooseSelect } from '../../test/selectText';
+import { chooseSelect, openSelect } from '../../test/selectText';
 import { apiClient } from '../../api/client';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -50,14 +50,16 @@ it('loads own-unit choices for A04 before a date range is chosen', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({ data: { rows: [], total: 0, isUnitScoped: true, availableUnits: ['XN phạm vi thử'] } });
     showPage();
     await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith('/unit-dispatch/sheet-import/report', expect.objectContaining({ params: expect.objectContaining({ scope: 'page', pageSize: 15 }) })));
-    await screen.findByRole('tab', { name: 'XN phạm vi thử' });
-    expect(screen.queryByText('CGTC AD', { exact: true })).not.toBeInTheDocument();
+    const unit = screen.getByRole('combobox', { name: 'Đơn vị' });
+    const menu = openSelect(unit);
+    expect(await menu.findByRole('option', { name: 'XN phạm vi thử' })).toBeInTheDocument();
+    expect(menu.queryByRole('option', { name: 'CGTC AD' })).not.toBeInTheDocument();
   } finally { useAppStore.setState({ currentUser: previous }); }
 });
 
 it('shows the server common sequence and approved diary details including fuel and proxy notes in both table views', async () => {
   const row: DispatchReportRow = { id: 'FLEET-DIARY-9', sequence: 31, firstEnteredAt: '2026-10-10T05:00:00.000Z', enteredBy: 'Nguyễn Văn A', source: 'Nhật ký nhập hộ đã duyệt', unitName: 'XN kiểm thử',
-    values: { workDate: '2026-10-10', equipmentCode: 'XE-NHAT-KY', equipmentName: 'Máy ủi thực hiện', operatorName: 'Tài xế 1', actualOutput: 0, actualHours: 2, receivedFuel: 0, standardFuel: 25, fuelRate: 12.5, notes: 'Nguyễn Văn A Nhập Hộ.' },
+    values: { workDate: '2026-10-10', equipmentCode: 'XE-NHAT-KY', equipmentName: 'Máy ủi thực hiện', operatorName: 'Tài xế 1', actualOutput: 0, actualHours: 2, receivedFuel: 0, standardFuel: 25, fuelRate: 12.5, notes: 'Đã đối chiếu lại khối lượng' },
     fleetDiary: { reportId: 9, displayCode: '261010009', approvedBy: 'A04 thử nghiệm', approvedAt: '2026-10-11T05:00:00.000Z', onBehalf: true, implementName: 'TB01 · Thiết bị kéo', assignmentTitle: 'Ủi đường đã giao' } };
   vi.mocked(apiClient.get).mockResolvedValue({ data: { rows: [row], total: 1, sourceConnected: true } });
   expect(productionReportValues(row)).toMatchObject({ plannedOutput: null, driverOutput: 0, actualOutput: 0, actualHours: 2, receivedFuel: 0 });
@@ -67,6 +69,10 @@ it('shows the server common sequence and approved diary details including fuel a
   const lastCell = button.closest('tr')!.lastElementChild!;
   expect(lastCell).toHaveTextContent('261010009');
   expect(lastCell).toBeVisible();
+  expect(button.closest('tr')!.querySelector('time[datetime="2026-10-10"]')).toHaveTextContent('10/10/2026');
+  const hours = button.closest('tr')!.querySelector('td[data-field="actualHours"]');
+  expect(hours).toBeVisible();
+  expect(hours).toHaveTextContent('2');
   fireEvent.click(screen.getByRole('tab', { name: 'Cột chính' }));
   expect(button.closest('tr')!.querySelector('td[data-column="20"]')).toBeVisible();
   expect(button.closest('tr')!.querySelector('td[data-column="20"]')).toHaveTextContent('25');
@@ -76,7 +82,8 @@ it('shows the server common sequence and approved diary details including fuel a
   const detail = within(screen.getByRole('dialog'));
   expect(detail.getByRole('heading', { name: 'Nhật ký công việc' })).toBeInTheDocument();
   expect(detail.getByText(/A04 thử nghiệm/)).toBeInTheDocument();
-  expect(detail.getByText(/Nguyễn Văn A Nhập Hộ/)).toBeInTheDocument();
+  expect(detail.getByText('Đã đối chiếu lại khối lượng')).toBeInTheDocument();
+  expect(detail.queryByText(/Nguyễn Văn A Nhập Hộ/)).not.toBeInTheDocument();
   const valueFor = (table: string, heading: string) => {
     const sheet = within(detail.getByRole('table', { name: table }));
     const index = sheet.getAllByRole('columnheader').indexOf(sheet.getByRole('columnheader', { name: heading }));
@@ -102,23 +109,27 @@ describe('dispatch report source sheets', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Điều xe sản xuất' }));
     expect(screen.getByRole('tab', { name: 'Điều xe sản xuất' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByText(/Đã kết nối Điều phối|STT theo lần nhập đầu/)).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Tất cả đơn vị' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('combobox', { name: 'Đơn vị' })).toHaveValue('Tất cả đơn vị');
     expect(screen.getByTestId('location')).toHaveTextContent('?source=production');
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
   it('preserves the selected unit on reload and clears it when changing sources', async () => {
     showPage('?source=production&unit=CGTC%20AD');
-    expect(await screen.findByRole('tab', { name: 'CGTC AD', selected: true })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Đơn vị' })).toHaveValue('CGTC AD'));
     fireEvent.click(screen.getByRole('tab', { name: 'Vận chuyển nội bộ' }));
-    expect(screen.queryByRole('tablist', { name: 'Sheet đơn vị' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Đơn vị' })).not.toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('?source=internal');
   });
   it('allows both table modes and exposes all source fields without data', async () => {
     showPage(`?source=production&unit=UNKNOWN&${datesQuery}`);
-    expect(await screen.findByRole('tab', { name: 'Tất cả đơn vị', selected: true })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Đơn vị' })).toHaveValue('Tất cả đơn vị'));
     expect(screen.getByRole('tab', { name: 'Cột chính' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('columnheader', { name: 'Năng suất hoạt động' })).toHaveAttribute('colspan', '3');
+    expect(screen.getByRole('columnheader', { name: 'Năng suất hoạt động' })).toHaveAttribute('colspan', '4');
+    const primaryFields = Array.from(screen.getByRole('table').querySelectorAll('thead th[data-field]:not([hidden])'))
+      .map(cell => cell.getAttribute('data-field'));
+    expect(primaryFields.slice(primaryFields.indexOf('actualOutput'), primaryFields.indexOf('idleHours') + 1))
+      .toEqual(['actualOutput', 'actualHours', 'idleHours']);
     fireEvent.click(screen.getByRole('tab', { name: 'Hiện tất cả' }));
     const headerRows = Array.from(screen.getByRole('table').querySelectorAll('thead tr')).slice(0, 3);
     const grid: string[][] = [[], [], []];
@@ -133,14 +144,22 @@ describe('dispatch report source sheets', () => {
       }
     });
     expect(grid.map(row => row.length)).toEqual([24, 24, 24]);
-    expect(grid[2]).toEqual(['STT', ...PRODUCTION_REPORT_FIELDS.map(field => field.label), 'Mã nhật ký']);
+    const shortHeadings: Record<string, string> = {
+      meterStart: 'Bắt đầu', meterEnd: 'Kết thúc', actualOutput: 'Khối lượng thực tế',
+      actualHours: 'Số giờ thực tế', idleHours: 'Số giờ không hoạt động',
+    };
+    expect(grid[2]).toEqual(['STT', ...PRODUCTION_REPORT_FIELDS.map(field => shortHeadings[field.key] ?? field.label), 'Mã nhật ký']);
     expect(screen.queryByRole('columnheader', { name: 'Tác vụ' })).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Trạng thái lệnh' })).not.toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Năng suất hoạt động' })).toHaveAttribute('colspan', '6');
     expect(screen.getByRole('columnheader', { name: 'Quản trị nhiên liệu' })).toHaveAttribute('colspan', '3');
     fireEvent.click(screen.getByRole('tab', { name: 'Cột chính' }));
     expect(screen.getByRole('tab', { name: 'Cột chính' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('columnheader', { name: 'Quản trị nhiên liệu' })).toHaveAttribute('colspan', '2');
+    expect(screen.getByRole('columnheader', { name: 'Quản trị nhiên liệu' })).toHaveAttribute('colspan', '3');
+    expect(screen.getByRole('columnheader', { name: 'Ngày làm việc' })).toHaveAttribute('aria-sort', 'ascending');
+    expect(screen.getByRole('columnheader', { name: 'Tên MMTB' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Hạng mục công việc' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'ĐVT' })).toBeVisible();
     expect(screen.getByRole('columnheader', { name: 'Tiêu hao theo định mức (l)' })).toBeVisible();
     expect(screen.getByRole('columnheader', { name: 'Nhiên liệu thực nhận (l)' })).toBeVisible();
   });
@@ -151,21 +170,26 @@ describe('dispatch report source sheets', () => {
       expect(screen.getByRole('table').querySelectorAll('th[data-field]')).toHaveLength(source.id === 'production' ? 24 : 21);
       expect(screen.getByRole('table')).toBeInTheDocument();
       expect(screen.getByText(source.id === 'production' ? 'Đang tải dữ liệu…' : 'Chưa có dữ liệu từ phần mềm kết nối')).toBeInTheDocument();
-      expect(screen.getByRole('table').querySelectorAll('tbody tr[aria-hidden="true"]')).toHaveLength(5);
+      expect(screen.getByRole('table').querySelectorAll('tbody tr')).toHaveLength(1);
       expect(screen.queryByText('Cấu trúc 20 cột theo sheet CGTC AD')).not.toBeInTheDocument();
     }
   });
-  it('selects a catalog unit with no reports and returns to all units without workbook tabs', async () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 400, height: 36, top: 0, left: 0, bottom: 36, right: 400, x: 0, y: 0, toJSON: () => ({}) });
-    showPage('?source=production');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Đơn vị mới trong danh mục' }));
-    expect(within(screen.getByRole('tablist', { name: 'Sheet đơn vị' })).getAllByRole('tab')).toHaveLength(4);
-    expect(screen.queryByRole('tab', { name: 'CGLD DP & LP' })).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Đơn vị mới trong danh mục', selected: true })).toBeInTheDocument();
+  it('filters the report by a catalog unit in the toolbar and returns to all units', async () => {
+    showPage(`?source=production&${datesQuery}`);
+    const unit = screen.getByRole('combobox', { name: 'Đơn vị' });
+    const menu = openSelect(unit);
+    await menu.findByRole('option', { name: 'Đơn vị mới trong danh mục' });
+    expect(menu.getAllByRole('option')).toHaveLength(4);
+    expect(screen.queryByRole('tablist', { name: 'Sheet đơn vị' })).not.toBeInTheDocument();
+    expect(unit.closest('[data-work-date-range]')).toContainElement(screen.getByLabelText('Từ ngày'));
+    chooseSelect(unit, 'Đơn vị mới trong danh mục');
+    expect(unit).toHaveValue('Đơn vị mới trong danh mục');
     expect(screen.getByTestId('location')).toHaveTextContent('unit=%C4%90%C6%A1n+v%E1%BB%8B+m%E1%BB%9Bi+trong+danh+m%E1%BB%A5c');
-    fireEvent.click(screen.getByRole('tab', { name: 'Tất cả đơn vị' }));
-    expect(screen.getByTestId('location')).toHaveTextContent('?source=production');
-    expect(screen.getByRole('tab', { name: 'Tất cả đơn vị', selected: true })).toBeInTheDocument();
+    await waitFor(() => expect(apiClient.get).toHaveBeenLastCalledWith('/unit-dispatch/sheet-import/report',
+      expect.objectContaining({ params: expect.objectContaining({ unit: 'Đơn vị mới trong danh mục', fromDate: '2026-10-01', toDate: '2026-10-17' }) })));
+    chooseSelect(unit, 'ALL');
+    expect(screen.getByTestId('location')).toHaveTextContent(`?source=production&${datesQuery}`);
+    expect(unit).toHaveValue('Tất cả đơn vị');
   });
   it('keeps all filter criteria across source tabs and resets only the criteria', () => {
     showPage('?source=production&unit=CGTC%20AD');
@@ -358,7 +382,7 @@ it('shows new orders immediately with Vietnamese status and separate plan, drive
   fireEvent.keyDown(window, { key: 'Escape' });
   fireEvent.click(screen.getByRole('tab', { name: 'Cột chính' }));
   expect(screen.getByRole('button', { name: 'Đối chiếu LDX-TEST-427' })).toBeInTheDocument();
-  expect(screen.getByRole('columnheader', { name: 'Năng suất thực tế' })).toBeInTheDocument();
+  expect(screen.getByRole('columnheader', { name: 'Khối lượng thực tế' })).toBeInTheDocument();
 });
 
 it('calculates working hours without treating driver output as manager results or inventing missing rest hours', () => {
@@ -379,12 +403,14 @@ it('calculates working hours without treating driver output as manager results o
   expect(productionReportValues(row).actualHours).toBe(0);
 });
 
-it('keeps dates and criteria when changing sheets with a keyboard and requires complete dates for normal downloads', async () => {
+it('keeps dates and criteria when filtering by unit with the keyboard and requires complete dates for downloads', async () => {
   showPage('?unit=CGTC+AD&fromDate=2026-11-15&toDate=2026-11-16&equipmentCode=XE01');
-  const active = await screen.findByRole('tab', { name: 'CGTC AD' });
-  expect(active).toHaveAttribute('aria-selected', 'true');
-  fireEvent.keyDown(active, { key: 'Home' });
-  expect(screen.getByRole('tab', { name: 'Tất cả đơn vị' })).toHaveAttribute('aria-selected', 'true');
+  const active = screen.getByRole('combobox', { name: 'Đơn vị' });
+  await waitFor(() => expect(active).toHaveValue('CGTC AD'));
+  openSelect(active);
+  fireEvent.change(active, { target: { value: 'Tất cả' } });
+  fireEvent.keyDown(active, { key: 'Enter' });
+  expect(active).toHaveValue('Tất cả đơn vị');
   expect(screen.getByTestId('location')).toHaveTextContent('fromDate=2026-11-15');
   expect(screen.getByTestId('location')).toHaveTextContent('equipmentCode=XE01');
   fireEvent.change(screen.getByLabelText('Đến ngày'), { target: { value: '' } });

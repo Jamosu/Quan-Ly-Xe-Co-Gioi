@@ -87,13 +87,13 @@
   .fleet-app .data-table[data-layout="stacked"] td[data-column="attributes"] { grid-column: 1 / -1; }
   .fleet-app .data-table[data-layout="stacked"] td[data-column="actions"] { grid-column: 1 / -1; border-top: 1px solid #edf2ef; padding-top: 12px; }
   .fleet-app .data-table[data-layout="stacked"] td[data-column="actions"] > .data-table-label { display: none; }
-  .fleet-app .data-table[data-layout="stacked"] td[data-column="actions"] > div { justify-content: flex-end; gap: 8px; }
+  .fleet-app .data-table[data-layout="stacked"] td[data-column="actions"] > div { justify-content: center; gap: 8px; }
   .fleet-app .data-table[data-layout="stacked"] td[data-column="actions"] button,
   .fleet-app .data-table[data-layout="stacked"] td[data-column="actions"] a { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 10px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
   .fleet-app .table-action-cell,
   .fleet-app .data-table[data-layout="stacked"] td[data-column="actions"] > .table-action-cell {
     display: flex;
-    justify-content: safe flex-end;
+    justify-content: safe center;
     align-items: center;
     flex-wrap: nowrap;
     gap: 6px;
@@ -205,8 +205,9 @@
   .daily-entry-sheet .fleet-mobile-sheet[data-sheet-mode="excel"] .data-table-grid tbody { display: table-row-group !important; }
   .daily-entry-sheet .fleet-mobile-sheet[data-sheet-mode="excel"] .data-table-grid tr { display: table-row !important; padding: 0; }
   .daily-entry-sheet .fleet-mobile-sheet[data-sheet-mode="excel"] .data-table-grid :is(th, td) {
-    display: table-cell !important; width: var(--compact-column-width, auto) !important; max-width: none; vertical-align: top;
+    display: table-cell !important; width: var(--compact-column-width, auto) !important; max-width: none;
   }
+  .daily-entry-sheet .fleet-mobile-sheet[data-sheet-mode="excel"] .data-table-grid td { vertical-align: top; }
   .daily-entry-sheet .fleet-mobile-sheet[data-sheet-mode="excel"] .data-table-grid td::before { display: none !important; }
   .fleet-app main:has(.mobile-record-save) { padding-bottom: 72px; }
   .fleet-app .mobile-record-save {
@@ -217,8 +218,19 @@
   .fleet-app .mobile-record-save:disabled { background: #42665a; }
   .fleet-assets-overview[hidden] { display: none !important; }
   .fleet-app .mobile-entry-footer { position: sticky; bottom: 0; z-index: 10; background: white; padding: 8px 8px max(8px, env(safe-area-inset-bottom)); border: 1px solid #dfe7e2; border-radius: 12px; }
-  .fleet-mobile-scope { padding: 4px; min-width: 0; }
-  .fleet-mobile-scope summary { cursor: pointer; min-height: 43px; padding: 9px 4px; overflow-wrap: anywhere; }
+  .fleet-mobile-scope { padding: 0; min-width: 0; }
+  .fleet-mobile-scope summary {
+    cursor: pointer;
+    min-height: 30px;
+    padding: 5px 6px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+  .fleet-mobile-scope:not([open]) summary {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .gps-phone-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
   .gps-phone-switch button { min-height: 44px; border: 1px solid #dce7df; border-radius: 10px; background: white; color: #215b40; }
   .gps-phone-switch button[aria-pressed="true"] { background: #106c48; color: white; font-weight: 700; }

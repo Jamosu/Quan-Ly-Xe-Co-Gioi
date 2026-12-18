@@ -1,4 +1,4 @@
-import { Body, Controller, DefaultValuePipe, Delete, Get, Param, ParseBoolPipe, ParseIntPipe, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, DefaultValuePipe, Delete, Get, Header, Param, ParseBoolPipe, ParseIntPipe, Post, Put, Query, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -11,15 +11,18 @@ import { GpsMapSettingsService } from './gps-map-settings.service';
 import { GpsVehicleIconsService } from './gps-vehicle-icons.service';
 import { GpsVehicleIconDto } from './dto/gps-vehicle-icon.dto';
 import { GpsMapSettingsDto } from './dto/gps-map-settings.dto';
-import { GpsGeofenceSpeedDto } from './dto/gps-geofence-speed.dto';
 import { GpsAddressService } from './gps-address.service';
 import { GpsPollingDto } from './dto/gps-polling.dto';
+
+import { FileInterceptor } from '@nestjs/platform-express';
+import { GpsOverlayService } from './gps-overlay.service';
+import { KMZ_FILE_LIMIT } from './kmz-overlay';
 
 @ApiTags('GPS - Tracksolid')
 @ApiBearerAuth()
 @Controller('gps')
 export class GpsController {
-  constructor(private readonly gps: GpsService, private readonly mapSettings: GpsMapSettingsService, private readonly icons: GpsVehicleIconsService, private readonly addresses: GpsAddressService) {}
+  constructor(private readonly gps: GpsService, private readonly mapSettings: GpsMapSettingsService, private readonly icons: GpsVehicleIconsService, private readonly addresses: GpsAddressService, private readonly overlays: GpsOverlayService) {}
 
   @Get('vehicle-icons')
   vehicleIcons() { return this.icons.read(); }
@@ -44,7 +47,11 @@ export class GpsController {
   saveMaps(@Body() dto: GpsMapSettingsDto, @CurrentUser() actor: OperationalActor) { return this.mapSettings.save(dto, actor); }
 
   @Get('live')
-  live(@CurrentUser() actor: OperationalActor, @Query('complexCode') complexCode?: string, @Query('regionCode') regionCode?: string, @Query('linkedOnly', new DefaultValuePipe(false), ParseBoolPipe) linkedOnly = false) { return this.gps.live(actor, complexCode, regionCode, linkedOnly); }
+  live(@CurrentUser() actor: OperationalActor, @Query('complexCode') complexCode?: string, @Query('regionCode') regionCode?: string,
+    @Query('linkedOnly', new DefaultValuePipe(false), ParseBoolPipe) linkedOnly = false,
+    @Query('includeAssignments', new DefaultValuePipe(false), ParseBoolPipe) includeAssignments = false) {
+    return this.gps.live(actor, complexCode, regionCode, linkedOnly, includeAssignments);
+  }
 
   @Put('polling-settings')
   @Roles(Role.SUPER_ADMIN)
@@ -74,6 +81,43 @@ export class GpsController {
   @Get('geofences')
   fences(@CurrentUser() actor: OperationalActor, @Query('complexCode') complexCode?: string, @Query('regionCode') regionCode?: string) { return this.gps.fences(actor, complexCode, regionCode); }
 
+  @Get('overlays')
+  @Header('Cache-Control', 'private, no-store')
+  overlaysList(@CurrentUser() actor: OperationalActor, @Query('complexCode') complexCode?: string, @Query('regionCode') regionCode?: string,
+    @Query('includeInactive', new DefaultValuePipe(false), ParseBoolPipe) includeInactive = false) {
+    return this.overlays.list(actor, complexCode, regionCode, includeInactive);
+  }
+
+  @Get('overlays/:id/layers/:layerId')
+  @Header('Cache-Control', 'private, no-store')
+  overlayLayer(@CurrentUser() actor: OperationalActor, @Param('id') id: string, @Param('layerId') layerId: string, @Query('complexCode') complexCode?: string, @Query('regionCode') regionCode?: string) {
+    return this.overlays.layer(actor, id, layerId, complexCode, regionCode);
+  }
+
+  @Get('overlays/:id/original')
+  @Header('Cache-Control', 'private, no-store')
+  async originalOverlay(@CurrentUser() actor: OperationalActor, @Param('id') id: string) {
+    return new StreamableFile(await this.overlays.original(actor, id), { type: 'application/vnd.google-earth.kmz' });
+  }
+
+  @Get('overlays/upload-scope')
+  @Header('Cache-Control', 'private, no-store')
+  overlayUploadScope(@CurrentUser() actor: OperationalActor) { return this.overlays.uploadScope(actor); }
+
+  @Post('overlays')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: KMZ_FILE_LIMIT, files: 1, fields: 2, fieldSize: 300 } }))
+  addOverlay(@UploadedFile() file: Express.Multer.File, @Body('complexCode') complexCode: string, @Body('displayName') displayName: string, @CurrentUser() actor: OperationalActor) {
+    return this.overlays.add(file, complexCode, actor, displayName);
+  }
+
+  @Delete('overlays/:id')
+  @Roles(Role.SUPER_ADMIN)
+  removeOverlay(@Param('id') id: string, @CurrentUser() actor: OperationalActor) { return this.overlays.setActive(id, false, actor); }
+
+  @Put('overlays/:id/activate')
+  @Roles(Role.SUPER_ADMIN)
+  activateOverlay(@Param('id') id: string, @CurrentUser() actor: OperationalActor) { return this.overlays.setActive(id, true, actor); }
+
   @Post('geofences')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
   createFence(@Body() dto: GpsFenceDto, @CurrentUser() actor: OperationalActor) { return this.gps.createFence(dto, actor); }
@@ -85,10 +129,6 @@ export class GpsController {
   @Delete('geofences/:id')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
   deleteFence(@Param('id') id: string, @CurrentUser() actor: OperationalActor) { return this.gps.deleteFence(id, actor); }
-
-  @Put('geofences/:id/speed-limits')
-  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
-  saveFenceSpeed(@Param('id') id: string, @Body() dto: GpsGeofenceSpeedDto, @CurrentUser() actor: OperationalActor) { return this.gps.saveFenceSpeed(id, dto, actor); }
 
   @Get('devices')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)

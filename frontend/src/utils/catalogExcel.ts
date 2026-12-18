@@ -1,3 +1,4 @@
+import { excelFileIssue } from './excelImport';
 import type { CatalogItem, CompanyEntity } from '../data/catalogData';
 
 export type CatalogTabId =
@@ -126,6 +127,8 @@ export async function parseGenericCatalogWorkbook(
   context: CatalogImportContext,
 ): Promise<Array<CatalogItem | CompanyEntity>> {
   const XLSX = await import('xlsx');
+  const issue = excelFileIssue(file);
+  if (issue) throw new Error(issue);
   const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
   const sheetName =
     workbook.SheetNames.find(

@@ -8,6 +8,21 @@ const row = (type = 'FARM', code = 'NT', parentCode = 'XN', extra = {}) => ({ ty
 const root = [item('klh', 'COMPLEX', 'KM'), item('xn', 'ENTERPRISE', 'XN', 'KM')];
 const plan = (rows: OrganizationRowDto[], existing = root, mappings = []) => planOrganizationImport({ rows, mappings }, existing);
 
+it('imports regions and enterprises under the KLH without changing enterprise hierarchy', () => {
+  const result = plan([row('ENTERPRISE', 'XN2', 'KM'), row('REGION', 'KM_AD', 'KM', { vehicleRegionCode: 'AD' })]);
+  expect(result.summary).toMatchObject({ create: 2, errors: 0 });
+  expect(result.results.every(row => row.data.parentCode === 'KM')).toBe(true);
+  expect(result.results[0].data.metadataJson).toMatchObject({ vehicleRegionCode: 'AD', organizationParentId: 'klh' });
+});
+it('preserves shared region metadata and rejects wrong parents or liquidated asset labels', () => {
+  const region = item('ad', 'REGION', 'KM_AD', 'KM', { metadataJson: { vehicleRegionCode: 'AD', ownerId: 10 } });
+  const result = plan([row('REGION', 'KM_AD', 'KM')], [...root, region]);
+  expect(result.results[0].data.metadataJson).toMatchObject({ vehicleRegionCode: 'AD', ownerId: 10 });
+  expect(plan([row('REGION', 'REG', 'XN')]).summary.errors).toBe(1);
+  expect(plan([row('REGION', 'REG', 'KM', { name: 'Loại biên' })]).summary.errors).toBe(1);
+  expect(plan([row('REGION', 'REG', 'KM', { vehicleRegionCode: 'Loại biên' })]).summary.errors).toBe(1);
+});
+
 it('orders parents before children even when files are selected backwards', () => {
   const result = plan([row('LAND_PARCEL', 'T', 'L'), row('PLOT', 'L', 'NT'), row()]);
   expect(result.summary).toMatchObject({ create: 3, errors: 0 });
@@ -68,10 +83,10 @@ it('revalidates hash inside the transaction and audits a successful apply with t
   const tx = { catalogItem: { findMany: jest.fn().mockResolvedValue(root), create: jest.fn() }, operationalAuditLog: { create: jest.fn() } };
   const db = { ...tx, $transaction: jest.fn(callback => callback(tx)) };
   const service = new OrganizationImportService(db as any), input = { rows: [row()], mappings: [] };
-  const preview = await service.preview(input);
-  await expect(service.apply({ ...input, previewHash: 'stale' }, { id: 5, username: 'real' })).rejects.toThrow('thay đổi');
+  const preview = await service.preview(input, { id: 5, role: 'SUPER_ADMIN', unit: 'KM' });
+  await expect(service.apply({ ...input, previewHash: 'stale' }, { id: 5, username: 'real', role: 'SUPER_ADMIN', unit: 'KM' })).rejects.toThrow('thay đổi');
   expect(tx.catalogItem.create).not.toHaveBeenCalled();
-  await service.apply({ ...input, previewHash: preview.previewHash }, { id: 5, username: 'real' });
+  await service.apply({ ...input, previewHash: preview.previewHash }, { id: 5, username: 'real', role: 'SUPER_ADMIN', unit: 'KM' });
   expect(tx.catalogItem.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ createdUser: 'real' }) }));
   expect(tx.operationalAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ actorId: 5, action: 'ORGANIZATION_IMPORT' }) }));
 });
@@ -79,8 +94,14 @@ it('does not apply when preview has errors and does not report success if a writ
   const tx = { catalogItem: { findMany: jest.fn().mockResolvedValue(root), create: jest.fn().mockRejectedValue(new Error('database failure')) }, operationalAuditLog: { create: jest.fn() } };
   const service = new OrganizationImportService({ ...tx, $transaction: callback => callback(tx) } as any);
   const bad = { rows: [row('PLOT', 'L', 'missing')], mappings: [] };
-  await expect(service.apply({ ...bad, previewHash: (await service.preview(bad)).previewHash }, { id: 1, username: 'a' })).rejects.toThrow('Còn lỗi');
+  await expect(service.apply({ ...bad, previewHash: (await service.preview(bad, { id: 1, role: 'SUPER_ADMIN', unit: 'KM' })).previewHash }, { id: 1, username: 'a', role: 'SUPER_ADMIN', unit: 'KM' })).rejects.toThrow('Còn lỗi');
   expect(tx.catalogItem.create).not.toHaveBeenCalled();
   const good = { rows: [row()], mappings: [] };
-  await expect(service.apply({ ...good, previewHash: (await service.preview(good)).previewHash }, { id: 1, username: 'a' })).rejects.toThrow('database failure');
+  await expect(service.apply({ ...good, previewHash: (await service.preview(good, { id: 1, role: 'SUPER_ADMIN', unit: 'KM' })).previewHash }, { id: 1, username: 'a', role: 'SUPER_ADMIN', unit: 'KM' })).rejects.toThrow('database failure');
+});
+
+it('assigns source validation errors to the exact fields for cell feedback', () => {
+  const result = plan([row('FARM', 'NT', 'KHONG_CO', { name: '', cultivatedAreaHa: -1 })]);
+  expect(Object.keys(result.results[0].fieldErrors).sort()).toEqual(['cultivatedAreaHa', 'name', 'parentCode']);
+  expect(result.results[0].fieldErrors.code).toBeUndefined();
 });

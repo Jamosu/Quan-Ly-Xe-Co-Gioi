@@ -1,8 +1,85 @@
 import { ForbiddenException } from "@nestjs/common";
 import { FleetPermissionGuard } from "./permission.guard";
-import { permits, requestPermission } from "./permission-catalog";
+import { effectivePermissions } from './account-permissions';
+import { permits, requestPermission, requestMenus } from "./permission-catalog";
 
 describe("Custom permission groups", () => {
+  it('makes only the scoped Dashboard asset read available to every authenticated Fleet role', async () => {
+    const path = '/api/dashboard/assets';
+    expect(requestPermission('/dashboard/assets', 'GET', {}, {}, 'REPAIR_STAFF')).toEqual({ screens: ['dashboard'], action: 'view' });
+    await expect(check({}, path, 'GET').result).resolves.toBe(true);
+    await expect(check({}, path, 'POST').result).rejects.toThrow(ForbiddenException);
+    await expect(check({}, '/api/dashboard/fleet-report', 'GET').result).rejects.toThrow(ForbiddenException);
+  });
+  it('keeps bulk diary opening under the existing reopen permission', async () => {
+    for (const [path, method] of [
+      ['/daily-reports/reopen-batch', 'GET'],
+      ['/daily-reports/reopen-batch', 'POST'],
+      ['/daily-reports/reopen-batch/filtered', 'GET'],
+    ]) {
+      expect(requestPermission(path, method)).toEqual({ screens: ['reportWindows'], action: 'create' });
+      await expect(check({ dailyReports: ['view'] }, '/api' + path, method).result).rejects.toThrow(ForbiddenException);
+      await expect(check({ dailyReports: ['view'], reportWindows: ['view', 'create'] }, '/api' + path, method).result).resolves.toBe(true);
+    }
+  });
+  it('uses the existing diary creation permission to open and save the batch entry sheet', async () => {
+    const path = '/daily-reports/scheduled-batch';
+    for (const method of ['GET', 'POST']) {
+      expect(requestPermission(path, method)).toEqual({ screens: ['dailyReports'], action: 'create' });
+      await expect(check({ dailyReports: ['view'] }, '/api' + path, method).result).rejects.toThrow(ForbiddenException);
+      await expect(check({ dailyReports: ['view', 'create'] }, '/api' + path, method).result).resolves.toBe(true);
+    }
+  });
+  it('requires the explicit work report export permission rather than viewing alone', async () => {
+    expect(requestPermission('/fleet-work/report-export', 'GET')).toEqual({ screens: ['workAssignments'], action: 'export' });
+    await expect(check({ workAssignments: ['view', 'export'], dailyReports: ['view'] }, '/api/fleet-work/report-export', 'GET').result).resolves.toBe(true);
+    await expect(check({ workAssignments: ['view'], dailyReports: ['view'] }, '/api/fleet-work/report-export', 'GET').result).rejects.toThrow(ForbiddenException);
+    await expect(check({}, '/api/fleet-work/report-export', 'GET').result).rejects.toThrow(ForbiddenException);
+  });
+  it('maps unit editing/deletion to existing catalog actions and the jobs menu', async () => {
+    expect(requestPermission('/catalogs/work/units', 'PUT')).toEqual({ screens: ['catalogs'], action: 'edit' });
+    expect(requestPermission('/catalogs/work/units', 'DELETE')).toEqual({ screens: ['catalogs'], action: 'delete' });
+    expect(requestMenus('/catalogs/work/units', 'PUT')).toEqual(['menuCatalogJobs']);
+    await expect(check({ catalogs: ['view', 'edit'], menuCatalogJobs: ['view'] }, '/api/catalogs/work/units', 'PUT').result).resolves.toBe(true);
+    await expect(check({ catalogs: ['view'], menuCatalogJobs: ['view'] }, '/api/catalogs/work/units', 'PUT').result).rejects.toThrow(ForbiddenException);
+    await expect(check({ catalogs: ['view', 'edit'] }, '/api/catalogs/work/units', 'PUT').result).rejects.toThrow(ForbiddenException);
+  });
+  it('checks the Workplace report grant independently of the general report grant', async () => {
+    const path = '/api/fleet-insights/reports';
+    const request = { query: { reportContext: 'WORKPLACE' } };
+    await expect(check({ workplace: ['view'] }, path, 'GET', request).result).resolves.toBe(true);
+    await expect(check({ operationalReports: ['view'] }, path, 'GET', request).result).rejects.toThrow(ForbiddenException);
+  });
+  it('allows importing vehicle types only with the menu grant and shared create and edit rights', async () => {
+    const path = '/api/vehicle-types/import';
+    const vehicleImport = { menuCatalogVehicles: ['view', 'import'] };
+    await expect(check({ ...vehicleImport, catalogs: ['view', 'create', 'edit'] }, path, 'POST').result).resolves.toBe(true);
+    await expect(check({ ...vehicleImport, catalogs: ['view', 'edit'] }, path, 'POST').result).rejects.toThrow(ForbiddenException);
+    await expect(check({ ...vehicleImport, catalogs: ['view', 'create'] }, path, 'POST').result).rejects.toThrow(ForbiddenException);
+    await expect(check({ menuCatalogVehicles: ['view'], catalogs: ['view', 'create', 'edit'] }, path, 'POST').result).rejects.toThrow(ForbiddenException);
+  });
+  it('distinguishes starting an alert from resolving or dismissing it', async () => {
+    const path = '/api/alerts/1/status';
+    const menuAlertsOpen = ['view'];
+    for (const [status, allowed, denied] of [
+      ['IN_PROGRESS', 'edit', 'confirm'],
+      ['RESOLVED', 'confirm', 'edit'],
+      ['DISMISSED', 'confirm', 'edit'],
+    ]) {
+      const request = { body: { status } };
+      await expect(check({ menuAlertsOpen, alerts: ['view', allowed] }, path, 'PATCH', request).result).resolves.toBe(true);
+      await expect(check({ menuAlertsOpen, alerts: ['view', denied] }, path, 'PATCH', request).result).rejects.toThrow(ForbiddenException);
+    }
+  });
+  it('uses existing view permissions for batch exports without granting creation', async () => {
+    const path = '/fleet-work/batches/assignment-excel';
+    expect(requestPermission(path, 'POST')).toEqual({ screens: ['workAssignments', 'workPlans'], action: 'view' });
+    for (const permissions of [{ workAssignments: ['view'] }, { workPlans: ['view'] }]) {
+      await expect(check(permissions, '/api' + path, 'POST').result).resolves.toBe(true);
+      await expect(check(permissions, '/api/fleet-work/plan-excel', 'POST').result).rejects.toThrow(ForbiddenException);
+    }
+    await expect(check({}, '/api' + path, 'POST').result).rejects.toThrow(ForbiddenException);
+  });
   it('keeps UC20 viewing, creation, editing and closing under their own permissions', async () => {
     expect(requestPermission('/field-inspections', 'POST')).toEqual({ screens: ['fieldInspections'], action: 'create' });
     expect(requestPermission('/field-inspections/1', 'PATCH')).toEqual({ screens: ['fieldInspections'], action: 'edit' });
@@ -12,10 +89,20 @@ describe("Custom permission groups", () => {
     await expect(check({ fieldInspections: ['view', 'edit'] }, '/api/field-inspections/1/close', 'POST').result).rejects.toThrow(ForbiddenException);
     await expect(check({ fieldInspections: ['view', 'approve'] }, '/api/field-inspections/1/close', 'POST').result).resolves.toBe(true);
   });
-  it('maps driver diary requests to self-service permissions', () => {
-    expect(requestPermission('/daily-reports/assignments', 'GET', {}, {}, undefined, 'DRIVER')).toEqual({ screens: ['driverDailyReports'], action: 'view' });
-    expect(requestPermission('/daily-reports', 'POST', {}, {}, undefined, 'DRIVER')).toEqual({ screens: ['driverDailyReports'], action: 'create' });
-    expect(requestPermission('/daily-reports/1', 'PUT', {}, {}, undefined, 'DRIVER')).toEqual({ screens: ['driverDailyReports'], action: 'edit' });
+  it('maps driver work viewing and acknowledgement to distinct permissions', async () => {
+    expect(requestPermission('/fleet-work/mine', 'GET')).toEqual({ screens: ['driverDailyReports'], action: 'view' });
+    expect(requestPermission('/fleet-work/1/acknowledge', 'POST')).toEqual({ screens: ['driverDailyReports'], action: 'confirm' });
+    expect(requestPermission('/daily-reports', 'POST')).toEqual({ screens: ['dailyReports'], action: 'create' });
+    await expect(check({ driverDailyReports: ['view'] }, '/api/fleet-work/1/acknowledge', 'POST').result).rejects.toThrow(ForbiddenException);
+    await expect(check({ driverDailyReports: ['view', 'confirm'] }, '/api/fleet-work/1/acknowledge', 'POST').result).resolves.toBe(true);
+  });
+  it('allows the confirmed plan workbook under view and requires create to import', async () => {
+    expect(requestPermission('/fleet-work-plans/8/assignment-excel', 'GET')).toEqual({ screens: ['workPlans'], action: 'view' });
+    for (const path of ['/fleet-work/plan-excel/preview', '/fleet-work/plan-excel']) {
+      expect(requestPermission(path, 'POST')).toEqual({ screens: ['workAssignments'], action: 'create' });
+      await expect(check({ workAssignments: ['view'] }, '/api' + path, 'POST').result).rejects.toThrow(ForbiddenException);
+      await expect(check({ workAssignments: ['view', 'create'] }, '/api' + path, 'POST').result).resolves.toBe(true);
+    }
   });
   it('maps work assignment references and mutations to their own screen', () => {
     expect(requestPermission('/fleet-work/context', 'GET')).toEqual({ screens: ['workAssignments'], action: 'view' });
@@ -47,9 +134,10 @@ describe("Custom permission groups", () => {
     ]) expect(requestPermission(path, method)).toEqual({ screens: ['reports'], action: 'export' });
   });
   const db = {
+    driverManagementUnit: { findUnique: jest.fn() },
     vehicle: { findUnique: jest.fn(), findFirst: jest.fn() },
     agriculturalImplement: { findUnique: jest.fn() },
-    driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([]) },
+    driverManagementAccessScope: { findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     workshopRequest: { findUnique: jest.fn() },
     fleetTransfer: { findUnique: jest.fn() },
     fleetBorrowing: { findUnique: jest.fn() },
@@ -83,14 +171,150 @@ describe("Custom permission groups", () => {
     };
   };
   beforeEach(() => jest.clearAllMocks());
+  it.each(['A02', 'A03'])('limits region assignment to the granted complex for %s', async code => {
+    const route = '/api/permission-groups/units/138/region-scope';
+    const run = (method: string, actions: string[], accountId = 19, path = route) => check({}, path, method, {
+      body: { accountId }, user: { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 1,
+        permissionGroup: { code, isActive: true, permissions: { menuCatalogUnits: actions } } },
+    }).result;
+    const all = ['view','edit','assign'];
+    db.driverManagementUnit.findUnique.mockResolvedValue({ complexCode: 'KM' });
+    db.driverManagementAccessScope.findFirst.mockResolvedValue({ id: 1 });
+    await expect(run('GET', all)).resolves.toBe(true);
+    await expect(run('PATCH', all)).resolves.toBe(true);
+    expect(db.driverManagementUnit.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 138 } }));
+    await expect(run('PATCH', all, 180)).rejects.toThrow(ForbiddenException);
+    await expect(run('PATCH', ['view','edit'])).rejects.toThrow(ForbiddenException);
+    await expect(run('PATCH', all, 19, '/api/permission-groups/1')).rejects.toThrow(ForbiddenException);
+    db.driverManagementAccessScope.findFirst.mockResolvedValue(null);
+    await expect(run('GET', all)).rejects.toThrow(ForbiddenException);
+  });
+
+  it('excludes daily-work notices for A01 while keeping report and borrowing access', async () => {
+    const permissions = { dailyReports: ['view','confirm'], diaryCompliance: ['view'], exceptionExplanations: ['view','edit'], borrowing: ['view'] };
+    const access = (code: string, path: string, method = 'GET') => check(permissions, '/api' + path, method, {
+      user: { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 1,
+        permissionGroup: { code, isActive: true, permissions } },
+    }).result;
+    for (const path of ['/fleet-insights/reminders', '/daily-reports/pending-review', '/exception-explanations/reminders', '/exception-explanations/reminders/1']) {
+      await expect(access('A01', path)).rejects.toThrow(ForbiddenException);
+    }
+    for (const path of ['/fleet-insights/reminders/1/read', '/exception-explanations/reminders/1/read']) {
+      await expect(access('A01', path, 'PATCH')).rejects.toThrow(ForbiddenException);
+    }
+    await expect(access('A01', '/daily-reports')).resolves.toBe(true);
+    await expect(access('A01', '/fleet-borrowings/reminders')).resolves.toBe(true);
+    await expect(access('A03', '/daily-reports/pending-review')).resolves.toBe(true);
+    await expect(access('A02', '/fleet-insights/reminders')).resolves.toBe(true);
+  });
+
+  it.each(['A04','A05'])('checks granted borrowing actions and refuses ungranted approval for %s', async code => {
+    const send = (borrowing: string[], path: string, action?: string) => {
+      const permissions = effectivePermissions({ id: 1, code, permissions: { borrowing } });
+      const user = { id: 180, application: 'FLEET', role: 'FARM_MANAGER', permissionGroupId: 1,
+        permissionGroup: { code, permissions, isActive: true } };
+      return check(permissions, '/api/fleet-borrowings' + path, action ? 'PATCH' : 'POST', { user, body: { action } }).result;
+    };
+    const saved = ['view','create','edit','export','confirm', ...(code === 'A04' ? ['cancel'] : [])];
+    for (const path of ['', '/repeat-check']) {
+      await expect(send(saved, path)).resolves.toBe(true);
+      await expect(send(['view'], path)).rejects.toThrow(ForbiddenException);
+    }
+    await expect(send(saved, '/1', 'receive')).resolves.toBe(true);
+    if (code === 'A04') {
+      await expect(send(saved, '/1', 'lender_approve')).resolves.toBe(true);
+      await expect(send(saved, '/1', 'reject')).resolves.toBe(true);
+    } else {
+      await expect(send(saved, '/1', 'lender_approve')).rejects.toThrow(ForbiddenException);
+      await expect(send([...saved, 'cancel'], '/1', 'reject')).rejects.toThrow(ForbiddenException);
+    }
+    await expect(send(['view','approve'], '/1', 'lender_approve')).rejects.toThrow(ForbiddenException);
+    await expect(send(saved, '/1', 'cg_approve')).rejects.toThrow(ForbiddenException);
+  });
+
+  it.each(['A04','A05'])('checks each vehicle request action for %s', async code => {
+    const send = (actions: string[], action?: string) => {
+      const permissions = effectivePermissions({ id: 1, code, permissions: { vehicleRequests: actions } });
+      const user = { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 1,
+        permissionGroup: { code, isActive: true, permissions } };
+      return check(permissions, '/api/allocation-workflow/requests' + (action ? '/1' : ''), action ? 'PATCH' : 'POST', { user, body: { action } }).result;
+    };
+    const saved = ['view', 'create', 'edit', 'export', 'approve', 'confirm'];
+    await expect(send(saved)).resolves.toBe(true);
+    for (const action of ['propose', 'decide', 'consider', 'mark_seen', 'reopen'])
+      await expect(send(saved, action)).rejects.toThrow(ForbiddenException);
+    await expect(send(['view'])).rejects.toThrow(ForbiddenException);
+  });
+
+  it('checks independent administrative actions for groups and individual accounts', async () => {
+    const view = { menuAdminGroups: ['view'] };
+    await expect(check(view, '/api/permission-groups').result).resolves.toBe(true);
+    await expect(check(view, '/api/permission-groups/accounts/2/permissions').result).rejects.toThrow(ForbiddenException);
+    await expect(check({ menuAdminGroups: ['view', 'individual'] }, '/api/permission-groups/accounts/2/permissions').result).resolves.toBe(true);
+    await expect(check(view, '/api/permission-groups', 'POST').result).rejects.toThrow(ForbiddenException);
+    await expect(check({ menuAdminGroups: ['view', 'create'] }, '/api/permission-groups', 'POST', { body: { permissions: { menuAdminAudit: ['view'] } } }).result).rejects.toThrow(ForbiddenException);
+    await expect(check({ menuAdminAudit: ['view'] }, '/api/audit/export').result).rejects.toThrow(ForbiddenException);
+    await expect(check({ menuAdminAudit: ['view', 'export'] }, '/api/audit/export').result).resolves.toBe(true);
+  });
+
+  it('keeps GPS polling, retention, map settings and icon actions independent', async () => {
+    const rights = { gpsPollingAdministration: ['view', 'polling'], gpsIconAdministration: ['view', 'create'] };
+    const url = '/api/gps/polling-settings';
+    await expect(check(rights, url, 'PUT', { body: { intervalSeconds: 30 } }).result).resolves.toBe(true);
+    await expect(check(rights, url, 'PUT', { body: { intervalSeconds: 30, historyFullResolutionDays: 2 } }).result).rejects.toThrow(ForbiddenException);
+    await expect(check(rights, '/api/gps/vehicle-icons', 'POST').result).resolves.toBe(true);
+    await expect(check(rights, '/api/gps/vehicle-icons/test', 'DELETE').result).rejects.toThrow(ForbiddenException);
+    await expect(check(rights, '/api/gps/map-settings', 'PUT').result).rejects.toThrow(ForbiddenException);
+  });
+
+  it.each(['A02', 'A03', 'A04'])('restricts upload and scope for %s', async code => {
+    const user = { id: 1, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 2,
+      permissionGroup: { code, isActive: true, permissions: { gpsKmzUpload: ['view', 'create'] } } };
+    for (const [path, method] of [['/api/gps/overlays', 'POST'], ['/api/gps/overlays/upload-scope', 'GET']]) {
+      const result = check({}, path, method, { user }).result;
+      if (code === 'A04') await expect(result).rejects.toThrow(ForbiddenException);
+      else await expect(result).resolves.toBe(true);
+    }
+  });
+  it('checks the actual catalog child action and KMZ status separately', async () => {
+    const grants = { catalogs: ['view'], menuCatalogJobs: ['view', 'delete'], menuCatalogVehicles: ['view'] };
+    await expect(check(grants, '/api/catalogs/work/units', 'DELETE').result).resolves.toBe(true);
+    await expect(check(grants, '/api/vehicle-types/45', 'DELETE').result).rejects.toThrow(ForbiddenException);
+    await expect(check(grants, '/api/catalogs/work/units', 'PUT').result).rejects.toThrow(ForbiddenException);
+    const kmz = { kmzAdministration: ['view', 'edit'] };
+    await expect(check(kmz, '/api/gps/overlays/test/activate', 'PUT').result).resolves.toBe(true);
+    await expect(check(kmz, '/api/gps/overlays/test', 'DELETE').result).rejects.toThrow(ForbiddenException);
+  });
+
+  it('allows KMZ lifecycle actions for Fleet Admin independently of a delegated group', async () => {
+    const user = { role: 'SUPER_ADMIN', code: 'ADMIN', application: 'FLEET', permissionGroupId: 1,
+      permissionGroup: { code: 'A01', isActive: true, permissions: {} } };
+    for (const [path, method] of [
+      ['/api/gps/overlays/upload-scope', 'GET'],
+      ['/api/gps/overlays', 'POST'],
+      ['/api/gps/overlays/test', 'DELETE'],
+      ['/api/gps/overlays/test/activate', 'PUT'],
+    ]) await expect(check({}, path, method, { user }).result).resolves.toBe(true);
+    await expect(check({}, '/api/gps/overlays', 'POST', { user: { ...user, code: 'QLTH-TEST' } }).result).rejects.toThrow(ForbiddenException);
+  });
 
   it('blocks Fleet file uploads and accepts scoped Drive link operations', async () => {
     const path = '/api/vehicles/7/meter-evidence';
-    await expect(check({}, path, 'PATCH', { headers: { 'content-type': 'multipart/form-data; boundary=test' } }).result).rejects.toThrow('Google Drive');
+    await expect(check({}, path, 'PATCH', { headers: { 'content-type': 'multipart/form-data; boundary=test' } }).result).rejects.toThrow('HTTPS');
     await expect(check({ dailyReports: ['view'] }, '/api/fleet-drive/file', 'POST', { body: { kind: 'excel' } }).result).resolves.toBe(true);
     await expect(check({ dailyReports: ['view'] }, '/api/fleet-drive/file', 'POST', { body: { kind: 'icon' } }).result).rejects.toThrow(ForbiddenException);
     await expect(check({ fieldInspections: ['view', 'create'] }, '/api/field-inspections', 'POST',
-      { body: { documentUrls: ['https://drive.google.com.example.test/file'] } }).result).rejects.toThrow('Google Drive');
+      { body: { documentUrls: ['https://drive.google.com.example.test/file'] } }).result).rejects.toThrow('HTTPS');
+  });
+
+  it('accepts local inspection Excel only at import endpoints with import permission', async () => {
+    const multipart = { headers: { 'content-type': 'multipart/form-data; boundary=test' } };
+    const permissions = { fieldInspections: ['view', 'create', 'import'] };
+    for (const path of ['/api/field-inspections/import', '/api/field-inspections/import/preview']) {
+      await expect(check(permissions, path, 'POST', multipart).result).resolves.toBe(true);
+      await expect(check({ fieldInspections: ['view', 'create'] }, path, 'POST', multipart).result).rejects.toThrow(ForbiddenException);
+    }
+    await expect(check(permissions, '/api/field-inspections', 'POST', multipart).result).rejects.toThrow('HTTPS');
   });
 
   it('allows a local plan file only through the existing create permission', async () => {
@@ -99,7 +323,13 @@ describe("Custom permission groups", () => {
     const permissions = { workPlans: ['view', 'create'] };
     await expect(check(permissions, path, 'POST', multipart).result).resolves.toBe(true);
     await expect(check({ workPlans: ['view'] }, path, 'POST', multipart).result).rejects.toThrow('chưa được cấp thao tác');
-    await expect(check(permissions, path + '/1/items', 'PUT', multipart).result).rejects.toThrow('Google Drive');
+    await expect(check(permissions, path + '/1/items', 'PUT', multipart).result).rejects.toThrow('HTTPS');
+  });
+
+  it('requires plan edit permission to run a saved plan', async () => {
+    const path = '/api/fleet-work-plans/1/send';
+    await expect(check({ workPlans: ['view', 'create'] }, path, 'PUT').result).rejects.toThrow(ForbiddenException);
+    await expect(check({ workPlans: ['view', 'edit'] }, path, 'PUT').result).resolves.toBe(true);
   });
 
   it('requires the workshop inspection edit permission to update an asset inspection', async () => {
@@ -153,13 +383,19 @@ describe("Custom permission groups", () => {
     await expect(check({}, '/api/fleet-work/1', 'PUT', { user }).result).rejects.toThrow('chưa được cấp');
     await expect(check({}, '/api/fleet-work', 'GET', { user: { ...user, permissionGroup: { ...user.permissionGroup, permissions: { dailyReports: ['view', 'create'] } } } }).result).rejects.toThrow('chưa được cấp');
   });
-  it('requires the decision queue menu and supports decision recording without history menu access',async()=>{
-    const permissions={allocation:['view','edit'],menuAllocationDecisions:['view']};
-    const user={id:180,role:'FARM_MANAGER',application:'FLEET',permissionGroupId:1,permissionGroup:{code:'A03',isActive:true,permissions}};
-    await expect(check(permissions,'/api/allocation-workflow/decisions','GET',{user}).result).resolves.toBe(true);
-    await expect(check(permissions,'/api/allocation-workflow/1/decision','PATCH',{user}).result).resolves.toBe(true);
-    await expect(check({allocation:['view'],menuAllocationHistory:['view']},'/api/allocation-workflow/decisions','GET').result).rejects.toThrow('menu');
-    await expect(check(permissions,'/api/allocation-workflow/1/prepare_handover','PATCH',{user}).result).rejects.toThrow('menu');
+  it('requires the allocation menu and create grant for direct recall', async () => {
+    const path = '/api/allocation-workflow/recall';
+    await expect(check({allocation:['view','create'],menuAllocation:['view']}, path, 'POST').result).resolves.toBe(true);
+    await expect(check({allocation:['view'],menuAllocation:['view']}, path, 'POST').result).rejects.toThrow(ForbiddenException);
+    await expect(check({allocation:['view','create']}, path, 'POST').result).rejects.toThrow(ForbiddenException);
+  });
+  it.each(['A03', 'A04'])('checks the menu and create permission for signed allocation on %s', async code => {
+    const permissions = { allocation: ['view', 'create'], menuAllocation: ['view'], menuAllocationHistory: ['view'] };
+    const user = { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 1, permissionGroup: { code, isActive: true, permissions } };
+    await expect(check(permissions, '/api/allocation-workflow/signed', 'POST', { user }).result).resolves.toBe(true);
+    await expect(check(permissions, '/api/allocation-workflow/1/complete_signed', 'PATCH', { user }).result).resolves.toBe(true);
+    const denied = { ...user, permissionGroup: { ...user.permissionGroup, permissions: { ...permissions, allocation: ['view'] } } };
+    await expect(check({}, '/api/allocation-workflow/signed', 'POST', { user: denied }).result).rejects.toThrow(ForbiddenException);
   });
   it('allows only the A03 decision-recording delegation with edit, not other approval actions', async()=>{
     const permissions={allocation:['view','edit'],menuAllocationHistory:['view']};
@@ -182,6 +418,9 @@ describe("Custom permission groups", () => {
       await expect(check(permissions, path, 'GET', extra).result).rejects.toThrow(ForbiddenException);
     }
     await expect(check(permissions, '/api/vehicles/1', 'PATCH', extra).result).rejects.toThrow(ForbiddenException);
+    await expect(check(permissions, '/api/vehicles/1/status', 'PATCH', extra).result).rejects.toThrow(ForbiddenException);
+    permissions.fleet.push('status');
+    await expect(check(permissions, '/api/vehicles/1/status', 'PATCH', extra).result).resolves.toBe(true);
     permissions.fleet.push('edit');
     await expect(check(permissions, '/api/vehicles/1', 'PATCH', extra).result).rejects.toThrow(ForbiddenException);
     await expect(check(permissions, '/api/daily-reports', 'GET', extra).result).rejects.toThrow(ForbiddenException);
@@ -304,6 +543,28 @@ describe("Custom permission groups", () => {
       requestPermission("/maintenance/records/1/complete", "POST").action,
     ).toBe("confirm");
   });
+  it('limits repair staff to reading and updating repair tickets and technical forms', async () => {
+    const permissions = { repairs: ['view', 'edit', 'create', 'confirm', 'cancel'], maintenance: ['view'] };
+    const user = { role: 'WORKSHOP_MANAGER', application: 'FLEET', permissionGroupId: 1,
+      permissionGroup: { code: 'REPAIR_STAFF', isActive: true, permissions } };
+    const list = '/api/workshop/requests';
+    const detail = list + '/1';
+    const verify = (path: string, method: string, extra = {}) => check(permissions, path, method, { user, ...extra }).result;
+    await expect(verify(list, 'GET')).resolves.toBe(true);
+    await expect(verify(detail, 'GET')).resolves.toBe(true);
+    await expect(verify(detail, 'PATCH', { body: { status: 'IN_PROGRESS' } })).resolves.toBe(true);
+    await expect(verify(detail + '/documents/BM02_REPAIR', 'PATCH', { body: { status: 'COMPLETED' } })).resolves.toBe(true);
+    await expect(verify(list, 'GET', { query: { type: 'MAINTENANCE' } })).rejects.toThrow(ForbiddenException);
+    await expect(verify(list, 'POST')).rejects.toThrow(ForbiddenException);
+    await expect(verify(detail, 'PATCH', { body: { status: 'HANDED_OVER' } })).rejects.toThrow(ForbiddenException);
+    await expect(verify(detail, 'PATCH', { body: { status: 'CANCELLED' } })).rejects.toThrow(ForbiddenException);
+    await expect(verify(detail + '/documents/BM12_ACCEPTANCE', 'PATCH')).rejects.toThrow(ForbiddenException);
+    await expect(verify('/api/catalogs/employees/list', 'GET')).rejects.toThrow(ForbiddenException);
+    await expect(verify('/api/repairs', 'GET')).rejects.toThrow(ForbiddenException);
+    await expect(verify(detail, 'PATCH', { user: { ...user, permissionGroup: { ...user.permissionGroup, permissions: { repairs: ['view'] } } } }))
+      .rejects.toThrow(ForbiddenException);
+  });
+
   it('enforces workshop request type and completion rights',async()=>{
     db.workshopRequest.findUnique.mockResolvedValue({type:'MAINTENANCE'});
     await expect(check({repairs:['view','edit']},'/api/workshop/requests/1','PATCH',{body:{status:'IN_PROGRESS'}}).result).rejects.toThrow(ForbiddenException);
@@ -325,9 +586,9 @@ describe("Custom permission groups", () => {
     await expect(check({}, '/api/permission-groups', 'GET', {user:{role:'FARM_MANAGER',application:'FLEET',permissionGroupId:null}}).result).rejects.toThrow('Admin');
   });
 
-  it('separates catalog standards from workshop access and checks the actual fleet report menu', async () => {
-    await expect(check({catalogs:['view'],menuCatalogMaintenance:['view']}, '/api/maintenance/standards', 'GET').result).resolves.toBe(true);
-    await expect(check({catalogs:['view']}, '/api/maintenance/standards', 'GET').result).rejects.toThrow('menu con');
+  it('suspends maintenance standards in Fleet and checks the actual fleet report menu', async () => {
+    await expect(check({catalogs:['view'],menuCatalogMaintenance:['view']}, '/api/maintenance/standards', 'GET').result).rejects.toThrow('tạm ngưng');
+    await expect(check({catalogs:['view']}, '/api/maintenance/standards', 'GET').result).rejects.toThrow('tạm ngưng');
     await expect(check({reports:['view'],menuReportDaily:['view']}, '/api/dashboard/fleet-report', 'GET').result).rejects.toThrow('menu con');
     await expect(check({reports:['view'],menuReportFleet:['view']}, '/api/dashboard/fleet-report', 'GET').result).resolves.toBe(true);
   });

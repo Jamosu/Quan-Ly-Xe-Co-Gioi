@@ -44,7 +44,7 @@ it('authorizes a vehicle against both management scope and header filters before
 
 it('never geocodes a default position and enriches valid coordinates including zero latitude', async () => {
   const gps = { addressVehicle: jest.fn() }, addresses = { isConfigured: () => true, reverse: jest.fn().mockResolvedValue({ address: 'Địa chỉ Google', parts: { country: 'Nước B' } }) };
-  const controller = new GpsController(gps as never, {} as never, {} as never, addresses as never);
+  const controller = new GpsController(gps as never, {} as never, {} as never, addresses as never, {} as never);
   gps.addressVehicle.mockResolvedValue({ vehicleId: 143, lat: null, lng: null, address: null });
   expect(await controller.address(143, actor)).toMatchObject({ address: null, source: null });
   expect(addresses.reverse).not.toHaveBeenCalled();
@@ -61,7 +61,7 @@ it('never geocodes a default position and enriches valid coordinates including z
 it('returns missing geocoder configuration as a local address state without failing the GPS page', async () => {
   const gps = { addressVehicle: jest.fn().mockResolvedValue({ vehicleId: 143, lat: 13, lng: 106, address: null }) };
   const addresses = { isConfigured: () => false, reverse: jest.fn() };
-  const controller = new GpsController(gps as never, {} as never, {} as never, addresses as never);
+  const controller = new GpsController(gps as never, {} as never, {} as never, addresses as never, {} as never);
   expect(await controller.address(143, actor)).toMatchObject({ address: null, source: null, parts: null, error: 'Chưa kết nối dịch vụ tra cứu địa chỉ.' });
   expect(addresses.reverse).not.toHaveBeenCalled();
 });

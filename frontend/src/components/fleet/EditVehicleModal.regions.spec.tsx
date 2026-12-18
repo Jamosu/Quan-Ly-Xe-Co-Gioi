@@ -104,18 +104,24 @@ it('blocks creating a rented vehicle without contract details before calling the
 it('creates with the chosen catalog type and no allocation fields', async () => {
   const type = { id: 12, code: 'MDA', name: 'Máy đào', category: 'MAY_DAO', active: true, isAssignable: true, assetGroup: 'MAY_CONG_TRINH' } as any;
   vi.mocked(apiService.createVehicle).mockResolvedValueOnce({ id: 12 } as any);
-  render(<MemoryRouter><EditVehicleModal isOpen isCreate initialType={type} vehicle={null} filterOptions={{} as any} onClose={vi.fn()} onSuccess={vi.fn()} /></MemoryRouter>);
+  render(<MemoryRouter><EditVehicleModal isOpen isCreate initialType={type} vehicle={null} filterOptions={{ manufacturers: [], models: [], origins: [] } as any} onClose={vi.fn()} onSuccess={vi.fn()} /></MemoryRouter>);
   await screen.findByDisplayValue('XE-NEW');
   fireEvent.change(screen.getByPlaceholderText('VD: Máy đào KOBELCO SK200-08 gàu 0.9m3'), { target: { value: 'Máy đào mới' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Kỹ thuật & Động cơ' }));
+  fireEvent.change(screen.getByLabelText(/Kích thước/), { target: { value: '6 × 2 × 3 m' } });
+  fireEvent.change(screen.getByLabelText('Thông số kỹ thuật'), { target: { value: 'Gầu 0,9 m³' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Nhiên liệu & Trạng thái' }));
+  fireEvent.change(screen.getByLabelText('Số km ban đầu (ODO)'), { target: { value: '123' } });
   fireEvent.click(screen.getByRole('button', { name: 'Thêm mới phương tiện' }));
   await waitFor(() => expect(apiService.createVehicle).toHaveBeenCalled());
   const payload = JSON.parse(JSON.stringify(vi.mocked(apiService.createVehicle).mock.calls[0][0]));
-  expect(payload).toMatchObject({ vehicleTypeId: 12, assetGroup: 'MAY_CONG_TRINH', category: 'MAY_DAO' });
+  expect(payload).toMatchObject({ vehicleTypeId: 12, assetGroup: 'MAY_CONG_TRINH', category: 'MAY_DAO', odoKm: 123, technicalSpecs: 'Gầu 0,9 m³', dimensions: '6 × 2 × 3 m' });
   for (const key of ['regionCode', 'assignedUnitCode', 'managementUnitId', 'currentLocationName', 'managerName', 'managerPhone']) expect(payload).not.toHaveProperty(key);
   expect(screen.queryByRole('button', { name: /Phân bổ/ })).toBeNull();
 });
 
 it('fixes the initial operating status to waiting and excludes working from manual status choices', async () => {
+  useAppStore.setState({ currentUser: { id: 10, role: 'FARM_MANAGER', application: 'FLEET', fullName: 'XN', username: 'xn' } });
   const createView = render(<MemoryRouter><EditVehicleModal isOpen isCreate vehicle={null} filterOptions={{} as any} onClose={vi.fn()} onSuccess={vi.fn()} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button', { name: 'Nhiên liệu & Trạng thái' }));
   const status = screen.getByRole('combobox', { name: 'Trạng thái hệ thống' });
@@ -127,10 +133,25 @@ it('fixes the initial operating status to waiting and excludes working from manu
   fireEvent.click(screen.getByRole('button', { name: 'Nhiên liệu & Trạng thái' }));
   expect(screen.queryByText('Tình trạng kỹ thuật')).toBeNull();
   const choices = openSelect(screen.getByRole('combobox', { name: 'Trạng thái hệ thống' }));
-  expect(choices.getAllByRole('option')).toHaveLength(5);
+  expect(choices.getAllByRole('option')).toHaveLength(4);
+  expect(choices.queryByRole('option', { name: 'Tạm dừng' })).toBeNull();
   expect(choices.queryByRole('option', { name: 'Đang làm việc' })).toBeNull();
-  fireEvent.click(choices.getByRole('option', { name: 'Bảo dưỡng / Cần bảo dưỡng' }));
+  fireEvent.click(choices.getByRole('option', { name: 'Đang sửa chữa / bảo dưỡng' }));
   expect(screen.getByLabelText('Lý do đổi trạng thái')).toBeRequired();
+});
+it('saves the manual maintenance status without applying the due indicator', async () => {
+  const vehicle = { id: 7, internalCode: 'XE-7', name: 'Máy đào', rawStatus: 'CHO_PHAN_CONG', maintenanceAlertTier: 'RED' } as any;
+  render(<MemoryRouter><EditVehicleModal isOpen vehicle={vehicle} filterOptions={{} as any} onClose={vi.fn()} onSuccess={vi.fn()} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Nhiên liệu & Trạng thái' }));
+  expect(screen.queryByRole('button', { name: 'Đánh dấu cần bảo dưỡng' })).toBeNull();
+  const status = screen.getByRole('combobox', { name: 'Trạng thái hệ thống' });
+  fireEvent.click(openSelect(status).getByRole('option', { name: /^Bảo dưỡng$/ }));
+  expect(status).toHaveValue('Bảo dưỡng');
+  fireEvent.change(screen.getByLabelText('Lý do đổi trạng thái'), { target: { value: 'Bảo dưỡng thực tế' } });
+  expect(apiService.updateVehicle).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+  await waitFor(() => expect(apiService.updateVehicle).toHaveBeenCalledWith(7,
+    expect.objectContaining({ status: 'BAO_DUONG', statusChangeReason: 'Bảo dưỡng thực tế' })));
 });
 it('keeps entered details on an inline type change and ignores an old code response', async () => {
   type Code = Awaited<ReturnType<typeof apiService.getNextVehicleCode>>;
@@ -185,4 +206,26 @@ it.each([null, 0])('saves a cleared quota as null and preserves zero (%s)', asyn
   await waitFor(() => expect(apiService.updateVehicle).toHaveBeenCalled());
   const payload = JSON.parse(JSON.stringify(vi.mocked(apiService.updateVehicle).mock.calls[0][1]));
   expect(payload).toMatchObject({ catalogAttributes:expect.objectContaining({fuelQuotaHour:quota===null?'':'0'}), fuelQuotaRate:17, fuelTankCapacity: quota === null ? null : 0, notes: null });
+});
+
+it.each(['KLH', 'THUÊ'] as const)('unlocks empty quotas and locks the opposite input for %s, including zero', ownership => {
+  useAppStore.setState({ currentUser: { id: 1, role: 'SUPER_ADMIN', fullName: 'Admin', username: 'admin' } });
+  const vehicle: any = { id: 7, internalCode: 'XE-7', name: 'Máy đào', complexCode: 'KOUN_MOM', fuelQuotaRate: 17, fuelQuotaUnit: 'L_PER_HOUR', catalogAttributes: { ownership } };
+  render(<MemoryRouter><EditVehicleModal isOpen vehicle={vehicle} defaultOwnership={ownership} filterOptions={{} as any} onClose={vi.fn()} onSuccess={vi.fn()} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Nhiên liệu & Trạng thái' }));
+  const hour = screen.getByLabelText('Định mức theo giờ (Lít/h)');
+  const km = screen.getByLabelText('Định mức theo km (Lít/km)');
+  expect(hour).toHaveValue('17'); expect(hour).toBeEnabled(); expect(km).toBeDisabled();
+  fireEvent.change(hour, { target: { value: '' } });
+  expect(hour).toHaveValue(''); expect(hour).toBeEnabled(); expect(km).toBeEnabled();
+  fireEvent.change(km, { target: { value: '0,35' } });
+  expect(km).toHaveValue('0.35'); expect(km).toBeEnabled(); expect(hour).toBeDisabled();
+  fireEvent.change(km, { target: { value: '' } });
+  expect(hour).toBeEnabled(); expect(km).toBeEnabled();
+  fireEvent.change(hour, { target: { value: '0' } });
+  expect(hour).toBeEnabled(); expect(km).toBeDisabled();
+  fireEvent.change(hour, { target: { value: '' } });
+  expect(hour).toBeEnabled(); expect(km).toBeEnabled();
+  fireEvent.change(km, { target: { value: '0' } });
+  expect(hour).toBeDisabled(); expect(km).toBeEnabled();
 });

@@ -1,7 +1,6 @@
-import { OpenRecordAction } from '../../components/operations/OpenRecordAction';
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { DiaryRowTools, diaryRecordPath } from './DiaryRowTools';
+import { DiaryRowTools } from './DiaryRowTools';
 import { dailyReportsApi, DailyContext, DailyEntry } from '../../api/dailyReportsApi';
 import { DayReport, fleetOperationsApi } from '../../api/fleetOperationsApi';
 import { apiErrorMessage } from '../../api/apiError';
@@ -145,7 +144,6 @@ export function DailyReportDayReview({ date: initialDate, unit: initialUnit, uni
         { key: 'actions', title: 'Tác vụ', width: '175px', render: row => (
           <fieldset aria-label={`Tác vụ ${row.target.label}`} disabled={busy} className="flex flex-wrap justify-end gap-2">
             {row.target.reports[0] && <>
-              <OpenRecordAction kind="diary" to={diaryRecordPath(row.target.reports[0].id)} state={{ dailyListSearch: search }} />
               <DiaryRowTools row={row.target.reports[0]} search={search} />
             </>}
             {canReview(row.target, 'confirm') && <Button type="button" size="sm" variant="outline" className="min-h-11 text-emerald-800 sm:min-h-9"

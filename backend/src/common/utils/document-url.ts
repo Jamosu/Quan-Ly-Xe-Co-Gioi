@@ -5,6 +5,16 @@ export class FleetDocumentLinksDto {
   @IsOptional() @IsArray() @ArrayMaxSize(5) @MaxLength(2048, { each: true })
   @IsUrl({ protocols: ['http', 'https'], require_protocol: true }, { each: true }) documentUrls?: string[];
 }
+// Stored links open in the user's browser. Server-side downloads have a separate host allowlist.
+export function httpsDocumentUrl(value: unknown): string {
+  const url = new URL(documentUrl(value));
+  if (!/^https:\/\/[^/?#\\]/i.test(String(value).trim()) || url.protocol !== 'https:' ||
+      /^(?:drive|docs)\.google\.com\./i.test(url.hostname)) {
+    throw new BadRequestException('Nhập liên kết HTTPS hợp lệ của tài liệu.');
+  }
+  return url.href;
+}
+
 export function driveDocumentUrl(value: unknown): string {
   const url = new URL(documentUrl(value));
   if (url.protocol !== 'https:' || !['drive.google.com', 'docs.google.com'].includes(url.host) || url.pathname === '/') {

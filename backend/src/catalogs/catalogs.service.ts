@@ -1,3 +1,8 @@
+import { changeUnitDriver } from './unit-drivers';
+import { vehicleReferenceTypes } from '../permissions/permission-catalog';
+import { delegatedAdministration, requestMenus } from '../permissions/permission-catalog';
+import { assertOwnLandWrite } from '../operational-locations/work-locations';
+import { validateSoftwareRole } from '../common/utils/employee-software-role';
 import {
   Injectable,
   NotFoundException,
@@ -5,12 +10,15 @@ import {
   ForbiddenException,
   ConflictException,
 } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
+import { dailyWorkTimeError, workRestPeriod } from '../common/utils/daily-work-time';
 import { DispatchCatalogDto } from './dto/dispatch-catalog.dto';
-import { OperationalActor } from '../common/utils/operational-access';
+import { hasGlobalOperationalAccess, OperationalActor } from '../common/utils/operational-access';
+import { headerViewScope } from '../common/utils/header-view-scope';
+import { organizationCatalogSelect, organizationCatalogTree, organizationCatalogTypes } from '../common/utils/organization-catalog-tree';
 import { scopedManagementUnitIds } from '../common/utils/management-scope';
 import { workDriverMatches } from '../fleet-work/fleet-work.service';
-import { IT_GROUP, permits, usesFixedUnitScope } from '../permissions/permission-catalog';
+import { IT_GROUP, mechanicalRoleChoices, permits, permitsMechanicalRoleAssignment, usesFixedUnitScope } from '../permissions/permission-catalog';
 import { entryComplexes } from '../permissions/entry-scope';
 import { createReadStream, existsSync, statSync } from 'fs';
 import { join } from 'path';
@@ -18,24 +26,42 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CatalogType, FuelQuotaUnit, ImplementCategory, Prisma, Role, VehicleStatus } from '@prisma/client';
 import { normalizeMasterDataKey } from '../common/utils/master-data-normalization';
 import { canonicalPurchaseCondition } from '../common/utils/purchase-condition';
+import { canonicalWorkUnit } from '../common/utils/work-unit';
 import { FLEET_ATTRIBUTE_KEYS } from '../common/dto/fleet-catalog-attributes.dto';
 import { isLiquidatedAssignedUnit } from '../common/utils/vehicle-lifecycle';
 import { validateFleetGroup } from '../common/utils/fleet-groups';
 import { nextRentalContractorCode } from '../common/utils/rental';
 import { syncEmployeePersonnel, employed, eligibleUnitPersonnel } from '../common/utils/unit-personnel';
+import { ARCHIVED_SAMPLE_EMPLOYEE_STATUS } from '../common/utils/organization-sample-archive';
 import { CATALOG_CODE_MAX_LENGTH, SHORT_CATALOG_TYPES, catalogDisplayCode, reservedCatalogCode } from '../common/utils/catalog-code';
+import { AssignMechanicalPersonnelRoleDto } from './dto/assign-mechanical-personnel-role.dto';
+import { matchingMechanicalEnterprises } from '../common/utils/mechanical-enterprise-matching';
+
+const activeFleetStaffAccount = { application: 'FLEET', isActive: true, role: { not: Role.DRIVER } } satisfies Prisma.UserWhereInput;
+type EmployeeWorkplace = { complex: string | null; team: string | null; farm: string | null; enterprise: string | null };
 
 @Injectable()
 export class CatalogsService {
   constructor(private prisma: PrismaService) {}
 
-  async assertDelegatedWrite(actor: OperationalActor, input: Partial<Prisma.CatalogItemUncheckedCreateInput>, id?: string) {
+  async assertDelegatedWrite(actor: OperationalActor, input: Partial<Prisma.CatalogItemUncheckedCreateInput>, id?: string, deleting = false) {
     if (actor.role === Role.SUPER_ADMIN) return;
     const targetId = id || input.id;
-    const existing = targetId ? await this.prisma.catalogItem.findUnique({ where: { id: targetId } }) : null;
+    const existing = targetId ? await headerViewScope.exit(() => this.prisma.catalogItem.findUnique({ where: { id: targetId } })) : null;
     if (id && !existing) throw new NotFoundException('Không tìm thấy danh mục.');
-    if (existing && !permits(actor.permissionGroup?.permissions, 'catalogs', 'edit')) throw new ForbiddenException('Sửa hồ sơ đã có cần quyền Chỉnh sửa danh mục.');
+    if (['FARM', 'PLOT', 'LAND_PARCEL'].includes(String(existing?.type || input.type)) && permits(actor.permissionGroup?.permissions, 'ownLandCatalogs', existing ? 'edit' : 'create')) {
+      if (deleting && usesFixedUnitScope(actor.permissionGroup?.code) && !permits(actor.permissionGroup?.permissions, 'ownLandCatalogs', 'delete')) throw new ForbiddenException('Chưa được cấp quyền xóa Trang trại/Lô/Thửa.');
+      if (existing && input.type && input.type !== existing.type) throw new ForbiddenException('Không được đổi loại danh mục.');
+      return assertOwnLandWrite(this.prisma, actor, existing, input);
+    }
+    const type = existing?.type || input.type;
+    const action = deleting ? 'delete' : existing ? 'edit' : 'create';
+    const specific = requestMenus('/catalogs', 'POST', { catalogType: type })
+      .some(key => delegatedAdministration(actor, key, action));
+    if (deleting && !specific) throw new ForbiddenException('Chưa được cấp quyền xóa danh mục này.');
+    if (existing && !specific && !permits(actor.permissionGroup?.permissions, 'catalogs', 'edit')) throw new ForbiddenException('Sửa hồ sơ đã có cần quyền Chỉnh sửa danh mục.');
     if (existing && input.type && input.type !== existing.type) throw new ForbiddenException('Không được đổi loại danh mục.');
+    if (specific && (vehicleReferenceTypes.includes(type) || type === 'ASSET_STATUS' || type === 'INSPECTION_TYPE')) return;
     const parents: Partial<Record<CatalogType, CatalogType>> = { REGION: 'COMPLEX', ENTERPRISE: 'COMPLEX', FARM: 'ENTERPRISE', PLOT: 'FARM', LAND_PARCEL: 'PLOT' };
     const scopes = await this.prisma.driverManagementAccessScope.findMany({ where: { userId: actor.id, managementUnitId: null, isManagerProjection: false }, select: { complexCode: true } });
     const check = async (item: Partial<Prisma.CatalogItemUncheckedCreateInput>) => {
@@ -80,10 +106,13 @@ export class CatalogsService {
       if (value) translations[key] = value;
       else delete translations[key];
     }
+    const rest = workRestPeriod(existing?.metadataJson);
+    const restStart = dto.restStartTime ?? rest.start, restEnd = dto.restEndTime ?? rest.end;
+    if (dto.type === 'DISPATCH_JOB_ITEM' && dailyWorkTimeError(restStart, restEnd)) throw new BadRequestException('Giờ nghỉ mặc định: điền đủ khung giờ hợp lệ, giờ kết thúc sau giờ bắt đầu.');
     const username = (actor as OperationalActor & { username?: string }).username ?? String(actor.id);
     const data = { type: dto.type, code: dto.code.trim(), name: dto.name.trim(), parentCode: parent?.code ?? null, parentName: parent?.name ?? null,
       status: dto.status ?? 'HOAT_DONG', description: dto.description, normalizedKey: dto.code.trim().toLowerCase(), updatedUser: username,
-      metadataJson: { ...translations, targetUnit: dto.targetUnit?.trim() ?? '', design: dto.design ?? '', vehicleHint: dto.vehicleHint ?? '', usage: dto.usage ?? 'WORK' } };
+      metadataJson: { ...translations, ...(dto.type === 'DISPATCH_JOB_ITEM' ? { dailyRestPeriod: { start: restStart, end: restEnd, enabled: true } } : {}), targetUnit: (dto.usage ?? 'WORK') === 'WORK' ? canonicalWorkUnit(dto.targetUnit) : dto.targetUnit?.trim() ?? '', design: dto.design ?? '', vehicleHint: dto.vehicleHint ?? '', usage: dto.usage ?? 'WORK' } };
     if (!existing) return db.catalogItem.create({ data: { ...data, id: randomUUID(), createdUser: username } });
     try {
       return await db.catalogItem.update({ where: { id: existing.id, updatedAt: existing.updatedAt }, data });
@@ -93,6 +122,66 @@ export class CatalogsService {
       }
       throw error;
     }
+  }
+
+  workUnitCatalogs() {
+    return this.prisma.catalogItem.findMany({ where: { type: 'WORK_UNIT' }, orderBy: { name: 'asc' } });
+  }
+
+  private workUnitKey(unit: string) {
+    return createHash('sha256').update(canonicalWorkUnit(unit).toLocaleLowerCase('vi-VN')).digest('hex');
+  }
+
+  async createWorkUnit(value: string, actor: OperationalActor) {
+    const unit = canonicalWorkUnit(value);
+    if (!unit || unit.length > 100) throw new BadRequestException('Nhập tên đơn vị tính tối đa 100 ký tự.');
+    try {
+      return await this.prisma.$transaction(async tx => {
+        const records = await tx.catalogItem.findMany({ where: { OR: [{ type: 'WORK_UNIT' }, { type: 'DISPATCH_JOB_ITEM', metadataJson: { path: '$.usage', equals: 'WORK' } }] } });
+        const key = this.workUnitKey(unit);
+        if (records.some(row => this.workUnitKey(row.type === 'WORK_UNIT' ? row.name : String((row.metadataJson as Prisma.JsonObject)?.targetUnit || '')) === key)) {
+          throw new ConflictException('Đơn vị tính đã tồn tại trong danh mục.');
+        }
+        const username = (actor as OperationalActor & { username?: string }).username ?? String(actor.id);
+        return tx.catalogItem.create({ data: { id: randomUUID(), type: 'WORK_UNIT', code: 'DVT-' + key.slice(0, 24), normalizedKey: key,
+          name: unit, status: 'HOAT_DONG', createdUser: username, updatedUser: username } });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) throw new ConflictException('Đơn vị tính đã tồn tại hoặc vừa được thay đổi. Tải lại danh sách.');
+      throw error;
+    }
+  }
+
+  async changeWorkUnit(unit: string, targetUnit: string | null, actor: OperationalActor) {
+    const source = canonicalWorkUnit(unit), target = targetUnit === null ? '' : canonicalWorkUnit(targetUnit);
+    if (!source || targetUnit !== null && !target || source.length > 100 || target.length > 100) throw new BadRequestException('Nhập tên đơn vị tính tối đa 100 ký tự.');
+    return this.prisma.$transaction(async tx => {
+      const jobs = await tx.catalogItem.findMany({ where: { type: 'DISPATCH_JOB_ITEM', metadataJson: { path: '$.usage', equals: 'WORK' } } });
+      const saved = await tx.catalogItem.findMany({ where: { type: 'WORK_UNIT' } });
+      const matches = jobs.filter(job => this.workUnitKey(String((job.metadataJson as Prisma.JsonObject)?.targetUnit || '')) === this.workUnitKey(source));
+      const sourceRows = saved.filter(row => this.workUnitKey(row.name) === this.workUnitKey(source));
+      if (!matches.length && !sourceRows.length) throw new NotFoundException('Đơn vị tính không còn được dùng hoặc đã xóa. Tải lại danh sách.');
+      const updatedUser = (actor as OperationalActor & { username?: string }).username ?? String(actor.id);
+      for (const job of matches) {
+        const metadata = job.metadataJson as Prisma.JsonObject;
+        const result = await tx.catalogItem.updateMany({ where: { id: job.id, updatedAt: job.updatedAt }, data: {
+          metadataJson: { ...metadata, targetUnit: target }, updatedUser,
+        } });
+        if (result.count !== 1) throw new ConflictException('Công việc vừa thay đổi. Tải lại trước khi sửa đơn vị tính.');
+      }
+      for (const row of sourceRows) {
+        const mergeTarget = target && saved.some(other => other.id !== row.id && this.workUnitKey(other.name) === this.workUnitKey(target));
+        if (!target || mergeTarget) await tx.catalogItem.delete({ where: { id: row.id, updatedAt: row.updatedAt } });
+        else {
+          const key = this.workUnitKey(target);
+          await tx.catalogItem.update({ where: { id: row.id, updatedAt: row.updatedAt }, data: { name: target, code: 'DVT-' + key.slice(0, 24), normalizedKey: key, updatedUser } });
+        }
+      }
+      return { unit: target || null, updatedCount: matches.length };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch(error => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2025', 'P2034'].includes(error.code)) throw new ConflictException('Đơn vị tính vừa thay đổi. Tải lại danh sách trước khi lưu.');
+      throw error;
+    });
   }
 
   async removeDispatchCatalog(id: string) {
@@ -111,22 +200,42 @@ export class CatalogsService {
     });
   }
 
-  private async validateFleetReference(type: CatalogType, code: string, name: string, id?: string, db: Prisma.TransactionClient = this.prisma) {
+  private async validateFleetReference(type: CatalogType, code: string, name: string, id?: string, db: Prisma.TransactionClient = this.prisma, displayCode?: string) {
     const referenceTypes = [...Object.keys(FLEET_ATTRIBUTE_KEYS), 'MMTB_CODE', 'VEHICLE_GROUP', 'ASSET_STATUS', 'INSPECTION_TYPE', 'VEHICLE_CATEGORY', 'COMPLEX', 'REGION', 'ENTERPRISE', 'FARM', 'PLOT', 'LAND_PARCEL', 'VEHICLE_ORIGIN', 'PURCHASE_CONDITION', 'SUPPLIER', 'RENTAL_CONTRACTOR', 'COMPANY_OWNER'];
     const existing = id ? await db.catalogItem.findUnique({ where: { id } }) : null;
     if (!referenceTypes.includes(type) && !referenceTypes.includes(existing?.type)) return;
-    if (!code?.trim() || !name?.trim()) throw new BadRequestException('Mã và tên danh mục là bắt buộc.');
+    if (!(code?.trim() || displayCode) || !name?.trim()) throw new BadRequestException('Mã và tên danh mục là bắt buộc.');
     if(!existing&&SHORT_CATALOG_TYPES.includes(type)){
       if(!/^[A-Z0-9_-]{1,8}$/.test(code))throw new BadRequestException(`Mã danh mục tối đa ${CATALOG_CODE_MAX_LENGTH} ký tự: chữ in hoa, số, dấu - hoặc _.`);
       if(reservedCatalogCode(code,type))throw new BadRequestException('Mã ngắn đã được cấp cho danh mục cũ.');
-      const items=await db.catalogItem.findMany({where:{type},select:{code:true,type:true}});
+      const items=await db.catalogItem.findMany({where:{type},select:{code:true,type:true,metadataJson:true}});
       if(items.some(item=>catalogDisplayCode(item)===code))throw new BadRequestException('Mã ngắn đã tồn tại trong danh mục này.');
     }
     if (existing && (existing.type !== type || existing.code !== code)) {
       throw new BadRequestException('Không đổi mã hoặc loại của danh mục đã tạo.');
     }
+    if (type === CatalogType.REGION || organizationCatalogTypes.some(value => value === type)) {
+      if (!existing) await this.assertCatalogDisplayCode(db, type, code, id);
+      return;
+    }
     const duplicate = await db.catalogItem.findFirst({ where: { type, code, ...(id ? { id: { not: id } } : {}) } });
     if (duplicate) throw new BadRequestException('Mã đã tồn tại trong danh mục này.');
+  }
+
+  private async assertCatalogDisplayCode(db: Prisma.TransactionClient, type: CatalogType, code: string, id?: string) {
+    const normalizeCode = (value: string) => value.normalize('NFC').trim().toUpperCase();
+    const key = normalizeCode(code);
+    const peers = await db.catalogItem.findMany({
+      where: { type, deletedUser: null, ...(id ? { id: { not: id } } : {}) },
+      select: { code: true, metadataJson: true },
+    });
+    const reserved = peers.some(item => {
+      const metadata = item.metadataJson as Prisma.JsonObject | null;
+      const sourceCodes = metadata?.organizationSourceCodes;
+      return [item.code, catalogDisplayCode({ code: item.code, type }), metadata?.displayCode, ...(Array.isArray(sourceCodes) ? sourceCodes : [])]
+        .some(value => typeof value === 'string' && normalizeCode(value) === key);
+    });
+    if (reserved) throw new BadRequestException('Mã đã tồn tại trong danh mục này.');
   }
 
   private readonly templateFiles: Record<string, string> = {
@@ -206,7 +315,32 @@ export class CatalogsService {
   // --------------------------------------------------------------------------
   // 1. CATALOG ITEMS (COMPLEX, DEPARTMENT, ENTERPRISE, FARM, TEAM, PLOT, LAND_PARCEL)
   // --------------------------------------------------------------------------
-  async findAll(type?: CatalogType, search?: string, parentCode?: string, actor?: OperationalActor) {
+  private organizationReadIds(actor: OperationalActor) {
+    return headerViewScope.exit(async () => {
+      if (hasGlobalOperationalAccess(actor) && actor.permissionGroup?.code !== IT_GROUP) return null;
+      const [allowedUnits, grants, units, items] = await Promise.all([
+        scopedManagementUnitIds(this.prisma, actor),
+        this.prisma.driverManagementAccessScope.findMany({
+          where: { userId: actor.id, managementUnitId: null, isManagerProjection: false }, select: { complexCode: true },
+        }),
+        this.prisma.driverManagementUnit.findMany({
+          where: { status: 'ACTIVE' }, select: { id: true, code: true, name: true, complexCode: true, parentId: true, enterpriseCatalogId: true },
+        }),
+        this.prisma.catalogItem.findMany({
+          where: { type: { in: [...organizationCatalogTypes] }, deletedUser: null },
+          select: organizationCatalogSelect,
+        }),
+      ]);
+      const fixed = usesFixedUnitScope(actor.permissionGroup?.code);
+      const broad = fixed ? [] : grants.map(row => row.complexCode);
+      if (!broad.length && !actor.permissionGroupId && !actor.permissionGroup && !actor.enterpriseId &&
+          actor.role !== Role.FARM_MANAGER && actor.role !== Role.DRIVER) broad.push(actor.unit);
+      return organizationCatalogTree(items).branchIds(units, allowedUnits ?? [], broad, actor.enterpriseId || undefined);
+    });
+  }
+
+  async findAll(type?: CatalogType, search?: string, parentCode?: string, actor?: OperationalActor, structure?: string) {
+    if (structure && !['COMPANY', 'MECHANICAL'].includes(structure)) throw new BadRequestException('Cơ cấu không hợp lệ.');
     if ((type === CatalogType.GPS_MAP_LAYER || type === CatalogType.GPS_VEHICLE_ICON)) throw new BadRequestException('Dùng danh mục bản đồ hoặc biểu tượng GPS chuyên biệt.');
     const where: any = { type: { notIn: [CatalogType.GPS_MAP_LAYER, CatalogType.GPS_VEHICLE_ICON] } };
     const groupCode = actor?.permissionGroup?.code;
@@ -248,11 +382,22 @@ export class CatalogsService {
         where.OR = searchCondition;
       }
     }
+    if (actor && (!type || organizationCatalogTypes.some(value => value === type))) {
+      const allowed = await this.organizationReadIds(actor);
+      if (allowed) {
+        const scope = type ? { id: { in: [...allowed] } } : {
+          OR: [{ type: { notIn: [...organizationCatalogTypes] } }, { id: { in: [...allowed] } }],
+        };
+        where.AND = [...(where.AND || []), scope];
+      }
+    }
     const loaded = await this.prisma.catalogItem.findMany({
       where,
       orderBy: [{ updatedAt: 'desc' }, { code: 'asc' }],
     });
-    const items = loaded.filter(item => item.type !== CatalogType.RENTAL_CONTRACTOR || !(item.metadataJson as Prisma.JsonObject)?.rentalCatalogArchived);
+    const items = loaded.filter(item => (item.type !== CatalogType.RENTAL_CONTRACTOR || !(item.metadataJson as Prisma.JsonObject)?.rentalCatalogArchived)
+      && !(item.metadataJson as Prisma.JsonObject)?.archivedSample
+      && !(structure === 'COMPANY' && item.type === 'REGION' && (item.metadataJson as Prisma.JsonObject)?.organizationVisibility === 'MECHANICAL_ONLY'));
     if (type !== CatalogType.VEHICLE_CATEGORY) return items;
     const counts = await this.prisma.agriculturalImplement.groupBy({ by: ['category'], _count: { id: true } });
     return items.map((item) => ({ ...item, equipmentCount: counts.find((group) => group.category === item.code)?._count.id || 0 }));
@@ -265,13 +410,17 @@ export class CatalogsService {
     return matches[0];
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, actor?: OperationalActor) {
     let item = await this.prisma.catalogItem.findUnique({
       where: { id },
     });
     if (!item) item = await this.mergedOrganization(id);
     if (!item) {
       throw new NotFoundException(`Không tìm thấy danh mục có ID ${id}`);
+    }
+    if (actor && organizationCatalogTypes.some(type => type === item.type)) {
+      const allowed = await this.organizationReadIds(actor);
+      if (allowed && !allowed.has(item.id)) throw new NotFoundException('Không tìm thấy danh mục trong phạm vi được cấp.');
     }
     if ((item.type === CatalogType.GPS_MAP_LAYER || item.type === CatalogType.GPS_VEHICLE_ICON)) throw new BadRequestException('Dùng danh mục bản đồ hoặc biểu tượng GPS chuyên biệt.');
     return item;
@@ -288,7 +437,7 @@ export class CatalogsService {
     if (type === CatalogType.REGION && (isLiquidatedAssignedUnit(data.name ?? existing?.name) || isLiquidatedAssignedUnit(data.code ?? existing?.code) || isLiquidatedAssignedUnit(data.metadataJson?.vehicleRegionCode))) throw new BadRequestException('Loại biên là tình trạng tài sản, không phải khu vực.');
     const allowedParents = parentTypes[type];
     const parentCode = data.parentCode ?? existing?.parentCode;
-    if (type === CatalogType.ENTERPRISE) {
+    if (type === CatalogType.ENTERPRISE && (!existing || parentCode !== existing.parentCode)) {
       const code = data.code ?? existing?.code;
       const duplicate = await db.catalogItem.findFirst({ where: {
         type: CatalogType.ENTERPRISE, id: { not: id }, parentCode,
@@ -337,6 +486,7 @@ export class CatalogsService {
       }
       for (const key of ['issuingAgency', 'referenceDocument']) if (metadata[key] != null && typeof metadata[key] !== 'string') throw new BadRequestException('Thông tin tài liệu không hợp lệ.');
       for (const key of ['assetGroup', 'displayCode', 'functionalGroup', 'compatibleVehicles', 'vehicleRegionCode']) if (metadata[key] != null && (typeof metadata[key] !== 'string' || metadata[key].length > 191)) throw new BadRequestException('Thuộc tính danh mục không hợp lệ.');
+      if (metadata.organizationVisibility != null && !['SHARED', 'MECHANICAL_ONLY'].includes(metadata.organizationVisibility)) throw new BadRequestException('Phân loại cơ cấu khu vực không hợp lệ.');
       if (metadata.defaultMaintenanceHours != null && (typeof metadata.defaultMaintenanceHours !== 'number' || !Number.isFinite(metadata.defaultMaintenanceHours) || metadata.defaultMaintenanceHours <= 0)) throw new BadRequestException('Chu kỳ bảo dưỡng thiết bị phải là số dương.');
       if (metadata.defaultFuelQuotaRate != null && (typeof metadata.defaultFuelQuotaRate !== 'number' || !Number.isFinite(metadata.defaultFuelQuotaRate) || metadata.defaultFuelQuotaRate < 0)) throw new BadRequestException('Định mức nhiên liệu phải là số không âm.');
       if (metadata.defaultFuelQuotaUnit != null && !Object.values(FuelQuotaUnit).includes(metadata.defaultFuelQuotaUnit)) throw new BadRequestException('Đơn vị định mức không hợp lệ.');
@@ -356,7 +506,14 @@ export class CatalogsService {
       : metadata;
   }
 
-  async create(data: any, db: Prisma.TransactionClient = this.prisma): Promise<any> {
+  async create(data: any, db: Prisma.TransactionClient = this.prisma, actor?: OperationalActor): Promise<any> {
+    if (actor && db === this.prisma && actor.role !== 'SUPER_ADMIN' && ['FARM', 'PLOT', 'LAND_PARCEL'].includes(data.type) && permits(actor.permissionGroup?.permissions, 'ownLandCatalogs', 'create')) {
+      return this.prisma.$transaction(async tx => {
+        const existing = data.id ? await tx.catalogItem.findUnique({ where: { id: data.id } }) : null;
+        await assertOwnLandWrite(tx, actor, existing, data);
+        return this.create(data, tx);
+      }, { isolationLevel: 'Serializable' });
+    }
     const id = data.id || `CAT-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const existing = [CatalogType.VEHICLE_CATEGORY, CatalogType.RENTAL_CONTRACTOR, CatalogType.MMTB_CODE].includes(data.type) ? await db.catalogItem.findUnique({ where: { id } }) : null;
     if (data.type === CatalogType.RENTAL_CONTRACTOR && !existing && db === this.prisma) {
@@ -368,7 +525,7 @@ export class CatalogsService {
     data.metadataJson = this.referenceMetadata(data.type, data.metadataJson, existing?.metadataJson);
     if (data.type === CatalogType.VEHICLE_CATEGORY) await validateFleetGroup(this.prisma, data.metadataJson?.assetGroup, (existing?.metadataJson as Prisma.JsonObject)?.assetGroup as string);
     await this.validateFleetReference(data.type, data.code, data.name, id, db);
-    await this.validateOrganization(data, id);
+    await this.validateOrganization(data, id, db);
     const normalizedKey = normalizeMasterDataKey(data.type === 'MMTB_CODE' ? data.code : data.name) || null;
     return db.catalogItem.upsert({
       where: { id },
@@ -430,7 +587,7 @@ export class CatalogsService {
     });
   }
 
-  async update(id: string, data: any) {
+  async update(id: string, data: any, actor?: OperationalActor) {
     this.validateReferenceInput(data);
     const existing = await this.prisma.catalogItem.findUnique({ where: { id } }) || await this.mergedOrganization(id);
     if (!existing) {
@@ -443,13 +600,48 @@ export class CatalogsService {
       if (data.name !== undefined || reference.status === 'HOAT_DONG') data.name = reference.name;
     }
 
+    const referenceEdit = existing.type in FLEET_ATTRIBUTE_KEYS || [
+      'VEHICLE_GROUP', 'ASSET_STATUS', 'INSPECTION_TYPE', 'VEHICLE_CATEGORY', 'VEHICLE_ORIGIN',
+      'PURCHASE_CONDITION', 'SUPPLIER', 'RENTAL_CONTRACTOR', 'COMPANY_OWNER', 'MMTB_CODE',
+    ].includes(existing.type);
+    const newDisplayCode = (referenceEdit || existing.type === CatalogType.REGION || organizationCatalogTypes.some(type => type === existing.type))
+      && typeof data.metadataJson?.displayCode === 'string'
+      ? data.metadataJson.displayCode.trim() : undefined;
+    if (newDisplayCode !== undefined) {
+      if (!newDisplayCode || existing.type === CatalogType.REGION && isLiquidatedAssignedUnit(newDisplayCode)) {
+        throw new BadRequestException('Mã danh mục không hợp lệ.');
+      }
+      if (referenceEdit && newDisplayCode !== catalogDisplayCode(existing)) {
+        if (SHORT_CATALOG_TYPES.includes(existing.type) && !/^[A-Z0-9_-]{1,8}$/.test(newDisplayCode)) {
+          throw new BadRequestException('Mã tối đa 8 ký tự, gồm chữ in hoa, số, dấu - hoặc _.');
+        }
+        if (reservedCatalogCode(newDisplayCode, existing.type) && newDisplayCode !== catalogDisplayCode({ type: existing.type, code: existing.code })) {
+          throw new BadRequestException('Mã ngắn đã được cấp cho danh mục cũ.');
+        }
+        if (existing.type === CatalogType.MMTB_CODE) this.validateReferenceInput({ type: existing.type, code: newDisplayCode });
+      }
+      data.metadataJson = { ...data.metadataJson, displayCode: newDisplayCode };
+    }
+    if (referenceEdit && data.metadataJson) {
+      const label = data.metadataJson.displayName;
+      if (label !== undefined) {
+        if (typeof label !== 'string' || !label.trim() || label.length > 191) throw new BadRequestException('Tên hiển thị không hợp lệ.');
+        data.metadataJson.displayName = label.trim();
+      }
+      data.metadataJson = { ...(existing.metadataJson as Prisma.JsonObject), ...data.metadataJson };
+    }
     data.metadataJson = this.referenceMetadata(data.type ?? existing.type, data.metadataJson, existing.metadataJson, existing.name, data.name);
     if (existing.type === CatalogType.MMTB_CODE) this.validateReferenceInput({ ...data, type: existing.type });
 
     await this.validateOrganization({ ...existing, ...data }, id);
-    await this.validateFleetReference(data.type ?? existing.type, data.code ?? existing.code, data.name ?? existing.name, id);
+    await this.validateFleetReference(data.type ?? existing.type, data.code ?? existing.code, data.name ?? existing.name, id, this.prisma, newDisplayCode);
 
     return this.prisma.$transaction(async tx => {
+    if (newDisplayCode !== undefined) await this.assertCatalogDisplayCode(tx, existing.type, newDisplayCode, id);
+    if (actor && actor.role !== 'SUPER_ADMIN' && ['FARM', 'PLOT', 'LAND_PARCEL'].includes(existing.type) && permits(actor.permissionGroup?.permissions, 'ownLandCatalogs', 'edit')) {
+      const current = await tx.catalogItem.findUnique({ where: { id } });
+      await assertOwnLandWrite(tx, actor, current, data);
+    }
     if ((data.type ?? existing.type) === CatalogType.VEHICLE_CATEGORY) {
       const oldGroup = (existing.metadataJson as Prisma.JsonObject)?.assetGroup as string;
       await validateFleetGroup(tx, data.metadataJson?.assetGroup, oldGroup);
@@ -503,6 +695,7 @@ export class CatalogsService {
     id = item.id;
     const childCount = await this.prisma.catalogItem.count({ where: { parentCode: item.code } });
     let references = childCount;
+    if (['ENTERPRISE', 'REGION'].includes(item.type)) references += await this.prisma.driverManagementUnit.count({ where: { OR: [{ enterpriseCatalogId: id }, { regionCatalogId: id }] } });
     if (item.type === CatalogType.ENTERPRISE) references += await this.prisma.user.count({ where: { enterpriseId: id } })
       + await this.prisma.fleetWorkPlan.count({ where: { requestingEnterpriseId: id } });
     if (item.type === CatalogType.DISPATCH_JOB_ITEM) references += await this.prisma.fleetDailyReport.count({ where: { jobId: id } }) + await this.prisma.vehicleType.count({ where: { allowedWorkItems: { some: { id } } } });
@@ -533,6 +726,7 @@ export class CatalogsService {
         + await this.prisma.catalogItem.count({ where: { type: 'VEHICLE_CATEGORY', metadataJson: { path: '$.assetGroup', equals: item.code } } });
     }
     if (item.type === CatalogType.ASSET_STATUS && Object.values(VehicleStatus).includes(item.code as VehicleStatus)) references += await this.prisma.vehicle.count({ where: { status: item.code as VehicleStatus } });
+    if (item.type === CatalogType.ASSET_STATUS && item.code === 'HU_HONG') references += await this.prisma.vehicle.count({ where: { status: VehicleStatus.SUA_CHUA, conditionStatus: 'Hư hỏng' } });
     if (item.type === CatalogType.VEHICLE_CATEGORY && Object.values(ImplementCategory).includes(item.code as ImplementCategory)) references += await this.prisma.agriculturalImplement.count({ where: { category: item.code as ImplementCategory } });
     if (item.type === CatalogType.COMPLEX) references += await this.prisma.vehicle.count({ where: { complexCode: item.code } }) + await this.prisma.driverManagementUnit.count({ where: { complexCode: item.code } });
     if (item.type === CatalogType.ENTERPRISE) references += await this.prisma.vehicle.count({ where: { assignedUnitCode: item.code } }) + await this.prisma.agriculturalImplement.count({ where: { assignedUnitCode: item.code } });
@@ -547,7 +741,7 @@ export class CatalogsService {
     }
   }
 
-  async bulkSync(type: CatalogType, items: any[]) {
+  async bulkSync(type: CatalogType, items: any[], actor?: OperationalActor) {
     if (!Array.isArray(items)) {
       throw new BadRequestException('Dữ liệu đồng bộ phải là một mảng!');
     }
@@ -583,6 +777,7 @@ export class CatalogsService {
           orderBy: { createdAt: 'asc' },
         });
         const id = existing?.id || item.id || `CAT-${type}-${item.code}`;
+        if (actor && actor.role !== 'SUPER_ADMIN' && ['FARM', 'PLOT', 'LAND_PARCEL'].includes(type) && permits(actor.permissionGroup?.permissions, 'ownLandCatalogs', existing ? 'edit' : 'create')) await assertOwnLandWrite(tx, actor, existing, item);
         item.metadataJson = this.referenceMetadata(type, item.metadataJson, existing?.metadataJson, existing?.name, item.name);
         if (type === CatalogType.VEHICLE_CATEGORY) {
           await validateFleetGroup(tx, item.metadataJson?.assetGroup, (existing?.metadataJson as Prisma.JsonObject)?.assetGroup as string);
@@ -751,23 +946,139 @@ export class CatalogsService {
   // --------------------------------------------------------------------------
   // 3. EMPLOYEES
   // --------------------------------------------------------------------------
+  private async mechanicalRoleEmployeeScope(db: Prisma.TransactionClient, actor: OperationalActor) {
+    if (!usesFixedUnitScope(actor.permissionGroup?.code)) {
+      const complexes = await entryComplexes(db, actor);
+      return { complexes, contains: (employee: EmployeeWorkplace) => !!employee.complex && complexes.includes(employee.complex) };
+    }
+    const allowedIds = new Set(await scopedManagementUnitIds(db, actor) ?? []);
+    if (!allowedIds.size) return { complexes: [], contains: () => false };
+    const units = await db.driverManagementUnit.findMany({
+      where: { status: 'ACTIVE' }, select: { id: true, code: true, name: true, complexCode: true, enterpriseCatalogId: true },
+    });
+    const complexes = [...new Set(units.filter(unit => allowedIds.has(unit.id)).map(unit => unit.complexCode))];
+    const enterprises = (await db.catalogItem.findMany({
+      where: { type: 'ENTERPRISE', parentCode: { in: complexes } }, select: { id: true, code: true, name: true, parentCode: true, metadataJson: true },
+    })).filter(item => !(item.metadataJson as Prisma.JsonObject)?.archivedSample);
+    const matchesByUnit = units.filter(unit => complexes.includes(unit.complexCode)).map(unit => {
+      const matches = matchingMechanicalEnterprises(unit, enterprises);
+      const labels = [unit.code, unit.name, ...(matches.length === 1 ? [matches[0].code, matches[0].name] : [])];
+      return { unit, labels: labels.map(normalizeMasterDataKey) };
+    });
+    // Compare against other units in the same KLH so an ambiguous workplace label cannot widen access.
+    const contains = (employee: EmployeeWorkplace) => {
+      const labels = [employee.team, employee.farm, employee.enterprise].flatMap(value => (value || '').split(' · ').map(normalizeMasterDataKey)).filter(Boolean);
+      const matches = matchesByUnit.filter(({ unit, labels: names }) => unit.complexCode === employee.complex && names.some(name => labels.includes(name)));
+      return matches.length > 0 && matches.every(({ unit }) => allowedIds.has(unit.id));
+    };
+    return { complexes, contains };
+  }
+
+  async listMechanicalRoleEmployees(actor: OperationalActor) {
+    if (!permitsMechanicalRoleAssignment(actor, 'view')) throw new ForbiddenException('Chưa được cấp quyền xem nhân sự phụ trách theo phạm vi.');
+    const roles = mechanicalRoleChoices(actor.permissionGroup?.code);
+    return headerViewScope.exit(async () => {
+      const scope = await this.mechanicalRoleEmployeeScope(this.prisma, actor);
+      const [employees, complexes] = await Promise.all([
+        this.prisma.employeeRecord.findMany({
+          where: { complex: { in: scope.complexes }, status: { notIn: [ARCHIVED_SAMPLE_EMPLOYEE_STATUS, 'HOP_NHAT_HRM'] }, OR: [
+            { softwareRole: { in: [...roles] } },
+            { softwareRole: 'EMPLOYEE', status: { in: ['Hoạt động', 'Đang làm việc'] }, accounts: { none: activeFleetStaffAccount } },
+          ] },
+          select: { id: true, empCode: true, fullName: true, position: true, softwareRole: true, complex: true, team: true, enterprise: true, farm: true, status: true, createdAt: true, updatedAt: true,
+            accounts: { select: { id: true, username: true, application: true, isActive: true } } },
+          orderBy: [{ fullName: 'asc' }, { id: 'asc' }],
+        }),
+        this.prisma.catalogItem.findMany({ where: { type: 'COMPLEX', code: { in: scope.complexes } }, select: { code: true, name: true, status: true } }),
+      ]);
+      return { employees: employees.filter(scope.contains), complexes };
+    });
+  }
+
+  async assignMechanicalPersonnelRole(id: number, dto: AssignMechanicalPersonnelRoleDto, actor: OperationalActor) {
+    if (!permitsMechanicalRoleAssignment(actor)) throw new ForbiddenException('Chưa được cấp quyền gán vai trò cơ giới theo phạm vi.');
+    const roles = mechanicalRoleChoices(actor.permissionGroup?.code);
+    if (dto.softwareRole !== 'EMPLOYEE' && !roles.includes(dto.softwareRole)) throw new ForbiddenException('Nhóm quyền hiện tại không được gán vai trò này.');
+    const expected = new Date(dto.expectedUpdatedAt);
+    if (!Number.isFinite(+expected) || expected.toISOString() !== dto.expectedUpdatedAt) throw new BadRequestException('Phiên bản hồ sơ nhân viên không hợp lệ.');
+    const conflict = () => new ConflictException('Hồ sơ nhân viên đã thay đổi. Tải lại danh sách trước khi gán vai trò.');
+    return headerViewScope.exit(() => this.prisma.$transaction(async tx => {
+      const scope = await this.mechanicalRoleEmployeeScope(tx, actor);
+      const employee = await tx.employeeRecord.findFirst({
+        where: { id, complex: { in: scope.complexes } },
+        select: { id: true, complex: true, team: true, farm: true, enterprise: true, softwareRole: true, status: true, updatedAt: true,
+          accounts: { where: activeFleetStaffAccount, select: { id: true }, take: 1 } },
+      });
+      if (!employee || !scope.contains(employee)) throw new ForbiddenException('Nhân viên không thuộc phạm vi được cấp.');
+      if (+employee.updatedAt !== +expected) throw conflict();
+      const existingRole = roles.some(role => role === employee.softwareRole);
+      if (!existingRole && (employee.softwareRole !== 'EMPLOYEE' || dto.softwareRole === 'EMPLOYEE' || employee.accounts.length)) {
+        throw new ForbiddenException('Vai trò hiện tại của nhân viên nằm ngoài quyền chỉnh sửa.');
+      }
+      if (dto.softwareRole !== 'EMPLOYEE' && !employed(employee.status)) throw new ForbiddenException('Chỉ gán vai trò cho nhân viên đang làm việc.');
+      if (employee.softwareRole === dto.softwareRole) return { id: employee.id, softwareRole: employee.softwareRole, updatedAt: employee.updatedAt };
+      const updated = await tx.employeeRecord.update({
+        where: { id, updatedAt: expected }, data: { softwareRole: dto.softwareRole },
+      });
+      if (existingRole) await tx.user.updateMany({
+        where: { employeeRecordId: id, application: 'FLEET', role: { not: Role.DRIVER } }, data: { isActive: false },
+      });
+      await syncEmployeePersonnel(tx, { ...updated, position: updated.position || '', phone: updated.phone || '', complex: updated.complex || undefined });
+      await tx.operationalAuditLog.create({ data: { entityType: 'EMPLOYEE_RECORD', entityId: id, actorId: actor.id,
+        action: dto.softwareRole === 'EMPLOYEE' ? 'EMPLOYEE_MECHANICAL_ROLE_REMOVE' : existingRole ? 'EMPLOYEE_MECHANICAL_ROLE_CHANGE' : 'EMPLOYEE_MECHANICAL_ROLE_ASSIGN',
+        oldValue: { softwareRole: employee.softwareRole },
+        newValue: { softwareRole: updated.softwareRole, complex: employee.complex } } });
+      return { id: updated.id, softwareRole: updated.softwareRole, updatedAt: updated.updatedAt };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch(error => {
+      if (['P2025', 'P2034'].includes(error?.code)) throw conflict();
+      throw error;
+    }));
+  }
+
+  changeDriver(actor: OperationalActor, action: 'create' | 'edit' | 'delete', data: Record<string, unknown>, id?: number) {
+    return changeUnitDriver(this.prisma, actor, action, data, id);
+  }
+
   async findAllEmployees(actor?: OperationalActor) {
-    const rows = await this.prisma.employeeRecord.findMany({
-      include: { accounts: { select: { id: true, application: true, username: true, isActive: true } } },
+    const loaded = await this.prisma.employeeRecord.findMany({
+      include: { accounts: { select: { id: true, application: true, username: true, isActive: true } }, hrmLink: { select: { sourceId: true, lastSyncedAt: true, sourceStatus: true, company: { select: { name: true } }, department: { select: { name: true } } } } },
       orderBy: { id: 'desc' },
     });
+    const rows = loaded.filter(row => row.status !== ARCHIVED_SAMPLE_EMPLOYEE_STATUS && row.status !== 'HOP_NHAT_HRM').map(({ hrmLink, ...row }) => ({ ...row, hrmSourceId: hrmLink?.sourceId || null, hrmLastSyncedAt: hrmLink?.lastSyncedAt || null, hrmSourceStatus: hrmLink?.sourceStatus || null, companyName: hrmLink?.company?.name || '', departmentName: hrmLink?.department?.name || '' }));
     if (!actor || actor.role === Role.SUPER_ADMIN) return rows;
     const units = await this.employeeUnits(actor);
     const catalogView = actor.role === Role.DISPATCHER || permits(actor.permissionGroup?.permissions, 'catalogs', 'view');
     const broad = catalogView ? actor.role === Role.DISPATCHER ? units.map(unit => unit.complexCode) : await entryComplexes(this.prisma, actor) : [];
-    return rows.filter(row => catalogView && broad.includes(row.complex || '') || workDriverMatches({ ...row, position: 'Tài xế', status: 'Đang làm việc' }, units)).map(row => Object.fromEntries(Object.entries(row).filter(([key]) => ['id', 'empCode', 'fullName', 'businessUnit', 'complex', 'enterprise', 'farm', 'team', 'position', 'isTeamLeader', 'licenseClass', 'licenseNumber', 'licenseExpiryDate', 'healthCheckExpiryDate', 'status', 'phone', 'email', 'joinedDate', 'accounts', 'createdAt', 'updatedAt'].includes(key))));
+    return rows.filter(row => catalogView && broad.includes(row.complex || '') || workDriverMatches({ ...row, isFleetDriver: true, status: 'Đang làm việc' }, units)).map(row => Object.fromEntries(Object.entries(row).filter(([key]) => ['id', 'empCode', 'fullName', 'businessUnit', 'complex', 'enterprise', 'farm', 'team', 'position', 'softwareRole', 'isFleetDriver', 'hrmLastSyncedAt', 'hrmSourceStatus', 'isTeamLeader', 'licenseClass', 'licenseNumber', 'licenseExpiryDate', 'healthCheckExpiryDate', 'status', 'phone', 'email', 'joinedDate', 'accounts', 'hrmSourceId', 'companyName', 'departmentName', 'createdAt', 'updatedAt'].includes(key))));
   }
 
   private async employeeUnits(actor: OperationalActor) {
     const scope = await scopedManagementUnitIds(this.prisma, actor);
     return this.prisma.driverManagementUnit.findMany({ where: { status: 'ACTIVE', ...(scope ? { id: { in: scope } } : {}) } });
   }
+  async assertEmployeeScope(actor: OperationalActor, id?: number, next?: Record<string, any>) {
+    if (actor.role === Role.SUPER_ADMIN) return;
+    if (id && !(await this.findAllEmployees(actor)).some(row => row.id === id))
+      throw new ForbiddenException('Nhân viên ngoài phạm vi được cấp.');
+    if (id && await this.prisma.user.findFirst({ where: { employeeRecordId: id, OR: [{ role: Role.SUPER_ADMIN }, { id: actor.id }] }, select: { id: true } }))
+      throw new ForbiddenException('Không được thay đổi hồ sơ của chính mình hoặc quản trị viên.');
+    if (!next) return;
+    const units = await this.employeeUnits(actor);
+    const row = { ...next, complex: next.complex, enterprise: next.enterprise, isFleetDriver: true, status: 'Đang làm việc' };
+    if (!(await entryComplexes(this.prisma, actor)).includes(next.complex) && !workDriverMatches(row, units))
+      throw new ForbiddenException('Không được chuyển nhân viên ra ngoài phạm vi.');
+    if (next.managementUnitId && !units.some(unit => unit.id === Number(next.managementUnitId) && workDriverMatches(row, [unit])))
+      throw new ForbiddenException('Phạm vi phụ trách không khớp đơn vị nhân viên.');
+  }
+
   private async assertEmployeeWrite(actor: OperationalActor | undefined, data: any, old?: any) {
+    if (delegatedAdministration(actor, 'employeeHrmSync', old ? 'edit' : 'create')) {
+      if ((data.softwareRole !== undefined || data.isFleetDriver !== undefined || data.isTeamLeader !== undefined) && !delegatedAdministration(actor, 'employeeHrmSync', 'roles'))
+        throw new ForbiddenException('Chưa được cấp quyền phân vai trò.');
+      if (Object.values(data).some(value => value != null && typeof value === 'object')) throw new BadRequestException('Dữ liệu nhân viên không hợp lệ.');
+      return this.assertEmployeeScope(actor, old?.id, { ...old, ...data });
+    }
+    if (actor && (data.softwareRole !== undefined || data.isFleetDriver !== undefined) && (actor.role !== Role.SUPER_ADMIN || actor.application === 'UNIT_DISPATCH' || String((actor as OperationalActor & { code?: string }).code || '').startsWith('QLTH-'))) throw new ForbiddenException('Chỉ Admin Fleet được phân vai trò phần mềm.');
     if (!actor || actor.role === Role.SUPER_ADMIN) return;
     const action = old ? 'edit' : 'create';
     if (!actor.permissionGroup?.isActive || !permits(actor.permissionGroup.permissions, 'operators', action)) throw new ForbiddenException('Cần quyền tạo/sửa hồ sơ nhân viên trong Nhóm quyền.');
@@ -776,16 +1087,18 @@ export class CatalogsService {
     if (Object.entries(data).some(([key, value]) => !['managementUnitId', 'isTeamLeader'].includes(key) && value != null && (typeof value !== 'string' || value.length > 191))) throw new BadRequestException('Trường hồ sơ tài xế phải là chuỗi tối đa 191 ký tự.');
     const units = await this.employeeUnits(actor), next = { ...old, ...data };
     if (!next.empCode?.trim() || !next.fullName?.trim()) throw new BadRequestException('Nhập mã và họ tên tài xế.');
-    if (old && !workDriverMatches({ ...old, position: 'Tài xế', status: 'Đang làm việc' }, units) || !workDriverMatches({ ...next, position: 'Tài xế', status: 'Đang làm việc' }, units)) throw new ForbiddenException('Chỉ quản lý nhân viên thuộc đơn vị được cấp; không chuyển nhân viên ra ngoài phạm vi.');
-    if (data.managementUnitId && !units.some(unit => unit.id === Number(data.managementUnitId) && workDriverMatches({ ...next, position: 'Tài xế', status: 'Đang làm việc' }, [unit]))) throw new ForbiddenException('Phạm vi phụ trách không khớp đơn vị nhân viên.');
+    if (old && !workDriverMatches({ ...old, isFleetDriver: true, status: 'Đang làm việc' }, units) || !workDriverMatches({ ...next, isFleetDriver: true, status: 'Đang làm việc' }, units)) throw new ForbiddenException('Chỉ quản lý nhân viên thuộc đơn vị được cấp; không chuyển nhân viên ra ngoài phạm vi.');
+    if (data.managementUnitId && !units.some(unit => unit.id === Number(data.managementUnitId) && workDriverMatches({ ...next, isFleetDriver: true, status: 'Đang làm việc' }, [unit]))) throw new ForbiddenException('Phạm vi phụ trách không khớp đơn vị nhân viên.');
   }
 
   async createEmployee(data: any, actor?: OperationalActor) {
+    if (data.isTeamLeader === true && data.isFleetDriver !== true) throw new BadRequestException('Chỉ gán Đội trưởng cho tài xế Fleet.');
+    validateSoftwareRole(data.softwareRole);
+    if (data.isFleetDriver !== undefined && typeof data.isFleetDriver !== 'boolean') throw new BadRequestException('Đánh dấu tài xế Fleet phải là giá trị có/không.');
     await this.assertEmployeeWrite(actor, data);
-    if (data.isTeamLeader !== undefined && typeof data.isTeamLeader !== 'boolean') throw new BadRequestException('Đội trưởng quản lý phải là giá trị có/không.');
+    if (data.isTeamLeader !== undefined && typeof data.isTeamLeader !== 'boolean') throw new BadRequestException('Đội trưởng phải là giá trị có/không.');
     const unitId = data.managementUnitId === undefined ? undefined : Number(data.managementUnitId);
     if (unitId !== undefined && (!Number.isInteger(unitId) || unitId < 1)) throw new BadRequestException('Phạm vi phụ trách không hợp lệ.');
-    if (eligibleUnitPersonnel(data) && employed(data.status || 'Hoạt động') && unitId === undefined) throw new BadRequestException('Chọn phạm vi đã có bãi giữ xe cho nhân sự phụ trách.');
     return this.prisma.$transaction(async tx => {
     const employee = await tx.employeeRecord.create({
       data: {
@@ -797,6 +1110,8 @@ export class CatalogsService {
         farm: data.farm,
         team: data.team,
         position: data.position,
+        softwareRole: data.softwareRole,
+        isFleetDriver: data.isFleetDriver,
         isTeamLeader: data.isTeamLeader,
         licenseClass: data.licenseClass,
         licenseNumber: data.licenseNumber,
@@ -838,11 +1153,14 @@ export class CatalogsService {
     const previous = await tx.employeeRecord.findUnique({ where: { id: Number(id) } });
     if (!previous) throw new NotFoundException('Không tìm thấy hồ sơ nhân viên.');
     await this.assertEmployeeWrite(actor, data, previous);
+    validateSoftwareRole(data.softwareRole);
+    if (data.isFleetDriver !== undefined && typeof data.isFleetDriver !== 'boolean') throw new BadRequestException('Đánh dấu tài xế Fleet phải là giá trị có/không.');
+    const hrm = await tx.employeeHrmLink.findUnique({ where: { employeeId: Number(id) } });
+    if (hrm && ['empCode', 'fullName', 'position', 'status'].some(key => data[key] !== undefined && data[key] !== previous[key])) {
+      throw new BadRequestException('Mã nhân viên, họ tên, chức danh và trạng thái đã liên kết HRM phải cập nhật bằng Đồng bộ HRM.');
+    }
     if (expected && +previous.updatedAt !== +expected) throw conflict();
-    if (data.isTeamLeader !== undefined && typeof data.isTeamLeader !== 'boolean') throw new BadRequestException('Đội trưởng quản lý phải là giá trị có/không.');
-    const position = data.position === undefined ? previous.position : data.position;
-    const isTeamLeader = data.isTeamLeader ?? previous.isTeamLeader;
-    if (eligibleUnitPersonnel({ position, isTeamLeader }) && !eligibleUnitPersonnel(previous) && employed(data.status || previous.status) && unitId === undefined) throw new BadRequestException('Chọn phạm vi đã có bãi giữ xe khi phân công nhân sự phụ trách.');
+    if (data.isTeamLeader !== undefined && typeof data.isTeamLeader !== 'boolean' || data.isTeamLeader && !(data.isFleetDriver ?? previous.isFleetDriver)) throw new BadRequestException('Chỉ gán Đội trưởng cho tài xế Fleet.');
     const employee = await tx.employeeRecord.update({
       where: { id: Number(id), ...(expected ? { updatedAt: expected } : {}) },
       data: {
@@ -854,7 +1172,9 @@ export class CatalogsService {
         farm: data.farm,
         team: data.team,
         position: data.position,
-        isTeamLeader,
+        softwareRole: data.softwareRole,
+        isFleetDriver: data.isFleetDriver,
+        isTeamLeader: (data.isFleetDriver ?? previous.isFleetDriver) ? data.isTeamLeader ?? previous.isTeamLeader : false,
         licenseClass: data.licenseClass,
         licenseNumber: data.licenseNumber,
         licenseExpiryDate: data.licenseExpiryDate,
@@ -877,7 +1197,7 @@ export class CatalogsService {
         allowancesJson: data.allowancesJson !== undefined ? data.allowancesJson : data.allowances,
       },
     });
-    if (eligibleUnitPersonnel(employee) && employed(employee.status) && previous.complex !== employee.complex && unitId === undefined) throw new BadRequestException('Chọn phạm vi mới khi điều chuyển nhân sự phụ trách sang KLH khác.');
+    if (data.softwareRole === 'EMPLOYEE' && previous.softwareRole !== 'EMPLOYEE') await tx.user.updateMany({ where: { employeeRecordId: employee.id, application: 'FLEET', role: { not: Role.DRIVER } }, data: { isActive: false } });
     await syncEmployeePersonnel(tx, employee, unitId);
     if (actor) await tx.operationalAuditLog.create({ data: { entityType: 'EMPLOYEE_RECORD', entityId: employee.id, actorId: actor.id, action: 'EMPLOYEE_UPDATE', oldValue: JSON.parse(JSON.stringify(previous)), newValue: JSON.parse(JSON.stringify(employee)) } });
     return employee;
@@ -887,10 +1207,25 @@ export class CatalogsService {
     });
   }
 
-  async deleteEmployee(id: number) {
-    if (await this.prisma.unitPersonnelAssignment.count({ where: { employeeId: Number(id) } })) throw new BadRequestException('Nhân viên đã có lịch sử phụ trách. Chuyển trạng thái nghỉ việc để giữ lịch sử.');
-    return this.prisma.employeeRecord.delete({
-      where: { id: Number(id) },
+  async deleteEmployee(id: number, actorId: number) {
+    return this.prisma.$transaction(async tx => {
+      const employee = await tx.employeeRecord.findUnique({ where: { id }, include: {
+        hrmLink: { select: { employeeId: true } },
+        _count: { select: { accounts: true, responsibilityHistory: true, responsibleUnits: true, fleetWorkAssignments: true, operatingDailyReports: true } },
+      } });
+      if (!employee) throw new NotFoundException('Không tìm thấy hồ sơ nhân viên.');
+      if (employee.hrmLink) throw new ConflictException('Hồ sơ này đồng bộ từ HRM. Dùng nút ngưng hoạt động để ngưng sử dụng trên Fleet.');
+      if (employee._count.accounts) throw new ConflictException('Hồ sơ còn liên kết tài khoản. Hãy đối chiếu và chuyển tài khoản sang hồ sơ đúng trước khi xóa.');
+      if (Object.values(employee._count).some(count => count > 0)) throw new ConflictException('Hồ sơ còn phân công hoặc lịch sử nghiệp vụ. Dùng nút ngưng hoạt động để giữ lịch sử.');
+      const { hrmLink, _count, ...snapshot } = employee;
+      await tx.employeeRecord.delete({ where: { id } });
+      await tx.operationalAuditLog.create({ data: { entityType: 'EMPLOYEE_RECORD', entityId: id, actorId,
+        action: 'EMPLOYEE_DELETE', reason: `${employee.empCode} · ${employee.fullName}`,
+        oldValue: JSON.parse(JSON.stringify(snapshot)), newValue: { recoveryVersion: 1 } } });
+      return { id };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch(error => {
+      if (['P2003', 'P2034'].includes(error?.code)) throw new ConflictException('Hồ sơ đang được tham chiếu hoặc vừa thay đổi. Tải lại danh sách để kiểm tra.');
+      throw error;
     });
   }
 

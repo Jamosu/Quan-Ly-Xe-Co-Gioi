@@ -3,9 +3,10 @@ import { PrismaService } from '../prisma/prisma.service';
 
 describe('partial employee edits', () => {
   const oldEmployee = { id: 1, empCode: 'NV-01', fullName: 'Nhân viên', position: 'Chuyên viên Ban Cơ giới', status: 'Đang làm việc' };
-  const employeeRecord = { update: jest.fn(), create: jest.fn(), findUnique: jest.fn() };
-  const db: any = { employeeRecord, driverManagementUnit: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() } };
+  const employeeRecord = { update: jest.fn(), create: jest.fn(), findUnique: jest.fn(), delete: jest.fn() };
+  const db: any = { employeeRecord, employeeHrmLink: { findUnique: jest.fn().mockResolvedValue(null) }, unitPersonnelAssignment: { updateMany: jest.fn() }, driverManagementUnit: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() } };
   db.$transaction = jest.fn(callback => callback(db));
+  db.operationalAuditLog = { create: jest.fn() };
   const service = new CatalogsService(db as unknown as PrismaService);
   beforeEach(() => { jest.clearAllMocks(); employeeRecord.findUnique.mockResolvedValue(oldEmployee); employeeRecord.update.mockResolvedValue(oldEmployee); employeeRecord.create.mockResolvedValue(oldEmployee); });
   it('does not clear hidden salary or allowance fields when saving the simplified form', async () => {
@@ -30,14 +31,30 @@ describe('partial employee edits', () => {
     }));
   });
   it('preserves team leader designation across job changes and clears it on explicit request', async () => {
-    const driver = { ...oldEmployee, position: 'Tài xế', isTeamLeader: true };
+    const driver = { ...oldEmployee, position: 'Tài xế', isFleetDriver: true, isTeamLeader: true };
     employeeRecord.findUnique.mockResolvedValue(driver); employeeRecord.update.mockResolvedValue(driver);
     await service.updateEmployee(1, { phone: '0900000000' });
     expect(employeeRecord.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ isTeamLeader: true }) }));
-    await service.updateEmployee(1, { position: 'Kế hoạch XN' });
+    await service.updateEmployee(1, { position: 'Kế hoạch XN', softwareRole: 'A05' });
     expect(employeeRecord.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ isTeamLeader: true }) }));
     await service.updateEmployee(1, { isTeamLeader: false });
     expect(employeeRecord.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ isTeamLeader: false }) }));
     expect(db).not.toHaveProperty('user');
+  });
+  it('reports a linked account as a conflict and leaves the employee record intact', async () => {
+    employeeRecord.findUnique.mockResolvedValue({ ...oldEmployee, hrmLink: null, _count: { accounts: 1 } });
+    await expect(service.deleteEmployee(1, 9)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('liên kết tài khoản') });
+    expect(employeeRecord.delete).not.toHaveBeenCalled();
+  });
+  it('protects records synced from HRM even without an account', async () => {
+    employeeRecord.findUnique.mockResolvedValue({ ...oldEmployee, hrmLink: { employeeId: 1 }, _count: { accounts: 0 } });
+    await expect(service.deleteEmployee(1, 9)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('HRM') });
+    expect(employeeRecord.delete).not.toHaveBeenCalled();
+  });
+  it('deletes an unreferenced manual employee and records the admin audit', async () => {
+    employeeRecord.findUnique.mockResolvedValue({ ...oldEmployee, hrmLink: null, _count: { accounts: 0 } });
+    await expect(service.deleteEmployee(1, 9)).resolves.toEqual({ id: 1 });
+    expect(employeeRecord.delete).toHaveBeenCalledWith({ where: { id: 1 } });
+    expect(db.operationalAuditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'EMPLOYEE_DELETE', actorId: 9, entityId: 1 }) });
   });
 });

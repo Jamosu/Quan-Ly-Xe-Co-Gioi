@@ -7,7 +7,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { OperationalActor } from '../common/utils/operational-access';
 import { AllocationWorkflowService } from './allocation-workflow.service';
-import { AllocationActionDto, AllocationBaselineDto, DirectAllocationDto, CreateVehicleRequestDto, PlanVehicleRequestDto, ProposeAllocationDto } from './dto/allocation-workflow.dto';
+import { AllocationActionDto, AllocationBaselineDto, CreateVehicleRequestDto, PlanVehicleRequestDto, ProposeAllocationDto, SignedAllocationDto, DirectRecallDto } from './dto/allocation-workflow.dto';
 import { fleetUploadLimits, FleetUploadPayload, downloadFleetDocument } from './fleet-documents';
 
 @Controller('allocation-workflow')
@@ -16,14 +16,12 @@ import { fleetUploadLimits, FleetUploadPayload, downloadFleetDocument } from './
 export class AllocationWorkflowController {
   constructor(private readonly service: AllocationWorkflowService) {}
   @Get() context(@CurrentUser() actor: OperationalActor) { return this.service.context(actor); }
-  @Get('decisions') decisions(@CurrentUser() actor: OperationalActor) { return this.service.decisions(actor); }
   @Get('notifications') notifications(@CurrentUser() actor: OperationalActor, @Query('complexCode') complexCode?: string) { return this.service.notifications(actor, complexCode); }
   @Post() propose(@Body() dto: ProposeAllocationDto, @CurrentUser() actor: OperationalActor) { return this.service.propose(dto, actor); }
-  @Post('decisions/direct')
-  @UseInterceptors(FilesInterceptor('file', fleetUploadLimits.files, { limits: fleetUploadLimits }), FleetUploadPayload)
-  direct(@Body() dto: DirectAllocationDto, @CurrentUser() actor: OperationalActor, @UploadedFiles() files?: Express.Multer.File[]) {
-    return this.service.direct(dto, actor, files);
-  }
+  @Post('recall')
+  recall(@Body() dto: DirectRecallDto, @CurrentUser() actor: OperationalActor) { return this.service.recall(dto, actor); }
+  @Post('signed')
+  signed(@Body() dto: SignedAllocationDto, @CurrentUser() actor: OperationalActor) { return this.service.recordSigned(dto, actor); }
   @Get('baselines') @Roles(Role.SUPER_ADMIN)
   baselines(@CurrentUser() actor: OperationalActor, @Query('complexCode') complexCode?: string) { return this.service.baselines(actor, complexCode); }
   @Get('baselines/review') @Roles(Role.SUPER_ADMIN)

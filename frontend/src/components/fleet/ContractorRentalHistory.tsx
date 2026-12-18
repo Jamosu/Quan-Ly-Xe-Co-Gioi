@@ -8,7 +8,7 @@ interface RentalEvent {
 }
 const actions: Record<string, string> = { RENTAL_CREATE: 'Tạo hồ sơ thuê', RENTAL_UPDATE: 'Cập nhật thông tin thuê', RENTAL_RENEW: 'Gia hạn thuê', RENTAL_PAUSE: 'Tạm dừng thuê' };
 
-export const ContractorRentalHistory: React.FC<{ name: string }> = ({ name }) => {
+export const ContractorRentalHistory: React.FC<{ name: string; initiallyOpen?: boolean }> = ({ name, initiallyOpen = true }) => {
   const [events, setEvents] = useState<RentalEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -25,7 +25,7 @@ export const ContractorRentalHistory: React.FC<{ name: string }> = ({ name }) =>
     return () => { active = false; window.clearTimeout(timer); };
   }, [name]);
   if (!name.trim()) return null;
-  return <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs" open>
+  return <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs" open={initiallyOpen}>
     <summary className="cursor-pointer font-semibold text-emerald-800">Hoạt động thuê gần nhất · {name}</summary>
     {loading ? <p className="mt-2">Đang tải lịch sử…</p> : error ? <p role="alert" className="mt-2 text-rose-700">{error}</p> : !events.length ? <p className="mt-2 text-slate-500">Chưa có hoạt động thuê được ghi nhận trong phạm vi được phép xem.</p> : <ul className="mt-2 space-y-2">{events.map(event => {
       const values = event.rental;

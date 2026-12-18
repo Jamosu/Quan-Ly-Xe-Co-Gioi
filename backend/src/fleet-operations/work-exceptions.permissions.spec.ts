@@ -59,7 +59,7 @@ describe('UC19 permissions', () => {
     await expect(service.list({ kind: 'MISSING', managementUnitId: 3 }, actor)).rejects.toThrow(ForbiddenException);
   });
   it('loads all active KLH from the company structure catalog even when they have no units or reports', async () => {
-    const db = { driverManagementUnit: { findMany: jest.fn().mockResolvedValue([{ id: 1, name: 'XN DP1', complexCode: 'KOUN_MOM' }]) }, catalogItem: { findMany: jest.fn().mockResolvedValue([{ code: 'KOUN_MOM', name: 'Khu liên hợp Koun Mom' }, { code: 'NAM_LAO', name: 'Khu liên hợp Nam Lào' }, { code: 'SNOUL', name: 'Khu liên hợp Snoul' }]) }, alertRule: { findMany: jest.fn().mockResolvedValue([]) } };
+    const db = { employeeRecord: { findMany: jest.fn().mockResolvedValue([]) }, driverManagementUnit: { findMany: jest.fn().mockResolvedValue([{ id: 1, name: 'XN DP1', complexCode: 'KOUN_MOM' }]) }, catalogItem: { findMany: jest.fn().mockResolvedValue([{ code: 'KOUN_MOM', name: 'Khu liên hợp Koun Mom' }, { code: 'NAM_LAO', name: 'Khu liên hợp Nam Lào' }, { code: 'SNOUL', name: 'Khu liên hợp Snoul' }]) }, alertRule: { findMany: jest.fn().mockResolvedValue([]) } };
     const service = new WorkExceptionsService(db as never);
     const result = await service.context({ id: 1, role: 'SUPER_ADMIN', unit: 'TOAN_KLH' });
     expect(result.settings.map(row => row.complexName)).toEqual(['Khu liên hợp Koun Mom', 'Khu liên hợp Nam Lào', 'Khu liên hợp Snoul']);

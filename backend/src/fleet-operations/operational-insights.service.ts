@@ -193,7 +193,8 @@ export class OperationalInsightsService {
           key: work ? `WORK:${row.id}` : `ACTIVITY:${row.id}`,
           kind: work ? 'WORK' : 'ACTIVITY',
           status: row.status, official: row.status === 'ACCEPTED' && row.confirmedById != null,
-          activity: work ? 'WORKING' : row.activity, reason: work ? '' : row.reason,
+          activity: work ? (row.valuesJson as ReportValues).jobUsage === 'DOWNTIME' ? 'DOWNTIME' : 'WORKING' : row.activity,
+          reason: work ? (row.valuesJson as ReportValues).jobUsage === 'DOWNTIME' ? String((row.valuesJson as ReportValues).jobName || '') : '' : row.reason,
           meterType: work && (row.meterType === 'HOURS' || row.meterType === 'KM') ? row.meterType : null,
           jobId: work ? row.jobId : null,
           values: (work ? row.valuesJson : row.snapshotJson) as ReportValues,
@@ -221,6 +222,7 @@ export class OperationalInsightsService {
       addFuel(key, row.managementUnitId, values);
       const hours = hoursOf(row), quantity = Number(values.actualOutput || 0), standardFuel = Number(values.standardFuel || 0), receivedFuel = Number(values.receivedFuel || 0), typeId = row.vehicle?.vehicleTypeId || row.implement?.vehicleTypeId || null;
       if (item) { item.hours += hours; item.standardFuel += standardFuel; item.receivedFuel += receivedFuel; }
+      if (values.jobUsage === 'DOWNTIME') continue;
       const groupKey = JSON.stringify([typeId, row.jobId, values.outputUnit, values.technicalStandardId ?? null, values.productivityNorm ?? null]);
       const group = productivity.get(groupKey) || { vehicleTypeId: typeId, vehicleTypeName: item?.vehicleType?.name || 'Chưa xác định loại xe', jobId: row.jobId, jobName: String(values.jobName || ''), outputUnit: String(values.outputUnit || ''), quantity: 0, hours: 0, standardFuel: 0, receivedFuel: 0, norm: values.productivityNorm == null ? null : Number(values.productivityNorm), fuelTolerancePercent: values.technicalStandardFuelTolerance == null ? null : Number(values.technicalStandardFuelTolerance) };
       const driverKey = JSON.stringify([key, values.operatorName, row.jobId, values.outputUnit, values.technicalStandardId, values.productivityNorm]);
@@ -238,10 +240,10 @@ export class OperationalInsightsService {
     const periodStart = new Date(`${fromText}T00:00:00+07:00`);
     const periodEnd = new Date(+new Date(`${toText}T00:00:00+07:00`) + 86400000);
     const decisions = transfers.filter(row => [row.fromUnitId, row.toUnitId].some(id => unitIds.includes(id)) && assetKeys.has(reportAssetKey(row))).flatMap(row => {
-      const workflow = row.workflow as { proposedUnitId?: number | null; decision?: { result?: string; date?: string } } | null;
-      const result = row.kind === ADMIN_ALLOCATION_BASELINE ? 'ADMIN_BASELINE' : workflow?.decision?.result ?? 'UNRECORDED';
+      const workflow = row.workflow as { proposedUnitId?: number | null; signedHandover?: { reference: string }; decision?: { result?: string; date?: string } } | null;
+      const result = row.kind === ADMIN_ALLOCATION_BASELINE ? 'ADMIN_BASELINE' : workflow?.signedHandover ? 'SIGNED' : workflow?.decision?.result ?? 'UNRECORDED';
       const decisionDate = workflow?.decision?.date?.slice(0, 10);
-      const periodDate = decisionDate ? new Date(`${decisionDate}T00:00:00+07:00`) : row.kind === ADMIN_ALLOCATION_BASELINE ? row.createdAt : row.requestedDate;
+      const periodDate = result === 'SIGNED' ? row.requestedDate : decisionDate ? new Date(`${decisionDate}T00:00:00+07:00`) : row.kind === ADMIN_ALLOCATION_BASELINE ? row.createdAt : row.requestedDate;
       if (periodDate < periodStart || periodDate >= periodEnd) return [];
       return [{ id: row.id, kind: row.kind, stage: row.stage, assetCode: row.assetCode,
         proposedUnitId: workflow?.proposedUnitId ?? (row.workflowVersion === 1 && workflow?.proposedUnitId === undefined ? row.toUnitId : null),
@@ -249,7 +251,7 @@ export class OperationalInsightsService {
         decisionDate, result, requestId: row.requestId, effectiveAt: row.stage === 'COMPLETED' && result !== 'ADMIN_BASELINE' ? row.requestedDate : null,
       }];
     });
-    const decisionCounts = { AGREED: 0, ADJUSTED: 0, DIRECT: 0, REJECTED: 0, UNRECORDED: 0, ADMIN_BASELINE: 0 };
+    const decisionCounts = { AGREED: 0, ADJUSTED: 0, DIRECT: 0, REJECTED: 0, UNRECORDED: 0, ADMIN_BASELINE: 0, SIGNED: 0 };
     for (const decision of decisions) {
       if (Object.prototype.hasOwnProperty.call(decisionCounts, decision.result)) decisionCounts[decision.result as keyof typeof decisionCounts]++;
     }
@@ -450,12 +452,22 @@ export class OperationalInsightsService {
     const includeBatches = dashboard || !code || code === 'BC05' || code === 'BC09';
     const includeExceptions = !dashboard && (!code || code === 'BC06' || code === 'BC09');
     const includeLoans = dashboard || !workplace && (!code || code === 'BC08');
+    const overdueDiaryFilter = { alertType: 'MISSING', metadataJson: { path: '$.evidence.details.reportOverdue', equals: true } };
+    const includeDriverDiaries = !query.assetKey && !query.vehicleTypeId && !query.assetGroup && !query.jobId;
     const exceptionWhere: Prisma.AlertEventWhereInput = {
-      sourceType: 'FLEET_UC19', alertType: { notIn: excludedCurrentExceptionKinds }, managementUnitId: { in: ids }, ...assetFilter,
+      sourceType: 'FLEET_UC19', alertType: { notIn: excludedCurrentExceptionKinds }, managementUnitId: { in: ids },
+      AND: [
+        includeDriverDiaries ? { OR: [...assetFilter.OR, { ...overdueDiaryFilter, sourceId: { startsWith: 'DRIVER:' } }] } : assetFilter,
+        { OR: [{ alertType: { not: 'MISSING' } }, overdueDiaryFilter, { status: 'RESOLVED', explanationClosedAt: { not: null } }] },
+      ],
       exceptionPeriodStart: { lte: summary.to }, exceptionPeriodEnd: { gte: summary.from },
     };
     const loanSelect = { id: true, code: true, assetCode: true, fromUnitId: true, toUnitId: true, fromUnitName: true, toUnitName: true, startAt: true, endAt: true, receivedAt: true, returnedAt: true, stage: true, workflow: true } satisfies Prisma.FleetBorrowingSelect;
     const explanationSummary = { select: { id: true, status: true, updatedAt: true } } as const;
+    const alertSelect = { id: true, managementUnitId: true, vehicleId: true, implementId: true, alertType: true, title: true, status: true,
+      metadataJson: true, occurredAt: true, explanation: explanationSummary, sharedExplanation: explanationSummary,
+    } satisfies Prisma.AlertEventSelect;
+    const noAlerts: Prisma.AlertEventGetPayload<{ select: typeof alertSelect }>[] = [];
     const inspectionSelect = { id: true, managementUnitId: true, assetCode: true, inspectedAt: true, classification: true,
       conclusion: true, status: true, dueAt: true, explanation: explanationSummary, sharedExplanation: explanationSummary,
     } satisfies Prisma.FleetFieldInspectionSelect;
@@ -463,7 +475,7 @@ export class OperationalInsightsService {
     const noLoans: Prisma.FleetBorrowingGetPayload<{ select: typeof loanSelect }>[] = [];
     const [batches, alerts, inspections, loans, exceptionCounts] = await Promise.all([
       includeBatches ? this.db.fleetWorkBatch.findMany({ where: { managementUnitId: { in: ids }, startDate: { lte: reportDay(summary.to) }, ...(query.jobId ? { jobId: query.jobId } : {}), OR: [{ closedAt: null }, { closedAt: { gte: from } }], ...(query.assetKey || query.vehicleTypeId || query.assetGroup || query.jobId || !dashboard && query.regionCode && query.regionCode !== 'ALL' ? { assignments: { some: assetFilter } } : {}) }, include: { plan: { select: { id: true, title: true, requestingEnterprise: { select: { id: true, name: true } }, requestingUnit: { select: { id: true, name: true } } } }, managementUnit: { select: { name: true } }, assignments: { select: { id: true, vehicleId: true, implementId: true, dailyReports: { where: { status: 'ACCEPTED', confirmedById: { not: null }, managementUnitId: { in: ids }, reportDate: { lte: reportDay(summary.to) } }, select: { reportDate: true, meterType: true, valuesJson: true } } } } } }) : [],
-      includeExceptions ? this.db.alertEvent.findMany({ where: exceptionWhere, orderBy: { id: 'asc' }, select: { id: true, managementUnitId: true, vehicleId: true, implementId: true, alertType: true, title: true, status: true, metadataJson: true, occurredAt: true, explanation: { select: { id: true, status: true, updatedAt: true } } } }) : [],
+      includeExceptions ? this.db.alertEvent.findMany({ where: exceptionWhere, orderBy: { id: 'asc' }, select: alertSelect }) : noAlerts,
       includeExceptions ? this.db.fleetFieldInspection.findMany({ where: { managementUnitId: { in: ids }, ...assetFilter, inspectedAt: { gte: from, lt: end } }, select: inspectionSelect }) : noInspections,
       includeLoans ? this.db.fleetBorrowing.findMany({ where: { ...(dashboard ? {} : assetFilter), AND: [{ OR: [{ fromUnitId: { in: ids } }, { toUnitId: { in: ids } }] }], startAt: { lt: end }, OR: [{ returnedAt: null }, { returnedAt: { gte: from } }] }, select: loanSelect }) : noLoans,
       dashboard && ids.length && (vehicleIds.length || implementIds.length) ? this.db.$queryRaw<Array<{ alertType: string; count: bigint }>>`
@@ -474,6 +486,7 @@ export class OperationalInsightsService {
           AND (${vehicleIds.length ? Prisma.sql`vehicleId IN (${Prisma.join(vehicleIds)})` : Prisma.sql`FALSE`}
             OR ${implementIds.length ? Prisma.sql`implementId IN (${Prisma.join(implementIds)})` : Prisma.sql`FALSE`})
           AND alertType NOT IN (${Prisma.join(excludedCurrentExceptionKinds)})
+          AND (alertType <> 'MISSING' OR JSON_UNQUOTE(JSON_EXTRACT(metadataJson, '$.evidence.details.reportOverdue')) = 'true')
           AND exceptionPeriodStart <= ${summary.to} AND exceptionPeriodEnd >= ${summary.from}
           AND status IN ('OPEN', 'IN_PROGRESS') AND exceptionState IN ('VIOLATION', 'REVIEW')
         GROUP BY alertType
@@ -487,7 +500,7 @@ export class OperationalInsightsService {
       const daysToDeadline = batch.expectedEndDate ? Math.round((+batch.expectedEndDate - +reportDay(summary.to)) / 86400000) : null;
       return { plan: batch.plan, managementUnit: batch.managementUnit, periodQuantity, daysToDeadline, id: batch.id, managementUnitId: batch.managementUnitId, title: batch.title, workLocation: batch.workLocation, jobId: batch.jobId, startDate: batch.startDate, expectedEndDate: batch.expectedEndDate, closedAt: batch.closedAt && batch.closedAt < end ? batch.closedAt : null, outputUnit: batch.outputUnit, targetQuantity: batch.targetQuantity, quantity, progress: batch.targetQuantity > 0 ? quantity / batch.targetQuantity * 100 : null, days: days.size, hours: reports.reduce((sum, row) => sum + hoursOf(row), 0), receivedFuel: reports.reduce((sum, row) => sum + Number((row.valuesJson as ReportValues).receivedFuel || 0), 0), assets: new Set(filteredAssignments.filter(row => !fullBatches || row.dailyReports.some(log => reports.includes(log))).map(row => `${row.vehicleId ? 'VEHICLE' : 'IMPLEMENT'}:${row.vehicleId || row.implementId}`)).size };
     });
-    return { ...summary, ...(query.includeAllAssets === '1' && !fullBatches ? { filterOptions: await this.reportFilterOptions(actor) } : {}), batches: batchRows, exceptionCounts, exceptions: alerts.map(row => ({ ...row, metadataJson: undefined, evidence: (row.metadataJson as { evidence?: { state?: string; reason?: string } })?.evidence })), inspections: inspections.map(({ sharedExplanation, ...row }) => ({ ...row, explanation: row.explanation || sharedExplanation })), loans: loans.map(({ workflow, ...row }) => {
+    return { ...summary, ...(query.includeAllAssets === '1' && !fullBatches ? { filterOptions: await this.reportFilterOptions(actor) } : {}), batches: batchRows, exceptionCounts, exceptions: alerts.map(({ sharedExplanation, ...row }) => ({ ...row, explanation: sharedExplanation || row.explanation, metadataJson: undefined, evidence: (row.metadataJson as { evidence?: { state?: string; reason?: string } })?.evidence })), inspections: inspections.map(({ sharedExplanation, ...row }) => ({ ...row, explanation: row.explanation || sharedExplanation })), loans: loans.map(({ workflow, ...row }) => {
       const record = borrowingWorkflow({ workflow });
       const discrepancy = record.discrepancy;
       return { ...row, overdue: !!row.receivedAt && row.receivedAt < end && row.endAt < end && (!row.returnedAt || row.returnedAt >= end), discrepancy: discrepancy ? { description: discrepancy.description, responsibility: discrepancy.responsibility, resolution: discrepancy.resolution } : null };

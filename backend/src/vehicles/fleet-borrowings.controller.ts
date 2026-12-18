@@ -7,7 +7,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { OperationalActor } from '../common/utils/operational-access';
-import { AdvanceFleetBorrowingDto, CreateFleetBorrowingDto, FleetBorrowingFilterDto } from './dto/fleet-borrowing.dto';
+import { AdvanceFleetBorrowingDto, BorrowingRepeatCheckDto, CreateFleetBorrowingDto, FleetBorrowingFilterDto } from './dto/fleet-borrowing.dto';
 import { FleetBorrowingsService } from './fleet-borrowings.service';
 import { AddFleetDocumentDto } from './dto/fleet-transfer.dto';
 import { downloadFleetDocument, fleetUploadLimits, FleetUploadPayload } from './fleet-documents';
@@ -19,10 +19,15 @@ import { downloadFleetDocument, fleetUploadLimits, FleetUploadPayload } from './
 @Controller('fleet-borrowings')
 export class FleetBorrowingsController {
   constructor(private readonly service: FleetBorrowingsService) {}
-  @Get('context') context(@CurrentUser() actor: OperationalActor, @Query('complexCode') complexCode?: string) { return this.service.context(actor, complexCode); }
+  @Get('context')
+  context(@CurrentUser() actor: OperationalActor, @Query('complexCode') complexCode?: string, @Query('workshopActivity') workshopActivity?: string) {
+    return this.service.context(actor, complexCode, workshopActivity === 'true');
+  }
   @Get('reminders') reminders(@CurrentUser() actor: OperationalActor, @Query('complexCode') complexCode?: string) { return this.service.reminders(actor, complexCode); }
   @Get() list(@Query() filter: FleetBorrowingFilterDto, @CurrentUser() actor: OperationalActor) { return this.service.list(filter, actor); }
   @Get(':id') detail(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.service.detail(id, actor); }
+  @Post('repeat-check') @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
+  repeatCheck(@Body() dto: BorrowingRepeatCheckDto, @CurrentUser() actor: OperationalActor) { return this.service.repeatCheck(dto, actor); }
   @Post() @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
   @UseInterceptors(FilesInterceptor('file', fleetUploadLimits.files, { limits: fleetUploadLimits }), FleetUploadPayload)
   create(@Body() dto: CreateFleetBorrowingDto, @CurrentUser() actor: OperationalActor, @UploadedFiles() files?: Express.Multer.File[]) { return this.service.create(dto, actor, files); }

@@ -19,6 +19,6 @@ import { EnterpriseFleetHistoryService } from './enterprise-fleet-history.servic
   imports: [AvailabilityModule, MaintenanceModule, FleetOperationsModule],
   controllers: [AllocationWorkflowController, FleetBorrowingsController, VehiclesController, VehicleTypesController, FleetTransfersController, EnterpriseFleetHistoryController],
   providers: [AllocationWorkflowService, FleetBorrowingsService, VehiclesService, VehicleTypesService, FleetTransfersService, EnterpriseFleetHistoryService],
-  exports: [VehiclesService, VehicleTypesService],
+  exports: [VehiclesService, VehicleTypesService, AllocationWorkflowService],
 })
 export class VehiclesModule {}

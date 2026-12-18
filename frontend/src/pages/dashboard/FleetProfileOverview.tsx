@@ -24,11 +24,16 @@ const periods = { day: 'Ngày', week: 'Tuần', month: 'Tháng', year: 'Năm' };
 const views = { ALL: 'Phân bổ Xe/MMTB', repair: 'Hư hỏng / Sửa chữa', maintenance: 'Bảo dưỡng / Hao mòn', inspection: 'Kiểm định' } as const;
 const profileUrl = (row: FleetAssetRow) => `/doi-xe/${row.assetType === 'IMPLEMENT' ? 'mmtb?view=equipment&' : 'ho-so-xe?'}assetId=${row.assetId}`;
 
+const dashboardProfilePath = (row: FleetAssetRow) => row.ownership === 'THUÊ'
+  ? '/doi-xe/xe-thue'
+  : row.assetType === 'IMPLEMENT' ? '/doi-xe/mmtb' : '/doi-xe/ho-so-xe';
+
 export const FleetProfileOverview: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const statusNames = useFleetStatusCatalog(state => state.names);
   const groupCode = usePermissions(state => state.access?.groupCode);
   const complex = useAppStore(s => s.selectedKLH);
   const region = useAppStore(s => s.selectedRegion);
+  const headerUnit = useAppStore(s => s.selectedManagementUnit);
   const user = useAppStore(s => s.currentUser);
   const [assetRows, setRows] = useState<FleetAssetRow[]>([]);
   const rows = useMemo(() => withFleetStatusNames(assetRows), [assetRows, statusNames]);
@@ -47,12 +52,20 @@ export const FleetProfileOverview: React.FC<{ compact?: boolean }> = ({ compact 
   useEffect(() => {
     let active = true;
     setRows([]); setError(''); setLoading(true);
+    if (compact) {
+      const controller = new AbortController();
+      apiService.getDashboardAssets(user?.role !== 'DRIVER', controller.signal)
+        .then(data => { if (active) setRows(mergeFleetAssets(data.vehicles, data.implements, [])); })
+        .catch(() => { if (active) setError('Không tải được dữ liệu Dashboard. Vui lòng làm mới để thử lại.'); })
+        .finally(() => { if (active) setLoading(false); });
+      return () => { active = false; controller.abort(); };
+    }
     if (user?.role === 'DRIVER') { setError('Bạn không có quyền xem tổng hợp tài sản.'); setLoading(false); return () => { active = false; }; }
     Promise.all([
       apiService.getVehicles({ complexCode: complex !== 'ALL' ? complex : undefined, regionCode: region !== 'ALL' ? region : undefined }),
       apiService.getAllImplements({ unit: complex !== 'ALL' ? complex : undefined, regionCode: region !== 'ALL' ? region : undefined }),
       ['A04', 'A05'].includes(groupCode || '') ? Promise.resolve({ data: { data: [] } }) : apiClient.get('/catalogs', { params: { type: 'VEHICLE_CATEGORY' } }),
-      compact ? Promise.resolve({ data: { data: [] } }) : apiClient.get('/catalogs', { params: { type: 'VEHICLE_GROUP' } }),
+      apiClient.get('/catalogs', { params: { type: 'VEHICLE_GROUP' } }),
     ]).then(([vehicles, equipment, catalog, groupCatalog]) => {
       if (!active) return;
       setRows(mergeFleetAssets(vehicles, equipment.items, catalog.data?.data ?? catalog.data));
@@ -60,7 +73,7 @@ export const FleetProfileOverview: React.FC<{ compact?: boolean }> = ({ compact 
     }).catch(() => { if (active) setError('Không tải được hồ sơ Xe/MMTB. Vui lòng làm mới để thử lại.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [complex, region, refresh, user?.role, groupCode, compact]);
+  }, [complex, region, headerUnit, refresh, user?.id, user?.role, groupCode, compact]);
   useEffect(() => {
     const controller = new AbortController(); setReport(null); setReportError('');
     if (compact) return () => controller.abort();
@@ -104,14 +117,25 @@ export const FleetProfileOverview: React.FC<{ compact?: boolean }> = ({ compact 
     { name: fleetOperatingLabels.MAINTENANCE, value: summary.maintenance, color: '#d97706' }, { name: fleetOperatingLabels.WORKSHOP, value: summary.workshop, color: '#7e22ce' }, { name: `${fleetOperatingLabels.PAUSED} / Loại biên`, value: summary.paused, color: '#64748b' }, { name: 'Chưa xác định', value: summary.unknown, color: '#94a3b8' },
   ].filter(row => row.value > 0);
   const chooseView = (next: FleetMetricId) => { setView(next); setUnit('ALL'); if (next === 'inspection') setInspectionMode('dated'); };
+  const displayStatus = (row: FleetAssetRow) => {
+    if (compact && row.assetType === 'IMPLEMENT') {
+      if (row.operatingState === 'ACTIVE') return 'Đang gắn xe';
+      if (row.operatingState === 'READY') return 'Tại bãi / Trong kho';
+    }
+    return row.status;
+  };
+  const canOpenProfile = (row: FleetAssetRow) => !compact || user?.role !== 'DRIVER' && canUsePath(dashboardProfilePath(row));
+  const assetUrl = (row: FleetAssetRow) => compact && row.ownership === 'THUÊ'
+    ? `/doi-xe/xe-thue?${row.assetType === 'IMPLEMENT' ? 'view=equipment&' : ''}assetId=${row.assetId}`
+    : profileUrl(row);
   const columns: Column<FleetAssetRow>[] = [
-    { key: 'code', title: 'XE / MMTB', minWidth: '240px', render: row => <div><Link to={profileUrl(row)} className="font-mono font-bold text-primary hover:underline">{row.code}</Link><p className="mt-1 text-xs text-slate-500">{row.name}{row.plate ? ` · ${row.plate}` : ''}</p></div> },
+    { key: 'code', title: 'XE / MMTB', minWidth: '240px', render: row => <div>{canOpenProfile(row) ? <Link to={assetUrl(row)} className="font-mono font-bold text-primary hover:underline">{row.code}</Link> : <span className="font-mono font-bold">{row.code}</span>}{compact && <span className="ml-1.5 text-xs text-slate-500">{row.assetType === 'VEHICLE' ? 'Xe' : 'MMTB'}</span>}<p className="mt-1 text-xs text-slate-500">{row.name}{row.plate ? ` · ${row.plate}` : ''}</p></div> },
     { key: 'assignedUnit', title: 'XÍ NGHIỆP / ĐƠN VỊ SỬ DỤNG', minWidth: '220px', render: row => <div><p className="font-semibold text-slate-700">{row.assignedUnit || (row.unassigned ? 'Chưa phân bổ' : 'Chưa cập nhật đơn vị')}</p><p className="mt-1 text-xs text-slate-500">{row.complex || 'Chưa cập nhật KLH'} · {row.typeName}</p></div> },
     { key: 'location', title: view === 'inspection' ? 'HẠN KIỂM ĐỊNH' : 'NƠI TẬP KẾT', render: row => view === 'inspection' ? reportDate(row.inspectionExpiryDate) : row.location || 'Chưa cập nhật' },
     { key: 'allocationDate', title: 'NGÀY PHÂN BỔ', render: row => row.vehicle?.allocationDate || 'Chưa ghi nhận' },
-    { key: 'condition', title: 'TÌNH TRẠNG KỸ THUẬT', render: row => row.vehicle?.conditionStatus || row.status || 'Chưa cập nhật' },
-    { key: 'status', title: 'TRẠNG THÁI', render: row => { const state = inspectionStatus(row.inspectionExpiryDate || undefined); return <Badge variant={view === 'inspection' ? state === 'overdue' ? 'red' : state === 'expiring' ? 'amber' : 'gray' : row.state === 'repair' ? 'red' : row.state === 'maintenance' ? 'amber' : row.state === 'ready' ? 'green' : 'gray'}>{view === 'inspection' ? ({ overdue: 'Tới hạn / Quá hạn', expiring: 'Sắp hết hạn (30 ngày)', valid: 'Còn hạn', unknown: 'Chưa có thời hạn' }[state]) : row.status}</Badge>; } },
-    { key: 'actions', title: 'CHI TIẾT', render: row => <Link aria-label={`Xem hồ sơ ${row.code}`} to={profileUrl(row)} className="inline-flex rounded-lg p-2 text-primary hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary"><ArrowUpRight className="h-4 w-4" /></Link> },
+    { key: 'condition', title: 'TÌNH TRẠNG KỸ THUẬT', render: row => row.vehicle?.conditionStatus || displayStatus(row) || 'Chưa cập nhật' },
+    { key: 'status', title: 'TRẠNG THÁI', render: row => { const state = inspectionStatus(row.inspectionExpiryDate || undefined); return <Badge variant={view === 'inspection' ? state === 'overdue' ? 'red' : state === 'expiring' ? 'amber' : 'gray' : row.state === 'repair' ? 'red' : row.state === 'maintenance' ? 'amber' : row.state === 'ready' ? 'green' : 'gray'}>{view === 'inspection' ? ({ overdue: 'Tới hạn / Quá hạn', expiring: 'Sắp hết hạn (30 ngày)', valid: 'Còn hạn', unknown: 'Chưa có thời hạn' }[state]) : displayStatus(row)}</Badge>; } },
+    { key: 'actions', title: 'CHI TIẾT', render: row => canOpenProfile(row) && <Link aria-label={`Xem hồ sơ ${row.code}`} to={assetUrl(row)} className="inline-flex rounded-lg p-2 text-primary hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary"><ArrowUpRight className="h-4 w-4" /></Link> },
   ];
   if (compact) return <FleetDashboardSummary rows={rows} loading={loading} error={error} columns={columns} />;
   return <div className="space-y-4 pb-6">

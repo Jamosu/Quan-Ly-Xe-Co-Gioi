@@ -1,0 +1,6 @@
+{
+  "companies": [{"code":"EXAMPLE","name":"Công ty mẫu","active":true}],
+  "departments": [{"code":"OPS","name":"Vận hành","active":true,"companyCode":"EXAMPLE"}],
+  "aliases": [],
+  "scope": {"companies":[{"code":"EXAMPLE","sourceId":"example-id"}],"activeOnly":true,"employeeCodes":[]}
+}

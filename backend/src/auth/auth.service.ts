@@ -1,3 +1,4 @@
+import { assertEmployeeSoftwareAccess } from '../common/utils/employee-software-role';
 import {
   ConflictException,
   Injectable,
@@ -89,24 +90,29 @@ export class AuthService {
       const { passwordHash, ...safeUser } = user;
       return { accessToken: this.jwtService.sign({ sub: user.id, username: user.username, role: user.role, unit: user.unit, application: user.application }), tokenType: 'Bearer', user: { ...safeUser, managementUnitIds: scopes.map(s => s.managementUnitId).filter(Boolean) } };
     }
-    let rawUser = (dto.username || '').trim().toLowerCase();
-    if (rawUser.includes('@')) {
-      rawUser = rawUser.split('@')[0];
-    }
+    const identifier = dto.username.trim().toLowerCase();
+    const rawUser = identifier.split('@')[0];
     const userAliases: Record<string, string> = {
       chautieulong: 'long.ct',
       'chau tieu long': 'long.ct',
-      'chautieulong@thagrico.vn': 'long.ct',
-      'admin@thagrico.vn': 'admin',
-      'admin@thacoagri.vn': 'admin',
       'minh.nv': 'km.tx001',
       'nguyen van minh': 'km.tx001',
       'driver.trong': 'km.tx001',
       'tx.kounmom': 'km.tx001',
     };
-    const targetUsername = userAliases[rawUser] || rawUser;
+    const targetUsername = Object.prototype.hasOwnProperty.call(userAliases, rawUser) ? userAliases[rawUser] : rawUser;
 
-    const user = await this.prisma.user.findFirst({
+    const emailAccounts = identifier.includes('@') ? await this.prisma.user.findMany({
+      where: {
+        application: 'FLEET',
+        OR: [{ username: identifier }, { employeeRecord: { email: identifier } }],
+      },
+      take: 2,
+      include: { permissionGroup: { select: { code: true, isActive: true } } },
+    }) : [];
+    if (emailAccounts.length > 1) this.invalidLogin(key, 'Tên đăng nhập hoặc mật khẩu không chính xác.');
+
+    const user = emailAccounts[0] ?? await this.prisma.user.findFirst({
       where: {
         application: 'FLEET',
         OR: [
@@ -116,6 +122,7 @@ export class AuthService {
           { phone: dto.username.trim() },
         ],
       },
+      include: { permissionGroup: { select: { code: true, isActive: true } } },
     });
     const isPasswordValid =
       !!user?.passwordHash &&
@@ -124,8 +131,9 @@ export class AuthService {
     if (!user || !user.isActive || !user.passwordHash || !isPasswordValid) {
       this.invalidLogin(key, 'Tên đăng nhập hoặc mật khẩu không chính xác.');
     }
+    const employee = user.employeeRecordId ? await this.prisma.employeeRecord.findUnique({ where: { id: user.employeeRecordId }, select: { id: true, position: true, softwareRole: true, isFleetDriver: true, status: true } }) : null;
+    assertEmployeeSoftwareAccess(user, employee);
     if (user.role === Role.DRIVER) {
-      const employee = user.employeeRecordId ? await this.prisma.employeeRecord.findUnique({ where: { id: user.employeeRecordId }, select: { id: true, position: true, status: true } }) : null;
       assertFleetDriverEmployee(user.employeeRecordId, employee);
     }
 
@@ -201,7 +209,7 @@ export class AuthService {
       'tx.kounmom': 'km.tx001',
       'nguyen van minh': 'km.tx001',
     };
-    const targetUsername = driverAliases[rawUser] || rawUser;
+    const targetUsername = Object.prototype.hasOwnProperty.call(driverAliases, rawUser) ? driverAliases[rawUser] : rawUser;
 
     const user = await this.prisma.user.findFirst({
       where: {

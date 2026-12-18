@@ -1,0 +1,60 @@
+.fleet-work-excel .data-table-grid { border-collapse: collapse; }
+.fleet-work-excel .data-table-grid th { background: #e2efda; color: #263c30; }
+.fleet-work-excel .data-table-grid :is(th, td):not([hidden]) { border: 1px solid #a7b7a1; }
+.fleet-work-excel .data-table-row:nth-child(even) { background: #f4f8f1; }
+.fleet-work-excel .data-table-row.work-receipt-waiting { --receipt-background: #fef3c7; }
+.fleet-work-excel .data-table-row.work-receipt-overdue { --receipt-background: #fee2e2; }
+.fleet-work-excel .data-table-row:is(.work-receipt-waiting, .work-receipt-overdue),
+.fleet-work-excel .data-table-row:is(.work-receipt-waiting, .work-receipt-overdue) > td:not([hidden]) { background: var(--receipt-background) !important; transition: none; }
+@media (max-width: 767px) {
+  .fleet-work-excel .data-table[data-layout="stacked"] .data-table-content { padding: 10px; background: #f4f6f5; }
+  .fleet-work-excel .data-table[data-layout="stacked"] .data-table-row {
+    gap: 14px 16px; padding: 16px; margin-bottom: 10px; border: 1px solid #dde5e0;
+    border-left: 4px solid #b8c9bf; border-radius: 16px; background: #fff; box-shadow: 0 2px 6px #142d1f08;
+  }
+  .fleet-work-excel .data-table[data-layout="stacked"] .data-table-row.work-receipt-waiting { border-left-color: #d49a14; }
+  .fleet-work-excel .data-table[data-layout="stacked"] .data-table-row.work-receipt-overdue { border-left-color: #dc5959; }
+  .fleet-work-excel .data-table[data-layout="stacked"] .data-table-row td:not([hidden]) {
+    border: 0 !important; padding: 0; background: transparent !important; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere;
+  }
+  .fleet-work-excel .data-table[data-layout="stacked"] .data-table-label { display: block; margin: 0 0 3px; font-size: 11px; line-height: 1.4; color: #62736b; }
+  .fleet-work-excel .data-table[data-layout="stacked"] td[data-column="title"] { order: -5; font-size: 16px !important; line-height: 1.4 !important; font-weight: 700; padding-right: 18px; }
+  .fleet-work-excel .data-table[data-layout="stacked"] td[data-column="title"] .data-table-label { display: none; }
+  .fleet-work-excel .data-table[data-layout="stacked"] td[data-column="status"] { order: -4; grid-column: 1 / -1; }
+  .fleet-work-excel .data-table[data-layout="stacked"] td[data-column="status"] .data-table-label { display: none; }
+  .fleet-work-excel .data-table[data-layout="stacked"] td[data-column="day"] { order: -3; }
+  .fleet-work-excel .data-table[data-layout="stacked"] td[data-column="code"] { order: -3; grid-column: auto; font-size: 12px !important; font-weight: 600; color: #425c4d; }
+  .fleet-work-excel .data-table[data-layout="stacked"] td[data-column="code"] .data-table-label { display: block; }
+  .fleet-work-excel .data-table[data-layout="stacked"] td[data-column="period"],
+  .fleet-work-excel .data-table[data-layout="stacked"] td[data-column="notes"] { grid-column: 1 / -1; }
+  .fleet-work-excel .data-table[data-layout="stacked"] td[data-column="user"] { grid-column: 1 / -1; }
+  .fleet-work-excel .data-table[data-layout="stacked"] td[data-column="actions"] { border-top: 1px solid #64748b30 !important; padding-top: 12px !important; margin-top: 2px; }
+}
+@media (min-width: 768px) {
+  .fleet-work-excel { --work-actions-width: 104px; --work-status-width: 224px; }
+  .fleet-work-excel [data-column="status"] .rounded-full { font-size: 11px; padding: 4px 6px; }
+  .fleet-work-excel .work-status-cell > p { margin: 0; }
+  .fleet-work-excel .data-table-content { overflow-x: auto; cursor: grab; }
+  .fleet-work-excel.is-dragging .data-table-content { cursor: grabbing; user-select: none; }
+  .fleet-work-excel .data-table-content :is(button, a, input, select, textarea) { cursor: pointer; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid { display: table; width: max-content !important; min-width: max(100%, 1450px) !important; table-layout: auto; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid thead { position: static; display: table-header-group; width: auto; height: auto; margin: 0; padding: 0; overflow: visible; clip-path: none; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid tbody { display: table-row-group; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid tr { display: table-row; padding: 0; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid :is(th, td):not([hidden]) { display: table-cell !important; width: auto; min-width: 0; padding: 0.5rem; vertical-align: middle; white-space: nowrap; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid [hidden] { display: none !important; }
+  .fleet-work-excel .data-table[data-layout] .data-table-label { display: none; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid [data-column="jobCode"] { width: 6rem !important; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid [data-column="title"] { width: 15rem !important; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid [data-column="rowNumber"] { width: 3rem; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid [data-column="user"] { position: sticky; right: calc(var(--work-actions-width) + var(--work-status-width)); width: 48px !important; min-width: 48px !important; box-sizing: border-box; background: #fff; z-index: 1; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid [data-column="status"] { position: sticky; right: var(--work-actions-width); width: var(--work-status-width) !important; min-width: var(--work-status-width) !important; max-width: var(--work-status-width); box-sizing: border-box; background: #fff; z-index: 1; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid [data-column="actions"] { position: sticky; right: 0; width: var(--work-actions-width) !important; min-width: var(--work-actions-width) !important; max-width: var(--work-actions-width); box-sizing: border-box; background: #fff; z-index: 1; }
+  .fleet-work-excel .data-table[data-layout] .data-table-grid thead :is([data-column="user"], [data-column="status"]),
+  .fleet-work-excel .data-table[data-layout] .data-table-grid thead [data-column="actions"] { background: #e2efda; z-index: 2; }
+}
+
+
+@media (min-width: 768px) {
+  .fleet-work-excel .data-table[data-layout] .data-table-grid { zoom: var(--data-table-zoom, 1); }
+}

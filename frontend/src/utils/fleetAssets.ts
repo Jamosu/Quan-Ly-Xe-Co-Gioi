@@ -8,6 +8,7 @@ import { inspectionDaysRemaining, inspectionStatus } from '../pages/workshop/ins
 import { assetOperatingState, fleetOperatingLabels, fleetState, isFleetAssetUnassigned, isFleetInspectionVehicle } from './fleetSummary';
 import { fleetOwnershipStatus } from './ownershipCatalog';
 import { isLiquidatedAssignedUnit } from './vehicleLifecycle';
+import { fleetProfileTechnicalStatus } from '../store/useFleetStatusCatalog';
 
 export interface FleetAssetRow extends RentalFields {
   ownership?: string;
@@ -71,7 +72,7 @@ export const mergeFleetAssets = (vehicles: VehicleProfile[], equipment: Implemen
       : ({ active: fleetOperatingLabels.READY, idle: fleetOperatingLabels.READY, maintenance: fleetOperatingLabels.MAINTENANCE, repair: fleetOperatingLabels.REPAIR, workshop: fleetOperatingLabels.WORKSHOP, standby: fleetOperatingLabels.PAUSED }[vehicle.status] || fleetOperatingLabels.UNKNOWN),
     operatingState: isDailyVehicleWorking(vehicle) ? 'ACTIVE' : ({ active: 'READY', idle: 'READY', maintenance: 'MAINTENANCE', repair: 'REPAIR', workshop: 'WORKSHOP', standby: 'PAUSED' } as const)[vehicle.status] || 'UNKNOWN',
     state: fleetState({ assetType: 'VEHICLE', status: vehicle.rawStatus || ({ active: 'HOAT_DONG', idle: 'CHO_PHAN_CONG', standby: 'TAM_DUNG', repair: 'SUA_CHUA', maintenance: 'BAO_DUONG', workshop: 'DANG_XU_LY_XUONG' } as const)[vehicle.status] || '', assignedUnitCode: vehicle.isLiquidated ? 'Loại biên' : vehicle.assignedUnitCode }),
-    hasGps: !!vehicle.gpsImei?.trim(), unassigned: isFleetAssetUnassigned(vehicle),
+    hasGps: vehicle.hasGps ?? !!vehicle.gpsImei?.trim(), unassigned: isFleetAssetUnassigned(vehicle),
     inspectionExpiryDate: vehicle.inspectionExpiryDate, liquidated: vehicle.isLiquidated,
     createdAt: vehicle.createdAt, updatedAt: vehicle.updatedAt, vehicle,
     oldCode: vehicle.oldCode, bravoCode: vehicle.bravoCode, assetCode: vehicle.assetCode,
@@ -125,7 +126,7 @@ export function summarizeRentalContracts(rows: readonly FleetAssetRow[], now = n
   return result;
 }
 
-export function fleetDeadlineWarnings(row: FleetAssetRow, now = new Date()) {
+export function fleetDeadlineWarnings(row: FleetAssetRow, now = new Date(), includeMaintenance = true) {
   const warnings: Array<{ label: string; variant: 'amber' | 'red' | 'gray' }> = [];
   if (isRentalRetired(row)) return warnings;
   if (row.ownership === 'THUÊ' && rentalStatus(row, vietnamToday(now)) === 'EXPIRED') warnings.push({ label: 'Hợp đồng thuê: Hết hạn', variant: 'red' });
@@ -134,8 +135,8 @@ export function fleetDeadlineWarnings(row: FleetAssetRow, now = new Date()) {
     if (days !== null && days >= 0 && days <= 30) warnings.push({ label: days === 0 ? 'Hợp đồng thuê: Hết hạn hôm nay' : `Hợp đồng thuê: Còn ${days} ngày`, variant: 'amber' });
   }
   if (row.assetType !== 'VEHICLE') return warnings;
-  if (row.vehicle?.maintenanceAlertTier === 'RED') warnings.push({ label: 'Bảo dưỡng: Đến hạn', variant: 'red' });
-  else if (row.vehicle?.maintenanceAlertTier === 'AMBER') warnings.push({ label: 'Bảo dưỡng: Sắp đến hạn', variant: 'amber' });
+  if (includeMaintenance && row.vehicle?.maintenanceAlertTier === 'RED') warnings.push({ label: 'Bảo dưỡng: Đến hạn', variant: 'red' });
+  else if (includeMaintenance && row.vehicle?.maintenanceAlertTier === 'AMBER') warnings.push({ label: 'Bảo dưỡng: Sắp đến hạn', variant: 'amber' });
   if (!isFleetInspectionVehicle(row)) return warnings;
   const inspection = inspectionStatus(row.inspectionExpiryDate || undefined, 30, now);
   if (inspection === 'overdue') warnings.push({ label: 'Kiểm định: Đến / Quá hạn', variant: 'red' });
@@ -144,4 +145,11 @@ export function fleetDeadlineWarnings(row: FleetAssetRow, now = new Date()) {
   return warnings;
 }
 
-export const withFleetStatusNames = (rows: FleetAssetRow[]) => rows.map(row => ({ ...row, status: row.liquidated || isLiquidatedAssignedUnit(row.implement?.assignedUnitCode) || !row.operatingState ? row.status : fleetOperatingLabels[row.operatingState] }));
+const profileLabels = { MAINTENANCE: fleetProfileTechnicalStatus.BAO_DUONG, REPAIR: fleetProfileTechnicalStatus.SUA_CHUA, WORKSHOP: fleetProfileTechnicalStatus.DANG_XU_LY_XUONG };
+export const fleetProfileOperatingLabel = (state: ReturnType<typeof assetOperatingState>) =>
+  profileLabels[state as keyof typeof profileLabels] ?? fleetOperatingLabels[state];
+
+export const withFleetStatusNames = (rows: FleetAssetRow[], profileStatuses = false) => rows.map(row => ({ ...row,
+  status: row.liquidated || isLiquidatedAssignedUnit(row.implement?.assignedUnitCode) || !row.operatingState ? row.status
+    : profileStatuses ? fleetProfileOperatingLabel(row.operatingState) : fleetOperatingLabels[row.operatingState],
+}));

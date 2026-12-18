@@ -1,3 +1,4 @@
+import './fleet-create-form.css';
 import React, { useEffect, useState } from 'react';
 import { apiClient, apiService } from '../../api/client';
 import { CatalogItem } from '../../data/catalogData';
@@ -48,21 +49,21 @@ export const FleetProfileCatalogFields: React.FC<{ items: CatalogItem[]; workIte
     const definition = FLEET_ATTRIBUTE_CATALOGS.find(item => item.key === key)!;
     return <label key={definition.key} className="text-xs font-semibold text-slate-600">{definition.title}<SearchableSelect ariaLabel={definition.title} value={value[definition.key] || ''} options={catalogOptions(items, definition.type, value[definition.key])} emptyValue="" emptyOptionLabel="Chưa chọn" heightClass="h-9" onChange={selected => onChange({ ...value, [definition.key]: selected })} /></label>;
   };
-  return <><fieldset className="mt-4 rounded-xl border border-slate-200 p-3">
+  return <><fieldset className="fleet-reception mt-4 rounded-xl border border-slate-200 p-3">
     <legend className="px-2 text-xs font-bold text-emerald-800">{RECEPTION_TITLE}</legend>
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="text-xs font-semibold text-slate-600">Sở hữu<input aria-label="Sở hữu" readOnly value={value.ownership === 'THUÊ' || value.ownership === 'KLH' ? value.ownership : 'Chưa xác định'} className="mt-1 h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-base font-semibold text-slate-800 md:text-sm" /></label>
       {!creating && <label className="text-xs font-semibold text-slate-600">{PROFILE_STATUS_LABEL}<SearchableSelect ariaLabel={PROFILE_STATUS_LABEL} clearable={false} disabled={!statusOptions.length} value={statusOptions.length ? fleetOwnershipStatus(value, legacyContractStatus) : ''} options={statusOptions} emptyValue="" emptyOptionLabel="Chưa xác định sở hữu" heightClass="h-9" onChange={selected => { const next = ownershipStatusUpdate(value, selected, items, legacyContractStatus); if (next) onChange(next); }} /></label>}
       {reception}
-      <label className="text-xs font-semibold text-slate-600">Năm nhập<input aria-label="Năm nhập" type="number" min="1900" max={new Date().getFullYear()} step="1" value={value.receivedYear || ''} onChange={event => onChange({ ...value, receivedYear: event.target.value })} className="mt-1 h-9 w-full rounded-xl border border-slate-200 px-3 text-base font-normal text-slate-800 md:text-sm" /><span className="mt-1 block font-normal">Tính số năm sử dụng từ năm nhập/mua xe; không lấy năm sản xuất thay thế.</span></label>
+      <label className="text-xs font-semibold text-slate-600">Năm nhập<input aria-label="Năm nhập" type="number" min="1900" max={new Date().getFullYear()} step="1" value={value.receivedYear || ''} onChange={event => onChange({ ...value, receivedYear: event.target.value })} className="mt-1 h-9 w-full rounded-xl border border-slate-200 px-3 text-base font-normal text-slate-800 md:text-sm" />{!creating && <span className="mt-1 block font-normal">Tính số năm sử dụng từ năm nhập/mua xe; không lấy năm sản xuất thay thế.</span>}</label>
       {receptionConditionKind(purchaseCondition) === 'USED' && <label className="text-xs font-semibold text-slate-600">Số năm đã sử dụng khi nhập<input aria-label="Số năm đã sử dụng khi nhập" type="number" min="0" step="1" value={value.usedYearsAtReception ?? ''} onChange={event => onChange({ ...value, usedYearsAtReception: event.target.value })} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-base font-normal text-slate-800 md:text-sm" /></label>}
-      <div className="text-xs text-slate-600"><p>Tình trạng xe</p><p className="mt-2 font-semibold">{vehicleCondition(purchaseCondition, value)}</p></div>
+      <div className="fleet-condition text-xs text-slate-600"><p>Tình trạng xe</p><p className="mt-2 font-semibold">{vehicleCondition(purchaseCondition, value)}</p></div>
       {receptionAgeError(value, purchaseCondition, manufactureYear) && <p role="alert" className="text-xs text-rose-700 sm:col-span-2">{receptionAgeError(value, purchaseCondition, manufactureYear)}</p>}
     </div>
-  </fieldset><fieldset className="mt-4 rounded-xl border border-slate-200 p-3">
+  </fieldset><fieldset className="fleet-operations mt-4 rounded-xl border border-slate-200 p-3">
     <legend className="px-2 text-xs font-bold text-emerald-800">Thông tin quản lý & vận hành</legend>
     <div className="grid gap-3 sm:grid-cols-2">
-      <label className="text-xs font-semibold text-slate-600">Công việc của xe<SearchableSelect appearance="form" className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 px-3 py-2 text-base font-normal md:text-sm" ariaLabel="Công việc của xe" allowCustomInput value={value.work || ''} options={workOptions} onChange={work => onChange({ ...value, work: work.slice(0, 191) })} placeholder="Chọn công việc theo loại MMTB hoặc nhập mô tả" /><span className="mt-1 block font-normal">Gợi ý theo loại MMTB. Có thể nhập thêm mô tả.</span></label>
+      <label className="text-xs font-semibold text-slate-600">Công việc của xe<SearchableSelect appearance="form" className="mt-1 w-full min-w-0 rounded-xl border border-slate-200 px-3 py-2 text-base font-normal md:text-sm" ariaLabel="Công việc của xe" allowCustomInput value={value.work || ''} options={workOptions} onChange={work => onChange({ ...value, work: work.slice(0, 191) })} placeholder={creating ? "Chọn hoặc nhập công việc" : "Chọn công việc theo loại MMTB hoặc nhập mô tả"} />{!creating && <span className="mt-1 block font-normal">Gợi ý theo loại MMTB. Có thể nhập thêm mô tả.</span>}</label>
       {['meterStatus', 'fuelType'].map(field)}
     </div>
   </fieldset></>;

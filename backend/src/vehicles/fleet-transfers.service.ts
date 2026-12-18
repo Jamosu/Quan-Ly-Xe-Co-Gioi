@@ -189,7 +189,7 @@ export class FleetTransfersService {
       await tx.$queryRaw`SELECT id FROM fleet_transfers WHERE id = ${id} FOR UPDATE`;
       const record = await tx.fleetTransfer.findUnique({ where: { id } });
       if (!record) throw new NotFoundException('Không tìm thấy hồ sơ điều chuyển.');
-      if (record.workflowVersion === 1) throw new BadRequestException('Xử lý hồ sơ tại luồng UC10–14; không sửa đè hiệu lực.');
+      if (record.workflowVersion === 1) throw new BadRequestException('Xử lý hồ sơ trong quy trình phân bổ xe, không sửa đè hiệu lực.');
       const transitions = { validate: ['PENDING_CHECK', 'VALIDATED'], return: ['PENDING_CHECK', 'RETURNED'], handover: ['VALIDATED', 'HANDED_OVER'], receive: ['HANDED_OVER', 'COMPLETED'] };
       const [expected, stage] = transitions[dto.action];
       if (record.stage !== expected) throw new ConflictException('Hồ sơ không ở bước phù hợp. Vui lòng tải lại danh sách.');
@@ -232,7 +232,7 @@ export class FleetTransfersService {
       await tx.$queryRaw`SELECT id FROM fleet_transfers WHERE id = ${id} FOR UPDATE`;
       const record = await tx.fleetTransfer.findUnique({ where: { id } });
       if (!record) throw new NotFoundException('Không tìm thấy lần bàn giao.');
-      if (record.workflowVersion === 1) throw new BadRequestException('Không sửa đè ngày của hồ sơ UC10–14 đã lập; xử lý lại biên bản trước xác nhận.');
+      if (record.workflowVersion === 1) throw new BadRequestException('Không sửa đè ngày của hồ sơ phân bổ xe đã lập, xử lý lại biên bản trước xác nhận.');
       if (record.stage === 'RETURNED') throw new BadRequestException('Hồ sơ đã trả lại không có lần bàn giao để chỉnh sửa.');
       const event = await this.event(tx, actor, 'correct_handover_date', dto.note.trim());
       if (await effectiveAllocation(tx, type, assetId, new Date())) throw new ConflictException('Xe đã có biên bản hiệu lực mới. Không sửa ngày trên phiếu cũ.');

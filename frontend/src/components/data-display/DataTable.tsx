@@ -9,7 +9,7 @@ import { canUsePath, usePermissions } from '../../store/usePermissions';
 
 import { SearchableSelect } from '../common/SearchableSelect';
 import { filterItems } from '../../utils/filterUtils';
-import { tablePixels, useTableLayout } from './useTableLayout';
+import { useTableLayout } from './useTableLayout';
 import { DEFAULT_PAGE_SIZE, PageSizeSelect } from './PageSizeSelect';
 import { TableColumnTabs } from './TableColumnTabs';
 import { SortDirection, TableSortToggle } from './TableSortToggle';
@@ -41,12 +41,15 @@ export interface DataTableProps<T> {
   defaultShowFilters?: boolean;
   filterControls?: React.ReactNode;
   filterSearch?: React.ReactNode;
+  filterSearchTerm?: string;
   filterCount?: number;
   columns: Column<T>[];
   renderColumnHeader?: (column: Column<T>, rows: T[]) => React.ReactNode;
   primaryColumns?: string[];
+  defaultAllColumns?: boolean;
   data: T[];
   rowKey?: (row: T) => string | number;
+  rowClassName?: (row: T) => string;
   searchPlaceholder?: string;
   filterSearchLabel?: string;
   searchKeys?: (keyof T)[];
@@ -64,6 +67,8 @@ export interface DataTableProps<T> {
   onFilteredDataChange?: (rows: T[], filters: { searchTerm: string; fieldFilters: Record<string, string> }) => void;
   onVisibleDataChange?: (rows: T[]) => void;
   filterSummaryContent?: React.ReactNode;
+  renderAfterFilters?: (rows: T[]) => React.ReactNode;
+  rowFilter?: (row: T) => boolean;
   onResetFilters?: () => void;
   exportLabel?: string;
   showPagination?: boolean;
@@ -77,18 +82,22 @@ export interface DataTableProps<T> {
   minWidth?: string | number;
   compact?: boolean;
   tableClassName?: string;
+  clampCellText?: boolean;
 }
 
 export function DataTable<T extends Record<string, any>>({
-  columns,
+  columns: suppliedColumns,
   renderColumnHeader,
   primaryColumns,
+  defaultAllColumns = false,
   data,
   rowKey,
+  rowClassName,
   catalogFields,
   defaultShowFilters = false,
   filterControls,
   filterSearch,
+  filterSearchTerm = '',
   filterCount = 0,
   searchPlaceholder = 'Tìm kiếm dữ liệu...',
   filterSearchLabel = 'Tìm kiếm nhanh danh mục',
@@ -107,6 +116,8 @@ export function DataTable<T extends Record<string, any>>({
   onFilteredDataChange,
   onVisibleDataChange,
   filterSummaryContent,
+  renderAfterFilters,
+  rowFilter,
   onResetFilters,
   exportLabel = 'Xuất file',
   showPagination = true,
@@ -120,16 +131,19 @@ export function DataTable<T extends Record<string, any>>({
   minWidth,
   compact = false,
   tableClassName,
+  clampCellText = false,
 }: DataTableProps<T>) {
   const [localPageSize, setLocalPageSize] = useState(controlledPageSize ?? DEFAULT_PAGE_SIZE);
   useEffect(() => { setLocalPageSize(controlledPageSize ?? DEFAULT_PAGE_SIZE); }, [controlledPageSize]);
   const pageSize = onPageSizeChange ? controlledPageSize ?? localPageSize : localPageSize;
   const containerRef = useRef<HTMLDivElement>(null);
-  const [allColumns, setAllColumns] = useState(false);
+  const columns = useMemo<Column<T>[]>(() => suppliedColumns.map(column =>
+    isTableActionColumn(column.key, titleText(column.title)) ? { ...column, title: 'Tác vụ', align: 'center' } : column,
+  ), [suppliedColumns]);
+  const [allColumns, setAllColumns] = useState(defaultAllColumns);
   const primaryKeys = primaryTableColumns(columns.map(column => ({ key: column.key, title: titleText(column.title) })), primaryColumns).map(column => column.key);
   const visibleColumns = allColumns ? columns : columns.filter(column => primaryKeys.includes(column.key));
-  const preferredWidth = allColumns ? Math.max(tablePixels(minWidth), 32 + columns.reduce((sum, column) => sum + (Math.max(tablePixels(column.width), tablePixels(column.minWidth)) || (compact ? 110 : 135)), 0)) : 640;
-  const stacked = useTableLayout(containerRef, preferredWidth);
+  const stacked = useTableLayout(containerRef, 640);
   const columnStyle = (column: Column<T>) => allColumns ? { width: column.width, minWidth: column.minWidth } : { width: pinnedTableColumn(column.key, titleText(column.title)) ? column.width : 'auto', minWidth: 0 };
   const [searchTerm, setSearchTerm] = useState('');
   const [fieldFilters, setFieldFilters] = useState<Record<string, string>>({});
@@ -154,7 +168,7 @@ export function DataTable<T extends Record<string, any>>({
     const selected = fieldFilters[field.key];
     return !selected || (field.text ? normalize(fieldValue(row, field)).includes(normalize(selected.trim())) : fieldValues(row, field).includes(selected));
   });
-  const filteredData = useMemo(() => {
+  const matchingData = useMemo(() => {
     if (serverSide) return data;
     if (catalogFields) return data.filter((row) => {
       const values = catalogFields.map((field) => fieldValue(row, field));
@@ -170,6 +184,9 @@ export function DataTable<T extends Record<string, any>>({
       searchKeys: searchKeys as string[],
     }).filter(matchesFields);
   }, [catalogFields, advancedFields, fieldFilters, data, searchTerm, globalSearchTerm, selectedStatus, dateRange, searchKeys, useGlobalFilters, serverSide]);
+  const filteredData = useMemo(() => !serverSide && rowFilter ? matchingData.filter(rowFilter) : matchingData,
+    [matchingData, rowFilter, serverSide]);
+  useEffect(() => { setCurrentPage(1); }, [rowFilter]);
 
   // Sort data
   const sortedData = useMemo(() => {
@@ -267,8 +284,8 @@ export function DataTable<T extends Record<string, any>>({
     link.click();
     document.body.removeChild(link);
   };
-  const fieldFilterCount = Object.values(fieldFilters).filter(Boolean).length;
-  const canClearFilters = !!(catalogFields || filterControls || searchTerm || fieldFilterCount);
+  const fieldFilterCount = Object.values(fieldFilters).filter(value => value.trim()).length;
+  const canClearFilters = filterCount + fieldFilterCount > 0 || !!(filterSearchTerm.trim() || searchTerm.trim());
   const exportAllowed = showExport && (!permissionAccess?.groupId || canUsePath(window.location.pathname, 'export'));
   const hasColumnFilters = useMemo(
     () => columns.some((c) => c.filterElement !== undefined && c.filterElement !== null),
@@ -277,7 +294,7 @@ export function DataTable<T extends Record<string, any>>({
 
   return (
     <div className="data-table w-full min-w-0 max-w-full bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden" data-layout={stacked ? 'stacked' : 'table'} data-view={allColumns ? 'all' : 'primary'}>
-      {(filterSearch || filterControls || showSearch || catalogFields || exportAllowed || actions) && <ListToolbar
+      {(filterSearch || filterControls || showSearch || catalogFields || exportAllowed || actions || canClearFilters) && <ListToolbar
         className="data-table-filters min-w-0 space-y-3 border-b border-slate-200 px-3 py-3 sm:px-4"
         defaultExpanded={defaultShowFilters}
         activeCount={filterCount + fieldFilterCount}
@@ -312,6 +329,7 @@ export function DataTable<T extends Record<string, any>>({
           {filteredData.length !== data.length && <span>Hiển thị {filteredData.length.toLocaleString("vi-VN")} / {data.length.toLocaleString("vi-VN")} bản ghi</span>}
         </div>}
       </ListToolbar>}
+      {renderAfterFilters?.(matchingData)}
       {columns.length > 0 && <div className="data-table-toolbar flex flex-wrap items-center justify-end gap-2 border-b border-slate-200/80 px-3 py-2 sm:px-4">
         <TableColumnTabs all={allColumns} onChange={setAllColumns} />
         <TableSortToggle direction={sortDirection} onChange={setSortDirection} disabled={isLoading} />
@@ -333,15 +351,15 @@ export function DataTable<T extends Record<string, any>>({
               {columns.map((col) => (
                 <th
                   key={col.key}
-                  data-column={col.key}
+                  data-column={isTableActionColumn(col.key, titleText(col.title)) ? 'actions' : col.key}
                   data-compact-column={compactTableColumn(titleText(col.title))}
                   hidden={!allColumns && !primaryKeys.includes(col.key)}
-                  className={`${compact ? 'py-1.5 px-1 sm:px-1.5' : 'py-2 px-2'} ${col.align === 'center' ? 'text-center' : col.align === 'right' ? 'text-right' : 'text-left'} ${col.sortable ? 'cursor-pointer hover:text-slate-900 select-none' : ''} ${col.className || ''}`}
+                  className={`${compact ? 'py-1.5 px-1 sm:px-1.5' : 'py-2 px-2'} text-center ${col.sortable ? 'cursor-pointer hover:text-slate-900 select-none' : ''} ${col.className || ''}`}
                   style={columnStyle(col)}
                   onClick={() => col.sortable && handleSort(col.key)}
                 >
-                  <div className={`inline-flex items-center gap-1 ${col.align === 'center' ? 'justify-center text-center' : col.align === 'right' ? 'justify-end text-right' : 'justify-start text-left'}`}>
-                    <span className={compact ? 'leading-tight' : 'whitespace-nowrap'}>{renderColumnHeader ? renderColumnHeader(col, paginatedData) : col.title}</span>
+                  <div className="inline-flex max-w-full items-center justify-center gap-1 text-center">
+                    <span title={titleText(col.title)} className="table-cell-value min-w-0 leading-tight">{renderColumnHeader ? renderColumnHeader(col, paginatedData) : col.title}</span>
                     {col.sortable && (
                       <ArrowUpDown className={`w-3 h-3 shrink-0 ${sortKey === col.key ? 'text-primary' : 'text-slate-300'}`} />
                     )}
@@ -386,7 +404,7 @@ export function DataTable<T extends Record<string, any>>({
                   data-order-id={row.id || undefined}
                   data-order-code={row.code || undefined}
                   onClick={event => { if (onRowClick && !(event.target as Element).closest('button, a, input, select, textarea, label, [role="button"]')) onRowClick(row); }}
-                  className={`data-table-row hover:bg-slate-50/70 transition-colors ${onRowClick ? 'cursor-pointer' : ''}`}
+                  className={`data-table-row hover:bg-slate-50/70 transition-colors ${onRowClick ? 'cursor-pointer' : ''} ${rowClassName?.(row) || ''}`}
                 >
                   <td data-column="rowNumber" data-compact-column="rowNumber" className={`${compact ? 'py-1.5 px-0.5 text-[11px]' : 'py-2 px-1.5 text-xs'} text-center text-slate-400 font-medium whitespace-nowrap`}>
                     {stacked && <span className="data-table-label">STT</span>}
@@ -396,17 +414,20 @@ export function DataTable<T extends Record<string, any>>({
                     const title = titleText(col.title);
                     const actions = isTableActionColumn(col.key, title);
                     const content = !allColumns && col.primaryRender ? col.primaryRender(row) : col.render ? col.render(row) : row[col.key] ?? '—';
+                    const limitText = clampCellText && !['user', 'status'].includes(col.key);
+                    const plainText = typeof content === 'string' || typeof content === 'number';
                     return (
                       <td
                         key={col.key}
                         hidden={!allColumns && !primaryKeys.includes(col.key)}
                         data-column={actions ? 'actions' : col.key}
                         data-compact-column={compactTableColumn(title)}
-                        className={`${compact ? 'py-1.5 px-1 sm:px-1.5' : 'py-2 px-2'} text-slate-800 ${col.align === 'center' ? 'text-center' : col.align === 'right' ? 'text-right' : 'text-left'} ${col.className || ''}`}
+                        className={`${compact ? 'py-1.5 px-1 sm:px-1.5' : 'py-2 px-2'} text-slate-800 ${col.align === 'left' ? 'text-left' : col.align === 'right' ? 'text-right' : 'text-center'} ${col.className || ''}`}
                         style={stacked ? undefined : columnStyle(col)}
                       >
                         {stacked && <span className="data-table-label">{title}</span>}
-                        {actions ? <TableActionCell>{content}</TableActionCell> : content}
+                        {actions ? <TableActionCell>{content}</TableActionCell> : limitText || plainText
+                          ? <div className={limitText ? 'table-cell-text' : 'table-cell-value'} title={titleText(content)}>{content}</div> : content}
                       </td>
                     );
                   })}

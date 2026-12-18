@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { exceptionExplanationsApi as explanations } from '../../api/exceptionExplanationsApi';
 import { WorkExceptionsPage } from './WorkExceptionsPage';
 import { workExceptionsApi, MonthlyFuelRow, WorkException } from '../../api/workExceptionsApi';
 import { canUseScreen } from '../../store/usePermissions';
@@ -51,15 +52,15 @@ it('opens a linked exception directly without loading monthly fuel', async () =>
 
 it('opens the matching exception tab and month from the fleet report', async () => {
   render(<MemoryRouter initialEntries={['/ngoai-le-van-hanh?tab=tai-xe&month=2026-10']}><WorkExceptionsPage /></MemoryRouter>);
-  expect(screen.getByRole('tab', { name: 'Tài xế chưa giao việc' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tab', { name: 'Nhật ký tài xế' })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByLabelText('Tháng báo cáo ngoại lệ')).toHaveValue('2026-10');
-  await waitFor(() => expect(workExceptionsApi.list).toHaveBeenCalledWith(expect.objectContaining({ month: '2026-10', subject: 'DRIVER', followUp: 'SCHEDULE' })));
+  await waitFor(() => expect(workExceptionsApi.list).toHaveBeenCalledWith(expect.objectContaining({ month: '2026-10', subject: 'DRIVER' })));
   expect(workExceptionsApi.fuelMonth).not.toHaveBeenCalled();
 });
 
 it.each([
   ['Sai mục đích bàn giao', 'PURPOSE'],
-  ['Theo dõi giao việc và báo cáo xe', 'MISSING'],
+  ['Nhật ký xe/MMTB', 'MISSING'],
 ])('reads saved %s results on opening and refreshing without taking the reconciliation lock', async (label, kind) => {
   render(<MemoryRouter><WorkExceptionsPage /></MemoryRouter>);
   fireEvent.click(screen.getByRole('tab', { name: label }));
@@ -75,7 +76,7 @@ it.each([
 
 it('keeps weekly filtering on the combined follow-up tab', async () => {
   render(<MemoryRouter><WorkExceptionsPage /></MemoryRouter>);
-  fireEvent.click(screen.getByRole('tab', { name: 'Theo dõi giao việc và báo cáo xe' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Nhật ký xe/MMTB' }));
   await screen.findByText('XE-001');
   const month = screen.getByLabelText('Tháng báo cáo ngoại lệ');
   expect(month).toBeVisible();
@@ -88,58 +89,51 @@ it('keeps weekly filtering on the combined follow-up tab', async () => {
   expect(screen.queryByLabelText('Tháng báo cáo ngoại lệ')).toBeNull();
   expect(screen.getByLabelText('Ngày trong tuần báo cáo')).toBeVisible();
   fireEvent.click((await screen.findAllByRole('button', { name: 'Xem căn cứ' }))[0]);
-  expect(screen.getByRole('region', { name: 'Căn cứ theo dõi giao việc và báo cáo' })).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Căn cứ nhật ký quá hạn' })).toBeVisible();
 });
-it('shows both warnings on the same row and lets the user filter resolved follow-ups', async () => {
-  const combined = { ...missing, evidence: { ...missing.evidence, details: { ...missing.evidence.details, reportOverdue: true, scheduleGap: { firstDay: '2026-11-09', active: true } } } };
-  const earlyOnly = { ...combined, id: 2, state: 'REVIEW' as const, evidence: { ...combined.evidence, assetCode: 'XE-002', details: { ...combined.evidence.details, reportOverdue: false } } };
-  vi.mocked(workExceptionsApi.list).mockResolvedValue({ items: [combined, earlyOnly], total: 2, counts: { fuel: 0, missing: 1, schedule: 2, insufficient: 0 } });
+it('shows overdue diaries and lets the user filter resolved cases', async () => {
   render(<MemoryRouter><WorkExceptionsPage /></MemoryRouter>);
-  fireEvent.click(screen.getByRole('tab', { name: 'Theo dõi giao việc và báo cáo xe' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Nhật ký xe/MMTB' }));
   const row = within(await screen.findByRole('row', { name: /XE-001/ }));
-  expect(row.getByText('Chưa giao việc từ ngày thứ 2')).toBeVisible();
-  expect(row.getByText('Chưa báo cáo quá D+3')).toBeVisible();
-  const early = within(screen.getByRole('row', { name: /XE-002/ }));
-  expect(early.getByText('Chưa giao việc từ ngày thứ 2')).toBeVisible();
-  expect(early.queryByText('Chưa báo cáo quá D+3')).toBeNull();
-  expect(screen.queryByRole('tab', { name: '3 ngày không giao việc và nhật ký' })).toBeNull();
+  expect(row.getByText('Chưa báo cáo quá hạn')).toBeVisible();
+  expect(row.queryByText(/Chưa giao việc/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Bộ lọc nâng cao' }));
+  expect(screen.queryByLabelText('Mức nhắc giao việc')).toBeNull();
   chooseSelect(screen.getByLabelText('Trạng thái ngoại lệ'), 'RESOLVED');
   await waitFor(() => expect(workExceptionsApi.list).toHaveBeenCalledWith(expect.objectContaining({ kind: 'MISSING', state: 'RESOLVED' })));
 });
 it('opens distinct vehicle and driver URLs and loads each subject through the API', async () => {
-  const driver = { ...missing, id: 2, state: 'REVIEW' as const, evidence: { ...missing.evidence, assetKey: 'DRIVER:2', assetCode: 'TX-002', assetName: 'Tài xế mẫu', details: { reportOverdue: false, scheduleGap: { firstDay: '2026-11-09', active: true } } } };
+  const driver = { ...missing, id: 2, state: 'VIOLATION' as const, evidence: { ...missing.evidence, assetKey: 'DRIVER:2', assetCode: 'TX-002', assetName: 'Tài xế mẫu', details: { reportOverdue: true } } };
   vi.mocked(workExceptionsApi.list).mockImplementation(async ({ subject }) => ({
     items: subject === 'DRIVER' ? [driver] : [missing],
     total: 1,
-    counts: { fuel: 0, missing: 0, schedule: subject === 'DRIVER' ? 8 : 3, insufficient: 0 },
+    counts: { fuel: 0, missing: subject === 'DRIVER' ? 8 : 3, insufficient: 0 },
   }));
   function LocationControls() {
     const location = useLocation(), navigate = useNavigate();
     return <><output aria-label="Đường dẫn hiện tại">{location.search}</output><button onClick={() => navigate(-1)}>Quay lại trang trước</button></>;
   }
   render(<MemoryRouter initialEntries={['/ngoai-le-van-hanh?tab=tai-xe']}><WorkExceptionsPage /><LocationControls /></MemoryRouter>);
-  const schedule = screen.getByRole('tab', { name: 'Tài xế chưa giao việc' });
+  const schedule = screen.getByRole('tab', { name: 'Nhật ký tài xế' });
   expect(schedule).toHaveAttribute('aria-selected', 'true');
   const driverRow = within(await screen.findByRole('row', { name: /TX-002/ }));
-  expect(driverRow.queryByText('Chưa báo cáo quá D+3')).toBeNull();
+  expect(driverRow.getByText('Chưa báo cáo quá hạn')).toBeVisible();
   expect(screen.getByRole('columnheader', { name: 'Tài xế' })).toBeVisible();
   expect(schedule).toHaveTextContent('8');
-  expect(workExceptionsApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'MISSING', subject: 'DRIVER', followUp: 'SCHEDULE', state: 'ACTIVE', page: 1 }));
+  expect(workExceptionsApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'MISSING', subject: 'DRIVER', state: 'ACTIVE', page: 1 }));
   expect(screen.queryByText('XE-001')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Bộ lọc nâng cao' }));
   expect(screen.queryByLabelText('Đối tượng theo dõi')).toBeNull();
-  expect(screen.queryByLabelText('Trạng thái ngoại lệ')).toBeNull();
-  chooseSelect(screen.getByLabelText('Mức nhắc giao việc'), 'ALERT');
-  await waitFor(() => expect(workExceptionsApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ subject: 'DRIVER', followUp: 'ALERT' })));
+  expect(screen.getByLabelText('Trạng thái ngoại lệ')).toBeVisible();
+  expect(screen.queryByLabelText('Mức nhắc giao việc')).toBeNull();
 
-  fireEvent.click(screen.getByRole('tab', { name: 'Theo dõi giao việc và báo cáo xe' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Nhật ký xe/MMTB' }));
   expect(screen.getByLabelText('Đường dẫn hiện tại')).toHaveTextContent('?tab=xe');
   expect(screen.queryByText('TX-002')).toBeNull();
   expect(await screen.findByRole('row', { name: /XE-001/ })).toBeVisible();
   expect(screen.getByRole('columnheader', { name: 'Xe / MMTB' })).toBeVisible();
-  expect(workExceptionsApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'MISSING', subject: 'ASSET', followUp: undefined, state: 'ACTIVE', page: 1 }));
-  expect(schedule).toHaveTextContent(/^Tài xế chưa giao việc$/);
+  expect(workExceptionsApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'MISSING', subject: 'ASSET', state: 'ACTIVE', page: 1 }));
+  expect(schedule).toHaveTextContent(/^Nhật ký tài xế$/);
 
   fireEvent.click(screen.getByRole('button', { name: 'Quay lại trang trước' }));
   expect(screen.getByLabelText('Đường dẫn hiện tại')).toHaveTextContent('?tab=tai-xe');
@@ -152,7 +146,7 @@ it('saves empty tolerance as null while keeping the fixed monthly comparison', a
   const dialog = within(screen.getByRole('dialog')); expect(dialog.getByLabelText('Ngưỡng chênh lệch cảnh báo')).toHaveValue(null);
   expect(dialog.queryByLabelText('Kỳ so sánh nhiên liệu')).toBeNull();
   expect(dialog.queryByLabelText('Ngưỡng chênh lệch năng suất (%)')).toBeNull();
-  expect(within(screen.getByRole('tablist', { name: 'Báo cáo ngoại lệ' })).getAllByRole('tab').map(node => node.textContent)).toEqual(['Nhiên liệu theo tháng', 'Theo dõi giao việc và báo cáo xe', 'Tài xế chưa giao việc', 'Sai mục đích bàn giao']);
+  expect(within(screen.getByRole('tablist', { name: 'Báo cáo ngoại lệ' })).getAllByRole('tab').map(node => node.textContent)).toEqual(['Nhiên liệu theo tháng', 'Nhật ký xe/MMTB', 'Nhật ký tài xế', 'Sai mục đích bàn giao']);
   expect(dialog.queryByLabelText('Ngưỡng chênh lệch GPS–nhật ký (giờ)')).toBeNull();
   fireEvent.change(dialog.getByLabelText('Lý do thay đổi cấu hình'), { target: { value: 'Chưa khai báo dung sai' } }); fireEvent.click(dialog.getByRole('button', { name: 'Lưu cấu hình' }));
   await waitFor(() => expect(workExceptionsApi.settings).toHaveBeenCalledWith(config, expect.any(String), 'Chưa khai báo dung sai', expect.objectContaining({ fuelPeriod: 'MONTH', fuelTolerancePercent: null })));
@@ -183,4 +177,21 @@ it('filters the list when the warning count is clicked', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Xem xe dưới ngưỡng cần xem xét định mức' }));
   await waitFor(() => expect(workExceptionsApi.fuelMonth).toHaveBeenCalledWith(expect.objectContaining({ state: 'REVIEW' })));
   expect(screen.getByRole('button', { name: 'Hiện toàn bộ xe' })).toBeVisible();
+});
+it('opens a unit roster and submits only uncovered days as one request', async () => {
+  vi.spyOn(explanations, 'diaryPreview').mockResolvedValue([
+    { key: 'VEHICLE:1', code: 'XE1', name: 'Máy 1', current: true, alerts: [{ id: 5, date: '2026-12-11' }, { id: 6, date: '2026-12-12' }] },
+    { key: 'VEHICLE:2', code: 'XE2', name: 'Máy 2', current: true, alerts: [{ id: 7, date: '2026-12-11', explanationId: 18 }] },
+    { key: 'VEHICLE:3', code: 'XE3', name: 'Máy 3', current: true, alerts: [] },
+    { key: 'VEHICLE:4', code: 'XE4', name: 'Máy 4', current: true, alerts: [{ id: 9, date: '2026-12-12' }] },
+  ]);
+  const create = vi.spyOn(explanations, 'create').mockResolvedValue({ id: 43 } as never);
+  render(<MemoryRouter initialEntries={['/ngoai-le-van-hanh?tab=xe']}><WorkExceptionsPage /></MemoryRouter>);
+  await screen.findByText('XE-001');
+  fireEvent.click(screen.getByRole('button', { name: /Lập yêu cầu giải trình D\+3/ }));
+  const submit = await screen.findByRole('button', { name: 'Lập 1 phiếu cho 2 xe' });
+  expect(screen.getByText('Không quá hạn')).toBeVisible();
+  expect(screen.getByText('Đã lập GT-18')).toBeVisible();
+  await act(async () => { fireEvent.click(submit); });
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ diaryAlertIds: [5, 6, 9] }));
 });

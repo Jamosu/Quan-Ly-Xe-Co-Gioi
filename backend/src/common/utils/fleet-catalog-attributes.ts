@@ -3,11 +3,13 @@ import { CatalogType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FleetCatalogAttributesDto, FLEET_ATTRIBUTE_KEYS } from '../dto/fleet-catalog-attributes.dto';
 import { normalizeMasterDataKey } from './master-data-normalization';
+import { hasMultipleFuelQuotas } from './fuel-quota-meter';
 
 export async function canonicalFleetAttributes(db: PrismaService, values?: FleetCatalogAttributesDto, current?: unknown, clearClassificationReview = false, legacyContractStatus?: string | null, manufactureYear?: number | string | null, purchaseCondition?: string | null) {
   if (values === undefined && !clearClassificationReview && !(manufactureYear && current && typeof current === 'object' && ('firstUseYear' in current || 'receivedYear' in current))) return undefined;
   values ||= {};
   const existing = current && typeof current === 'object' && !Array.isArray(current) ? current as Record<string, string> : {};
+  const keepReceiptYears = !!existing.receiptSource && ['firstUseYear', 'receivedYear', 'usedYearsAtReception'].every(key => values[key] === undefined || values[key] === existing[key]);
   const result = Object.fromEntries(Object.entries(existing).filter(([key, value]) => !['classification', 'newClassification'].includes(key) && typeof value === 'string'));
   if (clearClassificationReview) delete result.classificationReview;
   if (values.productivity !== undefined) {
@@ -20,10 +22,11 @@ export async function canonicalFleetAttributes(db: PrismaService, values?: Fleet
     if(value!==''&&(!/^\d+(\.\d+)?$/.test(value)||!Number.isFinite(Number(value))))throw new BadRequestException('Định mức theo giờ/km phải là số không âm hoặc để trống.');
     result[key]=value===''?'':String(Number(value));
   }
+  if (hasMultipleFuelQuotas({ catalogAttributes: result })) throw new BadRequestException('Mỗi xe chỉ được có một định mức: lít/giờ hoặc lít/km. Xóa định mức đang có trước khi nhập loại còn lại.');
   // Thiết bị đang lưu năm sản xuất và tình trạng nhận trong standardPurpose.
   const productionYear = typeof manufactureYear === 'string' ? Number(manufactureYear.match(/(?:^|·)\s*Năm SX:\s*(\d{4})(?=\s*(?:·|$))/u)?.[1]) : manufactureYear;
   const firstUseYear = values.firstUseYear === undefined ? existing.firstUseYear : values.firstUseYear;
-  if (firstUseYear !== undefined) {
+  if (firstUseYear !== undefined && !keepReceiptYears) {
     if (typeof firstUseYear !== 'string') throw new BadRequestException('Năm bắt đầu sử dụng phải là chuỗi năm.');
     const year = firstUseYear.trim();
     const currentYear = Number(new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date()));
@@ -38,10 +41,10 @@ export async function canonicalFleetAttributes(db: PrismaService, values?: Fleet
   }
   const year = result.receivedYear, used = result.usedYearsAtReception;
   const currentYear = Number(new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date()));
-  if (year && (!/^\d{4}$/.test(year) || Number(year) < 1900 || Number(year) > currentYear)) throw new BadRequestException(`Năm nhập phải từ 1900 đến ${currentYear}.`);
-  if (year && productionYear && Number(year) < productionYear) throw new BadRequestException('Năm nhập không được trước năm sản xuất.');
-  if (used && !/^\d{1,4}$/.test(used)) throw new BadRequestException('Số năm đã sử dụng khi nhập phải là số nguyên không âm.');
-  if (year || used) {
+  if (!keepReceiptYears && year && (!/^\d{4}$/.test(year) || Number(year) < 1900 || Number(year) > currentYear)) throw new BadRequestException(`Năm nhập phải từ 1900 đến ${currentYear}.`);
+  if (!keepReceiptYears && year && productionYear && Number(year) < productionYear) throw new BadRequestException('Năm nhập không được trước năm sản xuất.');
+  if (!keepReceiptYears && used && !/^\d{1,4}$/.test(used)) throw new BadRequestException('Số năm đã sử dụng khi nhập phải là số nguyên không âm.');
+  if (!keepReceiptYears && (year || used)) {
     const condition = normalizeMasterDataKey(purchaseCondition ?? (typeof manufactureYear === 'string' ? manufactureYear.match(/(?:^|·)\s*Tình trạng (?:mua(?: sắm)?|khi tiếp nhận):\s*([^·]*)/u)?.[1] : '') ?? '');
     const isNew = ['mới', 'mua mới', 'mua mới 100%'].includes(condition);
     const isUsed = ['đqsd', 'đã qua sử dụng', 'đã qua sử dụng (đqsd)'].includes(condition);

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useLayoutEffect, useCallback, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { ExternalLink } from 'lucide-react';
 
@@ -37,35 +37,24 @@ export const AuditUserPopover: React.FC<AuditUserPopoverProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const popoverId = useId();
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   const updatePosition = useCallback(() => {
-    if (!buttonRef.current) return;
-    const rect = buttonRef.current.getBoundingClientRect();
-    const popoverWidth = 440;
-
-    let left = align === 'left' ? rect.left : rect.right - popoverWidth;
-    if (left < 8) left = 8;
-    if (left + popoverWidth > window.innerWidth - 8) {
-      left = Math.max(8, window.innerWidth - popoverWidth - 8);
-    }
-
-    let top = rect.bottom + 6;
-    if (top + 160 > window.innerHeight && rect.top - 160 > 0) {
-      top = rect.top - 160;
-    }
-
+    const button = buttonRef.current, popover = popoverRef.current;
+    if (!button || !popover) return;
+    const rect = button.getBoundingClientRect();
+    const width = popover.offsetWidth, height = popover.offsetHeight;
+    const desiredLeft = align === 'left' ? rect.left : rect.right - width;
+    const left = Math.max(8, Math.min(desiredLeft, window.innerWidth - width - 8));
+    const below = rect.bottom + 6;
+    const above = rect.top - height - 6;
+    const desiredTop = below + height > window.innerHeight - 8 && above >= 8 ? above : below;
+    const top = Math.max(8, Math.min(desiredTop, window.innerHeight - height - 8));
     setCoords({ top, left });
   }, [align]);
 
-  const toggleOpen = () => {
-    if (!isOpen) {
-      updatePosition();
-    }
-    setIsOpen(!isOpen);
-  };
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) return;
 
     updatePosition();
@@ -99,6 +88,10 @@ export const AuditUserPopover: React.FC<AuditUserPopoverProps> = ({
   const displayCreatedUser = createdUser || '—';
   const displayUpdatedDate = formatDateString(updatedDate, '—');
   const displayUpdatedUser = updatedUser || '—';
+  const fields = [
+    ['Ngày tạo', displayCreatedDate], ['Người tạo', displayCreatedUser],
+    ['Ngày sửa', displayUpdatedDate], ['Người sửa', displayUpdatedUser],
+  ];
 
   return (
     <div
@@ -108,8 +101,10 @@ export const AuditUserPopover: React.FC<AuditUserPopoverProps> = ({
       <button
         ref={buttonRef}
         type="button"
-        onClick={toggleOpen}
+        onClick={() => setIsOpen(open => !open)}
         title={title}
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? popoverId : undefined}
         className={`inline-flex items-center justify-center p-1 rounded transition-colors cursor-pointer ${
           isOpen
             ? 'border border-slate-800 bg-slate-100 text-slate-900 shadow-xs'
@@ -122,53 +117,22 @@ export const AuditUserPopover: React.FC<AuditUserPopoverProps> = ({
       {isOpen && typeof document !== 'undefined' && createPortal(
         <div
           ref={popoverRef}
+          id={popoverId}
           style={{
             position: 'fixed',
             top: `${coords.top}px`,
             left: `${coords.left}px`,
             zIndex: 99999,
           }}
-          className="w-[440px] max-w-[calc(100vw-16px)] bg-white rounded-lg border border-slate-300 shadow-2xl p-3 text-left animate-in fade-in zoom-in-95 duration-150 font-sans"
+          className="w-[500px] max-w-[calc(100vw-16px)] max-h-[calc(100dvh-16px)] overflow-y-auto bg-white rounded-lg border border-slate-300 shadow-2xl p-3 text-left font-sans"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="grid grid-cols-4 gap-2 mb-2 text-xs">
-            <div>
-              <div className="text-center font-semibold text-slate-700 mb-1">Ngày tạo</div>
-              <input
-                type="text"
-                readOnly
-                value={displayCreatedDate}
-                className="w-full border border-slate-300 rounded px-2 py-1 text-center bg-white text-slate-700 text-xs font-mono select-all"
-              />
-            </div>
-            <div>
-              <div className="text-center font-semibold text-slate-700 mb-1">Người tạo</div>
-              <input
-                type="text"
-                readOnly
-                value={displayCreatedUser}
-                className="w-full border border-slate-300 rounded px-2 py-1 text-center bg-white text-slate-700 text-xs font-bold select-all"
-              />
-            </div>
-            <div>
-              <div className="text-center font-semibold text-slate-700 mb-1">Ngày sửa</div>
-              <input
-                type="text"
-                readOnly
-                value={displayUpdatedDate}
-                className="w-full border border-slate-300 rounded px-2 py-1 text-center bg-white text-slate-700 text-xs font-mono select-all"
-              />
-            </div>
-            <div>
-              <div className="text-center font-semibold text-slate-700 mb-1">Người sửa</div>
-              <input
-                type="text"
-                readOnly
-                value={displayUpdatedUser}
-                className="w-full border border-slate-300 rounded px-2 py-1 text-center bg-white text-slate-700 text-xs font-bold select-all"
-              />
-            </div>
-          </div>
+          <dl className="mb-2 grid grid-cols-2 gap-2 text-center text-xs text-slate-700 sm:grid-cols-4">
+            {fields.map(([label, value]) => <div key={label} className="min-w-0">
+              <dt className="mb-1 font-semibold">{label}</dt>
+              <dd className="select-all break-words rounded-full border border-slate-300 px-2 py-1">{value}</dd>
+            </div>)}
+          </dl>
 
           <div className="text-right pt-1 border-t border-slate-100">
             <button

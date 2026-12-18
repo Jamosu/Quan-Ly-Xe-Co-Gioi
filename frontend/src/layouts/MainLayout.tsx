@@ -1,8 +1,8 @@
+import { NotificationProvider } from '../hooks/NotificationContext';
 import React, { Suspense, useEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
-import { Breadcrumb } from './Breadcrumb';
 import { useAppStore } from '../store/useAppStore';
 import { PermissionBoundary } from '../components/auth/PermissionBoundary';
 import './mobile.css';
@@ -33,7 +33,7 @@ export const MainLayout: React.FC = () => {
   }, [setSidebarCollapsed]);
 
   return (
-    <div className="fleet-app [--fleet-sidebar-width:252px] min-h-screen bg-[#F4F6F5] text-slate-800 flex flex-col antialiased">
+    <NotificationProvider><div className="fleet-app [--fleet-sidebar-width:252px] min-h-screen bg-[#F4F6F5] text-slate-800 flex flex-col antialiased">
       {/* Dynamic Left Sidebar */}
       <Sidebar />
 
@@ -46,11 +46,9 @@ export const MainLayout: React.FC = () => {
         {/* Sticky Topbar */}
         <Topbar />
 
-        {/* Dynamic Page Body with Breadcrumbs */}
         <main className="flex-1 p-3 sm:p-5 lg:p-6 w-full max-w-[1680px] mx-auto min-w-0">
-          <Breadcrumb />
           <Suspense fallback={<div className="flex min-h-[40vh] items-center justify-center text-sm text-slate-500" role="status">Đang tải màn hình...</div>}>
-            <PermissionBoundary><Outlet /></PermissionBoundary>
+            <PermissionBoundary recordVisits><Outlet /></PermissionBoundary>
           </Suspense>
         </main>
 
@@ -59,6 +57,6 @@ export const MainLayout: React.FC = () => {
           © 2026 THACO AGRI
         </footer>
       </div>
-    </div>
+    </div></NotificationProvider>
   );
 };

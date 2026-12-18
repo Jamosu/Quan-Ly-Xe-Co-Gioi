@@ -1,8 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
+import { checkExcelSize } from '../common/utils/excel-import';
 import * as XLSX from 'xlsx';
 
 export const inspectionExcelLimit = 200;
-export const inspectionExcelFileSize = 5 * 1024 * 1024;
 export const excelKey = (value: unknown) => String(value ?? '').trim().toLowerCase().normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]/g, '');
 
@@ -37,8 +37,9 @@ function fieldColumns(sheet: XLSX.WorkSheet, range: XLSX.Range, row: number) {
 }
 
 export function readInspectionWorkbook(file?: Pick<Express.Multer.File, 'buffer' | 'size' | 'originalname'>) {
-  if (!file?.buffer?.length || file.buffer.length > inspectionExcelFileSize || !/\.(xlsx|xls)$/i.test(file.originalname)) {
-    throw new BadRequestException('Chọn file Excel .xlsx hoặc .xls, tối đa 5 MB.');
+  checkExcelSize(Math.max(file?.size || 0, file?.buffer?.length || 0));
+  if (!file?.buffer?.length || !/\.(xlsx|xls)$/i.test(file.originalname)) {
+    throw new BadRequestException('Chọn file Excel .xlsx hoặc .xls, tối đa 10 MB.');
   }
   const signature = file.buffer.subarray(0, 4).toString('hex');
   if (!['504b0304', 'd0cf11e0'].includes(signature)) throw new BadRequestException('Nội dung file Excel không hợp lệ.');
@@ -69,7 +70,7 @@ export function readInspectionWorkbook(file?: Pick<Express.Multer.File, 'buffer'
       }
       if (!rows.length) throw new BadRequestException('Sheet chưa có dòng biên bản.');
       if (rows.length > inspectionExcelLimit) throw new BadRequestException(`Nhập tối đa ${inspectionExcelLimit} dòng mỗi lần. Hãy tách file theo từng nhóm.`);
-      return { sheet: name, rows, date1904: !!book.Workbook?.WBProps?.date1904 };
+      return { sheet: name, rows, columns: Object.fromEntries(Object.entries(result).map(([field, index]) => [field, index + 1])), date1904: !!book.Workbook?.WBProps?.date1904 };
     }
   }
   throw new BadRequestException('Không tìm thấy các cột Mã MMTB, Thời gian, Phân loại và Tóm tắt nội dung.');

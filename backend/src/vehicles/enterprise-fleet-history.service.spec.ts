@@ -14,6 +14,8 @@ function fixtures() {
   const transfers = [
     { ...row(1, 1), kind: 'INITIAL_ALLOCATION', workflowVersion: 0 },
     { ...row(2, 3), kind: 'RECALL', workflowVersion: 1 },
+    { ...row(3, 4), kind: 'TRANSFER', workflowVersion: 1 },
+    { ...row(4, 5), kind: 'ADMIN_BASELINE', workflowVersion: 1 },
   ];
   const borrowings = [{ ...row(1, 2), code: 'PM-1', stage: 'COMPLETED' }];
   const db = {
@@ -23,8 +25,8 @@ function fixtures() {
     ]) },
     driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([]) },
     fleetTransfer: {
-      count: jest.fn(async ({ where }) => where.kind === 'ADMIN_BASELINE' ? 0 : 1),
-      findMany: jest.fn().mockResolvedValue(transfers),
+      count: jest.fn(async ({ where }) => transfers.filter(row => row.kind === where.kind).length),
+      findMany: jest.fn(async ({ where, skip, take }) => transfers.filter(row => where.kind.in.includes(row.kind)).slice(skip, skip + take)),
       findFirst: jest.fn().mockResolvedValue(null),
     },
     fleetBorrowing: {
@@ -48,8 +50,8 @@ it('trộn hai nguồn trước khi phân trang và lọc cả hai phía của x
   const filter = { ...new EnterpriseHistoryFilterDto(), unitId: 10, page: 2, limit: 1, to: '2026-11-03' };
   const result = await service.list(filter, admin);
 
-  expect(result.counts).toEqual({ ALLOCATION: 1, TRANSFER: 1, BORROWING: 1, ADMIN_BASELINE: 0 });
-  expect(result.total).toBe(3);
+  expect(result.counts).toEqual({ ALLOCATION: 1, TRANSFER: 1, RECALL: 1, BORROWING: 1 });
+  expect(result.total).toBe(4);
   expect(result.items.map(row => [row.id, row.recordId, row.stage])).toEqual([['borrowing:1', 1, 'COMPLETED']]);
   expect(db.fleetTransfer.count.mock.calls[0][0].where).toEqual(expect.objectContaining({
     kind: 'INITIAL_ALLOCATION',
@@ -63,6 +65,18 @@ it('trộn hai nguồn trước khi phân trang và lọc cả hai phía của x
   expect(db.fleetTransfer.findMany.mock.calls[0][0]).toEqual(expect.objectContaining({ skip: 0, take: 2 }));
 });
 
+it('tách Thu hồi khỏi Điều chuyển và bỏ nháp mặc định khỏi danh sách', async () => {
+  const { service } = fixtures();
+  const filter = new EnterpriseHistoryFilterDto();
+  expect((await service.list(filter, admin)).items.map(row => row.kind))
+    .toEqual(['ALLOCATION', 'BORROWING', 'RECALL', 'TRANSFER']);
+  for (const kind of ['RECALL', 'TRANSFER'] as const) {
+    const result = await service.list({ ...filter, kind }, admin);
+    expect(result.total).toBe(1);
+    expect(result.items.map(row => row.operation)).toEqual([kind]);
+  }
+});
+
 it('chỉ đọc nguồn được cấp quyền, kể cả số thẻ và phiếu mở từ liên kết', async () => {
   const { service, db } = fixtures();
   const actor = {
@@ -70,7 +84,7 @@ it('chỉ đọc nguồn được cấp quyền, kể cả số thẻ và phiế
     permissionGroup: { isActive: true, permissions: { borrowing: ['view'] } },
   };
   const result = await service.list(new EnterpriseHistoryFilterDto(), actor);
-  expect(result.counts).toEqual({ ALLOCATION: 0, TRANSFER: 0, BORROWING: 1, ADMIN_BASELINE: 0 });
+  expect(result.counts).toEqual({ ALLOCATION: 0, TRANSFER: 0, RECALL: 0, BORROWING: 1 });
   expect(db.fleetTransfer.count).not.toHaveBeenCalled();
   await expect(service.transfer(3, actor)).rejects.toBeInstanceOf(ForbiddenException);
   expect(db.fleetTransfer.findFirst).not.toHaveBeenCalled();

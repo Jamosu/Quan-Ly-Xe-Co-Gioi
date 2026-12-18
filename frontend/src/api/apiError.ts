@@ -1,6 +1,16 @@
 import axios from 'axios';
 import { gpsRateLimitDelay } from '../utils/errorCatalog';
 
+export async function apiFileErrorMessage(error: unknown): Promise<string> {
+  if (axios.isAxiosError(error) && error.response?.data instanceof Blob) {
+    try {
+      const data = JSON.parse(await error.response.data.text());
+      return apiErrorMessage({ ...error, isAxiosError: true, response: { ...error.response, data } });
+    } catch { /* Keep the normal response message when the body is not JSON. */ }
+  }
+  return apiErrorMessage(error);
+}
+
 const technicalMessage = /request failed|network error|bad gateway|service unavailable|internal server error|unauthorized|forbidden|not found|bad request|payment required|gateway time[- ]?out|\bhttps?[_ -]?[45]\d{2}\b|^\s*\[?[45]\d{2}\]?\s*$|<[^>]*>|prisma|(?:this\.(?:db|prisma))|\bECONN\w+\b/i;
 
 export function apiErrorMessage(error: unknown): string {

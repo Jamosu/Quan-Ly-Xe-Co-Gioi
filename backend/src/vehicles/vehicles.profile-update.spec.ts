@@ -15,8 +15,12 @@ it.each(['KLH', 'THUÊ'])('rejects setting working status from the %s profile', 
   expect(db.$transaction).not.toHaveBeenCalled();
 });
 
-it('allows a reasoned technical recovery only for an authorized user and a vehicle with no active repair', async () => {
-  const current = { id: 1, code: 'CHT-MĐA-001', status: VehicleStatus.SUA_CHUA, conditionStatus: 'Hư hỏng', complexCode: 'KOUN_MOM' };
+it.each([
+  [VehicleStatus.SUA_CHUA, VehicleStatus.CHO_PHAN_CONG, 'Bình thường'],
+  [VehicleStatus.DANG_XU_LY_XUONG, VehicleStatus.CHO_PHAN_CONG, 'Bình thường'],
+  [VehicleStatus.BAO_DUONG, VehicleStatus.DANG_XU_LY_XUONG, 'Đang bảo dưỡng'],
+])('allows a reasoned Fleet profile change from %s to %s with legacy repair tickets', async (status, target, condition) => {
+  const current = { id: 1, code: 'CHT-MĐA-001', status, conditionStatus: 'Hư hỏng', complexCode: 'KOUN_MOM', maintenanceHourStandardId: 6 };
   const db: any = {
     vehicle: { update: jest.fn(async ({ data }) => ({ ...current, ...data })) },
     workshopRequest: { findMany: jest.fn().mockResolvedValue([{ type: 'REPAIR' }]) },
@@ -29,16 +33,22 @@ it('allows a reasoned technical recovery only for an authorized user and a vehic
   db.vehicle.findUnique = mockSavedProfile(db.vehicle);
   db.agriculturalImplement ||= {findMany:jest.fn().mockResolvedValue([])};
   db.$transaction = callback => callback(db);
-  const service = new VehiclesService(db, { refreshVehicleOccurrences: jest.fn().mockResolvedValue({ alertTier: 'GREEN' }) } as never);
+  const maintenance = { refreshVehicleOccurrences: jest.fn(), confirmDueOnProfileRelease: jest.fn() };
+  const service = new VehiclesService(db, maintenance as never);
   jest.spyOn(service, 'findOne').mockResolvedValue(current as never);
-  const dto = { status: VehicleStatus.CHO_PHAN_CONG, statusChangeReason: 'Đã khắc phục sự cố' };
+  const dto = { status: target, statusChangeReason: 'Ghi nhận tình trạng kỹ thuật thực tế' };
   const admin = { id: 1, role: Role.SUPER_ADMIN, unit: Unit.TOAN_KLH };
   await expect(service.update(1, dto, { ...admin, role: Role.WORKSHOP_MANAGER })).rejects.toThrow('không có quyền');
-  await expect(service.update(1, dto, admin)).rejects.toThrow('còn phiếu kỹ thuật');
+  await expect(service.update(1, dto, { ...admin, application: 'UNIT_DISPATCH' })).rejects.toThrow('còn phiếu kỹ thuật');
+  db.vehicleUnavailability.findFirst.mockResolvedValueOnce({ id: 9 });
+  await expect(service.update(1, dto, admin)).rejects.toThrow('Xe đang tạm giữ');
   expect(db.vehicle.update).not.toHaveBeenCalled();
-  db.workshopRequest.findMany.mockResolvedValue([]);
-  expect(await service.update(1, dto, admin)).toMatchObject({ status: 'CHO_PHAN_CONG', conditionStatus: 'Bình thường' });
+  db.workshopRequest.findMany.mockClear();
+  expect(await service.update(1, dto, admin)).toMatchObject({ status: target, conditionStatus: condition });
+  expect(db.workshopRequest.findMany).not.toHaveBeenCalled();
   expect(db.operationalAuditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'VEHICLE_STATUS_UPDATED', reason: dto.statusChangeReason }) });
+  expect(maintenance.confirmDueOnProfileRelease).not.toHaveBeenCalled();
+  expect(maintenance.refreshVehicleOccurrences).not.toHaveBeenCalled();
 });
 
 it('protects assigned personnel on both profile writes and keeps existing caller payloads harmless', async () => {

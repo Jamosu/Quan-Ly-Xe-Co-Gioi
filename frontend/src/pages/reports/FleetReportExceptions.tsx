@@ -139,6 +139,7 @@ export function FleetReportExceptions({ from, to, units }: { from: string; to: s
     });
   }
 
+  const pairCards = canViewGps && (canViewWork || metrics.length > 0);
   const workCounts: UnitCounts = new Map();
   const workUnitTotals = new Map<number | null, number>();
   const workSeries = workGroups.filter(group => Array.isArray(work[group.key]));
@@ -218,9 +219,12 @@ export function FleetReportExceptions({ from, to, units }: { from: string; to: s
         )}
       </div>
 
-      {metrics.length > 0 && <FleetViolationDistribution metrics={metrics} units={units} />}
-
-      <div className="grid min-w-0 gap-3 xl:grid-cols-2">
+      <div className={pairCards ? 'grid min-w-0 gap-3 xl:grid-cols-2' : 'grid min-w-0 gap-3'}>
+        {metrics.length > 0 && (
+          <div className={canViewWork ? 'min-w-0 col-span-full' : 'min-w-0'}>
+            <FleetViolationDistribution metrics={metrics} units={units} />
+          </div>
+        )}
         {canViewWork && (
           <section aria-label="Ngoại lệ vận hành theo đơn vị" className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -326,32 +330,37 @@ export function FleetReportExceptions({ from, to, units }: { from: string; to: s
                     </span>
                   ))}
                 </div>
-                <div className="mt-3">
-                  <DonutBreakdown
-                    total={gpsUnitShare.total}
-                    centerLabel="cảnh báo"
-                    ariaLabel="Biểu đồ tròn tỷ trọng đơn vị vi phạm GPS"
-                    items={gpsUnitShare.items}
-                  />
-                </div>
-                <ExtremesStrip summary={gpsExtremes} unitLabel="cảnh báo" zeroLabel="đơn vị 0 cảnh báo" />
-                {topGpsUnits.length > 0 ? (
-                  <div className="mt-3 h-44 min-w-0">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={topGpsUnits} layout="vertical" margin={{ left: 4, right: 10 }} accessibilityLayer>
-                        <CartesianGrid horizontal={false} stroke="#e2e8f0" strokeDasharray="3 4" />
-                        <XAxis type="number" allowDecimals={false} tick={{ fontSize: 10 }} tickLine={false} />
-                        <YAxis type="category" dataKey="name" width={72} tick={{ fontSize: 10 }} tickLine={false} axisLine={false} />
-                        <Tooltip labelFormatter={(_, payload) => payload?.[0]?.payload?.fullName || ''} />
-                        {gpsSeries.map(m => (
-                          <Bar key={m.key} dataKey={m.key} name={m.label} stackId="gps" fill={m.color} maxBarSize={18} isAnimationActive={false} />
-                        ))}
-                      </BarChart>
-                    </ResponsiveContainer>
+                {gpsTotalAll > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center gap-4">
+                    <div className="min-w-0 flex-1 basis-[23rem]">
+                      <DonutBreakdown
+                        total={gpsUnitShare.total}
+                        centerLabel="cảnh báo"
+                        ariaLabel="Biểu đồ tròn tỷ trọng đơn vị vi phạm GPS"
+                        items={gpsUnitShare.items}
+                      />
+                    </div>
+                    {topGpsUnits.length > 0 && (
+                      <div className="min-w-0 flex-1 basis-64" style={{ height: 40 + topGpsUnits.length * 26 }}>
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={topGpsUnits} layout="vertical" margin={{ left: 4, right: 10 }} accessibilityLayer>
+                            <CartesianGrid horizontal={false} stroke="#e2e8f0" strokeDasharray="3 4" />
+                            <XAxis type="number" allowDecimals={false} tick={{ fontSize: 10 }} tickLine={false} />
+                            <YAxis type="category" dataKey="name" width={72} tick={{ fontSize: 10 }} tickLine={false} axisLine={false} />
+                            <Tooltip labelFormatter={(_, payload) => payload?.[0]?.payload?.fullName || ''} />
+                            {gpsSeries.map(m => (
+                              <Bar key={m.key} dataKey={m.key} name={m.label} stackId="gps" fill={m.color} maxBarSize={18} isAnimationActive={false} />
+                            ))}
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
                   </div>
-                ) : (
+                )}
+                <ExtremesStrip summary={gpsExtremes} unitLabel="cảnh báo" zeroLabel="đơn vị 0 cảnh báo" />
+                {topGpsUnits.length === 0 && (
                   <p className="mt-3 rounded-lg bg-emerald-50 p-2.5 text-xs text-emerald-800">
-                    Toàn bộ {units.length} đơn vị đều đạt 0 cảnh báo GPS trong kỳ này.
+                    {gpsTotalAll > 0 ? 'Chưa xác định được đơn vị cho các cảnh báo GPS trong kỳ.' : units.length ? `Cả ${units.length} đơn vị đều không có cảnh báo GPS trong kỳ.` : 'Chưa ghi nhận cảnh báo GPS trong kỳ.'}
                   </p>
                 )}
               </>

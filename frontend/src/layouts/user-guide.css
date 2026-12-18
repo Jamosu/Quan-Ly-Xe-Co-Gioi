@@ -1,0 +1,98 @@
+.fleet-guide {
+  width: 100%; height: 100dvh; max-width: none; max-height: none;
+  border: 0; margin: 0; padding: 0; background: #f5f8f7; color: #172d3c;
+}
+.fleet-guide[open] { display: flex; flex-direction: column; }
+.guide-layout { display: flex; flex: 1; min-height: 0; gap: 16px; padding: 16px; width: min(100%, 1740px); margin: auto; }
+.guide-content, .guide-layout nav { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.guide-content { flex: 1; min-width: 0; }
+.guide-content section, .guide-layout nav {
+  background: white; border: 1px solid #dbe5e4; border-radius: 14px;
+  padding: 18px; box-shadow: 0 3px 10px #12332908;
+}
+.guide-content section + section { margin-top: 12px; }
+.guide-content section:last-child { margin-bottom: 65vh; }
+.guide-layout nav { order: 1; width: 292px; padding: 14px; }
+.guide-layout nav h2 { font-size: 13px; color: #08653d; font-weight: 600; margin: 10px 6px 5px; }
+.guide-layout nav > div + div { margin-top: 8px; border-top: 1px solid #e0e8e4; }
+.guide-layout b {
+  display: inline-grid; place-items: center; flex: none; background: #e6f4ec;
+  color: #006538; border-radius: 6px; width: 24px; height: 24px; font-size: 14px;
+}
+.guide-layout nav button {
+  display: flex; align-items: center; gap: 8px; padding: 6px; text-align: left;
+  font-size: 14px; border-radius: 8px; width: 100%;
+}
+.guide-layout nav button:hover { background: #edf7f1; }
+.guide-layout nav button[aria-current] { background: #005331; color: white; font-weight: 600; }
+.guide-header, .guide-header h1, .guide-header label, .guide-task header, .guide-task footer {
+  display: flex; align-items: center; gap: 10px;
+}
+.guide-header { padding: 11px 18px; background: white; border-bottom: 1px solid #dbe5e4; gap: 18px; }
+.guide-header h1 { font-weight: 700; font-size: 18px; }
+.guide-header label { flex: 1; max-width: 530px; margin: auto; padding: 8px 12px; background: #f5f8f7; border: 1px solid #d6e3de; border-radius: 10px; color: #517466; }
+.guide-header label:focus-within { border-color: #007142; }
+.guide-header input { min-width: 0; flex: 1; font-size: 15px; outline: none; background: none; color: #172d3c; }
+.guide-body.illustrated { display: grid; grid-template-columns: 3fr 2fr; align-items: start; gap: 16px; }
+.guide-options { display: grid; gap: 7px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); }
+.guide-options button, .guide-related button {
+  display: flex; align-items: center; gap: 7px; padding: 10px 12px; font-size: 15px;
+  border: 1px solid #dbe5e4; border-radius: 9px; background: white; text-align: left; font-weight: 600;
+}
+.guide-options button span { flex: 1; }
+.guide-options button small { font-weight: 500; color: #496759; white-space: nowrap; }
+.guide-options svg, .guide-task svg { flex: none; color: #006538; }
+.guide-options button:hover, .guide-related button:hover, .guide-task footer button:enabled:hover {
+  border-color: #67a785; color: #005331; background: #f2fbf6;
+}
+.guide-picture summary { cursor: zoom-in; list-style: none; }
+.guide-picture summary::-webkit-details-marker { display: none; }
+.guide-picture img { width: 100%; height: auto; border: 1px solid #dbe5e4; border-radius: 10px; }
+.guide-picture[open] { grid-column: 1 / -1; overflow: auto; }
+.guide-picture[open] summary { cursor: zoom-out; min-width: 850px; }
+.guide-select { display: none; }
+.guide-task {
+  border: none; border-radius: 18px; padding: 0; margin: auto; color: #172d3c;
+  width: min(780px, 94vw); max-height: 90dvh; background: white; box-shadow: 0 20px 80px #08241d40;
+}
+.guide-task::backdrop { background: #08241db0; }
+.guide-task[open] { display: flex; flex-direction: column; }
+.guide-task header { padding: 17px 22px; border-bottom: 1px solid #dbe5e4; }
+.guide-instructions { overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: 14px 20px; font-size: 16px; line-height: 1.6; }
+.guide-instructions ol { margin: 0; padding: 0; list-style: none; }
+.guide-instructions li button { display: flex; align-items: start; gap: 12px; width: 100%; text-align: left; border-radius: 10px; padding: 11px; border: 1px solid transparent; }
+.guide-instructions li button:hover { background: #f7f9fa; }
+.guide-instructions li button[aria-current] { background: #eff9f3; border-color: #a5d1bc; }
+.guide-instructions li b { flex: none; color: #006538; border-radius: 50%; width: 26px; text-align: center; background: #e6f4ec; }
+.guide-instructions li [aria-current] b { background: #006538; color: white; }
+.guide-instructions h3 { font-weight: 700; }
+.guide-result { display: flex; gap: 10px; background: #f0f6f9; padding: 14px; border-radius: 10px; margin: 12px 0; }
+.guide-result svg { margin-top: 3px; }
+.guide-example > summary { color: #006538; cursor: pointer; font-size: 14px; font-weight: 600; padding: 5px 0; }
+.guide-related { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 4px; }
+.guide-related h3 { width: 100%; font-size: 15px; }
+.guide-related button { padding: 6px 10px; font-size: 14px; }
+.guide-task footer { padding: 12px 22px; border-top: 1px solid #dbe5e4; justify-content: space-between; font-size: 14px; font-weight: 600; }
+.guide-task footer button { border: 1px solid #dbe5e4; padding: 9px; border-radius: 8px; }
+.guide-task footer button:disabled { opacity: .35; }
+.guide-task footer a { display: flex; align-items: center; gap: 6px; background: #006538; padding: 10px 16px; border-radius: 8px; color: white; }
+.guide-task footer a svg { color: inherit; }
+@media (max-width: 1050px) {
+  .guide-body.illustrated { grid-template-columns: 1fr; }
+  .guide-layout nav { width: 240px; }
+}
+@media (max-width: 760px) {
+  .guide-layout nav { display: none; }
+  .guide-header { padding: 8px 12px; flex-wrap: wrap; gap: 6px; justify-content: space-between; }
+  .guide-header label { order: 1; flex: 1 0 100%; max-width: none; }
+  .guide-select { display: block; margin: 10px 10px 0; padding: 10px; color: #075336; border: 1px solid #c8dbd3; border-radius: 8px; background: white; }
+  .guide-layout { padding: 10px; }
+  .guide-content section { padding: 12px; }
+  .guide-options button { font-size: 14px; padding: 9px; }
+  .guide-task { max-width: 100vw; width: 100%; max-height: 96dvh; margin-bottom: 0; border-radius: 16px 16px 0 0; }
+  .guide-task header, .guide-task footer { padding: 12px; }
+  .guide-task footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .guide-instructions { padding: 10px; font-size: 15px; }
+  .guide-instructions li button { padding: 9px; gap: 9px; }
+  .guide-task footer a { padding: 9px 11px; }
+}

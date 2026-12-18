@@ -13,9 +13,9 @@ import { entryComplexes } from '../permissions/entry-scope';
 import { allocationPermission, assertAllocationComplex } from '../vehicles/allocation-access';
 import { assembleFleetDocument, fleetDocumentContent, fleetDocumentMetadata, requireFleetFiles, saveFleetDocuments } from '../vehicles/fleet-documents';
 import { CloseFieldInspectionDto, FieldInspectionDto, ImportFieldInspectionDto } from './field-inspection.dto';
-import { excelKey, inspectionExcelDate, readInspectionWorkbook, inspectionExcelFileSize } from './field-inspection-excel';
-import { documentUrl, driveDocumentUrl } from '../common/utils/document-url';
-import { automaticExplanationsEnabled, createAutomaticExplanation, lockExceptionSource } from '../exception-explanations/explanation-automation';
+import { excelKey, inspectionExcelDate, readInspectionWorkbook } from './field-inspection-excel';
+import { documentUrl, httpsDocumentUrl } from '../common/utils/document-url';
+import { createAutomaticExplanation, lockExceptionSource } from '../exception-explanations/explanation-automation';
 
 const include = { documents: fleetDocumentMetadata, explanation: { select: { id: true, status: true } } };
 const classifications: Record<string, string> = { vanhanh: 'VAN_HANH', bdc1: 'BDC1', baoduongcap1: 'BDC1', khac: 'KHAC' };
@@ -58,13 +58,13 @@ export class FieldInspectionsService {
       this.db.vehicle.findMany({ where: { managementUnitId: { in: ids } }, select: { id: true, code: true, name: true, managementUnitId: true } }),
       this.db.agriculturalImplement.findMany({ where: { managementUnitId: { in: ids } }, select: { id: true, code: true, name: true, managementUnitId: true } }),
     ]);
-    return { units: mechanicalUnitOptions(units), automaticExplanations: automaticExplanationsEnabled(), assets: [...vehicles.map(row => ({ ...row, assetType: 'VEHICLE' })), ...equipment.map(row => ({ ...row, assetType: 'IMPLEMENT' }))] };
+    return { units: mechanicalUnitOptions(units), automaticExplanations: true, assets: [...vehicles.map(row => ({ ...row, assetType: 'VEHICLE' })), ...equipment.map(row => ({ ...row, assetType: 'IMPLEMENT' }))] };
   }
 
   async importExcel(file: Express.Multer.File | undefined, defaults: ImportFieldInspectionDto, actor: OperationalActor, preview: boolean) {
     this.permit(actor, 'import');
     this.permit(actor, 'create');
-    const source = defaults.sourceUrl ? await downloadDriveFile(defaults.sourceUrl, 'excel', inspectionExcelFileSize) : file;
+    const source = defaults.sourceUrl ? await downloadDriveFile(defaults.sourceUrl, 'excel') : file;
     const workbook = readInspectionWorkbook(source);
     const context = await this.context(actor);
     const units = new Map(context.units.filter(unit => !defaults.complexCode || unit.complexCode === defaults.complexCode).map(unit => [unit.id, unit]));
@@ -79,6 +79,8 @@ export class FieldInspectionsService {
     const now = new Date();
     const rows = workbook.rows.map(({ line, values }) => {
       const errors: string[] = [];
+      const fieldErrors: Record<string, string[]> = {};
+      const invalid = (fields: string[], message: string) => { errors.push(message); for (const field of fields) (fieldErrors[field] ||= []).push(message); };
       const typedUnit = excelKey(values.unit);
       const matchingCode = assets.get(codeKey(values.assetCode)) ?? [];
       const candidates = typedUnit ? matchingCode.filter(asset => {
@@ -87,19 +89,19 @@ export class FieldInspectionsService {
       }) : matchingCode;
       const asset = candidates.length === 1 ? candidates[0] : undefined;
       const unit = asset ? units.get(asset.managementUnitId) : undefined;
-      if (candidates.length > 1) errors.push('Mã MMTB có nhiều kết quả. Điền đúng tên hoặc mã đơn vị.');
-      else if (!asset) errors.push(matchingCode.length ? 'Đơn vị trong Excel không khớp đơn vị đang sử dụng xe/MMTB.' : 'Mã MMTB trống, không tồn tại hoặc ngoài phạm vi nhập.');
+      if (candidates.length > 1) invalid(['assetCode', 'unitName'], 'Mã MMTB có nhiều kết quả. Điền đúng tên hoặc mã đơn vị.');
+      else if (!asset) invalid(matchingCode.length ? ['unitName'] : ['assetCode'], matchingCode.length ? 'Đơn vị trong Excel không khớp đơn vị đang sử dụng xe/MMTB.' : 'Mã MMTB trống, không tồn tại hoặc ngoài phạm vi nhập.');
       const inspectedAt = inspectionExcelDate(values.inspectedAt, workbook.date1904);
-      if (!inspectedAt || new Date(inspectedAt) > now) errors.push('Thời gian phải là ngày hợp lệ và không ở tương lai.');
+      if (!inspectedAt || new Date(inspectedAt) > now) invalid(['inspectedAt'], 'Thời gian phải là ngày hợp lệ và không ở tương lai.');
       const classification = classifications[excelKey(values.classification)];
-      if (!classification) errors.push('Phân loại phải là Vận hành, BDC1 hoặc Khác.');
-      if (!text(values.description)) errors.push('Điền tóm tắt nội dung.');
+      if (!classification) invalid(['classification'], 'Phân loại phải là Vận hành, BDC1 hoặc Khác.');
+      if (!text(values.description)) invalid(['description'], 'Điền tóm tắt nội dung.');
       let documentUrls: string[] = [];
       try {
-        documentUrls = [...new Set(text(values.document).split(/\r?\n/).filter(url => url.trim()).map(actor.application === 'FLEET' ? driveDocumentUrl : documentUrl))];
+        documentUrls = [...new Set(text(values.document).split(/\r?\n/).filter(url => url.trim()).map(actor.application === 'FLEET' ? httpsDocumentUrl : documentUrl))];
         if (documentUrls.length) requireFleetFiles([], documentUrls);
       } catch {
-        errors.push('Tối đa 5 đường dẫn biên bản hoặc hình ảnh HTTP/HTTPS hợp lệ, mỗi đường dẫn một dòng.');
+        invalid(['documentUrls'], 'Tối đa 5 đường dẫn biên bản hoặc hình ảnh hợp lệ, mỗi đường dẫn một dòng. Với Fleet, dùng liên kết HTTPS.');
       }
       const dto = plainToInstance(FieldInspectionDto, { assetType: asset?.assetType, assetId: asset?.id, inspectedAt, classification,
         description: text(values.description), directResponsible: text(values.directResponsible),
@@ -109,12 +111,13 @@ export class FieldInspectionsService {
         const fieldNames: Record<string, string> = { description: 'Tóm tắt nội dung',
           directResponsible: 'Trách nhiệm trực tiếp', indirectResponsible1: 'Gián tiếp 1', indirectResponsible2: 'Gián tiếp 2', operationsManager: 'P.QLVH',
           notes: 'Ghi chú', documentUrls: 'Tệp biên bản' };
-        for (const field of validateSync(dto)) errors.push(`${fieldNames[field.property] || field.property} vượt giới hạn hoặc không hợp lệ.`);
+        for (const field of validateSync(dto)) invalid([field.property], `${fieldNames[field.property] || field.property} vượt giới hạn hoặc không hợp lệ.`);
       }
       return { line, assetCode: asset?.code || text(values.assetCode), assetName: asset?.name || text(values.assetName),
-        unitName: unit?.name || text(values.unit), unitId: unit?.id, dto, errors };
+        unitName: unit?.name || text(values.unit), unitId: unit?.id, dto, errors, fieldErrors, values: { ...values, unitName: values.unit, documentUrls: values.document },
+        columns: { ...workbook.columns, unitName: workbook.columns.unit, documentUrls: workbook.columns.document } };
     });
-    if (preview) return { sheet: workbook.sheet, rows: rows.map(({ unitId, dto, ...row }) => ({ ...row, ...dto })) };
+    if (preview) return { sheet: workbook.sheet, sourceHash: createHash('sha256').update(source.buffer).digest('hex'), rows: rows.map(({ unitId, dto, ...row }) => ({ ...row, ...dto })) };
     const invalid = rows.filter(row => row.errors.length);
     if (invalid.length) throw new BadRequestException(`Còn ${invalid.length} dòng cần sửa. Dòng ${invalid[0].line}: ${invalid[0].errors[0]}`);
     const sorted = [...rows].sort((a, b) => a.dto.assetType.localeCompare(b.dto.assetType) || a.dto.assetId - b.dto.assetId);
@@ -164,16 +167,23 @@ export class FieldInspectionsService {
     if (id !== null && !previous) throw new NotFoundException('Không có biên bản trong phạm vi được cấp.');
     if (previous && (previous.status !== 'OPEN' || previous.version !== dto.expectedVersion)) throw new ConflictException('Biên bản đã đóng hoặc đã thay đổi. Hãy mở lại trước khi sửa.');
     if (previous && (previous.vehicleId !== (dto.assetType === 'VEHICLE' ? dto.assetId : null) || previous.implementId !== (dto.assetType === 'IMPLEMENT' ? dto.assetId : null))) throw new BadRequestException('Biên bản đã lập phải giữ đúng xe được kiểm tra.');
-    const requestingExplanation = dto.requiresExplanation === true && !previous?.requiresExplanation;
-    if (requestingExplanation && !automaticExplanationsEnabled()) throw new BadRequestException('Chưa bật tự động lập phiếu giải trình.');
-    if (requestingExplanation && !allocationPermission(actor, 'exceptionExplanations', 'create'))
+    const requestingExplanation = !previous || dto.requiresExplanation === true && !previous.requiresExplanation;
+    if (requestingExplanation && (!allocationPermission(actor, 'exceptionExplanations', 'view') || !allocationPermission(actor, 'exceptionExplanations', 'create')))
       throw new ForbiddenException('Chưa được cấp quyền yêu cầu giải trình.');
     const linkedAlertId = previous?.alertEventId ?? dto.alertEventId;
     if (requestingExplanation && linkedAlertId) {
       if (!allocationPermission(actor, 'workExceptions', 'view')) throw new ForbiddenException('Chưa được cấp quyền xem ngoại lệ nguồn.');
       await lockExceptionSource(tx, linkedAlertId);
     }
-    if (!imported) await lockBorrowingAsset(tx, dto.assetType, dto.assetId);
+    const primary = dto.assetType + ':' + dto.assetId;
+    const extra = dto.additionalAssetKeys || [];
+    if (extra.length && (previous || extra.includes(primary))) throw new BadRequestException('Không lặp xe hoặc thay đổi danh sách xe sau khi lập biên bản.');
+    const keys = [primary, ...extra].map(key => {
+      const [type, id] = key.split(':');
+      return { assetType: type as 'VEHICLE' | 'IMPLEMENT', id: Number(id) };
+    });
+    if (!imported) for (const key of [...keys].sort((a, b) => a.assetType.localeCompare(b.assetType) || a.id - b.id))
+      await lockBorrowingAsset(tx, key.assetType, key.id);
     const asset = dto.assetType === 'VEHICLE' ? await tx.vehicle.findUnique({ where: { id: dto.assetId } }) : await tx.agriculturalImplement.findUnique({ where: { id: dto.assetId } });
     if (!asset) throw new NotFoundException('Không có xe/MMTB.');
     let sourceUnitId: number | undefined;
@@ -199,17 +209,26 @@ export class FieldInspectionsService {
     if (previous && dto.alertEventId !== undefined && dto.alertEventId !== previous.alertEventId) {
       throw new BadRequestException('Giữ nguyên ngoại lệ nguồn sau khi lập biên bản.');
     }
+    const assets = [{ ...keys[0], code: asset.code, name: asset.name }];
+    for (const key of keys.slice(1)) {
+      const where = { id: key.id, managementUnitId: unit.id };
+      const select = { code: true, name: true };
+      const other = key.assetType === 'VEHICLE' ? await tx.vehicle.findFirst({ where, select }) : await tx.agriculturalImplement.findFirst({ where, select });
+      if (!other) throw new BadRequestException('Các xe trong biên bản phải cùng xí nghiệp.');
+      assets.push({ ...key, ...other });
+    }
     const author = await tx.user.findUniqueOrThrow({ where: { id: actor.id }, select: { fullName: true, username: true } });
     const authorName = `${author.fullName} (${author.username})`;
-    const { documentUrls, expectedVersion, assetType, assetId, alertEventId, requiresExplanation, inspectedAt: dateText, dueAt: dueText, classification, conclusion: requestedConclusion, ...details } = dto;
+    const { additionalAssetKeys, documentUrls, expectedVersion, assetType, assetId, alertEventId, requiresExplanation, inspectedAt: dateText, dueAt: dueText, classification, conclusion: requestedConclusion, ...details } = dto;
     const documents = files.length || documentUrls?.length
       ? await saveFleetDocuments(tx, files, actor.id, 'Minh chứng kiểm tra hiện trường', documentUrls)
       : [];
     const dueAt = requestedDueAt ?? previous?.dueAt ?? null;
     const conclusion = requestedConclusion ?? previous?.conclusion ?? '';
     const previousDetails = (previous?.detailsJson as Prisma.JsonObject | undefined) ?? {};
-    const data = { inspectedAt, dueAt, classification, conclusion, requiresExplanation: !!(requiresExplanation || previous?.requiresExplanation), detailsJson: {
+    const data = { inspectedAt, dueAt, classification, conclusion, requiresExplanation: requestingExplanation || !!previous?.requiresExplanation, detailsJson: {
       ...previousDetails, ...Object.fromEntries(Object.entries(details).filter(([, value]) => value !== undefined)),
+      ...(extra.length ? { assets, assetSearch: assets.map(a => a.code + ' ' + a.name).join(' ') } : {}),
       ...(imported ? { importKey: imported.key } : {}),
     } as Prisma.InputJsonValue, updatedByName: authorName,
       events: [...(previous?.events as Prisma.JsonArray || []), { action: previous ? 'edit' : 'create', actorName: authorName, at: new Date().toISOString() }], documents: { connect: documents } };
@@ -225,21 +244,12 @@ export class FieldInspectionsService {
       if (row.explanation.status === 'CLOSED') throw new ConflictException('Phiếu giải trình của biên bản đã đóng sổ.');
       await tx.fleetExceptionExplanation.update({ where: { id: row.explanation.id }, data: { automatic: true, assignmentCheckedAt: null, version: { increment: 1 } } });
     } else if (requestingExplanation && !row.sharedExplanationId) {
-      const shared = linkedAlertId ? await tx.fleetExceptionExplanation.findFirst({
-        where: { alertEventId: linkedAlertId, managementUnitId: row.managementUnitId, status: { not: 'CLOSED' } },
-        select: { id: true },
-      }) : null;
-      if (shared) {
-        await tx.fleetExceptionExplanation.update({ where: { id: shared.id }, data: {
-          automatic: true, assignmentCheckedAt: null, version: { increment: 1 },
-        } });
-        row = await tx.fleetFieldInspection.update({ where: { id: row.id }, data: { sharedExplanationId: shared.id }, include });
-      } else {
-        await createAutomaticExplanation(tx, row);
-        row = await tx.fleetFieldInspection.findUniqueOrThrow({ where: { id: row.id }, include });
-      }
+      await createAutomaticExplanation(tx, row);
+      row = await tx.fleetFieldInspection.findUniqueOrThrow({ where: { id: row.id }, include });
+      if (!row.explanation) throw new ConflictException('Chưa tạo được phiếu giải trình của biên bản.');
     }
-    await tx.operationalAuditLog.create({ data: { entityType: row.vehicleId ? 'VEHICLE' : 'IMPLEMENT', entityId: dto.assetId, actorId: actor.id, action: previous ? 'FIELD_INSPECTION_EDIT' : 'FIELD_INSPECTION_CREATE', oldValue: previous ? JSON.parse(JSON.stringify(previous)) : {}, newValue: JSON.parse(JSON.stringify(row)), reason: imported ? 'Nhập Excel kiểm tra hiện trường' : 'Lập/cập nhật biên bản kiểm tra hiện trường' } });
+    const recorded = (row.detailsJson as { assets?: typeof assets }).assets || assets;
+    for (const item of recorded) await tx.operationalAuditLog.create({ data: { entityType: item.assetType, entityId: item.id, actorId: actor.id, action: previous ? 'FIELD_INSPECTION_EDIT' : 'FIELD_INSPECTION_CREATE', oldValue: previous ? JSON.parse(JSON.stringify(previous)) : {}, newValue: JSON.parse(JSON.stringify(row)), reason: imported ? 'Nhập Excel kiểm tra hiện trường' : 'Lập/cập nhật biên bản kiểm tra hiện trường' } });
     return row;
   }
 

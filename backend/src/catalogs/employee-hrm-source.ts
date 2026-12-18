@@ -12,10 +12,40 @@ export type HrmDirectory = {
 };
 export type HrmEmployee = {
   sourceId: string; code: string; fullName: string; companyCode: string; departmentCode: string | null;
-  position: string; status: string; phone: string; email: string; joinedDate: string;
+  sourceDepartmentId?: string; sourceDepartmentCode?: string; position: string; status: string; phone: string; email: string; joinedDate: string;
+  personnelGroup?: FleetPersonnelGroup;
 };
 
 export const hrmKey = (value: string) => value.normalize('NFC').trim().toLocaleLowerCase('vi-VN');
+export const hrmTitleKey = (value: string) => hrmKey(value).replace(/\s+/g, ' ');
+export const HRM_SETTING_PREFIXES = {
+  company: 'FLEET-HRM-COMPANY-', title: 'FLEET-HRM-TITLE-', department: 'FLEET-HRM-DEPARTMENT-', employee: 'FLEET-HRM-EMPLOYEE-',
+} as const;
+type FleetPersonnelGroup = 'DRIVING' | 'MECHANICAL' | 'PLANNING_KPI' | 'LEADERSHIP';
+const personnelKey = (value: string) => hrmKey(value).normalize('NFD').replace(/\p{M}/gu, '')
+  .replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, ' ').trim();
+const mobileMachine = '(?:xe|may (?:cay|keo|dao|ui|xuc|lu|nang|phun thuoc|thu hoach)|cau)';
+const machineOperation = new RegExp(`\\b(?:lai|van hanh|dieu khien) ${mobileMachine}\\b`);
+const machineMaintenance = new RegExp(`\\b(?:sua chua|bao tri|bao duong) ${mobileMachine}\\b`);
+
+export function fleetPersonnelGroup(position: string, department: string): FleetPersonnelGroup | undefined {
+  const title = personnelKey(position);
+  const unit = personnelKey(department);
+  const actualLeadership = /\b(?:ban lanh dao|ban (?:tong )?giam doc|hoi dong quan tri|hoi dong thanh vien)\b/;
+  const fleetUnit = /\b(?:co gioi|o to|ptvc|phuong tien van chuyen|doi xe|kho xe|doi van tai)\b/;
+  const fleetWork = /\b(?:co gioi|o to|ptvc|phuong tien van chuyen|may gam|mmtb|kho xe|doi xe|dieu xe|dieu do xe|cap nhien lieu xe|to xe|giao nhan van chuyen)\b/;
+  if (machineOperation.test(title) || /\b(?:tai xe|driver)\b/.test(title)) return 'DRIVING';
+  if (/\b(?:ke hoach|quan tri|qtsx|qtht)\b.*\bkpi\b|\bquan tri kpi\b/.test(title) ||
+    /\b(?:ke hoach|quan tri san xuat)\b.*\bkpi\b/.test(unit) ||
+    /\bke hoach (?:co gioi|xi nghiep|xn|nong truong|tong hop)\b/.test(title) ||
+    /\bke hoach\b/.test(title) && /\b(?:xi nghiep|nong truong|gnvc|bao tri sua chua|nha may co khi)\b/.test(unit) &&
+      !/\b(?:nhan su|an sinh|xay dung|vat tu|phien dich|chan nuoi)\b/.test(title)) return 'PLANNING_KPI';
+  if (fleetWork.test(title) || fleetUnit.test(unit) || machineMaintenance.test(title) ||
+    /\b(?:bao duong phuong tien|sua chua dong son|quan ly van tai|dieu phoi van tai)\b/.test(title)) return 'MECHANICAL';
+  if (actualLeadership.test(unit) || actualLeadership.test(title) || /\b(?:tong giam doc|chu tich)\b/.test(title) ||
+    /^(?:pho )?giam doc(?:$| (?:cong ty|khu lien hop|klh|xi nghiep)\b)/.test(title)) return 'LEADERSHIP';
+}
+
 const stringField = (value: unknown, length = 191) => typeof value === 'string' && value.trim().length <= length ? value.normalize('NFC').trim() : '';
 const isStringList = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string' && item.trim());
 const validDirectory = (rows: DirectoryItem[]) => Array.isArray(rows) && rows.every(row =>
@@ -66,7 +96,9 @@ function authorization(key: string, secret: string) {
   return 'JWTBear ' + token + '.' + createHmac('sha256', secret).update(token).digest('base64url');
 }
 
-export async function fetchHrmEmployees(directory: HrmDirectory, fetcher = fetch) {
+export async function fetchHrmEmployees(directory: HrmDirectory, fetcher = fetch, options?: {
+  titleOverrides?: ReadonlyMap<string, boolean>; includeAll?: boolean;
+}) {
   const { VE_PHEP_URL, VE_PHEP_API_KEY: key, VE_PHEP_SECRECT_KEY: secret } = process.env;
   let source: URL;
   try {
@@ -76,14 +108,14 @@ export async function fetchHrmEmployees(directory: HrmDirectory, fetcher = fetch
     throw new ServiceUnavailableException('Chưa cấu hình kết nối API nhân sự HRM trên máy chủ.');
   }
   const aliases = new Map(directory.aliases.map(row => [row.sourceId, row]));
-  const allowedEmployees = new Set(directory.scope.employeeCodes.map(hrmKey));
+  const departments = new Map(directory.departments.map(row => [row.code, row.name]));
   const seen = new Set<string>();
+  const excludedSourceIds = new Set<string>();
   const rows: HrmEmployee[] = [];
-  let scanned = 0, excludedNationality = 0, requestedPages = 0;
+  const allRows: HrmEmployee[] = [];
+  let scanned = 0, requestedPages = 0;
   const timeout = AbortSignal.timeout(240_000);
   for (const company of directory.scope.companies) {
-    const hrmCodes = company.hrmCodes && new Set(company.hrmCodes);
-    const departmentIds = company.departmentSourceIds && new Set(company.departmentSourceIds);
     let expected: number | undefined, received = 0;
     for (let page = 1; expected === undefined || received < expected; page++) {
       if (++requestedPages > 500) throw new BadGatewayException('Vượt giới hạn số trang HRM. Vui lòng xem trước lại.');
@@ -124,22 +156,25 @@ export async function fetchHrmEmployees(directory: HrmDirectory, fetcher = fetch
         const code = stringField(item.maNV);
         const departmentId = stringField(item.phongBanIdHrm, 64);
         const alias = aliases.get(departmentId);
-        const hrmCode = stringField(item.hrmCode);
-        const inScope = departmentIds ? departmentIds.has(departmentId) : alias?.active === false ? false : hrmCodes ? hrmCodes.has(hrmCode)
-          : allowedEmployees.has(hrmKey(code)) || !company.hrmPrefixes || company.hrmPrefixes.some(prefix => hrmCode === prefix || hrmCode.startsWith(prefix + '.'));
-        if (!inScope) continue;
-        if (hrmKey(stringField(item.quocTich, 80)) !== 'việt nam') { excludedNationality++; continue; }
+        const position = stringField(item.chucVu);
+        const personnelGroup = fleetPersonnelGroup(position, alias ? departments.get(alias.code) || '' : '');
+        const enabled = options?.titleOverrides?.get(hrmTitleKey(position)) ?? !!personnelGroup;
+        if (!enabled) excludedSourceIds.add(hrmKey(id));
+        if (!options?.includeAll && !enabled) continue;
         const email = stringField(item.email).toLowerCase();
         const phone = stringField(item.dienThoai, 40);
-        rows.push({
+        const row: HrmEmployee = {
           sourceId: id, code, fullName: stringField(item.name), companyCode: company.code,
-          departmentCode: alias?.active ? alias.code : null, position: stringField(item.chucVu), status,
+          departmentCode: alias?.active ? alias.code : null, sourceDepartmentId: departmentId, sourceDepartmentCode: stringField(item.phongBanHrm, 80),
+          position, status, personnelGroup,
           phone: /^\+?[\d ().-]{7,40}$/.test(phone) && /\d{6,}/.test(phone.replace(/\D/g, '')) ? phone : '',
           email: /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) ? email : '',
           joinedDate: joinedDate(item.ngayVaoLam),
-        });
+        };
+        if (enabled) rows.push(row);
+        if (options?.includeAll) allRows.push(row);
       }
     }
   }
-  return { rows, scanned, excludedNationality };
+  return { rows, scanned, excludedSourceIds, allRows };
 }

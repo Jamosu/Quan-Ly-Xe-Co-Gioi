@@ -635,7 +635,7 @@ export const FleetHistoryPage: React.FC<{ singleVehicle?: boolean }> = ({ single
                         <th className="px-4 py-2.5">Đơn vị</th>
                         <th className="px-4 py-2.5">Nhóm</th>
                         <th className="px-4 py-2.5">Trạng thái</th>
-                        <th className="px-4 py-2.5 text-right">Tác vụ</th>
+                        <th className="px-4 py-2.5 text-center">Tác vụ</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -656,7 +656,7 @@ export const FleetHistoryPage: React.FC<{ singleVehicle?: boolean }> = ({ single
                             <td className="px-4 py-2.5">
                               <Badge variant={statusInfo.variant} size="sm">{statusInfo.label}</Badge>
                             </td>
-                            <td className="px-4 py-2.5 text-right">
+                            <td className="px-4 py-2.5 text-center">
                               <button
                                 type="button"
                                 onClick={e => { e.stopPropagation(); chooseVehicle(String(profileId(v))); }}

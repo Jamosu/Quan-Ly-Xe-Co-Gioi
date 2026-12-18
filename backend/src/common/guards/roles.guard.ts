@@ -1,3 +1,4 @@
+import { hasAdministrationGrant } from '../../permissions/administration';
 import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Role } from '@prisma/client';
@@ -5,6 +6,7 @@ import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 import { entryPermission } from '../../permissions/entry-scope';
 import { permitsFleetProfileDelete } from '../../permissions/permission-catalog';
+import { DAILY_DIARY_WORKFLOW } from '../utils/daily-diary-workflow';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -21,6 +23,10 @@ export class RolesGuard implements CanActivate {
     }
 
     const request = context.switchToHttp().getRequest();
+    if (hasAdministrationGrant(request)) return true;
+    if (!DAILY_DIARY_WORKFLOW.driverEntry && request.user?.role === Role.DRIVER && /^\/api\/daily-reports(?:\/|\?|$)/.test(request.originalUrl || request.url || '')) {
+      throw new ForbiddenException('Giai đoạn hiện tại nhật ký do đơn vị nhập; tài xế chỉ nhận công việc.');
+    }
     const cancelReportExport = /^\/api\/dashboard\/dispatch-report\/exports\/[^/?]+(?:\?.*)?$/.test(request.originalUrl || request.url || '');
     if (request.method === 'DELETE' && !cancelReportExport && !permitsFleetProfileDelete(request.user, request.originalUrl || request.url || '', request.method) && (request.user?.role !== Role.SUPER_ADMIN || String(request.user.code || '').startsWith('QLTH-'))) {
       throw new ForbiddenException('Chỉ Admin được xóa dữ liệu. Nhân sự quản lý được ngưng hoạt động và thay thế nhân sự.');

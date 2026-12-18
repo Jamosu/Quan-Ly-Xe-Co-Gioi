@@ -22,7 +22,9 @@ const transferSelect = {
 const borrowingSelect = {
   ...listSelect, code: true, purpose: true, assetSnapshot: true, startAt: true, endAt: true, returnedAt: true, receivedAt: true,
 } satisfies Prisma.FleetBorrowingSelect;
-const transferKind = (kind: string): Exclude<EnterpriseHistoryKind, 'BORROWING'> => kind === 'INITIAL_ALLOCATION' ? 'ALLOCATION' : kind === 'ADMIN_BASELINE' ? kind : 'TRANSFER';
+const transferKinds = { ALLOCATION: 'INITIAL_ALLOCATION', TRANSFER: 'TRANSFER', RECALL: 'RECALL' } as const;
+const transferKind = (kind: string): Exclude<EnterpriseHistoryKind, 'BORROWING'> =>
+  kind === 'INITIAL_ALLOCATION' ? 'ALLOCATION' : kind === 'RECALL' ? 'RECALL' : 'TRANSFER';
 const midnight = (date: string) => new Date(date + 'T00:00:00+07:00');
 const nextDay = (date: Date) => new Date(date.getTime() + 86400000);
 
@@ -101,20 +103,19 @@ export class EnterpriseFleetHistoryService {
       ],
     };
 
-    const [allocation, transfer, borrowing, baseline] = await Promise.all([
-      transferScope ? this.db.fleetTransfer.count({ where: { ...transferWhere, kind: 'INITIAL_ALLOCATION' } }) : 0,
-      transferScope ? this.db.fleetTransfer.count({ where: { ...transferWhere, kind: { in: ['TRANSFER', 'RECALL'] } } }) : 0,
+    const [allocation, transfer, recall, borrowing] = await Promise.all([
+      transferScope ? this.db.fleetTransfer.count({ where: { ...transferWhere, kind: transferKinds.ALLOCATION } }) : 0,
+      transferScope ? this.db.fleetTransfer.count({ where: { ...transferWhere, kind: transferKinds.TRANSFER } }) : 0,
+      transferScope ? this.db.fleetTransfer.count({ where: { ...transferWhere, kind: transferKinds.RECALL } }) : 0,
       canReadBorrowings ? this.db.fleetBorrowing.count({ where: borrowingWhere }) : 0,
-      transferScope ? this.db.fleetTransfer.count({ where: { ...transferWhere, kind: 'ADMIN_BASELINE' } }) : 0,
     ]);
-    const counts = { ALLOCATION: allocation, TRANSFER: transfer, BORROWING: borrowing, ADMIN_BASELINE: baseline };
-    const total = filter.kind ? counts[filter.kind] : allocation + transfer + borrowing + baseline;
+    const counts = { ALLOCATION: allocation, TRANSFER: transfer, RECALL: recall, BORROWING: borrowing };
+    const total = filter.kind ? counts[filter.kind] : allocation + transfer + recall + borrowing;
     const offset = (filter.page - 1) * filter.limit;
     const orderBy = [{ createdAt: filter.sortDirection }, { id: filter.sortDirection }];
-    const transferRowsCount = filter.kind === 'BORROWING' ? 0 : filter.kind === 'ALLOCATION' ? allocation : filter.kind === 'TRANSFER' ? transfer : filter.kind === 'ADMIN_BASELINE' ? baseline : allocation + transfer + baseline;
+    const transferRowsCount = filter.kind === 'BORROWING' ? 0 : filter.kind ? counts[filter.kind] : allocation + transfer + recall;
     const borrowingRowsCount = filter.kind && filter.kind !== 'BORROWING' ? 0 : borrowing;
-    const transferKinds = filter.kind === 'ALLOCATION' ? ['INITIAL_ALLOCATION'] :
-      filter.kind === 'TRANSFER' ? ['TRANSFER', 'RECALL'] : filter.kind === 'ADMIN_BASELINE' ? ['ADMIN_BASELINE'] : ['INITIAL_ALLOCATION', 'TRANSFER', 'RECALL', 'ADMIN_BASELINE'];
+    const selectedTransferKinds = filter.kind && filter.kind !== 'BORROWING' ? [transferKinds[filter.kind]] : Object.values(transferKinds);
     const mixed = transferRowsCount > 0 && borrowingRowsCount > 0;
 
     const [transferRows, borrowingRows]: [
@@ -122,7 +123,7 @@ export class EnterpriseFleetHistoryService {
       Prisma.FleetBorrowingGetPayload<{ select: typeof borrowingSelect }>[],
     ] = offset >= total ? [[], []] : await Promise.all([
       transferRowsCount ? this.db.fleetTransfer.findMany({
-        where: { ...transferWhere, kind: { in: transferKinds } }, select: transferSelect, orderBy,
+        where: { ...transferWhere, kind: { in: selectedTransferKinds } }, select: transferSelect, orderBy,
         skip: mixed ? 0 : offset, take: mixed ? Math.min(offset + filter.limit, transferRowsCount) : filter.limit,
       }) : [],
       borrowingRowsCount ? this.db.fleetBorrowing.findMany({

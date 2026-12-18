@@ -703,6 +703,8 @@ enum WorkPauseReason {
 // ==========================================
 
 model User {
+  workLocationProposals WorkLocationProposal[] @relation("WorkLocationProposer")
+  workLocationReviews WorkLocationProposal[] @relation("WorkLocationReviewer")
   dataContacts FleetDataContact[] @relation("FleetContactUser")
   assignedDataContacts FleetDataContact[] @relation("FleetContactAssigner")
   enterpriseId String?
@@ -728,6 +730,7 @@ model User {
   fleetReportsUpdated FleetDailyReport[] @relation("FleetReportEditor")
   fleetReportsConfirmed FleetDailyReport[] @relation("FleetReportReviewer")
   permissionGroupId Int?
+  personalAccess FleetAccountPermission?
   permissionGroup FleetPermissionGroup? @relation(fields: [permissionGroupId], references: [id], onDelete: Restrict)
   supervisedDriverTeams DriverManagementUnit[] @relation("DriverTeamSupervisor")
   createdBorrowings FleetBorrowing[] @relation("BorrowingCreator")
@@ -831,6 +834,15 @@ model User {
   @@index([employmentStatus])
   @@index([currentShiftStatus])
   @@map("users")
+}
+
+model FleetAccountPermission {
+  userId Int @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  groupId Int
+  permissions Json
+  revision Int @default(1)
+  @@map("fleet_account_permissions")
 }
 
 model FleetPermissionGroup {
@@ -1593,6 +1605,8 @@ model FleetExceptionExplanation {
   version Int @default(0)
   createdById Int?
   automatic Boolean @default(false)
+  diaryDossier Boolean @default(false)
+  resolution Json?
   recipientId Int?
   assignmentCheckedAt DateTime?
   createdByName String @db.VarChar(191)
@@ -1602,10 +1616,12 @@ model FleetExceptionExplanation {
   inspection FleetFieldInspection? @relation(fields: [inspectionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   linkedInspections FleetFieldInspection[] @relation("SharedInspectionExplanation")
   alertEvent AlertEvent? @relation(fields: [alertEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  linkedAlerts AlertEvent[] @relation("SharedAlertExplanation")
   managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   implement AgriculturalImplement? @relation(fields: [implementId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   documents FleetDocument[] @relation("ExplanationDocuments")
+  recalls FleetTransfer[]
 
   @@index([complexCode, status, createdAt])
   @@index([managementUnitId, status])
@@ -1708,6 +1724,8 @@ model FleetDocumentChunk {
 }
 
 model FleetTransfer {
+  exceptionExplanationId Int?
+  exceptionExplanation FleetExceptionExplanation? @relation(fields: [exceptionExplanationId], references: [id], onDelete: Restrict)
   workflowVersion Int @default(0)
   workflow Json?
   complexCode String?
@@ -1753,6 +1771,7 @@ model FleetTransfer {
   createdBy User                  @relation(fields: [createdById], references: [id], onDelete: Restrict)
 
   @@index([vehicleId, stage])
+  @@index([exceptionExplanationId, stage])
   @@index([implementId, stage])
   @@index([toUnitId, stage])
   @@index([createdAt])
@@ -2460,6 +2479,8 @@ model GpsGeofenceSpeedState {
 
 model AlertEvent {
   explanation FleetExceptionExplanation?
+  sharedExplanationId Int?
+  sharedExplanation FleetExceptionExplanation? @relation("SharedAlertExplanation", fields: [sharedExplanationId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "alert_events_shared_explanation_fk")
   explanationClosedAt DateTime?
   explanationRearmedAt DateTime?
   fieldInspections FleetFieldInspection[]
@@ -2519,6 +2540,7 @@ model AlertEvent {
   @@index([vehicleId])
   @@index([implementId])
   @@index([driverId])
+  @@index([sharedExplanationId], map: "alert_events_shared_explanation_idx")
   @@map("alert_events")
 }
 
@@ -2566,6 +2588,7 @@ model DriverProfile {
 }
 
 model DriverManagementUnit {
+  workLocationProposals WorkLocationProposal[]
   dataContacts FleetDataContact[]
   explanations FleetExceptionExplanation[]
   fieldInspections FleetFieldInspection[]
@@ -2592,6 +2615,10 @@ model DriverManagementUnit {
   parentId    Int?
   mainDepotId Int?
   responsibleEmployeeId Int?
+  enterpriseCatalogId String? @unique @db.VarChar(191)
+  regionCatalogId String? @db.VarChar(191)
+  enterpriseCatalog CatalogItem? @relation("MechanicalEnterprise", fields: [enterpriseCatalogId], references: [id], onDelete: Restrict)
+  regionCatalog CatalogItem? @relation("MechanicalRegion", fields: [regionCatalogId], references: [id], onDelete: Restrict)
   status      DriverManagementUnitStatus @default(ACTIVE)
   description String?                    @db.Text
   managerName  String?
@@ -2622,6 +2649,7 @@ model DriverManagementUnit {
   @@index([parentId])
   @@index([mainDepotId])
   @@index([responsibleEmployeeId])
+  @@index([regionCatalogId])
   @@map("driver_management_units")
 }
 
@@ -3194,7 +3222,32 @@ model FleetWorkPlan {
   @@map("fleet_work_plans")
 }
 
+model WorkLocationProposal {
+  id Int @id @default(autoincrement())
+  managementUnitId Int
+  name String @db.VarChar(191)
+  normalizedKey String @unique @db.VarChar(64)
+  status String @default("PENDING") @db.VarChar(16)
+  detailsJson Json
+  historyJson Json
+  createdById Int
+  reviewedById Int?
+  reviewedAt DateTime?
+  reason String? @db.Text
+  approvedLocationId Int?
+  version Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  managementUnit DriverManagementUnit @relation(fields: [managementUnitId], references: [id], onDelete: Restrict)
+  createdBy User @relation("WorkLocationProposer", fields: [createdById], references: [id], onDelete: Restrict)
+  reviewedBy User? @relation("WorkLocationReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  approvedLocation OperationalLocation? @relation(fields: [approvedLocationId], references: [id], onDelete: Restrict)
+  @@index([managementUnitId, status])
+  @@map("work_location_proposals")
+}
+
 model FleetWorkBatch {
+  workLocationId String? @db.VarChar(191)
   planId Int?
   planItemKey String? @db.VarChar(36)
   acceptanceJson Json?
@@ -3245,6 +3298,7 @@ model FleetWorkSchedule {
 }
 
 model FleetWorkAssignment {
+  workLocationId String? @db.VarChar(191)
   batchId Int?
   continuationOfId Int?
   batch FleetWorkBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
@@ -3412,6 +3466,7 @@ model WorkEvidence {
 }
 
 model OperationalLocation {
+  approvedProposals WorkLocationProposal[]
   id              Int                     @id @default(autoincrement())
   code            String                  @unique
   name            String
@@ -3588,9 +3643,12 @@ enum CatalogType {
   GPS_VEHICLE_ICON
   RENTAL_CONTRACTOR
   MMTB_CODE
+  WORK_UNIT
 }
 
 model CatalogItem {
+  mechanicalUnits DriverManagementUnit[] @relation("MechanicalEnterprise")
+  mechanicalRegionUnits DriverManagementUnit[] @relation("MechanicalRegion")
   enterpriseAccounts User[] @relation("EnterpriseAccounts")
   enterprisePlans FleetWorkPlan[] @relation("PlanRequestingEnterprise")
   hrmEmployeeLinks EmployeeHrmLink[]
@@ -3673,6 +3731,8 @@ model EmployeeRecord {
   farm                  String?
   team                  String?
   position              String?
+  softwareRole          String   @default("EMPLOYEE") @db.VarChar(16)
+  isFleetDriver         Boolean  @default(false)
   isTeamLeader          Boolean  @default(false)
   licenseClass          String?
   licenseNumber         String?
@@ -3702,11 +3762,23 @@ model EmployeeRecord {
   @@map("employees")
 }
 
+model EmployeeHrmDirectorySnapshot {
+  id         Int      @id
+  version    String
+  directory  Json
+  people     Json
+  savedAt    DateTime @default(now())
+
+  @@map("employee_hrm_directory_snapshots")
+}
+
 model EmployeeHrmLink {
   employeeId   Int      @id
   sourceId     String   @unique @db.VarChar(64)
   companyId    Int?
   departmentId String?
+  lastSyncedAt DateTime?
+  sourceStatus String? @db.VarChar(80)
   employee     EmployeeRecord @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   company      CompanyEntity? @relation(fields: [companyId], references: [id], onDelete: Restrict)
   department   CatalogItem? @relation(fields: [departmentId], references: [id], onDelete: Restrict)

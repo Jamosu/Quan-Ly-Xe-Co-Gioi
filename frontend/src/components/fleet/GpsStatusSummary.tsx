@@ -2,7 +2,7 @@ import React from 'react';
 import './gpsTable.css';
 import { Radio } from 'lucide-react';
 import type { GpsVehicle } from '../../api/gpsApi';
-import { gpsTrackMotion as gpsMotion, gpsMotionStyles, tracksolidStates } from '../../utils/gpsPresentation';
+import { gpsMotion, gpsMotionStyles, tracksolidStates } from '../../utils/gpsPresentation';
 
 // These views receive linked vehicles only. Historical events keep their own type and timestamp.
 export function GpsStatusSummary({ vehicles, loading }: { vehicles: GpsVehicle[]; loading: boolean }) {

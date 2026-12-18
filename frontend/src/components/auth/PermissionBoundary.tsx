@@ -1,13 +1,25 @@
+import { isWorkshopTicketPath, REPAIR_STAFF_GROUP, WORKSHOP_TICKET_TRACKING_ENABLED } from "../../../../backend/src/permissions/permission-catalog";
 import { ReactNode, useEffect } from "react";
-import { Navigate, useLocation } from "react-router-dom";
+import { Navigate, useLocation, useMatch } from "react-router-dom";
 import { useAppStore } from "../../store/useAppStore";
 import { canUsePath, usePermissions } from "../../store/usePermissions";
 import { Button } from "../common/Button";
+import { reportScreenVisit, screenVisitPath } from "../../api/client";
 
-export function PermissionBoundary({ children }: { children: ReactNode }) {
+function ScreenVisit({ path }: { path: string }) {
+  useEffect(() => {
+    // Let route redirects and StrictMode's initial cleanup settle before recording a visit.
+    const timer = window.setTimeout(() => { void reportScreenVisit(path).catch(() => undefined); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [path]);
+  return null;
+}
+
+export function PermissionBoundary({ children, recordVisits }: { children: ReactNode; recordVisits?: boolean }) {
   const userId = String(useAppStore((s) => s.currentUser?.id));
   const { access, error, load, userId: loadedId } = usePermissions();
   const { pathname, search } = useLocation();
+  const dashboard = useMatch('/dashboard');
   useEffect(() => {
     void load(userId);
     const refresh = () => void load(userId);
@@ -33,19 +45,22 @@ export function PermissionBoundary({ children }: { children: ReactNode }) {
     );
   const params = new URLSearchParams(search);
   const transferId = params.get('transferId');
+  if (!dashboard && !WORKSHOP_TICKET_TRACKING_ENABLED && (isWorkshopTicketPath(pathname) || access.groupCode === REPAIR_STAFF_GROUP)) {
+    const profile = ['/doi-xe/ho-so-xe', '/doi-xe/xe-thue'].find(path => canUsePath(path));
+    if (profile) return <Navigate to={profile} replace />;
+    return <div role="status" className="rounded-xl border bg-white p-6">Màn hình phiếu sửa chữa và bảo dưỡng đang tạm ẩn.</div>;
+  }
   if (pathname === '/doi-xe/ho-so-xe/bien-dong' && params.has('vehicleId') && canUsePath('/bao-cao/lich-su-xe'))
     return <Navigate to={'/bao-cao/lich-su-xe' + search} replace />;
   if (pathname === '/doi-xe/lich-su-phan-xe')
     return <Navigate to={'/doi-xe/lich-su' + search} replace />;
   if (pathname === '/doi-xe/phan-xe' && transferId && /^\d+$/.test(transferId) && canUsePath('/doi-xe/lich-su'))
     return <Navigate to={'/doi-xe/lich-su' + search} replace />;
-  if (!canUsePath(pathname)) {
+  const permissionPath = pathname === '/danh-muc/co-cau-don-vi' ? pathname + search : pathname;
+  if (!canUsePath(permissionPath)) {
     if (pathname === '/doi-xe/lich-su' && !transferId && /^[1-9]\d*$/.test(params.get('vehicleId') || '') &&
         canUsePath('/doi-xe/ho-so-xe/bien-dong'))
       return <Navigate to={'/doi-xe/ho-so-xe/bien-dong' + search} replace />;
-    const landing = pathname === '/dashboard' &&
-      ['/doi-xe/ho-so-xe', '/doi-xe/xe-thue', '/workplace', '/nhap-bao-cao-ngay'].find(path => canUsePath(path));
-    if (landing) return <Navigate to={landing} replace />;
     return (
       <div role="alert" className="rounded-xl border bg-white p-6">
         <h1 className="text-lg font-bold">Chưa được cấp quyền màn hình</h1>
@@ -55,5 +70,5 @@ export function PermissionBoundary({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  return <>{children}</>;
+  return <>{children}{recordVisits && <ScreenVisit path={screenVisitPath(pathname, search)} />}</>;
 }

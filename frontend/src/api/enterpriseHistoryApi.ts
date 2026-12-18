@@ -2,7 +2,7 @@ import { apiClient } from './client';
 import type { AllocationContext, AllocationRecord } from './allocationWorkflowApi';
 import type { FleetTransfer } from './fleetTransfersApi';
 
-export type EnterpriseHistoryKind = 'ALLOCATION' | 'TRANSFER' | 'BORROWING' | 'ADMIN_BASELINE';
+export type EnterpriseHistoryKind = 'ALLOCATION' | 'TRANSFER' | 'RECALL' | 'BORROWING';
 
 export interface EnterpriseHistoryRow {
   id: string;

@@ -3,6 +3,16 @@ import { Reflector } from '@nestjs/core';
 import { Role } from '@prisma/client';
 import { RolesGuard } from './roles.guard';
 
+it('temporarily blocks every driver diary route while preserving work viewing and acknowledgement', () => {
+  const guard = new RolesGuard({ getAllAndOverride: () => undefined } as unknown as Reflector);
+  const context = (path: string, method = 'GET') => ({ getHandler: () => null, getClass: () => null, switchToHttp: () => ({ getRequest: () => ({ method, originalUrl: path, user: { role: Role.DRIVER } }) }) } as unknown as ExecutionContext);
+  for (const [path, method] of [['/api/daily-reports?date=2026-12-10', 'GET'], ['/api/daily-reports', 'POST'], ['/api/daily-reports/1/submit', 'POST'], ['/api/daily-reports/activity', 'POST'], ['/api/daily-reports/assignments', 'GET']]) {
+    expect(() => guard.canActivate(context(path, method))).toThrow('đơn vị nhập');
+  }
+  expect(guard.canActivate(context('/api/fleet-work/mine'))).toBe(true);
+  expect(guard.canActivate(context('/api/fleet-work/1/acknowledge', 'POST'))).toBe(true);
+});
+
 it('delegates only fleet profile deletion to a saved active group grant', () => {
   const guard = new RolesGuard({ getAllAndOverride: (key: string) => key === 'roles' ? [Role.SUPER_ADMIN, Role.FARM_MANAGER] : undefined } as unknown as Reflector);
   const actor = { role: Role.FARM_MANAGER, application: 'FLEET', permissionGroupId: 15, permissionGroup: { isActive: true, permissions: { fleet: ['view', 'delete'] } } };

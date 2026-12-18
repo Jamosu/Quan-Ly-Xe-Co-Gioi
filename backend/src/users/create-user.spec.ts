@@ -4,7 +4,7 @@ import { UsersService } from './users.service';
 
 describe('Create an account from an employee', () => {
   const dto = { employeeRecordId: 94, code: 'QLTH-CG-001', username: 'cg.sample', password: 'sample-only', fullName: 'Tên gửi từ trình duyệt', role: Role.SUPER_ADMIN, unit: Unit.KOUN_MOM };
-  const employee = { id: 94, fullName: 'Tên trong danh mục', phone: '0900000001', email: 'employee@example.com', complex: 'KOUN_MOM', status: 'Đang làm việc' };
+  const employee = { id: 94, fullName: 'Tên trong danh mục', phone: '0900000001', email: 'employee@example.com', complex: 'KOUN_MOM', status: 'Đang làm việc', softwareRole: 'A03' };
   function fixture(value = employee) {
     const tx = {
       user: { create: jest.fn().mockResolvedValue({ id: 10 }), findFirst: jest.fn().mockResolvedValue(null) },
@@ -24,6 +24,11 @@ describe('Create an account from an employee', () => {
   it('rejects employees without email before writing an account', async () => {
     const f = fixture({ ...employee, email: '' });
     await expect(f.service.create(dto)).rejects.toThrow('email hợp lệ');
+    expect(f.tx.user.create).not.toHaveBeenCalled();
+  });
+  it('requires an employee software role before writing an account', async () => {
+    const f = fixture({ ...employee, softwareRole: 'EMPLOYEE' });
+    await expect(f.service.create(dto)).rejects.toThrow('Phân vai trò phần mềm');
     expect(f.tx.user.create).not.toHaveBeenCalled();
   });
   it('rejects employees with an existing Fleet account', async () => {

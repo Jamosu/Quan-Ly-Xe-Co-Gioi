@@ -71,13 +71,14 @@ export function BrdOperationalSummary({ date, managementUnitId }: { date?: strin
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const phone = usePhoneLayout();
-  const [progressOpen, setProgressOpen] = useState(false);
+  const [progressOpen, setProgressOpen] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const today = date || reportToday();
   const sections = workplaceSections(canUseScreen, access?.groupCode);
   const hasProgress = sections.activity || sections.batches || sections.compliance || sections.fuel || sections.productivity;
-  const allowedOps = canUseScreen('workplace') && (hasProgress || sections.exceptions || sections.explanations);
+  const hasIssues = sections.exceptions || sections.explanations;
+  const allowedOps = canUseScreen('workplace') && (hasProgress || hasIssues);
 
   useEffect(() => {
     const refresh = () => setRevision(v => v + 1);
@@ -157,8 +158,7 @@ export function BrdOperationalSummary({ date, managementUnitId }: { date?: strin
     <>
     {error && <p role="alert" className="brd-ops-error">{error}</p>}
     {!data && !error && <p role="status" className="text-sm text-slate-500">Đang tải tổng hợp hôm nay…</p>}
-    {(sections.journal || sections.exceptions || sections.explanations) && <div className="workplace-sections">
-      {sections.journal && <section className="workplace-panel" aria-labelledby="workplace-journal">
+    {sections.journal && <section className="workplace-panel" aria-labelledby="workplace-journal">
         <header className="workplace-section-heading">
           <div><ClipboardList size={18} aria-hidden="true" /><h2 id="workplace-journal">Nhật ký</h2></div>
         </header>
@@ -194,7 +194,11 @@ export function BrdOperationalSummary({ date, managementUnitId }: { date?: strin
         )}
       </section>}
 
-      {(sections.exceptions || sections.explanations) && <section className="workplace-panel" aria-labelledby="workplace-exceptions">
+    {(hasIssues || (data && hasProgress)) && <section
+      className="workplace-panel workplace-overview"
+      aria-label={data && hasProgress ? 'Vận hành hôm nay' : undefined}
+    >
+      {hasIssues && <section className="workplace-issues" aria-labelledby="workplace-exceptions">
         <header className="workplace-section-heading">
           <div><AlertTriangle size={18} aria-hidden="true" /><h2 id="workplace-exceptions">{sections.exceptions ? 'Ngoại lệ cần xử lý' : 'Giải trình ngoại lệ'}</h2></div>
         </header>
@@ -204,11 +208,9 @@ export function BrdOperationalSummary({ date, managementUnitId }: { date?: strin
             { id: 'review', label: 'Cần đối chiếu', value: openExceptions.length - violationCount, color: '#d9992d', onSelect: () => toggle('reviews'), selected: expanded === 'reviews' },
           ]} />
         </div>}
-        {sections.explanations && <div className="workplace-panel-footer">
-          <button type="button" className="brd-ops-link" disabled={!data} aria-expanded={expanded === 'explanations'} onClick={() => toggle('explanations')}>
-            Giải trình chưa đóng <b>{fmt(data ? openExplanations.length : null)}</b>
-          </button>
-        </div>}
+        {sections.explanations && <button type="button" className="brd-ops-link workplace-explanation-link" disabled={!data} aria-expanded={expanded === 'explanations'} onClick={() => toggle('explanations')}>
+          Giải trình chưa đóng <b>{fmt(data ? openExplanations.length : null)}</b><ArrowUpRight size={14} aria-hidden="true" />
+        </button>}
 
         {data && (expanded === 'violations' || expanded === 'reviews' || expanded === 'explanations') && (
           <div className="min-w-0">
@@ -233,14 +235,14 @@ export function BrdOperationalSummary({ date, managementUnitId }: { date?: strin
           </div>
         )}
       </section>}
-    </div>}
 
-    {data && hasProgress && <details open={!phone || progressOpen} onToggle={event => { if (phone && event.target === event.currentTarget) setProgressOpen(event.currentTarget.open); }} className="workplace-progress">
+    {data && hasProgress && <>
+    <details open={!phone || progressOpen} onToggle={event => { if (phone && event.target === event.currentTarget) setProgressOpen(event.currentTarget.open); }} className="workplace-progress">
       <summary>
         <span><Activity size={18} aria-hidden="true" /> Tiến độ công việc</span>
         {sections.batches && <span className="workplace-progress-count">{fmt(activeBatches.length)} đợt chưa đóng</span>}
       </summary>
-      <section className="brd-ops" aria-label="Vận hành hôm nay">
+      <div className="brd-ops">
         <header className="workplace-section-heading">
           <div><h2>Vận hành hôm nay</h2></div>
           {canUseScreen('operationalReports') && canUsePath('/bao-cao/hieu-qua-van-hanh') && (
@@ -265,51 +267,26 @@ export function BrdOperationalSummary({ date, managementUnitId }: { date?: strin
           Chưa có tình trạng vận hành được xác nhận cho ngày {today.split('-').reverse().join('/')} trong phạm vi đang xem.
         </p>
       )}
-      <div className="brd-ops-state-grid">
+      <div className="workplace-states">
         {reportedStates.map(item => (
-          <div
-            key={item.key}
-            className="brd-ops-state-card"
-            style={{ borderColor: activityStateColors[item.key] }}
-          >
-            <span
-              className="brd-ops-state-dot"
-              style={{ background: activityStateColors[item.key] }}
-            />
-            <span className="brd-ops-state-label">{activityStateLabels[item.key]}</span>
-            <b className="brd-ops-state-count" style={{ color: activityStateColors[item.key] }}>
-              {totalReported > 0 ? fmt(item.count) : '—'}
-            </b>
-            {totalReported > 0 && (
-              <span className="brd-ops-state-pct">{pct(item.count / totalReported * 100)}</span>
-            )}
+          <div key={item.key}>
+            <span>{activityStateLabels[item.key]}</span>
+            <span aria-hidden="true" className="workplace-meter">
+              {totalReported > 0 && <span style={{ background: activityStateColors[item.key], width: item.count / totalReported * 100 + '%' }} />}
+            </span>
+            <b>{totalReported > 0 ? fmt(item.count) : '—'}</b>
+            {totalReported > 0 && <span>{pct(item.count / totalReported * 100)}</span>}
           </div>
         ))}
-        <div className="brd-ops-state-card" style={{ borderColor: '#f59e0b' }}>
-          <span className="brd-ops-state-dot" style={{ background: '#f59e0b' }} />
-          <span className="brd-ops-state-label">Xe chưa có nhật ký xác nhận</span>
-          <b className="brd-ops-state-count" style={{ color: '#a16207' }}>{fmt(unreported)}</b>
-        </div>
       </div>
-
-      {/* Stacked bar chart tỷ lệ trực quan */}
-      {data && totalReported > 0 && (
-        <div className="brd-ops-bar-track" title="Phân bố trạng thái ngày">
-          {reportedStates.map(item =>
-            item.count > 0 ? (
-              <div
-                key={item.key}
-                title={`${activityStateLabels[item.key]}: ${item.count}`}
-                style={{
-                  width: `${(item.count / totalReported) * 100}%`,
-                  background: activityStateColors[item.key],
-                }}
-              />
-            ) : null,
-          )}
-        </div>
-      )}
       </>}
+      </div>
+    </details>
+
+    <div className="brd-ops workplace-reports">
+      {sections.activity && <div className="workplace-missing">
+        <span>Xe chưa có nhật ký xác nhận</span><b>{fmt(unreported)}</b>
+      </div>}
 
       {(sections.activity || sections.fuel || sections.productivity) && <div className="brd-ops-kpi-grid">
         {/* Giờ làm việc */}
@@ -482,8 +459,9 @@ export function BrdOperationalSummary({ date, managementUnitId }: { date?: strin
       )}
 
       {sections.batches && <DashboardWorkBatches batches={activeBatches} date={today} defaultExpanded />}
-      </section>
-    </details>}
+    </div>
+    </>}
+    </section>}
     </>
   );
 }

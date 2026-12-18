@@ -1,18 +1,23 @@
 import { apiClient } from './client';
-export interface StandardContext { complexes: string[]; vehicleTypes: { id: number; name: string; allowedWorkItems: { id: string }[] }[]; jobs: { id: string; code: string; name: string }[] }
+export interface StandardContext { complexes: string[]; vehicleTypes: { id: number; name: string; allowedWorkItems: { id: string }[] }[]; jobs: { id: string; code: string; name: string; parentCode?: string | null; parentName?: string | null; metadataJson?: { targetUnit?: string } | null }[] }
 export interface RequestingEnterprise { id: string; code: string; name: string; complexCode: string }
 export interface OperationUnit { code?: string; level?: 'OWNER' | 'TEAM'; parentId?: number | null; id: number; name: string; complexCode: string }
-export interface PlanItem { key: string; title: string; jobId: string; workLocation: string; targetQuantity: number | null; outputUnit: string; startDate: string; expectedEndDate?: string; notes?: string }
+export interface PlanItem { dateFormatErrors?: Partial<Record<'startDate' | 'expectedEndDate', string>>; key: string; title: string; jobId: string; workLocation: string; workLocationId?: string; proposeWorkLocation?: boolean; targetQuantity: number | null; outputUnit: string; startDate: string; expectedEndDate?: string; notes?: string }
+export interface PlanLocation { id: string; code: string; name: string; label: string; farmName: string }
 export interface PlanningUnit extends OperationUnit { mechanicalHead: { id: number; fullName: string } | null; planners: { id: number; fullName: string }[] }
 export interface WorkPlanBatch extends Omit<PlanItem, 'key' | 'jobId' | 'expectedEndDate' | 'notes'> {
   id: number;
   planItemKey: string | null;
+  closedAt?: string | null;
   version: number;
   expectedEndDate: string | null;
   notes: string | null;
-  acceptanceJson: Record<string, string | number> | null;
+  acceptedQuantity?: number;
+  assignmentCount?: number;
+  completedDate?: string | null;
+  displayStatus?: 'PENDING_ASSIGNMENT' | 'ASSIGNED' | 'COMPLETED';
 }
-export interface WorkPlan { displayStatus?: 'DRAFT' | 'IN_REVIEW' | 'WORK_CREATED' | 'COMPLETED'; displayCode?: string; isMechanicalReviewer?: boolean; id: number; title: string; createdAt?: string; requestingUnitId?: number | null; requestingEnterpriseId?: string | null; requestingEnterprise?: { id: string; name: string } | null; managementUnitId: number; version: number; extractionStatus: string; sourceUrl?: string | null; sourceFileName: string | null; extractedText: string; reviewNotes: string; itemsJson: PlanItem[]; managementUnit: { name: string }; requestingUnit: { name: string }; createdBy?: { fullName: string }; batches: WorkPlanBatch[] }
+export interface WorkPlan { displayStatus?: 'DRAFT' | 'IN_REVIEW' | 'WORK_CREATED' | 'COMPLETED'; displayCode?: string; isMechanicalReviewer?: boolean; canEditDraft?: boolean; manualEntry?: boolean; id: number; title: string; createdAt?: string; updatedAt?: string; updatedBy?: { fullName: string } | null; lastEditedAt?: string | null; requestingUnitId?: number | null; requestingEnterpriseId?: string | null; requestingEnterprise?: { id: string; name: string } | null; managementUnitId: number; version: number; extractionStatus: string; sourceUrl?: string | null; sourceFileName: string | null; hasSourceFile?: boolean; extractedText: string; reviewNotes: string; itemsJson: PlanItem[]; managementUnit: { name: string }; requestingUnit: { name: string }; createdBy?: { fullName: string }; batches: WorkPlanBatch[] }
 export interface DayReport { id: number; clientRequestId: string; managementUnitId: number; assetKey: string; reportDate: string; activity: string; reason: string; status: string; version: number; snapshotJson: Record<string, string>; createdBy?: { fullName: string } }
 export interface DayContext { units: OperationUnit[]; assets: { assetKey: string; code: string; name: string; managementUnitId: number }[]; windows: ReportWindow[]; reports: DayReport[] }
 export interface ReportWindow { id: number; assetKey: string; managementUnitId: number; reportDate: string; expiresAt: string; reason: string; revokedAt?: string; createdBy?: { fullName: string } }
@@ -57,17 +62,19 @@ export interface DataContact { createdAt?: string; id: number; managementUnitId:
 export const BC08_DECISION_LABELS: Record<string, string> = {
   AGREED: 'Đồng ý đề xuất', ADJUSTED: 'Điều chỉnh đề xuất', DIRECT: 'Quyết định trực tiếp',
   REJECTED: 'Từ chối đề xuất', UNRECORDED: 'Chưa ghi quyết định', ADMIN_BASELINE: 'Nháp ban đầu',
+  SIGNED: 'Đã ghi chứng từ ký',
 };
 
 export interface Insights { unitOptions?: OperationUnit[]; productivityByAsset: { assetKey: string; code: string; operator: string; jobName: string; outputUnit: string; quantity: number; hours: number; norm: number | null; actualProductivity: number | null; attainment: number | null }[]; contactCompliance: { id: number; userId: number; name: string; managementUnitId: number; contactRole: string; sourceCode?: string; delegatesContactId?: number | null; effectiveFrom: string; effectiveTo: string | null; revokedAt: string | null; compliance: ComplianceTotals }[]; unassignedDays: number; missingBasisDays?: number; registry: { assetKey: string; code: string; name: string; vehicleTypeId?: number | null; status?: string; gpsImei?: string | null; vehicleType: string; assetGroup: string | null; frameNumber?: string | null; powerHp?: string | null; unitId: number | null; allocationId: number | null; allocationBasis: string }[]; compliance: ComplianceTotals; unitSummary: (OperationUnit & { total: number; working: number; states: Record<string, number>; compliance: ComplianceTotals })[]; daily: InsightDay[]; from: string; to: string; units: OperationUnit[]; states: Record<string, number>; officialCount: number; pendingCount: number; hours: number; standardFuel: number; receivedFuel: number; usage: InsightUsage[]; productivity: { vehicleTypeId: number | null; vehicleTypeName: string; jobId: string; jobName: string; outputUnit: string; quantity: number; hours: number; actualProductivity: number | null; norm: number | null; fuelTolerancePercent: number | null; fuelDifferencePercent: number | null; fuelOverTolerance: boolean | null; attainment: number | null; standardFuel: number; receivedFuel: number }[]; demand: { id: number; unitId: number; vehicleTypeId: number; vehicleTypeName: string; quantity: number; fulfilled: number; stage: string; responseHours: number | null; linkedTransfers: number[]; linkedBorrowings?: string[] }[]; decisionCounts?: Record<string, number>; decisions: { id: number; kind: string; stage: string; assetCode: string; proposedUnitId: number | null; decidedUnitId: number | null; requestId: number | null; effectiveAt: string | null; decisionDate?: string; result?: string }[]; note: string }
 const unwrap = <T,>(r: { data: { data?: T } }) => (r.data.data ?? r.data) as T;
 export const fleetOperationsApi = {
-  plans: async (signal?: AbortSignal) => unwrap<WorkPlan[]>(await apiClient.get('/fleet-work-plans', { signal })),
+  plans: async (signal?: AbortSignal, params?: { from?: string; to?: string; includeUnfinished?: '1'; planCode?: string; planTitle?: string; executionUnitId?: number }) => unwrap<WorkPlan[]>(await apiClient.get('/fleet-work-plans', { signal, params })),
   plan: async (id: number, signal?: AbortSignal) => unwrap<WorkPlan>(await apiClient.get(`/fleet-work-plans/${id}`, { signal })),
+  planLocations: async (managementUnitId: number, signal?: AbortSignal) => unwrap<PlanLocation[]>(await apiClient.get('/fleet-work-plans/locations', { params: { managementUnitId }, signal })),
   planContext: async (signal?: AbortSignal) => unwrap<{ requestingEnterprises: RequestingEnterprise[]; requestingUnits: OperationUnit[]; executingUnits: (OperationUnit & { code: string })[]; planningUnits: PlanningUnit[]; jobs: StandardContext['jobs'] }>(await apiClient.get('/fleet-work-plans/context', { signal })),
   previewPlan: async (file: File, signal?: AbortSignal) => {
     const form = new FormData(); form.append('file', file);
-    return unwrap<{ items: (PlanItem & { sourceRow?: number; quantityInput?: string })[] }>(await apiClient.postForm('/fleet-work-plans/preview', form, { signal }));
+    return unwrap<{ items: (PlanItem & { sourceRow?: number; quantityInput?: string })[]; sheetName: string }>(await apiClient.postForm('/fleet-work-plans/preview', form, { signal }));
   },
   uploadPlan: async (data: Record<string, string>, file?: File) => {
     const path = '/fleet-work-plans';
@@ -81,7 +88,7 @@ export const fleetOperationsApi = {
   savePlanItems: async (row: WorkPlan, items: PlanItem[], reason: string) => unwrap<WorkPlan>(await apiClient.put(`/fleet-work-plans/${row.id}/items`, { expectedVersion: row.version, items, reason })),
   sendPlan: async (row: WorkPlan, items: PlanItem[], reason: string) => unwrap<WorkPlan>(await apiClient.put(`/fleet-work-plans/${row.id}/send`, { expectedVersion: row.version, items, reason })),
   reviewPlan: async (row: WorkPlan, items: PlanItem[], reason: string) => unwrap<WorkPlan>(await apiClient.put(`/fleet-work-plans/${row.id}/review`, { expectedVersion: row.version, items, reason })),
-  acceptance: async (row: WorkPlan['batches'][number], action: string, reason: string, quantity?: number) => unwrap<unknown>(await apiClient.post(`/fleet-work-plans/batches/${row.id}/acceptance`, { expectedVersion: row.version, action, reason, quantity })),
+  returnPlan: async (row: WorkPlan, reason: string) => unwrap<WorkPlan>(await apiClient.put(`/fleet-work-plans/${row.id}/return`, { expectedVersion: row.version, reason })),
   dayContext: async (date: string, managementUnitId?: number) => unwrap<DayContext>(await apiClient.get('/daily-reports/activity/context', { params: { date, managementUnitId } })),
   windows: async (date: string, managementUnitId?: number) => unwrap<ReportWindow[]>(await apiClient.get('/daily-reports/windows/list', { params: { date, managementUnitId } })),
   openWindow: async (data: Record<string, unknown>) => unwrap<ReportWindow>(await apiClient.post('/daily-reports/windows', data)),

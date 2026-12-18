@@ -1,99 +1,152 @@
-import { SelectText } from '../../components/common/SelectText';
+import { showExcelImportError } from '../../utils/excelImport';
 import { useState } from 'react';
-import { dailyReportsApi, type DailyContext } from '../../api/dailyReportsApi';
+import { dailyReportsApi, type DailyContext, type DailyEntry } from '../../api/dailyReportsApi';
+import { matchingWorkLocations } from '../../api/workLocationsApi';
 import { apiErrorMessage } from '../../api/apiError';
 import { Button } from '../../components/common/Button';
+import { ImportReviewTable } from '../../components/common/ImportReview';
 import { Modal } from '../../components/common/Modal';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
-import type { DailyForm, DailyReportCreateState } from '../../utils/dailyReportForm';
-import { mapDailyImportRow, parseDailyReportSheet } from '../../utils/dailyReportImport';
+import { SelectText } from '../../components/common/SelectText';
+import { dailyPayload, dateInMonth } from '../../utils/dailyReportForm';
+import {
+  completeDailyReportReferences, dailyImportFields, diaryReferenceSheetNames, downloadDailyReportTemplate,
+  mapDailyImportRow, parseDailyReportSheet,
+} from '../../utils/dailyReportImport';
 import { readExcelFile } from '../../utils/excelFile';
-import { dailyDuplicateKey } from '../../utils/dailyReportDuplicates';
+import type { ImportReviewRow, ImportReviewSource } from '../../utils/importFeedback';
 
-export function DailyReportImport({ month, initialUnit, units, onClose, onImport }: {
+const fields = dailyImportFields.map(field => ({
+  key: field.key, label: field.label,
+  aliases: field.key === 'workDate' ? ['ngày'] : field.key === 'teamLeaderName' ? ['đội trưởng'] : [],
+}));
+
+export function DailyReportImport({ month, initialUnit, units, onClose, onSaved }: {
   month: string;
   initialUnit: string;
   units: DailyContext['units'];
   onClose: () => void;
-  onImport: (unitId: string, imported: NonNullable<DailyReportCreateState['imported']>) => void;
+  onSaved: (unitId: string, reports: DailyEntry[]) => void;
 }) {
-  const [unit, setUnit] = useState(units.some(item => String(item.id) === initialUnit) ? initialUnit : '');
-  const [file, setFile] = useState<File | null>(null);
-  const [sheets, setSheets] = useState<string[]>([]), [sheet, setSheet] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const [preview, setPreview] = useState<Array<{ row: DailyForm; line: number; issues: string[]; warnings?: string[] }>>([]), [outsideMonth, setOutsideMonth] = useState(0), [start, setStart] = useState(1);
-  const selectFile = async (next?: File) => {
-    if (!next) return; setBusy(true); setError(''); setPreview([]); setFile(next); setSheets([]); setSheet('');
-    try { const book = await readExcelFile(next, { maxMegabytes: 100, bookSheets: true }); setSheets(book.SheetNames); setSheet(book.SheetNames[0] || ''); }
-    catch (e) { setError(apiErrorMessage(e)); } finally { setBusy(false); }
-  };
-  const inspect = async () => {
-    if (!file || !sheet || !unit || busy) return; setBusy(true); setError(''); setPreview([]);
+  const [unit, setUnit] = useState(units.some(item => String(item.id) === initialUnit) ? initialUnit : units.length === 1 ? String(units[0].id) : '');
+  const [file, setFile] = useState<File>();
+  const [sheets, setSheets] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [review, setReview] = useState<{ rows: ImportReviewRow[]; source: ImportReviewSource; proposalLines?: Set<number>; canConfirm?: boolean }>();
+
+  const processSheet = async (sourceFile: File, sheet: string, approvedLines = new Set<number>()) => {
+    setReview(undefined);
+    const book = await readExcelFile(sourceFile, { sheets: sheet });
+    const parsed = parseDailyReportSheet(book.Sheets[sheet], month, !!book.Workbook?.WBProps?.date1904, true);
+    if (!parsed.rows.length) throw new Error('Tệp chưa có dòng nhật ký để nhập.');
+    const contexts = new Map<string, DailyContext>();
+    const dates = [...new Set(parsed.rows.filter(row => row.date.startsWith(month)).map(row => row.date))];
+    let locationChoices: DailyContext['workLocationChoices'];
+    for (const date of dates.length ? dates : [dateInMonth(month)]) {
+      const refs = await dailyReportsApi.context(date, Number(unit), undefined, !contexts.size);
+      if (!contexts.size) locationChoices = refs.workLocationChoices;
+      contexts.set(date, { ...refs, workLocationChoices: locationChoices });
+    }
+    const result = parsed.rows.map(source => ({
+      source, ...mapDailyImportRow({ ...source, date: source.date.startsWith(month) ? source.date : '' },
+        contexts.get(source.date) || { units: [], assets: [], jobs: [] }, month, unit),
+    }));
+    const rows: ImportReviewRow[] = result.map(item => ({
+      line: item.source.line, columns: parsed.columns, values: item.source.values, errors: item.issues, fieldErrors: item.fieldErrors,
+    }));
+    const hasBlockingErrors = rows.some(row => row.errors.length);
+    let invalidLocation = false;
+    const proposalLines = new Set<number>(), confirmedLines = new Set<number>();
+    if (locationChoices) for (const [index, item] of result.entries()) {
+      const name = item.row.workLocation;
+      if (!name || !item.row.reportDate) continue;
+      const matches = matchingWorkLocations(name, locationChoices);
+      if (matches.length === 1) continue;
+      const canPropose = matches.length === 0 && name.length <= 191;
+      if (canPropose && approvedLines.has(item.source.line)) { confirmedLines.add(item.source.line); continue; }
+      if (canPropose) proposalLines.add(item.source.line);
+      else invalidLocation = true;
+      const message = matches.length ? 'Vị trí trùng tên. Chọn đúng lô/thửa kèm tên trang trại trong sheet Vị trí.'
+        : canPropose ? 'Vị trí chưa có trong danh mục. Chọn vị trí hiện có hoặc xác nhận gửi đề xuất.' : 'Tên vị trí đề xuất tối đa 191 ký tự.';
+      rows[index].errors.push(message);
+      (rows[index].fieldErrors!.workLocation ||= []).push(message);
+    }
+    const source: ImportReviewSource = { file: sourceFile, sheet, completeWorkbook: errorBook =>
+      completeDailyReportReferences(errorBook, [...contexts.values()], sheet, parsed.columns, rows.map(row => row.line)) };
+    if (rows.some(row => row.errors.length)) {
+      setReview({ rows, source, proposalLines, canConfirm: proposalLines.size > 0 && !hasBlockingErrors && !invalidLocation });
+      return;
+    }
+
+    const payload = await Promise.all(result.map(async item => {
+      const { line, date, values } = item.source;
+      const key = JSON.stringify({ sheet, unit, line, date, values });
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)));
+      hash[6] = (hash[6] & 15) | 64; hash[8] = (hash[8] & 63) | 128;
+      const hex = [...hash.slice(0, 16)].map(value => value.toString(16).padStart(2, '0')).join('');
+      item.row.clientRequestId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+      return { ...dailyPayload(item.row, false), ...(confirmedLines.has(line) ? { proposeWorkLocation: true } : {}) };
+    }));
     try {
-      const book = await readExcelFile(file, { maxMegabytes: 100, sheets: sheet });
-      const parsed = parseDailyReportSheet(book.Sheets[sheet], month, !!book.Workbook?.WBProps?.date1904);
-      if (!parsed.rows.length) throw new Error(`Không có dòng báo cáo thuộc tháng ${month} trong sheet đã chọn.`);
-      const contexts = new Map<string, Awaited<ReturnType<typeof dailyReportsApi.context>>>();
-      const existing = new Map<string, Awaited<ReturnType<typeof dailyReportsApi.duplicates>>>();
-      for (const date of [...new Set(parsed.rows.map(row => row.date).filter(Boolean))]) {
-        const [refs, duplicates] = await Promise.all([dailyReportsApi.context(date, Number(unit)), dailyReportsApi.duplicates(date, Number(unit))]);
-        contexts.set(date, refs); existing.set(date, duplicates);
-      }
-      const result = await Promise.all(parsed.rows.map(async source => {
-        const mapped = mapDailyImportRow(source, contexts.get(source.date) || { units: [], assets: [], jobs: [] }, month, unit);
-        const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ sheet, unit, line: source.line, date: source.date, values: source.values }))));
-        hash[6] = (hash[6] & 15) | 64; hash[8] = (hash[8] & 63) | 128;
-        const hex = [...hash.slice(0, 16)].map(value => value.toString(16).padStart(2, '0')).join('');
-        mapped.row.clientRequestId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-        return { ...mapped, line: source.line };
-      }));
-      const groups = new Map<string, number[]>();
-      for (const item of result) { const key = dailyDuplicateKey(item.row); if (key) groups.set(key, [...(groups.get(key) || []), item.line]); }
-      setPreview(result.map(item => {
-        const key = dailyDuplicateKey(item.row), warnings: string[] = [];
-        const lines = key ? (groups.get(key) || []).filter(line => line !== item.line) : [];
-        if (lines.length) warnings.push(`Cảnh báo trùng ngày, nhân sự và xe/MMTB với dòng Excel ${lines.join(', ')}.`);
-        const duplicates = key ? (existing.get(item.row.reportDate) || []).filter(row => dailyDuplicateKey({ ...row, managementUnitId: unit }) === key) : [];
-        if (duplicates.length) warnings.push(`Đã có ${duplicates.length} báo cáo cùng ngày, nhân sự và xe/MMTB trong dữ liệu đã lưu.`);
-        return { ...item, warnings };
-      })); setOutsideMonth(parsed.outsideMonth); setStart(1);
-    } catch (e) { setError(apiErrorMessage(e)); } finally { setBusy(false); }
+      onSaved(unit, await dailyReportsApi.saveBatch({ month, importSource: 'EXTERNAL_EXCEL', rows: payload }));
+    } catch (failure) {
+      const message = apiErrorMessage(failure);
+      const detail = (failure as { response?: { data?: { error?: { line?: number; fieldErrors?: Record<string, string[]> } } } }).response?.data?.error;
+      const failed = detail?.line ? rows[detail.line - 1] : undefined;
+      if (!failed) throw failure;
+      failed.errors = [message];
+      failed.fieldErrors = detail?.fieldErrors;
+      setReview({ rows, source });
+    }
   };
-  const selected = preview.slice(start - 1, start + 49), problems = selected.filter(item => item.issues.length);
+  const run = async (operation: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true); setError('');
+    try { await operation(); } catch (failure) { setError(showExcelImportError(apiErrorMessage(failure))); }
+    finally { setBusy(false); }
+  };
+  const importFile = async (next: File) => {
+    setFile(undefined); setSheets([]); setReview(undefined);
+    const { SheetNames } = await readExcelFile(next, { bookSheets: true });
+    const available = SheetNames.filter(name => !diaryReferenceSheetNames.has(name) && !name.startsWith('_Fleet'));
+    const preferred = available.includes('Nhật ký') ? 'Nhật ký' : available.length === 1 ? available[0] : undefined;
+    if (preferred) await processSheet(next, preferred);
+    else if (available.length) { setFile(next); setSheets(available); }
+    else throw new Error('Không tìm thấy sheet nhật ký để nhập.');
+  };
   const close = () => { if (!busy) onClose(); };
-  const applyRows = () => onImport(unit, {
-    rows: selected.map(item => item.row),
-    notice: `Đã đưa ${selected.length} dòng của sheet ${sheet} vào bảng kiểm tra (${start}–${Math.min(preview.length, start + 49)}/${preview.length}). ${problems.length ? `${problems.length} dòng cần sửa trước khi lưu.` : 'Dữ liệu chưa được lưu.'}`,
-  });
-  return <Modal isOpen onClose={close} title="Nhập báo cáo ngày từ Excel" subtitle={`Tháng ${month.slice(5)}/${month.slice(0, 4)}`} size="xl" footer={<>
-    <Button variant="outline" disabled={busy} onClick={close}>Đóng</Button>
-    {!!preview.length && <Button disabled={busy || !selected.length} onClick={applyRows}>Đưa {selected.length} dòng vào bảng kiểm tra</Button>}
-  </>}>
-      <div className="space-y-3">
-        <label className="block text-sm font-semibold">Đơn vị / Xí nghiệp
-          <SearchableSelect ariaLabel="Đơn vị nhập Excel" appearance="form" className="mt-1" heightClass="min-h-11" value={unit} emptyValue="" placeholder="Chọn đơn vị / Xí nghiệp" disabled={busy || !units.length} options={units.map(item => ({ value: String(item.id), label: item.name, subLabel: item.code }))} onChange={value => { setUnit(value); setPreview([]); }} />
-        </label>
-        {!units.length && <p className="text-sm text-slate-600">Không có đơn vị trong phạm vi nhập báo cáo.</p>}
-        <label className="block text-sm font-semibold">
-          Tệp Excel báo cáo ngày
-          <input
-            type="file"
-            accept=".xlsx,.xls"
-            disabled={busy || !unit}
-            aria-describedby="daily-report-excel-formats"
-            className="mt-1 block min-h-11 w-full rounded-lg border p-2 font-normal file:mr-3 file:rounded-md file:border-0 file:bg-emerald-50 file:px-3 file:py-1 file:font-semibold file:text-emerald-800 disabled:opacity-50"
-            onChange={event => void selectFile(event.currentTarget.files?.[0])}
-          />
-        </label>
-        <p id="daily-report-excel-formats" className="text-sm text-slate-600">Hỗ trợ .xlsx và .xls, tối đa 100 MB.</p>
-        {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
-        {!!sheets.length && <><label className="block text-sm font-semibold">Sheet báo cáo<SelectText aria-label="Sheet báo cáo Excel" disabled={busy} className="mt-1 min-h-11 w-full rounded-lg border bg-white p-2 text-base" value={sheet} onChange={value => { setSheet(value); setPreview([]); setError(''); }}><option value="">Chọn sheet</option>{sheets.map(name => <option key={name}>{name}</option>)}</SelectText></label>
-        <Button variant="outline" disabled={busy || !sheet || !unit} onClick={() => void inspect()}>Kiểm tra Excel</Button></>}
-        {busy && <p role="status" className="text-sm text-slate-600">Đang đọc và đối chiếu…</p>}
-        {!!preview.length && <><p className="text-sm">{preview.length} dòng được kiểm tra{preview.some(item => !item.row.reportDate) ? ` (gồm ${preview.filter(item => !item.row.reportDate).length} dòng chưa xác định ngày)` : ' trong tháng'} · {outsideMonth} dòng ngoài tháng không được chọn. Không nhập cột Số giờ thực tế của mẫu cũ; đồng hồ và nhiên liệu định mức được tính lại khi lưu.</p>
-          <label className="block text-sm font-semibold">Bắt đầu từ dòng dữ liệu<input aria-label="Bắt đầu từ dòng dữ liệu" type="number" min={1} max={preview.length} className="mt-1 min-h-11 w-full rounded-lg border p-2 text-base" value={start} onChange={event => setStart(Math.max(1, Math.min(preview.length, Number(event.target.value) || 1)))} /></label>
-          <p className="text-sm">Đang chọn {start}–{Math.min(preview.length, start + 49)} · {problems.length} dòng cần kiểm tra. Ngày nhập vẫn theo thời hạn D+3; dữ liệu chưa được ghi.</p>
-          <div className="max-h-64 space-y-2 overflow-auto rounded-lg border p-3 text-sm">{selected.map(item => <div key={item.row.clientRequestId} className={item.issues.length ? 'text-rose-800' : item.warnings?.length ? 'text-amber-800' : 'text-emerald-800'}><b>Dòng Excel {item.line}</b> · {item.row.reportDate || 'Thiếu ngày'} · {item.issues.length ? item.issues.join(' ') : 'Đã khớp mã xe, công việc và đội trưởng.'}{item.warnings?.map(warning => <p key={warning}>{warning}</p>)}</div>)}</div>
-        </>}
-      </div>
-    </Modal>;
+  const canConfirmLocations = review?.canConfirm === true;
+  return <Modal isOpen onClose={close} title="Nhập báo cáo ngày từ Excel" subtitle={`Tháng ${month.slice(5)}/${month.slice(0, 4)}`} size={review ? 'xl' : 'md'}
+    footer={<>
+      <Button variant="outline" disabled={busy} onClick={close}>Đóng</Button>
+      {canConfirmLocations && review?.source.sheet && <Button disabled={busy} onClick={() =>
+        void run(() => processSheet(review.source.file, review.source.sheet!, review.proposalLines))}>Xác nhận lưu và gửi đề xuất</Button>}
+    </>}>
+    <div className="space-y-3">
+      <Button variant="outline" disabled={busy || !unit} onClick={() => void run(async () =>
+        downloadDailyReportTemplate(await dailyReportsApi.context(dateInMonth(month), Number(unit), undefined, true)))}>Tải mẫu Excel nhật ký</Button>
+      <label className="block text-sm font-semibold">Đơn vị / Xí nghiệp
+        <SearchableSelect ariaLabel="Đơn vị nhập Excel" appearance="form" className="mt-1" heightClass="min-h-11" value={unit} emptyValue=""
+          placeholder="Chọn đơn vị / Xí nghiệp" disabled={busy || !units.length} options={units.map(item => ({ value: String(item.id), label: item.name, searchText: item.code }))}
+          onChange={value => { setUnit(value); setReview(undefined); setSheets([]); setError(''); }} />
+      </label>
+      <label className="block text-sm font-semibold">Tệp Excel báo cáo ngày
+        <input type="file" accept=".xlsx,.xls" disabled={busy || !unit} aria-describedby="daily-report-excel-formats"
+          className="mt-1 block min-h-11 w-full rounded-lg border p-2 text-base font-normal"
+          onChange={event => { const selected = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (selected) void run(() => importFile(selected)); }} />
+      </label>
+      <p id="daily-report-excel-formats" className="text-xs text-slate-600">Excel .xlsx hoặc .xls, tối đa 10 MB. Ngày dd/mm/yyyy. Chỉ tự lưu nháp dữ liệu hợp lệ, không lưu tệp.</p>
+      {!!sheets.length && file && <label className="block text-sm font-semibold">Chọn sheet cần nhập
+        <SelectText aria-label="Sheet báo cáo Excel" disabled={busy} className="mt-1 min-h-11 w-full rounded-lg border bg-white p-2" value=""
+          onChange={name => { if (name) void run(() => processSheet(file, name)); }}>
+          <option value="">Chọn sheet</option>{sheets.map(name => <option key={name}>{name}</option>)}
+        </SelectText>
+      </label>}
+      {busy && <p role="status">Đang kiểm tra và nhập tệp…</p>}
+      {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
+      {canConfirmLocations && <p className="text-sm text-slate-700">Xác nhận để lưu nhật ký và gửi vị trí mới chờ duyệt.</p>}
+      {review && <ImportReviewTable sources={[review.source]} rows={review.rows} expanded={!!review.proposalLines?.size} busy={busy} fields={fields} filename="Ket_qua_kiem_tra_nhat_ky.xlsx" />}
+    </div>
+  </Modal>;
 }

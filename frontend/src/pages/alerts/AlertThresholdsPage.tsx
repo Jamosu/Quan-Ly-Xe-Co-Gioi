@@ -1,3 +1,4 @@
+import { canUseScreen, usePermissions } from '../../store/usePermissions';
 import { SelectText } from '../../components/common/SelectText';
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '../../api/client';
@@ -34,8 +35,12 @@ export const AlertThresholdsPage: React.FC<{ fleetCatalog?: boolean; embedded?: 
   const [selectedRule, setSelectedRule] = useState<AlertRuleItem | null>(null);
   const [readOnly, setReadOnly] = useState(true);
   const [saving, setSaving] = useState(false);
-  const canEdit = canEditCatalog(currentUser);
-  const canDelete = isCatalogAdmin(currentUser);
+  const access = usePermissions(s => s.access);
+  const delegated = fleetCatalog && !!access?.groupId && access.isActive;
+  const canEdit = canEditCatalog(currentUser) || delegated && canUseScreen('gpsRuleCatalog','edit');
+  const canCreate = canEditCatalog(currentUser) || delegated && canUseScreen('gpsRuleCatalog','create');
+  const canDelete = isCatalogAdmin(currentUser) || delegated && canUseScreen('gpsRuleCatalog','delete');
+  const canSave = selectedRule?.id ? canEdit : canCreate;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -56,7 +61,7 @@ export const AlertThresholdsPage: React.FC<{ fleetCatalog?: boolean; embedded?: 
   }, [load]);
 
   const updateRule = async (id: number, patch: Partial<Pick<AlertRuleItem, 'status' | 'severity' | 'configJson' | 'name' | 'description'>>) => {
-    if (!canEdit || saving) return;
+    if (!canSave || saving) return;
     setSaving(true);
     setError('');
     try {
@@ -76,7 +81,7 @@ export const AlertThresholdsPage: React.FC<{ fleetCatalog?: boolean; embedded?: 
     { key: 'threshold', title: 'Ngưỡng cấu hình', render: (row) => row.configJson?.thresholdValue != null ? `${row.configJson.thresholdValue} ${row.configJson.metricUnit || ''}` : row.code === 'GPS_OVERSPEED' ? 'Theo dữ liệu nguồn' : row.category === 'MAINTENANCE' ? 'Theo định mức bảo dưỡng' : 'Chưa thiết lập' },
     { key: 'status', title: 'Trạng thái', align: 'center', width: '130px', render: (row) => <span className={`inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${row.status === 'ACTIVE' ? 'border-emerald-200 bg-emerald-100 text-emerald-800' : row.status === 'DRAFT' ? 'border-amber-200 bg-amber-100 text-amber-800' : 'border-slate-200 bg-slate-100 text-slate-600'}`}>{{ ACTIVE: 'Đang bật', DRAFT: 'Nháp', DISABLED: 'Đã tắt' }[row.status]}</span> },
     { key: 'user', title: 'User', align: 'center', width: '70px', render: (row) => <AuditUserPopover createdDate="—" createdUser="—" updatedDate={row.updatedAt} updatedUser={row.updatedBy?.fullName || '—'} /> },
-    { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: (row) => <TableRowActions onView={() => { setReadOnly(true); setSelectedRule(row); }} onEdit={() => { setReadOnly(false); setSelectedRule(row); }} onDelete={canDelete ? () => { if (window.confirm(`Xóa quy tắc "${row.name}"?`)) void apiClient.delete(`/alerts/rules/${row.id}`).then(load).catch((err) => setError(err.response?.data?.message || 'Không xóa được quy tắc.')); } : undefined} disabledEdit={!canEdit} /> },
+    { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: (row) => <TableRowActions requireAdminToDelete={false} onView={() => { setReadOnly(true); setSelectedRule(row); }} onEdit={() => { setReadOnly(false); setSelectedRule(row); }} onDelete={canDelete ? () => { if (window.confirm(`Xóa quy tắc "${row.name}"?`)) void apiClient.delete(`/alerts/rules/${row.id}`).then(load).catch((err) => setError(err.response?.data?.message || 'Không xóa được quy tắc.')); } : undefined} disabledEdit={!canEdit} /> },
   ];
 
   const statusTabs = [
@@ -92,16 +97,16 @@ export const AlertThresholdsPage: React.FC<{ fleetCatalog?: boolean; embedded?: 
     </div>}
     {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
     {!canEdit && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">Bạn có quyền xem. Quản trị viên được thay đổi hoặc kích hoạt quy tắc.</div>}
-    <DataTable onResetFilters={() => setStatusFilter('ALL')} filterSummaryContent={<div role="group" aria-label="Lọc trạng thái quy tắc" className="grid grid-cols-4 gap-2 sm:flex sm:w-fit">{statusTabs.map(tab => <button key={tab.value} type="button" aria-pressed={statusFilter === tab.value} onClick={() => setStatusFilter(tab.value)} className={`flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-semibold transition sm:px-3 ${statusFilter === tab.value ? 'border-emerald-700 bg-emerald-50 text-emerald-900' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}><span>{tab.label}</span><span className={`rounded-md px-1.5 py-0.5 text-[11px] ${statusFilter === tab.value ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'}`}>{loading || (!!error && !rules.length) ? '—' : tab.count}</span></button>)}</div>} catalogFields={[
+    <DataTable filterCount={Number(statusFilter !== 'ALL')} onResetFilters={() => setStatusFilter('ALL')} filterSummaryContent={<div role="group" aria-label="Lọc trạng thái quy tắc" className="grid grid-cols-4 gap-2 sm:flex sm:w-fit">{statusTabs.map(tab => <button key={tab.value} type="button" aria-pressed={statusFilter === tab.value} onClick={() => setStatusFilter(tab.value)} className={`flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-semibold transition sm:px-3 ${statusFilter === tab.value ? 'border-emerald-700 bg-emerald-50 text-emerald-900' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}><span>{tab.label}</span><span className={`rounded-md px-1.5 py-0.5 text-[11px] ${statusFilter === tab.value ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'}`}>{loading || (!!error && !rules.length) ? '—' : tab.count}</span></button>)}</div>} catalogFields={[
       { key: 'code', label: 'Mã quy tắc', text: true }, { key: 'name', label: 'Tên quy tắc' }, { key: 'category', label: 'Phân hệ', value: (row) => ALERT_CATEGORY_LABELS[row.category] || row.category }, { key: 'description', label: 'Mô tả', text: true },
       { key: 'severity', label: 'Mức độ', value: (row) => ({ CRITICAL: 'Nghiêm trọng', WARNING: 'Cảnh báo', INFO: 'Thông tin' }[row.severity]) }, { key: 'thresholdValue', label: 'Ngưỡng cấu hình', value: (row) => row.configJson?.thresholdValue }, { key: 'metricUnit', label: 'Đơn vị đo', value: (row) => row.configJson?.metricUnit },
       { key: 'status', label: 'Trạng thái', value: (row) => ({ ACTIVE: 'Đang bật', DRAFT: 'Nháp', DISABLED: 'Đã tắt' }[row.status]) },
-    ]} actions={canEdit && <Button onClick={() => { setReadOnly(false); setError(''); setSelectedRule({ id: 0, code: '', name: '', description: '', category: 'GPS', severity: 'WARNING', status: 'DRAFT', configJson: {}, updatedAt: '' }); }}>Thêm quy tắc</Button>} title="Danh mục quy tắc cảnh báo" columns={columns} data={filteredRules} isLoading={loading} useGlobalFilters={false} />
+    ]} actions={canCreate && <Button onClick={() => { setReadOnly(false); setError(''); setSelectedRule({ id: 0, code: '', name: '', description: '', category: 'GPS', severity: 'WARNING', status: 'DRAFT', configJson: {}, updatedAt: '' }); }}>Thêm quy tắc</Button>} title="Danh mục quy tắc cảnh báo" columns={columns} data={filteredRules} isLoading={loading} useGlobalFilters={false} />
     <Modal hideFooter isOpen={!!selectedRule} onClose={() => { if (!saving) setSelectedRule(null); }} title={selectedRule?.name || 'Quy tắc cảnh báo'}>
       {selectedRule && <div className="space-y-4 text-sm">
         <p className="text-slate-600">{selectedRule.description}</p>
         {error && <p role="alert" className="text-red-700">{error}</p>}
-        <fieldset disabled={readOnly || !canEdit || saving} className="space-y-4">
+        <fieldset disabled={readOnly || !canSave || saving} className="space-y-4">
           <label className="block font-semibold">Mã quy tắc *<input required disabled={!!selectedRule.id} value={selectedRule.code} onChange={(event) => setSelectedRule({ ...selectedRule, code: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-200 p-2" /></label>
           <label className="block font-semibold">Tên quy tắc *<input required value={selectedRule.name} onChange={(event) => setSelectedRule({ ...selectedRule, name: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-200 p-2" /></label>
           <label className="block font-semibold">Mô tả<textarea value={selectedRule.description || ''} onChange={(event) => setSelectedRule({ ...selectedRule, description: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-200 p-2" /></label>
@@ -114,7 +119,7 @@ export const AlertThresholdsPage: React.FC<{ fleetCatalog?: boolean; embedded?: 
             <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">Cảnh báo tự động cần quy tắc đã liên kết với nguồn đo.</p>
           </>}
         </fieldset>
-        <div className="flex justify-end gap-2"><Button variant="outline" disabled={saving} onClick={() => setSelectedRule(null)}>Đóng</Button>{!readOnly && canEdit && !!selectedRule.id && selectedRule.status !== 'DISABLED' && <Button variant="outline" disabled={saving} onClick={() => void updateRule(selectedRule.id, { status: 'DISABLED' })}>Ngưng hoạt động</Button>}{!readOnly && canEdit && <Button disabled={saving} onClick={() => {
+        <div className="flex justify-end gap-2"><Button variant="outline" disabled={saving} onClick={() => setSelectedRule(null)}>Đóng</Button>{!readOnly && canEdit && !!selectedRule.id && selectedRule.status !== 'DISABLED' && <Button variant="outline" disabled={saving} onClick={() => void updateRule(selectedRule.id, { status: 'DISABLED' })}>Ngưng hoạt động</Button>}{!readOnly && canSave && <Button disabled={saving} onClick={() => {
           if (!selectedRule.code.trim() || !selectedRule.name.trim()) { setError('Mã và tên quy tắc là bắt buộc.'); return; }
           const threshold = selectedRule.configJson?.thresholdValue;
           if (threshold != null && (typeof threshold !== 'number' || !Number.isFinite(threshold) || threshold <= 0 || !String(selectedRule.configJson?.metricUnit || '').trim())) { setError('Ngưỡng phải là số dương và có đơn vị đo.'); return; }

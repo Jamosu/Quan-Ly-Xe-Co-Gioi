@@ -1,4 +1,4 @@
-import { DriveFileButton } from '../common/DriveFileSource';
+import { ExcelFileButton } from '../common/ExcelFileButton';
 import { SelectText } from '../common/SelectText';
 import React, { useEffect, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
@@ -41,7 +41,7 @@ export const FleetReportComparisonButton: React.FC<{ report: FleetReport; catego
   ];
   const fileColumns: Column<Record<string, unknown>>[] = Object.keys(comparison?.fileRows[0] || {}).map(key => ({ key, title: key, minWidth: '150px', render: row => String(row[key] ?? '') }));
   return <>
-    <DriveFileButton label="Đối chiếu Excel từ Drive" disabled={disabled || busy} onRead={files => upload(files[0])} />
+    <ExcelFileButton label="Đối chiếu Excel" disabled={disabled || busy} onRead={files => upload(files[0])} />
     <Modal isOpen={open} size="3xl" title="Đối chiếu Excel với báo cáo DB" subtitle={comparison?.filename} onClose={() => { if (!busy) setOpen(false); }}>
       <p className="mb-3 text-sm text-slate-600">Đối chiếu với toàn bộ kết quả lọc. Tệp chỉ dùng để xem.</p>
       {busy && <p role="status">Đang đọc file và đối chiếu…</p>}

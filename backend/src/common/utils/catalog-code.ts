@@ -3,11 +3,13 @@ import { CATALOG_CODE_ALIASES } from './catalog-code-aliases';
 export const CATALOG_CODE_MAX_LENGTH = 8;
 export const SHORT_CATALOG_TYPES = ['VEHICLE_GROUP','VEHICLE_TYPE','VEHICLE_ORIGIN','SUPPLIER','RENTAL_CONTRACTOR','COMPANY_OWNER','PURCHASE_CONDITION','METER_STATUS','FUEL_TYPE','ASSET_OWNERSHIP','COMPLEX'];
 export const reservedCatalogCode=(code:string,type:string)=>Object.entries(CATALOG_CODE_ALIASES).some(([key,alias])=>key.startsWith(type+':')&&alias===code);
-export function catalogDisplayCode(item:{code?:string;id?:number|string;type?:string}, type=item.type||'') {
+export function catalogDisplayCode(item:{code?:string;id?:number|string;type?:string;metadataJson?:unknown}, type=item.type||'') {
   if(type==='MANUFACTURER'||type==='MODEL'||type==='UNIT') {
     const prefix={MANUFACTURER:'HS',MODEL:'MD',UNIT:'DV'}[type];
     return prefix+String(item.id).padStart(6,'0');
   }
+  const custom = (item.metadataJson as { displayCode?: unknown } | null)?.displayCode;
+  if (typeof custom === 'string' && custom.trim()) return custom.trim();
   return CATALOG_CODE_ALIASES[type+':'+item.code] || item.code || '';
 }
 

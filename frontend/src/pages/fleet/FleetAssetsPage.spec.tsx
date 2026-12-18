@@ -1,4 +1,6 @@
 import React from 'react';
+import { FleetStatusModal } from '../../components/fleet/FleetStatusModal';
+import { mergeFleetAssets } from '../../utils/fleetAssets';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Link, MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -11,7 +13,7 @@ vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(async (_url, config) => ({ data: { data: config?.params?.type === 'VEHICLE_GROUP' ? [
     { code: 'MAY_CONG_TRINH', name: 'Công trình chuẩn' }, { code: 'MAY_NONG_NGHIEP', name: 'Nông nghiệp chuẩn' },
     { code: 'XE_VAN_TAI_CONG_VU', name: 'Vận tải chuẩn' }, { code: 'THIET_BI_PHU_TRO', name: 'MMTB chuẩn' },
-  ] : [{ code: 'DAN_CAY', name: 'Dàn cày', metadataJson: { assetGroup: 'THIET_BI_PHU_TRO' } }] } })), delete: vi.fn() },
+  ] : [{ code: 'DAN_CAY', name: 'Dàn cày', metadataJson: { assetGroup: 'THIET_BI_PHU_TRO' } }] } })), delete: vi.fn(), patch: vi.fn() },
   apiService: {
     getVehicleFilterOptions: vi.fn().mockResolvedValue({}), getManufacturers: vi.fn().mockResolvedValue([]), getModels: vi.fn().mockResolvedValue([]),
     getVehicles: vi.fn().mockImplementation(async (params) => [
@@ -81,13 +83,13 @@ it('counts the review filter and lets the user reset it', async () => {
   expect(screen.getByRole('button', { name: 'NC-01' })).toBeVisible();
 });
 
-it.each(['/doi-xe', '/doi-xe/xe-thue'])('orders four overview sections and hides each independently without clearing filters on %s', async path => {
+it.each(['/doi-xe', '/doi-xe/xe-thue'])('orders the overview sections and hides each independently without clearing filters on %s', async path => {
   useAppStore.setState({ currentUser: user, selectedKLH: 'ALL' });
   render(<MemoryRouter initialEntries={[path]}><FleetAssetsPage /></MemoryRouter>);
   await screen.findByRole('button', { name: 'NC-01' });
   const titles = path.endsWith('xe-thue')
-    ? ['Nhóm danh mục Xe & MMTB', 'Tình trạng vận hành', 'Tình trạng hợp đồng thuê', 'Hạn đăng kiểm / Kiểm định']
-    : ['Nhóm danh mục Xe & MMTB', 'Tình trạng vận hành', 'Hạn đăng kiểm / Kiểm định'];
+    ? ['Nhóm danh mục Xe & MMTB', 'Tình trạng vận hành', 'Tình trạng hợp đồng thuê', 'Hạn đăng kiểm / Kiểm định', 'Sửa chữa / bảo dưỡng']
+    : ['Nhóm danh mục Xe & MMTB', 'Tình trạng vận hành', 'Hạn đăng kiểm / Kiểm định', 'Sửa chữa / bảo dưỡng'];
   const overview = screen.getByRole('region', { name: 'Tổng quan Xe/MMTB' });
   expect(screen.queryByText(/Hồ sơ định danh, thông số kỹ thuật và đơn vị sử dụng/)).not.toBeInTheDocument();
   expect(within(overview).queryByRole('link', { name: 'Phân bổ & Điều chuyển' })).not.toBeInTheDocument();
@@ -204,6 +206,87 @@ it('moves an expiring contract into overdue after Vietnam midnight and keeps its
   expect(apiService.getVehicles).toHaveBeenCalledOnce();
 });
 
+it.each(['/doi-xe', '/doi-xe/xe-thue'])('filters the manual maintenance status and hides due information on %s', async path => {
+  useAppStore.setState({ currentUser: user, selectedKLH: 'ALL', selectedRegion: 'ALL' });
+  const rented = path.endsWith('/xe-thue');
+  vi.mocked(apiService.getVehicles).mockResolvedValueOnce([
+    { internalCode: 'BD-DO', status: 'maintenance', maintenanceHourStandardId: 1, maintenanceKmStandardId: 2, maintenanceAlertTier: 'RED' },
+    { internalCode: 'BD-VANG', maintenanceKmStandardId: 2, maintenanceAlertTier: 'AMBER' },
+    { internalCode: 'BD-XANH', maintenanceHourStandardId: 1, maintenanceAlertTier: 'GREEN' },
+    { internalCode: 'BD-THIEU', maintenanceHourStandardId: null, maintenanceKmStandardId: null, maintenanceAlertTier: 'GREEN' },
+    { internalCode: 'BD-LOAI-BIEN', maintenanceHourStandardId: 1, maintenanceAlertTier: 'RED', isLiquidated: true },
+    { internalCode: 'BD-KHAC-NGUON', maintenanceHourStandardId: 1, maintenanceAlertTier: 'RED', catalogAttributes: { ownership: rented ? 'KLH' : 'THUÊ' } },
+  ].map((asset, index) => ({
+    id: 'V' + (index + 1), brandModel: 'Máy đào', assetGroup: 'MAY_CONG_TRINH', status: 'idle',
+    catalogAttributes: { ownership: rented ? 'THUÊ' : 'KLH' }, ...asset,
+  })) as any);
+  render(<MemoryRouter initialEntries={[path]}><FleetAssetsPage /></MemoryRouter>);
+  const panel = within(screen.getByRole('region', { name: 'Sửa chữa / bảo dưỡng' }));
+  const maintenance = await panel.findByRole('button', { name: 'Bảo dưỡng 1' });
+  expect(within(panel.getByLabelText('Thống kê sửa chữa và bảo dưỡng')).getAllByRole('button')).toHaveLength(3);
+  expect(panel.queryByText('Xe có hạn bảo dưỡng')).toBeNull();
+  expect(screen.queryByText(/^Bảo dưỡng: (Đến hạn|Sắp đến hạn)$/)).toBeNull();
+  fireEvent.click(maintenance);
+  expect(maintenance).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'BD-DO' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'BD-VANG' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'NC-01' })).not.toBeInTheDocument();
+  expect(screen.getByText('1 / 5 hồ sơ')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /^Đặt lại$/ }));
+  expect(maintenance).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByRole('button', { name: 'NC-01' })).toBeVisible();
+});
+
+it.each(['/doi-xe', '/doi-xe/xe-thue'])('uses the shared workshop card without separate tabs, and counts each vehicle once on %s', async path => {
+  useAppStore.setState({ currentUser: user, selectedKLH: 'ALL', selectedRegion: 'ALL' });
+  const ownership = path.endsWith('/xe-thue') ? 'THUÊ' : 'KLH';
+  vi.mocked(apiService.getVehicles).mockResolvedValueOnce([
+    { internalCode: 'SC-CAN', status: 'repair' },
+    { internalCode: 'SC-DANG', status: 'workshop', activeWorkshopTypes: ['REPAIR'] },
+    { internalCode: 'BD-DANG', status: 'workshop', activeWorkshopTypes: ['MAINTENANCE'] },
+    { internalCode: 'SC-BD-DANG', status: 'workshop', activeWorkshopTypes: ['REPAIR', 'MAINTENANCE'] },
+    { internalCode: 'BD-DEN-HAN', status: 'idle', maintenanceHourStandardId: 1, maintenanceAlertTier: 'RED' },
+    { internalCode: 'BD-TAY', status: 'maintenance', maintenanceHourStandardId: 1, maintenanceAlertTier: 'RED' },
+    { internalCode: 'SC-HOAN-TAT', status: 'idle', activeWorkshopTypes: [] },
+    { internalCode: 'SC-LOAI-BIEN', status: 'workshop', activeWorkshopTypes: ['REPAIR'], isLiquidated: true },
+    { internalCode: 'SC-KHAC-NGUON', status: 'workshop', activeWorkshopTypes: ['REPAIR'], catalogAttributes: { ownership: ownership === 'KLH' ? 'THUÊ' : 'KLH' } },
+  ].map((row, index) => ({
+    id: 'V' + (index + 1), brandModel: 'Máy đào', assetGroup: 'MAY_CONG_TRINH', catalogAttributes: { ownership }, ...row,
+  })) as any);
+  render(<MemoryRouter initialEntries={[path]}><FleetAssetsPage /></MemoryRouter>);
+  const panel = within(screen.getByRole('region', { name: 'Sửa chữa / bảo dưỡng' }));
+  const active = await panel.findByRole('button', { name: 'Đang sửa chữa / bảo dưỡng 3' });
+  const waiting = panel.getByRole('button', { name: 'Sửa chữa 2' });
+  expect(screen.queryByRole('tab', { name: 'Xe đi sửa chữa / bảo dưỡng' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: 'Danh sách Xe/MMTB' })).not.toBeInTheDocument();
+
+  fireEvent.click(waiting);
+  expect(screen.getByRole('button', { name: 'SC-CAN' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'NC-01' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'SC-DANG' })).not.toBeInTheDocument();
+
+  fireEvent.click(active);
+  expect(active).toHaveAttribute('aria-pressed', 'true');
+  expect(waiting).toHaveAttribute('aria-pressed', 'false');
+  for (const code of ['SC-DANG', 'BD-DANG', 'SC-BD-DANG']) {
+    const row = within(screen.getByRole('button', { name: code }).closest('tr')!);
+    expect(row.getByText('Đang sửa chữa / bảo dưỡng', { exact: true })).toBeVisible();
+  }
+  ['SC-CAN', 'SC-HOAN-TAT', 'BD-DEN-HAN', 'SC-LOAI-BIEN', 'SC-KHAC-NGUON', 'NC-01'].forEach(code =>
+    expect(screen.queryByRole('button', { name: code })).not.toBeInTheDocument());
+
+  fireEvent.click(panel.getByRole('button', { name: 'Bảo dưỡng 1' }));
+  expect(active).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByRole('button', { name: 'BD-TAY' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'SC-DANG' })).not.toBeInTheDocument();
+
+  fireEvent.click(active);
+  fireEvent.click(screen.getByRole('button', { name: /^Đặt lại$/ }));
+  expect(active).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByRole('button', { name: 'SC-CAN' })).toBeVisible();
+  expect(apiService.getVehicles).toHaveBeenCalled();
+});
+
 it.each(['/doi-xe', '/doi-xe/xe-thue'])('separates operating statuses from independent GPS, inspection and allocation filters on %s', async path => {
   const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 20, y: 20, top: 20, left: 20, right: 340, bottom: 56, width: 320, height: 36, toJSON: () => ({}) });
   useAppStore.setState({ currentUser: user, selectedKLH: 'ALL' });
@@ -231,7 +314,7 @@ it.each(['/doi-xe', '/doi-xe/xe-thue'])('separates operating statuses from indep
   expect(screen.getByRole('button', { name: 'CHO-THIEU' })).toBeVisible();
   expect(screen.getByRole('columnheader', { name: 'CẢNH BÁO HẠN' })).toBeVisible();
   const row = within(screen.getByRole('row', { name: /CHO-GPS/ }));
-  expect(row.getByText('Bảo dưỡng: Sắp đến hạn')).toBeVisible();
+  expect(row.queryByText('Bảo dưỡng: Sắp đến hạn')).toBeNull();
   expect(row.getByText('Kiểm định: Đến / Quá hạn')).toBeVisible();
   expect(row.queryByText('Kỹ thuật: Hỏng bơm thủy lực')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /Bộ lọc nâng cao/ }));
@@ -243,7 +326,7 @@ it.each(['/doi-xe', '/doi-xe/xe-thue'])('separates operating statuses from indep
   };
   fireEvent.click(screen.getByRole('textbox', { name: 'Trạng thái Xe/MMTB' }));
   const menu = (await screen.findByText('Tất cả trạng thái', { exact: true })).parentElement!.parentElement!;
-  expect(Array.from(menu.children).map(item => item.textContent?.replace('✓', '').trim())).toEqual(['Tất cả trạng thái', 'Đang làm việc', 'Đang chờ vận hành', 'Bảo dưỡng / Cần bảo dưỡng', 'Hư hỏng / Cần sửa chữa', 'Đang sửa chữa / Bảo dưỡng', 'Đã loại biên']);
+  expect(Array.from(menu.children).map(item => item.textContent?.replace('✓', '').trim())).toEqual(['Tất cả trạng thái', 'Đang làm việc', 'Đang chờ vận hành', 'Bảo dưỡng', 'Sửa chữa', 'Đang sửa chữa / bảo dưỡng', 'Đã loại biên']);
   fireEvent.click(within(menu).getByText('Đang chờ vận hành', { exact: true }));
   expect(screen.queryByRole('button', { name: 'DANG-CHAY' })).toBeNull();
   await choose('GPS', 'Đã gắn GPS');
@@ -284,8 +367,66 @@ it('renders a newly created empty group from the shared catalog', async () => {
   expect(apiService.getVehicles).toHaveBeenCalledWith(expect.not.objectContaining({ ownership: expect.anything() }));
 });
 
-it('shows separate rental columns in both views and keeps actions visible', async () => {
-  useAppStore.setState({ currentUser: user, selectedKLH: 'ALL' });
+it.each([
+  ['repair', 'Sửa chữa'],
+  ['maintenance', 'Bảo dưỡng'],
+  ['workshop', 'Đang sửa chữa / bảo dưỡng'],
+  ['standby', 'Tạm dừng'],
+  ['idle', 'Đang chờ vận hành'],
+])('preselects the current vehicle status %s without submitting it again', async (status, label) => {
+  useAppStore.setState({ currentUser: { ...user, application: 'FLEET', code: 'ADMIN' } });
+  const [vehicle] = await apiService.getVehicles();
+  const [asset] = mergeFleetAssets([{ ...vehicle, status: status as typeof vehicle.status }], [], []);
+  render(<FleetStatusModal asset={asset} onClose={vi.fn()} onSaved={vi.fn()} />);
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByRole('radio', { checked: true })).toHaveAccessibleName(label);
+  fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'Kiểm tra' } });
+  expect(dialog.getByRole('button', { name: 'Lưu trạng thái' })).toBeDisabled();
+  expect(apiClient.patch).not.toHaveBeenCalled();
+});
+
+it.each(['A02', 'A03', 'A04', 'A05'])('limits pause choices for %s on vehicles and implements', async groupCode => {
+  useAppStore.setState({ currentUser: { ...user, application: 'FLEET', role: 'FARM_MANAGER', code: 'TEST', permissionGroupId: 2 } });
+  usePermissions.setState({ userId: '1', access: { groupId: 2, groupCode, isActive: true, permissions: {}, screens: [], actions: {} } });
+  const [vehicle] = await apiService.getVehicles();
+  const [asset] = mergeFleetAssets([{ ...vehicle, status: 'standby' }], [], []);
+  for (const assetType of ['VEHICLE', 'IMPLEMENT'] as const) {
+    const view = render(<FleetStatusModal asset={{ ...asset, assetType }} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const choices = screen.getAllByRole('radio').map(input => (input as HTMLInputElement).value);
+    expect(choices).toEqual(['CHO_PHAN_CONG', ...(['A02','A03'].includes(groupCode) ? ['TAM_DUNG'] : []), 'BAO_DUONG', 'SUA_CHUA', 'DANG_XU_LY_XUONG']);
+    view.unmount();
+  }
+});
+
+it('opens the four vehicle actions and saves a selected status with a reason', async () => {
+  useAppStore.setState({ currentUser: { ...user, application: 'FLEET', code: 'ADMIN' }, selectedKLH: 'ALL' });
+  vi.mocked(apiClient.patch).mockResolvedValueOnce({ data: {} } as any);
+  render(<MemoryRouter initialEntries={['/doi-xe/ho-so-xe']}><FleetAssetsPage /></MemoryRouter>);
+  const row = await screen.findByRole('row', { name: /XE-01 Máy đào/ });
+  const cell = row.querySelector<HTMLElement>('td.fleet-asset-actions')!;
+  expect(within(cell).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([
+    'Xem chi tiết', 'Chỉnh sửa', 'Loại biên', 'Đổi trạng thái',
+  ]);
+  fireEvent.click(within(cell).getByRole('button', { name: 'Đổi trạng thái' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Đổi trạng thái · XE-01' }));
+  expect(dialog.getAllByRole('radio')).toHaveLength(5);
+  expect(dialog.getByRole('radio', { name: 'Đang chờ vận hành' })).toBeChecked();
+  const save = dialog.getByRole('button', { name: 'Lưu trạng thái' });
+  expect(save).toBeDisabled();
+  fireEvent.click(dialog.getByRole('radio', { name: 'Bảo dưỡng' }));
+  const reason = dialog.getByRole('textbox', { name: 'Lý do thay đổi' });
+  fireEvent.change(reason, { target: { value: '   ' } });
+  expect(save).toBeDisabled();
+  fireEvent.change(reason, { target: { value: 'Bảo dưỡng định kỳ' } });
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(apiClient.patch).toHaveBeenCalledWith('/vehicles/1/status', {
+    status: 'BAO_DUONG', statusChangeReason: 'Bảo dưỡng định kỳ',
+  });
+});
+
+it('shows separate rental columns and the six ordered rental actions in both views', async () => {
+  useAppStore.setState({ currentUser: { ...user, code: 'ADMIN' }, selectedKLH: 'ALL' });
   vi.mocked(apiService.getVehicles).mockResolvedValueOnce([{ id:'V9', internalCode:'THUE-009', name:'Máy thuê', assetGroup:'TAI_SAN_KHAC', status:'idle', updatedAt:'2026-10-16T00:00:00Z', catalogAttributes:{ownership:'THUÊ'}, rentalContractor:'Nhà thầu A', rentalContractNumber:'HD-009', rentalStartDate:'2020-01-01', rentalEndDate:'2020-01-31', rentalState:'ACTIVE' }] as any);
   vi.mocked(apiService.getAllImplements).mockResolvedValueOnce({items:[]} as any);
   render(<MemoryRouter initialEntries={['/doi-xe/xe-thue']}><FleetAssetsPage /></MemoryRouter>);
@@ -297,14 +438,28 @@ it('shows separate rental columns in both views and keeps actions visible', asyn
   expect(screen.getByText('HD-009')).toBeVisible();
   expect(screen.getByText('Hợp đồng thuê: Hết hạn')).toBeVisible();
   expect(screen.getByText(/2020-01-31/)).toBeVisible();
+  const actionCell = () => within(screen.getByRole('button', { name: 'THUE-009' }).closest('tr')!).getByRole('cell', { name: /Gia hạn/ });
+  const expectRentalActions = () => {
+    const line = actionCell().querySelectorAll('.table-action-line');
+    expect(line).toHaveLength(1);
+    expect(actionCell()).toHaveClass('fleet-asset-actions');
+    expect(within(line[0] as HTMLElement).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([
+      'Xem chi tiết', 'Chỉnh sửa', 'Loại biên', 'Đổi trạng thái', 'Gia hạn', 'Tạm dừng thuê',
+    ]);
+    const statusButton = within(actionCell()).getByRole('button', { name: 'Đổi trạng thái' });
+    expect(statusButton).toBeEnabled();
+    expect(statusButton.querySelector('.lucide-arrow-right-left')).toBeInTheDocument();
+  };
+  expectRentalActions();
+  fireEvent.click(within(actionCell()).getByRole('button', { name: 'Đổi trạng thái' }));
+  expect(screen.getByRole('dialog', { name: 'Đổi trạng thái · THUE-009' })).toBeVisible();
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Đóng$/ }));
   fireEvent.click(screen.getByRole('tab', {name:'Hiện tất cả'}));
   expect(screen.getByText(/2020-01-31/)).toBeVisible();
   expect(screen.getByText('Nhà thầu A')).toBeTruthy();
-  expect(screen.getAllByRole('columnheader').slice(-3).map(cell=>cell.textContent)).toEqual(['TRẠNG THÁI','USER','TÁC VỤ']);
-  const actionCell = screen.getByRole('button', { name: 'THUE-009' }).closest('tr')!.querySelector('[data-column="actions"]') as HTMLElement;
-  expect([...actionCell.querySelectorAll('.table-action-line')].map(line => within(line as HTMLElement).getAllByRole('button').length)).toEqual([2, 2]);
-  expect(within(actionCell).getByRole('button', { name: 'Tạm dừng thuê' })).toBeEnabled();
-  fireEvent.click(within(actionCell).getByRole('button', {name:'Gia hạn'}));
+  expect(screen.getAllByRole('columnheader').slice(-3).map(cell=>cell.textContent)).toEqual(['TRẠNG THÁI','USER','Tác vụ']);
+  expectRentalActions();
+  fireEvent.click(within(actionCell()).getByRole('button', { name: 'Gia hạn' }));
   expect(screen.getByRole('dialog')).toBeTruthy();
   expect(screen.getByRole('textbox', { name: 'Đơn vị cho thuê xe' })).toHaveValue('Nhà thầu A');
 });
@@ -313,7 +468,7 @@ it('shows both record sources, four catalog groups, filters and the correct orig
   useAppStore.setState({ currentUser: user, selectedKLH: 'ALL' });
   render(<MemoryRouter initialEntries={['/doi-xe']}><FleetAssetsPage /></MemoryRouter>);
   await screen.findByRole('button', { name: 'NC-01' });
-  expect(screen.getAllByRole('columnheader').slice(-3).map((cell) => cell.textContent)).toEqual(['TRẠNG THÁI', 'USER', 'TÁC VỤ']);
+  expect(screen.getAllByRole('columnheader').slice(-3).map((cell) => cell.textContent)).toEqual(['TRẠNG THÁI', 'USER', 'Tác vụ']);
   const cards = screen.getByLabelText('Nhóm Xe/MMTB', { selector: 'div' });
   expect(within(cards).getAllByRole('button')).toHaveLength(4);
   fireEvent.click(within(cards).getByRole('button', { name: /MMTB chuẩn 2/ }));
@@ -356,7 +511,6 @@ it('keeps summary counts scoped to the group and lets status filters toggle or c
   const summary = within(screen.getByLabelText('Thống kê và lọc nhanh'));
   expect(screen.queryByRole('region', { name: 'Tình trạng hợp đồng thuê' })).toBeNull();
   expect(screen.getByLabelText('Thống kê kiểm định')).toBeVisible();
-  expect(summary.getByRole('button', { name: 'Đang sửa chữa / Bảo dưỡng 0' })).toBeVisible();
   expect(summary.getByRole('button', { name: 'Tổng Xe/MMTB 3' }).getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(summary.getByRole('button', { name: 'Đang làm việc / Đang chờ vận hành 2' }));
   expect(screen.queryByRole('button', { name: 'NC-01' })).toBeNull();
@@ -365,11 +519,12 @@ it('keeps summary counts scoped to the group and lets status filters toggle or c
   expect(screen.getByRole('button', { name: 'NC-01' })).toBeTruthy();
   fireEvent.click(within(screen.getByLabelText('Nhóm Xe/MMTB', { selector: 'div' })).getByRole('button', { name: /MMTB chuẩn 2/ }));
   expect(summary.getByRole('button', { name: 'Tổng Xe/MMTB 2' })).toBeTruthy();
-  fireEvent.click(summary.getByRole('button', { name: 'Hư hỏng / Cần sửa chữa 1' }));
-  expect(screen.queryByRole('button', { name: 'MAY-02' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'NC-01' })).toBeTruthy();
-  fireEvent.click(summary.getByRole('button', { name: 'Hư hỏng / Cần sửa chữa 1' }));
-  expect(screen.getByRole('button', { name: 'MAY-02' })).toBeTruthy();
+  const readyInGroup = summary.getByRole('button', { name: 'Đang làm việc / Đang chờ vận hành 1' });
+  fireEvent.click(readyInGroup);
+  expect(screen.getByRole('button', { name: 'MAY-02' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'NC-01' })).toBeNull();
+  fireEvent.click(readyInGroup);
+  expect(screen.getByRole('button', { name: 'NC-01' })).toBeVisible();
 });
 
 it.each(['/doi-xe', '/doi-xe/xe-thue'])('counts by catalog groups and combines group and operating filters on %s', async path => {
@@ -383,6 +538,10 @@ it.each(['/doi-xe', '/doi-xe/xe-thue'])('counts by catalog groups and combines g
   const ready = summary.getByRole('button', { name: 'Đang làm việc / Đang chờ vận hành 2' });
   expect(ready).toHaveTextContent('1 xe · 1 nông cụ & MMTB');
   expect(summary.getByRole('button', { name: 'Đã loại biên 0' })).toBeVisible();
+  expect(summary.getAllByRole('button')).toHaveLength(7);
+  expect(summary.queryByRole('button', { name: /^(Bảo dưỡng|Hư hỏng|Đang sửa chữa)/ })).not.toBeInTheDocument();
+  const workshop = within(screen.getByRole('region', { name: 'Sửa chữa / bảo dưỡng' }));
+  expect(workshop.getByRole('button', { name: /^Đang sửa chữa \/ bảo dưỡng / })).toBeVisible();
 
   fireEvent.click(equipment);
   expect(screen.getByRole('button', { name: 'NC-01' })).toBeVisible();
@@ -475,7 +634,7 @@ it('uses the selected complex and backend write permissions for each source', as
   useAppStore.setState({ currentUser: { ...user, role: 'WORKSHOP_MANAGER' }, selectedKLH: 'SNOUL' });
   render(<MemoryRouter initialEntries={['/doi-xe/mmtb?assetId=1&view=equipment']}><FleetAssetsPage /></MemoryRouter>);
   await screen.findByRole('button', { name: 'NC-01' });
-  expect(apiService.getVehicles).toHaveBeenCalledWith({ complexCode: 'SNOUL', ownership: 'KLH' });
+  expect(apiService.getVehicles).toHaveBeenCalledWith(expect.objectContaining({ complexCode: 'SNOUL', ownership: 'KLH' }));
   expect(apiService.getAllImplements).toHaveBeenCalledWith({ unit: 'SNOUL', ownership: 'KLH' });
   expect(screen.getByRole('dialog', { name: 'MMTB 1' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Thêm Xe/MMTB' })).toBeNull();
@@ -512,7 +671,28 @@ it('uses the actual creation permission for vehicle Excel imports for real recor
   const { unmount } = render(<MemoryRouter><FleetAssetsPage /></MemoryRouter>);
   await screen.findByRole('button', { name: 'NC-01' });
   expect(screen.queryByRole('button', { name: 'Nhập xe/máy' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Nhập Xe/MMTB từ Drive' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Nhập Xe/MMTB từ Excel' })).toBeEnabled();
   unmount();
 
+});
+
+it.each(['/doi-xe', '/doi-xe/xe-thue'])('keeps the list and filters with collapsed panels on %s', async path => {
+  useAppStore.setState({ currentUser: user, selectedKLH: 'ALL' });
+  render(<MemoryRouter initialEntries={[path]}><FleetAssetsPage defaultCollapsed /></MemoryRouter>);
+  await screen.findByRole('button', { name: 'NC-01' });
+  expect(screen.getByRole('region', { name: 'Bộ lọc Xe/MMTB' })).toBeVisible();
+  const overview = within(screen.getByRole('region', { name: 'Tổng quan Xe/MMTB' }));
+  const toggles = overview.getAllByRole('button', { name: /^Hiện / });
+  expect(toggles).toHaveLength(path.endsWith('xe-thue') ? 5 : 4);
+  for (const toggle of toggles) {
+    expect(toggle).toBeVisible();
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).not.toBeVisible();
+  }
+  const first = overview.getByRole('button', { name: 'Hiện Nhóm danh mục Xe & MMTB' });
+  const content = document.getElementById(first.getAttribute('aria-controls')!);
+  fireEvent.click(first);
+  expect(content).toBeVisible();
+  expect(overview.getAllByRole('button', { name: /^Ẩn / })).toHaveLength(1);
+  fireEvent.click(first);
+  expect(content).not.toBeVisible();
 });

@@ -6,7 +6,7 @@ import { isUnitDispatch } from '../common/utils/application-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { permits, PermissionAction } from '../permissions/permission-catalog';
 import { CatalogsService } from './catalogs.service';
-import { DispatchCatalogDto } from './dto/dispatch-catalog.dto';
+import { DispatchCatalogDto, RenameWorkUnitDto, WorkUnitDto } from './dto/dispatch-catalog.dto';
 
 @Controller('catalogs/work')
 export class FleetWorkCatalogController {
@@ -15,7 +15,7 @@ export class FleetWorkCatalogController {
   private authorize(actor: OperationalActor, action: PermissionAction) {
     if (isUnitDispatch(actor)) throw new ForbiddenException('Danh mục này được quản trị tại phần mềm Xe cơ giới.');
     if (actor.permissionGroupId) {
-      if (actor.role === Role.FARM_MANAGER && actor.permissionGroup?.isActive && permits(actor.permissionGroup.permissions, 'catalogs', action) && action !== 'delete') return;
+      if (actor.role === Role.FARM_MANAGER && actor.permissionGroup?.isActive && (permits(actor.permissionGroup.permissions, 'menuCatalogJobs', action) || permits(actor.permissionGroup.permissions, 'catalogs', action) && action !== 'delete')) return;
       throw new ForbiddenException('Chưa được cấp thao tác danh mục.');
     }
     if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Chưa được cấp quyền quản trị danh mục.');
@@ -24,7 +24,7 @@ export class FleetWorkCatalogController {
   @Get()
   async list() {
     const data = await this.catalogs.dispatchCatalogs();
-    return { groups: data.groups, jobs: data.jobs.filter(row => (row.metadataJson as { usage?: string } | null)?.usage === 'WORK') };
+    return { groups: data.groups, jobs: data.jobs.filter(row => (row.metadataJson as { usage?: string } | null)?.usage === 'WORK'), units: await this.catalogs.workUnitCatalogs() };
   }
 
   private async assertWork(id: string) {
@@ -40,6 +40,24 @@ export class FleetWorkCatalogController {
     this.authorize(actor, 'create');
     if (dto.usage && dto.usage !== 'WORK') throw new BadRequestException('Chỉ quản lý công việc sản xuất.');
     return this.catalogs.saveDispatchCatalog({ ...dto, usage: 'WORK' }, actor);
+  }
+
+  @Put('units')
+  renameUnit(@Body() dto: RenameWorkUnitDto, @CurrentUser() actor: OperationalActor) {
+    this.authorize(actor, 'edit');
+    return this.catalogs.changeWorkUnit(dto.unit, dto.targetUnit, actor);
+  }
+
+  @Post('units')
+  createUnit(@Body() dto: WorkUnitDto, @CurrentUser() actor: OperationalActor) {
+    this.authorize(actor, 'create');
+    return this.catalogs.createWorkUnit(dto.unit, actor);
+  }
+
+  @Delete('units')
+  removeUnit(@Body() dto: WorkUnitDto, @CurrentUser() actor: OperationalActor) {
+    this.authorize(actor, 'delete');
+    return this.catalogs.changeWorkUnit(dto.unit, null, actor);
   }
 
   @Put(':id')

@@ -17,3 +17,11 @@ it('blocks the ordinary profile API from bypassing evidence, and rejects stale v
  await expect(service.update(1, { catalogAttributes: { fuelQuotaHour: '18' } }, actor, proof)).rejects.toThrow('vừa thay đổi');
  expect(db.$transaction).not.toHaveBeenCalled();
 });
+it('rejects dual quotas before creating ordinary or imported vehicle profiles', async () => {
+ const service = new VehiclesService({} as never, {} as never);
+ for (const fuelQuotaHour of ['12.5', '0']) {
+  const dto = { catalogAttributes: { fuelQuotaHour, fuelQuotaKm: '0.35' } };
+  await expect(service.create(dto as never, actor)).rejects.toThrow('một định mức');
+  await expect(service.create(dto as never, actor, { receiptSource: { code: 'TEST' } } as never)).rejects.toThrow('một định mức');
+ }
+});
