@@ -1,0 +1,59 @@
+name: fleet-transfer
+services:
+  db:
+    image: ${DB_IMAGE:?}
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: fleet
+      MYSQL_USER: fleet
+      MYSQL_PASSWORD: ${DB_PASS:?}
+      MYSQL_ROOT_PASSWORD: ${ROOT_PASS:?}
+    volumes:
+      - primary:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 36
+  api:
+    image: ${API_IMAGE:?}
+    restart: unless-stopped
+    env_file:
+      - path: ./data/hrm.env
+        format: raw
+      - path: ./gps.env
+        format: raw
+    environment:
+      FLEET_HRM_DIRECTORY_FILE: /app/config/hrm.json
+      DATABASE_URL: mysql://fleet:${DB_PASS:?}@db:3306/fleet
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_EXPIRES_IN: 7d
+      CORS_ORIGIN: https://${HOST_IP:?}:3120
+      BACKEND_APPLICATION: FLEET
+      GPS_HISTORY_PURGE_AFTER_TWO_MONTHS: ${GPS_HISTORY_PURGE_AFTER_TWO_MONTHS:?}
+      ALLOW_DEMO_AUTH: 'false'
+      PORT: "3001"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./uploads:/app/uploads
+      - ./data/var:/app/var
+      - ./data/references:/app/docs/references:ro
+      - ./data/hrm.json:/app/config/hrm.json:ro
+  web:
+    image: ${WEB_IMAGE:?}
+    restart: unless-stopped
+    environment:
+      HOST_IP: ${HOST_IP:?}
+    ports:
+      - "${HOST_IP:?}:3120:3120"
+    volumes:
+      - tls:/data
+      - ./data/login:/etc/fleet-login:ro
+      - ./data/driver:/etc/fleet-driver:ro
+    depends_on:
+      - api
+volumes:
+  primary:
+  tls:

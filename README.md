@@ -1,3 +1,5 @@
+**[Cài Fleet đầy đủ và GPS từ gói bàn giao riêng](deploy/README.md)**
+
 **[Cài GPS Fleet trên máy chủ riêng](gps/README.md)**
 
 # 🚜 THACO AGRI - Hệ Thống Quản Lý Xe Cơ Giới & Phương Tiện Vận Chuyển
