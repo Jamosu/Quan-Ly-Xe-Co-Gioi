@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Role, Unit } from '@prisma/client';
+import { CatalogWrite } from '../common/guards/catalog-write.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -34,8 +35,9 @@ export class UsersController {
   constructor(private readonly usersService: UsersService, private readonly availabilityService: AvailabilityService) {}
 
   @Post()
+  @CatalogWrite('delete')
   @Roles(Role.SUPER_ADMIN)
-  @ApiOperation({ summary: 'Tạo người dùng / tài xế mới' })
+  @ApiOperation({ summary: 'Tạo tài khoản quản trị Xe cơ giới' })
   async create(@Body() dto: CreateUserDto) {
     return this.usersService.create(dto);
   }
@@ -113,6 +115,7 @@ export class UsersController {
   }
 
   @Patch(':id')
+  @CatalogWrite('delete')
   @Roles(Role.SUPER_ADMIN)
   @ApiOperation({ summary: 'Cập nhật thông tin nhân sự' })
   async update(
@@ -123,6 +126,7 @@ export class UsersController {
   }
 
   @Delete(':id')
+  @CatalogWrite('delete')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.SUPER_ADMIN)
   @ApiOperation({ summary: 'Vô hiệu hóa tài khoản' })

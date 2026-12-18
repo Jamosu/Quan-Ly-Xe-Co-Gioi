@@ -1,7 +1,8 @@
+import { complexCodePattern } from '../../common/utils/active-complex';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayUnique, IsArray, IsDate, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
-import { Unit, WorkOrderCategory } from '@prisma/client';
+import { Matches, ArrayUnique, IsArray, IsDate, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { WorkOrderCategory } from '@prisma/client';
 
 export class AvailabilitySearchDto {
   @ApiPropertyOptional({ description: 'Khu vực OWNER dùng để lọc trực tiếp xe và tài xế' })
@@ -20,10 +21,10 @@ export class AvailabilitySearchDto {
   @IsDate()
   endAt: Date;
 
-  @ApiPropertyOptional({ enum: Unit })
+  @ApiPropertyOptional({ description: 'Mã Khu liên hợp hiện hành' })
   @IsOptional()
-  @IsEnum(Unit)
-  unit?: Unit;
+  @Matches(complexCodePattern)
+  unit?: string;
 
   @ApiPropertyOptional({ enum: WorkOrderCategory })
   @IsOptional()

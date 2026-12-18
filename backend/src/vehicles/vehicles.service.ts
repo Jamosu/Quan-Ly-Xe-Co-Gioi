@@ -1,8 +1,20 @@
+import { fuelQuotaForMeter } from '../common/utils/fuel-quota-meter';
+import { FuelEvidence, assertFuelEvidence } from './vehicle-fuel-evidence';
+import { DiaryControlsService } from '../fleet-operations/diary-controls.service';
+import { requireOperation } from '../fleet-operations/technical-standards.service';
+import { VehicleMeterChangeDto } from './dto/vehicle-meter-change.dto';
+import { lockBorrowingAsset } from '../common/utils/fleet-borrowing';
+import { unlink } from 'fs/promises';
+import { privateDocumentPath } from '../fleet-operations/plan-extraction';
+import { requireActiveComplex } from '../common/utils/active-complex';
+import { assertEntryCreate, entryComplexes } from '../permissions/entry-scope';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   MaintenanceAlertTier,
@@ -21,18 +33,56 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateVehicleDto } from './dto/create-vehicle.dto';
 import { UpdateTelemetryDto } from './dto/update-telemetry.dto';
 import { UpdateVehicleDto } from './dto/update-vehicle.dto';
+import { UpdateVehicleInspectionDto } from './dto/update-vehicle-inspection.dto';
+import { documentUrl } from '../common/utils/document-url';
 import { VehicleFilterDto } from './dto/vehicle-filter.dto';
 import { FleetHistoryFilterDto } from './dto/fleet-history-filter.dto';
+import { fleetHistoryExtra } from './fleet-history-extra';
+import { receivedLoanProfileScope } from './fleet-profile-history-access';
+import { permits } from '../permissions/permission-catalog';
 import { MaintenanceService } from '../maintenance/maintenance.service';
-import { OperationalActor } from '../common/utils/operational-access';
+import { hasGlobalOperationalAccess, OperationalActor } from '../common/utils/operational-access';
 import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/management-scope';
 import { canonicalizeMasterDataValues } from '../common/utils/master-data-normalization';
 import { normalizeMasterDataKey } from '../common/utils/master-data-normalization';
+import { canonicalPurchaseCondition } from '../common/utils/purchase-condition';
+import { canonicalFleetAttributes, recordOwnershipStatusAudit } from '../common/utils/fleet-catalog-attributes';
+import { resolveAssetClassification, validateFleetGroup } from '../common/utils/fleet-groups';
+import { changeRental, guardRentalEdit, rentalData, rentalFilterWhere, rentalOwnership, recordRentalAudit, rentalContractorHistory } from '../common/utils/rental';
+import { PauseRentalDto, RenewRentalDto } from '../common/dto/rental.dto';
+import { FleetIdentityValues } from '../common/utils/vehicle-identity';
+import { assertFleetIdentity } from '../common/utils/fleet-identity-guard';
+import { InitialFleetUnitDto } from '../common/dto/initial-fleet-unit.dto';
+import { initialFleetUnit, auditInitialFleetUnit } from '../common/utils/initial-fleet-unit';
+import { matchCatalog, catalogSuggestions } from '../common/utils/catalog-code';
+import { validateImportManufacturer } from '../common/utils/import-manufacturer';
+import { withVehicleFuelQuotas } from './vehicle-fuel-quota';
+import { needsTechnicalRelease, stopDailyVehicleWork, vehicleWorkBlockers, vehicleWorkRetired, withDailyVehicleWork } from '../common/utils/daily-vehicle-work';
 import {
   isLiquidatedAssignedUnit,
   LIQUIDATED_ASSIGNED_UNIT,
   liquidatedVehicleWhere,
 } from '../common/utils/vehicle-lifecycle';
+
+const unitPersonnelFields = {
+  managerName: true,
+  managerPhone: true,
+  responsibleEmployee: { select: { id: true, fullName: true, phone: true } },
+} as const;
+
+const vehicleWriteInclude = {
+  defaultDriver: { select: { id: true, fullName: true, phone: true } },
+  vehicleType: true,
+  homeDepot: true,
+  manufacturerRef: true,
+  modelRef: true,
+  currentImplements: true,
+} satisfies Prisma.VehicleInclude;
+
+const vehicleUpdateInclude = {
+  ...vehicleWriteInclude,
+  managementUnit: { include: { responsibleEmployee: unitPersonnelFields.responsibleEmployee } },
+} satisfies Prisma.VehicleInclude;
 
 export const isMovingLongEnough = (speedKmH: number | null | undefined, movingSince: Date | null | undefined, now: Date) =>
   speedKmH !== null && speedKmH !== undefined && speedKmH > 5 && !!movingSince && now.getTime() - movingSince.getTime() >= 60_000;
@@ -44,26 +94,20 @@ export const summarizeVehicleCounts = (counts: { vehicles: number; activeVehicle
 
 @Injectable()
 export class VehiclesService {
-  constructor(private prisma: PrismaService, private readonly maintenance: MaintenanceService) {}
+  constructor(private prisma: PrismaService, private readonly maintenance: MaintenanceService, @Optional() private readonly diaryControls?: DiaryControlsService) {}
+
+  contractorHistory(name: string, actor: OperationalActor) { return rentalContractorHistory(this.prisma, actor, name); }
 
   private async canonicalCatalogValue(type: CatalogType, value?: string | null): Promise<string | null | undefined> {
+    if (type === CatalogType.PURCHASE_CONDITION) value = canonicalPurchaseCondition(value) ?? value;
     if (value === undefined || value === null) return value;
     const name = value.normalize('NFC').trim().replace(/\s+/g, ' ');
     const normalizedKey = normalizeMasterDataKey(name);
     if (!normalizedKey) return null;
-    const existing = await this.prisma.catalogItem.findUnique({
-      where: { type_normalizedKey: { type, normalizedKey } },
-      select: { name: true },
-    });
-    if (existing) return existing.name;
-    const id = `${type}-${Buffer.from(normalizedKey).toString('base64url').slice(0, 48)}`;
-    const item = await this.prisma.catalogItem.upsert({
-      where: { id },
-      update: {},
-      create: { id, code: id, name, normalizedKey, type },
-      select: { name: true },
-    });
-    return item.name;
+    const items=await this.prisma.catalogItem.findMany({where:{type,status:'HOAT_DONG',deletedUser:null},select:{id:true,code:true,name:true,type:true}});
+    const item=matchCatalog(name,items,type);
+    if(item)return item.name;
+    throw new BadRequestException(`Giá trị "${name}" chưa khớp danh mục ${type}. Gợi ý: ${catalogSuggestions(name,items).join(', ')||'chọn danh mục có sẵn'}. Không tự thêm danh mục.`);
   }
 
   private async canonicalVehicleReferences(dto: Pick<CreateVehicleDto, 'origin' | 'purchaseCondition' | 'supplier' | 'companyOwner' | 'assignedUnitCode' | 'currentLocationName'>) {
@@ -82,12 +126,17 @@ export class VehiclesService {
     return { origin, purchaseCondition, supplier, companyOwner, assignedUnitCode, currentLocationName };
   }
 
-  private async vehicleScope(actor: OperationalActor): Promise<Prisma.VehicleWhereInput> {
+  private async vehicleScope(actor: OperationalActor, profileRead = false): Promise<Prisma.VehicleWhereInput> {
     if (actor.role === Role.SUPER_ADMIN || actor.role === Role.DISPATCHER) return {};
     if (actor.role === Role.DRIVER) {
       return { OR: [{ defaultDriverId: actor.id }, { secondaryDriverId: actor.id }, { assignedUsers: { some: { id: actor.id } } }] };
     }
     const allowedIds = await scopedManagementUnitIds(this.prisma, actor);
+    if (actor.permissionGroupId) return { OR: [
+      { managementUnitId: { in: allowedIds ?? [] } },
+      { managementUnitId: null, complexCode: { in: await entryComplexes(this.prisma, actor) } },
+      ...(profileRead ? receivedLoanProfileScope(actor, allowedIds ?? []) : []),
+    ] };
     return { managementUnitId: { in: allowedIds ?? [] } };
   }
 
@@ -102,6 +151,7 @@ export class VehiclesService {
           id: dto.homeDepotId,
           type: OperationalLocationType.DEPOT,
           active: true,
+          ...(dto.complexCode ? { complexCode: dto.complexCode } : {}),
         },
         select: { id: true },
       });
@@ -126,40 +176,25 @@ export class VehiclesService {
     return depot?.id;
   }
 
-  private calculateAlertTier(hoursSinceLastService: number): MaintenanceAlertTier {
-    const hoursRemaining = 250 - hoursSinceLastService;
-    if (hoursRemaining <= 20 || hoursSinceLastService >= 230) {
-      return MaintenanceAlertTier.RED;
-    }
-    if (hoursRemaining <= 50 || hoursSinceLastService >= 200) {
-      return MaintenanceAlertTier.AMBER;
-    }
-    return MaintenanceAlertTier.GREEN;
+  private async assertVehicleIdentity(db: Prisma.TransactionClient, dto: FleetIdentityValues, current?: FleetIdentityValues) {
+    await assertFleetIdentity(db,'VEHICLE',dto,current);
   }
 
-  async create(dto: CreateVehicleDto, actor: OperationalActor) {
-    await assertManagementUnitAccess(this.prisma, actor, dto.managementUnitId);
-    const orConditions: Prisma.VehicleWhereInput[] = [{ code: dto.code }];
-    if (dto.plate) {
-      orConditions.push({ plate: dto.plate });
-    }
-
-    const existing = await this.prisma.vehicle.findFirst({
-      where: {
-        OR: orConditions,
-      },
-    });
-
-    if (existing) {
-      throw new ConflictException(
-        `Thiết bị có mã ${dto.code}${dto.plate ? ` hoặc biển số ${dto.plate}` : ''} đã tồn tại trong hệ thống.`,
-      );
-    }
-
+  async create(dto: CreateVehicleDto, actor: OperationalActor, initial?:InitialFleetUnitDto) {
+    if (dto.managerName?.trim() || dto.managerPhone?.trim()) throw new BadRequestException('Phân công nhân sự và SĐT tại Cơ cấu đơn vị → Nhân sự phụ trách.');
+    if (dto.complexCode && dto.unit && dto.complexCode !== dto.unit) throw new BadRequestException('Mã Khu liên hợp trên hồ sơ xe không khớp.');
+    const complexCode = await requireActiveComplex(this.prisma, dto.complexCode ?? dto.unit);
+    dto = { ...dto, complexCode, unit: complexCode };
+    if(initial)dto={...dto,...await validateImportManufacturer(this.prisma,dto)};
+    await validateFleetGroup(this.prisma, dto.assetGroup);
+    if (dto.managementUnitId || dto.assignedUnitCode?.trim()) throw new BadRequestException('Xe/MMTB mới phải tạo hồ sơ chưa phân bổ, sau đó xác nhận tại Tiếp nhận xe/MMTB.');
+    if (!initial?.initialUnitId && actor.role !== Role.SUPER_ADMIN && actor.role !== Role.DISPATCHER) await assertEntryCreate(this.prisma,actor,complexCode,rentalOwnership(dto.catalogAttributes));
+    const { clearReview, ...classification } = await resolveAssetClassification(this.prisma, dto);
     const hoursSinceLastService = dto.hoursSinceLastService || 0;
-    const alertTier = this.calculateAlertTier(hoursSinceLastService);
+    const alertTier = MaintenanceAlertTier.GREEN;
     const homeDepotId = await this.resolveHomeDepotId(dto);
     const canonicalReferences = await this.canonicalVehicleReferences(dto);
+    const rental = rentalData(dto, rentalOwnership(dto.catalogAttributes));
 
     // Auto-resolve manufacturerRefId if only manufacturer name is passed
     let manufacturerRefId = dto.manufacturerRefId;
@@ -181,29 +216,45 @@ export class VehiclesService {
       if (m) modelRefId = m.id;
     }
 
-    const created = await this.prisma.vehicle.create({
+    const save = async (db: Prisma.TransactionClient, assignment?:Awaited<ReturnType<typeof initialFleetUnit>>) => {
+      await this.assertVehicleIdentity(db, dto);
+      if (dto.gpsIcon && !await db.catalogItem.findFirst({ where: { type: 'GPS_VEHICLE_ICON', code: dto.gpsIcon, status: 'HOAT_DONG', deletedUser: null }, select: { id: true } })) throw new BadRequestException('Chọn biểu tượng GPS đang hoạt động trong danh mục.');
+      return db.vehicle.create({
       data: {
         ...dto,
+        ...classification,
+        ...rental,
+        catalogAttributes: await canonicalFleetAttributes(this.prisma, dto.catalogAttributes, undefined, false, undefined, dto.manufactureYear, dto.purchaseCondition),
         ...canonicalReferences,
         manufacturerRefId,
         modelRefId,
         homeDepotId,
+        ...(assignment?{...assignment.common,complexCode:assignment.target.complexCode,regionCode:assignment.region||dto.regionCode||null,homeDepotId:homeDepotId??assignment.target.mainDepotId,currentLocationName:canonicalReferences.currentLocationName??assignment.target.mainDepot?.name??null}:{}),
         alertTier,
-        lastGpsUpdate: dto.lastGpsUpdate ? new Date(dto.lastGpsUpdate) : new Date(),
+        status: VehicleStatus.CHO_PHAN_CONG,
+        allocationDate: assignment?.date || null,
+        lastGpsUpdate: dto.lastGpsUpdate ? new Date(dto.lastGpsUpdate) : null,
       },
-      include: {
-        defaultDriver: {
-          select: { id: true, fullName: true, phone: true },
-        },
-        vehicleType: true,
-        homeDepot: true,
-        manufacturerRef: true,
-        modelRef: true,
-        currentImplements: true,
-      },
+      include: vehicleWriteInclude,
+    });
+    };
+    const isRental = rentalOwnership(dto.catalogAttributes) === 'THUÊ';
+    const created = await this.prisma.$transaction(async tx => {
+      const assignment=await initialFleetUnit(tx,actor,complexCode,rentalOwnership(dto.catalogAttributes),initial);
+      const result = await save(tx,assignment);
+      await auditInitialFleetUnit(tx,'VEHICLE',result.id,actor,assignment);
+      if (isRental) await recordRentalAudit(tx, 'VEHICLE', result.id, actor, {}, result, 'RENTAL_CREATE');
+      return result;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch(error => {
+      if (['P2002', 'P2034'].includes(error?.code)) throw new ConflictException('Mã MMTB, biển số hoặc hồ sơ vừa được cập nhật. Tải lại và kiểm tra dữ liệu dùng chung.');
+      throw error;
     });
     await this.maintenance.refreshVehicleOccurrences(created.id);
-    return created;
+    const profile = await this.prisma.vehicle.findUnique({
+      where: { id: created.id, complexCode: created.complexCode, managementUnitId: created.managementUnitId },
+      include: vehicleWriteInclude,
+    });
+    return (await withVehicleFuelQuotas(this.prisma, [profile ?? created]))[0];
   }
 
   async findAll(filter: VehicleFilterDto, actor: OperationalActor) {
@@ -238,9 +289,9 @@ export class VehiclesService {
     } = filter;
     const skip = (page - 1) * limit;
 
-    const where: Prisma.VehicleWhereInput = {};
+    const where: Prisma.VehicleWhereInput = { ...rentalFilterWhere(filter) };
     if (managementUnitId) await assertManagementUnitAccess(this.prisma, actor, managementUnitId);
-    Object.assign(where, managementUnitId ? { managementUnitId } : await this.vehicleScope(actor));
+    Object.assign(where, managementUnitId ? { managementUnitId } : await this.vehicleScope(actor, true));
     if (managerUserId) {
       if (managerUserId === -1) {
         const now = new Date();
@@ -403,7 +454,7 @@ export class VehiclesService {
 
     if (search && search.trim()) {
       const q = search.trim();
-      where.OR = [
+      const matches: Prisma.VehicleWhereInput[] = [
         { code: { contains: q } },
         { oldCode: { contains: q } },
         { plate: { contains: q } },
@@ -422,6 +473,10 @@ export class VehiclesService {
         { managerName: { contains: q } },
         { notes: { contains: q } },
         { supplier: { contains: q } },
+      ];
+      where.AND = [
+        ...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []),
+        { OR: matches },
       ];
     }
 
@@ -450,6 +505,7 @@ export class VehiclesService {
               name: true,
               complexCode: true,
               mainDepot: true,
+              ...unitPersonnelFields,
               managerAssignments: {
                 where: { managerType: 'PRIMARY', effectiveFrom: { lte: new Date() }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }] },
                 select: { manager: { select: { id: true, fullName: true, phone: true } } },
@@ -498,6 +554,7 @@ export class VehiclesService {
               name: true,
               complexCode: true,
               mainDepot: true,
+              ...unitPersonnelFields,
               managerAssignments: {
                 where: { managerType: 'PRIMARY', effectiveFrom: { lte: new Date() }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }] },
                 select: { manager: { select: { id: true, fullName: true, phone: true } } },
@@ -512,7 +569,7 @@ export class VehiclesService {
               code: true,
               name: true,
               category: true,
-              technicalCondition: true,
+             
             },
           },
           _count: {
@@ -535,7 +592,7 @@ export class VehiclesService {
     ]);
 
     return {
-      items,
+      items: await withDailyVehicleWork(this.prisma, await withVehicleFuelQuotas(this.prisma, items)),
       pagination: {
         total,
         page,
@@ -550,7 +607,7 @@ export class VehiclesService {
     const limit = filter.limit ?? 4000;
     const skip = (page - 1) * limit;
 
-    const where: Prisma.VehicleWhereInput = {};
+    const where: Prisma.VehicleWhereInput = { ...rentalFilterWhere(filter) };
     if (filter.managementUnitId) await assertManagementUnitAccess(this.prisma, actor, filter.managementUnitId);
     Object.assign(where, filter.managementUnitId ? { managementUnitId: filter.managementUnitId } : await this.vehicleScope(actor));
     if (filter.complexCode && filter.complexCode !== 'ALL') {
@@ -572,12 +629,26 @@ export class VehiclesService {
           plate: true,
           name: true,
           assetGroup: true,
+          catalogAttributes: true,
+          rentalContractNumber: true, rentalContractor: true,
+          rentalStartDate: true,
+          rentalEndDate: true,
+          rentalState: true,
           unit: true,
           complexCode: true,
           regionCode: true,
           assignedUnitCode: true,
           managementUnitId: true,
           allocationDate: true,
+          category: true,
+          inspectionDate: true,
+          inspectionExpiryDate: true,
+          nextInspectionDate: true,
+          gpsImei: true,
+          managementUnit: { select: { id: true, code: true, name: true, ...unitPersonnelFields } },
+          createdAt: true,
+          updatedAt: true,
+          conditionStatus: true,
           transferHistory: true,
           notes: true,
           status: true,
@@ -585,7 +656,7 @@ export class VehiclesService {
           managerName: true,
           managerPhone: true,
           vehicleType: {
-            select: { id: true, code: true, name: true, assetGroup: true },
+            select: { id: true, code: true, name: true, assetGroup: true, isAssignable: true },
           },
           defaultDriver: {
             select: { id: true, fullName: true, phone: true },
@@ -596,7 +667,7 @@ export class VehiclesService {
     ]);
 
     return {
-      items,
+      items: await withDailyVehicleWork(this.prisma, items),
       pagination: {
         total,
         page,
@@ -608,17 +679,12 @@ export class VehiclesService {
 
   async getFilterOptions(filter: VehicleFilterDto | undefined, actor: OperationalActor) {
     const nonNull = { not: null };
-    const VALID_COUNTRIES = new Set([
-      'VIỆT NAM', 'NHẬT BẢN', 'HÀN QUỐC', 'TRUNG QUỐC', 'MỸ', 'ĐỨC', 'THỔ NHĨ KỲ', 'ẤN ĐỘ',
-      'THÁI LAN', 'CAMPUCHIA', 'BELARUS', 'NGA', 'ITALIA', 'BRAZIL', 'ĐÀI LOAN', 'ANH',
-      'PHÁP', 'TÂY BAN NHA', 'THỤY ĐIỂN', 'CANADA', 'BA LAN', 'INDONESIA', 'MALAYSIA',
-    ]);
 
-    const actorScope = await this.vehicleScope(actor);
+    const actorScope = await this.vehicleScope(actor, true);
 
     // Helper to build scoped where condition while omitting a specific dimension (for self-filtering)
     const buildFilterWhere = (omitField?: string): Prisma.VehicleWhereInput => {
-      const where: Prisma.VehicleWhereInput = { ...actorScope };
+      const where: Prisma.VehicleWhereInput = { ...actorScope, ...rentalFilterWhere(filter) };
       if (!filter) return where;
       if (omitField !== 'complexCode' && filter.complexCode && filter.complexCode !== 'ALL') where.complexCode = filter.complexCode;
       if (omitField !== 'category' && filter.category) where.category = filter.category;
@@ -864,11 +930,11 @@ export class VehiclesService {
       }),
       this.prisma.vehicleType.findMany({
         where: {
-          active: true,
+          NOT: { code: { startsWith: 'KM_TH_' } },
+          OR: [{ active: true }, { vehicles: { some: baseWhere } }],
           ...(filter?.isAssignable !== undefined ? { isAssignable: filter.isAssignable } : {}),
           ...(filter?.operationalDomain ? { operationalDomain: filter.operationalDomain } : {}),
           ...(filter?.assetGroup ? { assetGroup: filter.assetGroup } : {}),
-          vehicles: { some: baseWhere },
         },
         select: {
           id: true,
@@ -1030,10 +1096,7 @@ export class VehiclesService {
       catalogLabels: string[] = [],
     ) => canonicalizeMasterDataValues(items.map((item) => item[key]), catalogLabels);
 
-    const standardConditions = ['Mua mới 100%', 'Đã qua sử dụng (ĐQSD)', 'Điều chuyển nội bộ', 'Thuê ngoài'];
-    const dbConditions = sanitizeStringList(purchaseConditionList, 'purchaseCondition');
     const allConditions = canonicalizeMasterDataValues(
-      [...standardConditions, ...dbConditions],
       referenceCatalogs.filter((item) => item.type === CatalogType.PURCHASE_CONDITION).map((item) => item.name),
     );
 
@@ -1077,7 +1140,7 @@ export class VehiclesService {
       regions: regions.filter((item) => item.regionCode).map((item) => item.regionCode!),
       assignedUnits: assignedUnits.map((item) => item.name),
       locations: locations.map((item) => item.name),
-      assetGroups: assetGroups.filter((item) => item.assetGroup).map((item) => item.assetGroup!),
+      assetGroups: (await this.prisma.catalogItem.findMany({ where: { type: 'VEHICLE_GROUP' }, select: { code: true }, orderBy: { createdAt: 'asc' } })).map(item => item.code),
       complexCounts: Object.fromEntries(complexes.filter((c) => c.complexCode).map((c) => [c.complexCode, c._count.id])),
       regionCounts,
       unitCounts,
@@ -1107,7 +1170,7 @@ export class VehiclesService {
         vehicleCount: _count.vehicles,
       })),
       origins: canonicalizeMasterDataValues(
-        originGroups.filter((item) => item.origin && VALID_COUNTRIES.has(item.origin.toUpperCase()) && item._count.id > 0).map((item) => item.origin),
+        originGroups.filter((item) => item.origin?.trim() && item._count.id > 0).map((item) => item.origin),
         referenceCatalogs.filter((item) => item.type === CatalogType.VEHICLE_ORIGIN).map((item) => item.name),
       ).map((name) => ({
         name,
@@ -1128,8 +1191,8 @@ export class VehiclesService {
     };
   }
 
-  async findOne(id: number, actor?: OperationalActor) {
-    const scope = actor ? await this.vehicleScope(actor) : {};
+  async findOne(id: number, actor?: OperationalActor, profileRead = false) {
+    const scope = actor ? await this.vehicleScope(actor, profileRead) : {};
     const vehicle = await this.prisma.vehicle.findFirst({
       where: { id, ...scope },
       include: {
@@ -1137,7 +1200,7 @@ export class VehiclesService {
         manufacturerRef: true,
         modelRef: true,
         homeDepot: true,
-        managementUnit: true,
+        managementUnit: { include: { responsibleEmployee: unitPersonnelFields.responsibleEmployee } },
         defaultDriver: {
           select: { id: true, fullName: true, phone: true, avatarUrl: true },
         },
@@ -1165,24 +1228,89 @@ export class VehiclesService {
             assignedTechnician: { select: { id: true, fullName: true } },
           },
         },
-        fuelTickets: {
-          take: 5,
-          orderBy: { dispensedAt: 'desc' },
-        },
       },
     });
 
     if (!vehicle) {
       throw new NotFoundException(`Không tìm thấy phương tiện #${id}`);
     }
-    return vehicle;
+    return (await withDailyVehicleWork(this.prisma, await withVehicleFuelQuotas(this.prisma, [vehicle])))[0];
   }
 
-  async update(id: number, dto: UpdateVehicleDto, actor: OperationalActor) {
+  async update(id: number, dto: UpdateVehicleDto, actor: OperationalActor, fuelEvidence?: FuelEvidence) {
     const current = await this.findOne(id, actor);
+    if ((dto.totalMachineHours !== undefined && dto.totalMachineHours !== current.totalMachineHours) || (dto.odoKm !== undefined && dto.odoKm !== current.odoKm)) throw new BadRequestException('Thay đổi giờ máy/km tại phần Đồng hồ, kèm nguyên nhân và minh chứng.');
+    const oldQuotaAttrs = (current.catalogAttributes || {}) as Prisma.JsonObject;
+    const newQuotaAttrs = dto.catalogAttributes as Record<string, unknown> | undefined;
+    const quotaChanged = ['fuelQuotaHour', 'fuelQuotaKm'].some(key => newQuotaAttrs?.[key] !== undefined && (!Object.prototype.hasOwnProperty.call(oldQuotaAttrs, key) || String(newQuotaAttrs[key] ?? '') !== String(oldQuotaAttrs[key] ?? '')))
+      || (dto.fuelQuotaRate !== undefined && dto.fuelQuotaRate !== current.fuelQuotaRate)
+      || (dto.fuelQuotaUnit !== undefined && dto.fuelQuotaUnit !== current.fuelQuotaUnit)
+      || (dto.fuelRateStandard !== undefined && dto.fuelRateStandard !== current.fuelRateStandard);
+    if (fuelEvidence && !quotaChanged) throw new BadRequestException('Không có thay đổi định mức để lưu minh chứng.');
+    if (quotaChanged) {
+      assertFuelEvidence(actor, fuelEvidence);
+      if (new Date(fuelEvidence.expectedUpdatedAt).getTime() !== current.updatedAt.getTime()) throw new ConflictException('Xe vừa thay đổi, tải lại hồ sơ trước khi sửa định mức.');
+    }
+    if (dto.complexCode && dto.unit && dto.complexCode !== dto.unit) throw new BadRequestException('Mã Khu liên hợp trên hồ sơ xe không khớp.');
+    const requestedComplex = dto.complexCode ?? dto.unit;
+    if (dto.complexCode !== undefined || dto.unit !== undefined) {
+      if (requestedComplex !== current.complexCode) {
+        const complexCode = await requireActiveComplex(this.prisma, requestedComplex);
+        if (!hasGlobalOperationalAccess(actor)) await assertEntryCreate(this.prisma, actor, complexCode, rentalOwnership(current.catalogAttributes));
+        dto = { ...dto, complexCode, unit: complexCode };
+      } else {
+        dto = { ...dto, complexCode: current.complexCode, unit: dto.unit ?? undefined };
+      }
+    }
+    const { statusChangeReason, managerName, managerPhone, ...fields } = dto;
+    const unit = current.managementUnit;
+    const currentName = unit ? unit.responsibleEmployee?.fullName ?? unit.managerName : current.managerName;
+    const currentPhone = unit ? unit.responsibleEmployee ? unit.responsibleEmployee.phone : unit.managerPhone : current.managerPhone;
+    if ((managerName !== undefined && (managerName || '') !== (currentName || ''))
+      || (managerPhone !== undefined && (managerPhone || '') !== (currentPhone || ''))) {
+      throw new BadRequestException('Cập nhật nhân sự phụ trách và SĐT tại Cơ cấu đơn vị → Nhân sự phụ trách.');
+    }
+    const reason = statusChangeReason?.trim();
+    if (dto.status === VehicleStatus.HOAT_DONG) {
+      throw new BadRequestException('Đang làm việc được hệ thống ghi nhận từ lịch làm việc, không chọn trên hồ sơ xe.');
+    }
+    const restore = dto.status === VehicleStatus.CHO_PHAN_CONG && needsTechnicalRelease(current);
+    const stopDailyWork = dto.status === VehicleStatus.CHO_PHAN_CONG && !!current.dailyWorkUntil;
+    const repairCondition = dto.conditionStatus?.trim() === 'Hư hỏng' ? 'Hư hỏng' : 'Hư hỏng / Đang sửa chữa';
+    const changesStatus = dto.status !== undefined && (dto.status !== current.status || restore || stopDailyWork
+      || (dto.status === 'SUA_CHUA' && !!reason && repairCondition !== current.conditionStatus));
+    if (changesStatus) {
+      if (dto.status === VehicleStatus.DANG_XU_LY_XUONG || current.status === VehicleStatus.DANG_XU_LY_XUONG) {
+        throw new BadRequestException('Cập nhật trạng thái đang sửa chữa / bảo dưỡng qua phiếu xưởng.');
+      }
+      if (![Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER].some(role => role === actor.role)) {
+        throw new ForbiddenException('Tài khoản không có quyền cập nhật trạng thái Xe/MMTB.');
+      }
+      if (actor.role === Role.DISPATCHER && actor.unit !== Unit.TOAN_KLH && current.complexCode !== actor.unit
+        && !(await entryComplexes(this.prisma, actor)).includes(current.complexCode)) {
+        throw new ForbiddenException('Xe nằm ngoài khu liên hợp được phân quyền.');
+      }
+      if (!reason) {
+        throw new BadRequestException('Nhập lý do đổi trạng thái Xe/MMTB.');
+      }
+    }
+    if (!restore && needsTechnicalRelease(current) && dto.conditionStatus?.trim() === 'Bình thường' && current.conditionStatus !== 'Bình thường') {
+      throw new BadRequestException('Dùng trạng thái Đang chờ vận hành và ghi lý do khi xe đã khắc phục.');
+    }
+    await validateFleetGroup(this.prisma, dto.assetGroup, current.assetGroup);
+    const ownership = rentalOwnership(dto.catalogAttributes) ?? rentalOwnership(current.catalogAttributes);
+    await guardRentalEdit(this.prisma, 'VEHICLE', current, dto, ownership);
+    const rental = rentalData(dto, ownership, current);
+    if (dto.allocationDate !== undefined && (dto.allocationDate?.getTime() ?? null) !== (current.allocationDate?.getTime() ?? null)) throw new BadRequestException('Sửa ngày bàn giao tại chi tiết Phân bổ & Điều chuyển để lưu nhật ký và đồng bộ lịch sử.');
+    const sameUnitCode = dto.assignedUnitCode === undefined || dto.assignedUnitCode === current.assignedUnitCode ||
+      (!!current.managementUnit && [current.managementUnit.code, current.managementUnit.name].includes(dto.assignedUnitCode));
+    if (!sameUnitCode || (dto.regionCode !== undefined && dto.regionCode !== current.regionCode && (!!current.managementUnitId || !!current.assignedUnitCode)) || (dto.managementUnitId !== undefined && dto.managementUnitId !== current.managementUnitId) ||
+      (dto.complexCode !== undefined && dto.complexCode !== current.complexCode && (!!current.managementUnitId || !!current.assignedUnitCode))) {
+      throw new BadRequestException('Thay đổi đơn vị phải thực hiện tại Phân bổ & Điều chuyển để lưu lịch sử giao nhận.');
+    }
     const targetManagementUnitId = dto.managementUnitId ?? current.managementUnitId;
     if (targetManagementUnitId) await assertManagementUnitAccess(this.prisma, actor, targetManagementUnitId);
-    if (isLiquidatedAssignedUnit(current.assignedUnitCode)) {
+    if (vehicleWorkRetired(current) && (changesStatus || isLiquidatedAssignedUnit(current.assignedUnitCode))) {
       const reactivates =
         (dto.status !== undefined && dto.status !== VehicleStatus.TAM_DUNG) ||
         dto.managementUnitId !== undefined ||
@@ -1193,12 +1321,9 @@ export class VehiclesService {
       }
     }
 
-    let alertTier: MaintenanceAlertTier | undefined = undefined;
-    if (dto.hoursSinceLastService !== undefined) {
-      alertTier = this.calculateAlertTier(dto.hoursSinceLastService);
-    }
-
-    const homeDepotId = await this.resolveHomeDepotId(dto);
+    const depotChanged = dto.homeDepotId !== undefined || dto.currentLocationName !== undefined && dto.currentLocationName !== current.currentLocationName;
+    const homeDepotId = depotChanged ? await this.resolveHomeDepotId({ ...dto, complexCode: current.complexCode }) : undefined;
+    const depot = homeDepotId ? await this.prisma.operationalLocation.findUnique({ where: { id: homeDepotId }, select: { name: true } }) : null;
     const canonicalReferences = await this.canonicalVehicleReferences(dto);
 
     let manufacturerRefId = dto.manufacturerRefId;
@@ -1219,33 +1344,237 @@ export class VehiclesService {
       if (m) modelRefId = m.id;
     }
 
-    const updated = await this.prisma.vehicle.update({
-      where: { id },
+    const { clearReview, ...classification } = await resolveAssetClassification(this.prisma, dto, current);
+    const attributes = await canonicalFleetAttributes(this.prisma, dto.catalogAttributes, current.catalogAttributes, clearReview, current.contractStatus, dto.manufactureYear ?? current.manufactureYear, dto.purchaseCondition === undefined ? current.purchaseCondition : dto.purchaseCondition);
+    const identityChanged = ['code','bravoCode','assetCode','plate','frameNumber','engineNumber'].some(key=>dto[key]!==undefined&&dto[key]!==current[key]);
+    const updated = await this.prisma.$transaction(async (tx) => {
+    await this.assertVehicleIdentity(tx, dto, current);
+    const statusTime = new Date();
+    if (restore) {
+      const { repair, maintenance, hold } = await vehicleWorkBlockers(tx, id, statusTime);
+      if (repair || maintenance || hold) throw new BadRequestException('Xe còn phiếu kỹ thuật hoặc thời gian tạm giữ hiệu lực. Hoàn tất bàn giao trước khi đưa xe về chờ vận hành.');
+    }
+    if (dto.gpsIcon && dto.gpsIcon !== current.gpsIcon && !await tx.catalogItem.findFirst({ where: { type: 'GPS_VEHICLE_ICON', code: dto.gpsIcon, status: 'HOAT_DONG', deletedUser: null }, select: { id: true } })) throw new BadRequestException('Chọn biểu tượng GPS đang hoạt động trong danh mục.');
+    const result = await tx.vehicle.update({
+      where: { id, updatedAt: current.updatedAt },
       data: {
-        ...dto,
+        ...fields,
+        ...rental,
+        ...(restore ? { conditionStatus: 'Bình thường' }
+          : changesStatus && dto.status === 'BAO_DUONG' ? { conditionStatus: 'Đang bảo dưỡng' }
+          : changesStatus && dto.status === 'SUA_CHUA' ? { conditionStatus: repairCondition } : {}),
+        catalogAttributes: attributes,
+        ...classification,
         ...canonicalReferences,
         ...(manufacturerRefId ? { manufacturerRefId } : {}),
         ...(modelRefId ? { modelRefId } : {}),
-        ...(homeDepotId ? { homeDepotId } : {}),
-        ...(alertTier ? { alertTier } : {}),
+        ...(depotChanged ? { homeDepotId: homeDepotId ?? null, ...(depot ? { currentLocationName: depot.name } : {}) } : {}),
       },
-      include: {
-        vehicleType: true,
-        manufacturerRef: true,
-        modelRef: true,
-        homeDepot: true,
-        defaultDriver: {
-          select: { id: true, fullName: true, phone: true },
-        },
-        currentImplements: true,
-      },
+      include: vehicleUpdateInclude,
     });
+    if (depotChanged && (result.homeDepotId !== current.homeDepotId || result.currentLocationName !== current.currentLocationName)) {
+      await tx.operationalAuditLog.create({ data: { entityType: 'VEHICLE', entityId: id, actorId: actor.id,
+        action: 'VEHICLE_DEPOT_UPDATED', reason: 'Cập nhật bãi tập kết trên hồ sơ xe',
+        oldValue: { homeDepotId: current.homeDepotId ?? null, currentLocationName: current.currentLocationName ?? null },
+        newValue: { homeDepotId: result.homeDepotId, currentLocationName: result.currentLocationName },
+      } });
+    }
+    if (changesStatus) {
+      await stopDailyVehicleWork(tx, id, actor.id, statusTime, reason!);
+      await tx.operationalAuditLog.create({ data: { entityType: 'VEHICLE', entityId: id, actorId: actor.id,
+        action: 'VEHICLE_STATUS_UPDATED', reason: reason || 'Cập nhật hồ sơ Xe/MMTB',
+        oldValue: { status: current.status, conditionStatus: current.conditionStatus },
+        newValue: { status: result.status, conditionStatus: result.conditionStatus },
+      } });
+    }
+    if (clearReview) await tx.operationalAuditLog.create({ data: { entityType: 'VEHICLE', entityId: id, actorId: actor.id, action: 'ASSET_CLASSIFICATION_UPDATED', oldValue: { vehicleTypeId: current.vehicleTypeId, assetGroup: current.assetGroup }, newValue: { vehicleTypeId: result.vehicleTypeId, assetGroup: result.assetGroup } } });
+    if (dto.gpsIcon !== undefined && dto.gpsIcon !== current.gpsIcon) {
+      await tx.operationalAuditLog.create({ data: { entityType: 'VEHICLE', entityId: id, actorId: actor.id, action: 'GPS_ICON_UPDATED', oldValue: { gpsIcon: current.gpsIcon ?? null }, newValue: { gpsIcon: result.gpsIcon }, reason: 'Điều chỉnh biểu tượng GPS trên hồ sơ xe' } });
+    }
+    if (!fuelEvidence && ((dto.fuelQuotaRate !== undefined && dto.fuelQuotaRate !== current.fuelQuotaRate)
+      || (dto.fuelQuotaUnit !== undefined && dto.fuelQuotaUnit !== current.fuelQuotaUnit))) {
+      await tx.operationalAuditLog.create({ data: { entityType: 'VEHICLE', entityId: id, actorId: actor.id, action: 'FUEL_QUOTA_UPDATED',
+        oldValue: { rate: current.fuelQuotaRate ?? null, unit: current.fuelQuotaUnit ?? null },
+        newValue: { rate: result.fuelQuotaRate ?? null, unit: result.fuelQuotaUnit ?? null }, reason: 'Cập nhật định mức riêng; để trống để dùng định mức nguồn' } });
+    }
+    const quotaSnapshot=(value:unknown)=>{const attrs=value as Record<string,string>|null;return {hour:attrs?.fuelQuotaHour??null,km:attrs?.fuelQuotaKm??null};};
+    if(!fuelEvidence && JSON.stringify(quotaSnapshot(current.catalogAttributes))!==JSON.stringify(quotaSnapshot(result.catalogAttributes)))await tx.operationalAuditLog.create({data:{entityType:'VEHICLE',entityId:id,actorId:actor.id,action:'FUEL_QUOTA_METERS_UPDATED',oldValue:quotaSnapshot(current.catalogAttributes),newValue:quotaSnapshot(result.catalogAttributes),reason:'Cập nhật định mức theo giờ và km; báo cáo chọn một loại đồng hồ cho từng dòng.'}});
+    if (quotaChanged) await tx.operationalAuditLog.create({ data: { entityType: 'VEHICLE', entityId: id, actorId: actor.id, action: 'VEHICLE_FUEL_QUOTA_CHANGE',
+      oldValue: { hour: fuelQuotaForMeter(current, 'HOURS'), km: fuelQuotaForMeter(current, 'KM'), attributes: current.catalogAttributes ?? null, rate: current.fuelQuotaRate ?? null, unit: current.fuelQuotaUnit ?? null, fuelRateStandard: current.fuelRateStandard ?? null },
+      newValue: { hour: fuelQuotaForMeter(result, 'HOURS'), km: fuelQuotaForMeter(result, 'KM'), attributes: result.catalogAttributes ?? null, rate: result.fuelQuotaRate ?? null, unit: result.fuelQuotaUnit ?? null, fuelRateStandard: result.fuelRateStandard ?? null, specialist: actor.fullName || String(actor.id), document: { ...(fuelEvidence.key ? { key: fuelEvidence.key } : {}), ...(fuelEvidence.url ? { url: fuelEvidence.url } : {}), name: fuelEvidence.name } }, reason: fuelEvidence.reason.trim() } });
+    await recordRentalAudit(tx, 'VEHICLE', id, actor, current, result);
+    await recordOwnershipStatusAudit(tx, 'VEHICLE', actor.id, current, result);
+    return result;
+    }, dto.gpsIcon !== undefined || identityChanged || changesStatus || quotaChanged ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable } : undefined).catch(error => {
+      if (error?.code === 'P2002' || ((dto.gpsIcon !== undefined || identityChanged || changesStatus || quotaChanged) && ['P2025', 'P2034'].includes(error?.code))) throw new ConflictException('Mã MMTB, biển số, biểu tượng hoặc xe vừa được cập nhật. Tải lại và kiểm tra dữ liệu dùng chung.');
+      throw error;
+    });
+    // Refreshing maintenance can also advance the version of the saved vehicle.
     await this.maintenance.refreshVehicleOccurrences(id);
-    return updated;
+    const saved = await this.prisma.vehicle.findUnique({
+      where: { id, AND: await this.vehicleScope(actor) },
+      include: vehicleUpdateInclude,
+    });
+    const [profile] = await withVehicleFuelQuotas(this.prisma, [saved ?? updated]);
+    return (await withDailyVehicleWork(this.prisma, [profile]))[0];
   }
 
-  async updateTelemetry(id: number, dto: UpdateTelemetryDto) {
-    const vehicle = await this.prisma.vehicle.findUnique({ where: { id } });
+  async updateInspection(id: number, dto: UpdateVehicleInspectionDto, actor: OperationalActor) {
+    const scope = await this.vehicleScope(actor);
+    const inspectionFields = {
+      inspectionDate: true, inspectionExpiryDate: true, nextInspectionDate: true, catalogAttributes: true,
+    } as const;
+    const dateFields = ['inspectionDate', 'inspectionExpiryDate', 'nextInspectionDate'] as const;
+
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.vehicle.findFirst({
+        where: { id, ...scope },
+        select: { ...inspectionFields, assetGroup: true, assignedUnitCode: true, updatedAt: true },
+      });
+      if (!current) throw new NotFoundException('Không tìm thấy xe/MMTB trong phạm vi cập nhật.');
+      if (isLiquidatedAssignedUnit(current.assignedUnitCode)) throw new BadRequestException('Xe/MMTB đã loại biên.');
+
+      const attributes = (current.catalogAttributes || {}) as Prisma.JsonObject;
+      const currentType = attributes.inspectionTypeId || null;
+      const currentDocumentUrl = attributes.inspectionDocumentUrl || null;
+      let nextDocumentUrl = currentDocumentUrl;
+      if (dto.inspectionDocumentUrl === null) nextDocumentUrl = null;
+      else if (dto.inspectionDocumentUrl !== undefined) {
+        const link = new URL(documentUrl(dto.inspectionDocumentUrl));
+        if (link.protocol !== 'https:' || !['drive.google.com', 'docs.google.com'].includes(link.host) || link.pathname === '/') {
+          throw new BadRequestException('Nhập liên kết HTTPS của chứng từ trên Google Drive.');
+        }
+        nextDocumentUrl = link.href;
+      }
+      const documentChanged = nextDocumentUrl !== currentDocumentUrl;
+      const typeChanged = dto.inspectionTypeId !== undefined && dto.inspectionTypeId !== currentType;
+      if (typeChanged && dto.inspectionTypeId) {
+        const type = await tx.catalogItem.findFirst({
+          where: { id: dto.inspectionTypeId, type: CatalogType.INSPECTION_TYPE, status: 'HOAT_DONG', deletedUser: null },
+          select: { metadataJson: true },
+        });
+        if (!type) throw new BadRequestException('Chọn loại đăng kiểm còn sử dụng trong danh mục.');
+        const groups = (type.metadataJson as Prisma.JsonObject)?.assetGroups;
+        if (Array.isArray(groups) && groups.length && !groups.includes(current.assetGroup)) {
+          throw new BadRequestException('Loại đăng kiểm này không áp dụng cho nhóm Xe/MMTB đã chọn.');
+        }
+      }
+
+      const dates = { inspectionDate: current.inspectionDate, inspectionExpiryDate: current.inspectionExpiryDate, nextInspectionDate: current.nextInspectionDate };
+      const changes: Prisma.VehicleUpdateInput = {};
+      for (const key of dateFields) {
+        const value = dto[key];
+        if (value === undefined) continue;
+        const date = value ? new Date(value) : null;
+        if (date?.getTime() === dates[key]?.getTime()) continue;
+        changes[key] = dates[key] = date;
+      }
+      if ('inspectionDate' in changes || 'inspectionExpiryDate' in changes) {
+        const dateKey = (date: Date) => date.toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+        if (dates.inspectionDate && dates.inspectionExpiryDate && dateKey(dates.inspectionExpiryDate) <= dateKey(dates.inspectionDate)) {
+          throw new BadRequestException('Hạn kiểm định phải sau ngày kiểm định.');
+        }
+      }
+      if (typeChanged || documentChanged) {
+        const nextAttributes = { ...attributes };
+        if (typeChanged) {
+          if (dto.inspectionTypeId) nextAttributes.inspectionTypeId = dto.inspectionTypeId;
+          else delete nextAttributes.inspectionTypeId;
+        }
+        if (documentChanged) {
+          if (nextDocumentUrl) nextAttributes.inspectionDocumentUrl = nextDocumentUrl;
+          else delete nextAttributes.inspectionDocumentUrl;
+        }
+        changes.catalogAttributes = nextAttributes;
+      }
+      if (!Object.keys(changes).length) return { id, ...dates, catalogAttributes: current.catalogAttributes };
+
+      const result = await tx.vehicle.update({
+        where: { id, updatedAt: current.updatedAt, AND: scope },
+        data: changes,
+        select: { id: true, ...inspectionFields },
+      });
+      const auditDates = (row: typeof dates) => Object.fromEntries(dateFields.map(key => [key, row[key]?.toISOString() ?? null]));
+      await tx.operationalAuditLog.create({ data: {
+        entityType: OperationalEntityType.VEHICLE, entityId: id, actorId: actor.id,
+        action: 'VEHICLE_INSPECTION_UPDATED', reason: 'Cập nhật tại màn hình Đăng kiểm',
+        oldValue: { ...auditDates(current), inspectionTypeId: currentType, inspectionDocumentUrl: currentDocumentUrl },
+        newValue: { ...auditDates(result), inspectionTypeId: (result.catalogAttributes as Prisma.JsonObject)?.inspectionTypeId || null, inspectionDocumentUrl: nextDocumentUrl },
+      } });
+      return result;
+    }).catch(error => {
+      if (['P2025', 'P2034'].includes(error?.code)) throw new ConflictException('Hồ sơ vừa thay đổi. Tải lại trang trước khi cập nhật.');
+      throw error;
+    });
+  }
+
+  async fuelHistory(id: number, actor: OperationalActor) {
+    await this.findOne(id, actor, true);
+    const rows = await this.prisma.operationalAuditLog.findMany({ where: { entityType: 'VEHICLE', entityId: id, action: { in: ['VEHICLE_FUEL_QUOTA_CHANGE', 'FUEL_QUOTA_UPDATED', 'FUEL_QUOTA_METERS_UPDATED'] } }, include: { actor: { select: { fullName: true, username: true } } }, orderBy: { id: 'desc' } });
+    return rows.map(({ newValue, ...row }) => { const value = (newValue || {}) as Prisma.JsonObject; return { ...row, newValue: { ...value, document: { name: (value.document as Prisma.JsonObject)?.name, url: (value.document as Prisma.JsonObject)?.url } } }; });
+  }
+  async changeMeter(id: number, dto: VehicleMeterChangeDto, proof: FuelEvidence, actor: OperationalActor) {
+    assertFuelEvidence(actor, proof, 'đồng hồ');
+    requireOperation(actor, 'meterChanges', 'create');
+    await this.findOne(id, actor);
+    let reused = false;
+    await this.prisma.$transaction(async tx => {
+      await lockBorrowingAsset(tx, 'VEHICLE', id);
+      const current = await tx.vehicle.findUniqueOrThrow({ where: { id } });
+      const prior = await tx.fleetMeterChange.findUnique({ where: { clientRequestId: dto.clientRequestId } });
+      if (prior) {
+        const audit = await tx.operationalAuditLog.findFirst({ where: { entityType: 'VEHICLE', entityId: id, action: 'VEHICLE_METER_CHANGE', newValue: { path: '$.meterChangeId', equals: prior.id } } });
+        const document = (audit?.newValue as Prisma.JsonObject)?.document as Prisma.JsonObject | undefined;
+        if (prior.vehicleId !== id || prior.createdById !== actor.id || prior.oldReading !== dto.oldReading || prior.newReading !== dto.newReading || +prior.effectiveAt !== +new Date(dto.effectiveAt) || prior.meterType !== dto.meterType || (audit?.newValue as Prisma.JsonObject)?.kind !== dto.kind || prior.reason !== proof.reason.trim() || document?.name !== proof.name || (document?.url || '') !== (proof.url || '') || (document?.sha256 || '') !== (proof.sha256 || '')) throw new ConflictException('Lượt thay đổi đồng hồ đã có nội dung khác.');
+        reused = true;
+        return;
+      }
+      if (+new Date(proof.expectedUpdatedAt) !== +current.updatedAt) throw new ConflictException('Hồ sơ vừa thay đổi, tải lại trước khi cập nhật đồng hồ.');
+      const event = await this.diaryControls!.recordMeterChange(tx, { ...dto, assetKey: `VEHICLE:${id}`, managementUnitId: current.managementUnitId, reason: proof.reason }, actor, proof);
+      const attrs = (current.catalogAttributes || {}) as Prisma.JsonObject;
+      const offsetKey = dto.meterType === 'HOURS' ? 'hourMeterOffset' : 'kmMeterOffset';
+      const readingKey = dto.meterType === 'HOURS' ? 'hourMeterReading' : 'kmMeterReading';
+      const offset = Number(attrs[offsetKey] || 0), previousTotal = dto.meterType === 'HOURS' ? current.totalMachineHours : current.odoKm;
+      const total = dto.kind === 'REPLACEMENT' ? Math.max(previousTotal, offset + dto.oldReading) : offset + dto.newReading;
+      if (!Number.isFinite(total) || total < 0) throw new BadRequestException('Chỉ số điều chỉnh không phù hợp tổng lũy kế.');
+      if (dto.meterType === 'HOURS' && total < current.hoursSinceLastService) throw new BadRequestException('Tổng giờ máy không được nhỏ hơn số giờ kể từ lần bảo dưỡng gần nhất.');
+      const updated = await tx.vehicle.update({ where: { id }, data: { ...(dto.meterType === 'HOURS' ? { totalMachineHours: total } : { odoKm: total }), catalogAttributes: { ...attrs, [offsetKey]: total - dto.newReading, [readingKey]: dto.newReading } } });
+      await tx.operationalAuditLog.create({ data: { entityType: 'VEHICLE', entityId: id, actorId: actor.id, action: 'VEHICLE_METER_CHANGE', oldValue: { totalMachineHours: current.totalMachineHours, odoKm: current.odoKm, hoursSinceLastService: current.hoursSinceLastService, reading: dto.oldReading }, newValue: { meterChangeId: event.id, kind: dto.kind, meterType: dto.meterType, oldReading: dto.oldReading, newReading: dto.newReading, effectiveAt: dto.effectiveAt, totalMachineHours: updated.totalMachineHours, odoKm: updated.odoKm, hoursSinceLastService: updated.hoursSinceLastService, document: { ...(proof.key ? { key: proof.key } : {}), ...(proof.url ? { url: proof.url } : {}), ...(proof.sha256 ? { sha256: proof.sha256 } : {}), name: proof.name } }, reason: proof.reason.trim() } });
+    }, { isolationLevel: 'Serializable' });
+    if (reused && proof.key) await unlink(privateDocumentPath(proof.key)).catch(() => {});
+    return this.findOne(id, actor);
+  }
+  async meterHistory(id: number, actor: OperationalActor) {
+    await this.findOne(id, actor, true);
+    const rows = await this.prisma.operationalAuditLog.findMany({ where: { entityType: 'VEHICLE', entityId: id, action: 'VEHICLE_METER_CHANGE' }, include: { actor: { select: { fullName: true, username: true } } }, orderBy: { id: 'desc' } });
+    return rows.map(({ newValue, ...row }) => { const value = newValue as Prisma.JsonObject, doc = value.document as Prisma.JsonObject; return { ...row, newValue: { ...value, document: { name: doc?.name, url: doc?.url } } }; });
+  }
+  async meterDocument(id: number, eventId: number, actor: OperationalActor) {
+    await this.findOne(id, actor, true);
+    const row = await this.prisma.operationalAuditLog.findFirst({ where: { id: eventId, entityType: 'VEHICLE', entityId: id, action: 'VEHICLE_METER_CHANGE' } });
+    const document = (row?.newValue as Prisma.JsonObject)?.document as Prisma.JsonObject;
+    if (typeof document?.key !== 'string' || typeof document?.name !== 'string') throw new NotFoundException('Không tìm thấy minh chứng đồng hồ của xe.');
+    return { path: privateDocumentPath(document.key), name: document.name };
+  }
+  async fuelDocument(id: number, eventId: number, actor: OperationalActor) {
+    await this.findOne(id, actor, true);
+    const row = await this.prisma.operationalAuditLog.findFirst({ where: { id: eventId, entityType: 'VEHICLE', entityId: id, action: 'VEHICLE_FUEL_QUOTA_CHANGE' } });
+    const doc = (row?.newValue as Prisma.JsonObject)?.document as Prisma.JsonObject;
+    if (!doc || typeof doc.key !== 'string' || typeof doc.name !== 'string') throw new NotFoundException('Không tìm thấy minh chứng của xe.');
+    return { path: privateDocumentPath(doc.key), name: doc.name };
+  }
+
+  async renewRental(id: number, dto: RenewRentalDto, actor: OperationalActor) {
+    return changeRental(this.prisma, 'VEHICLE', await this.findOne(id, actor), actor, dto.expectedUpdatedAt, dto);
+  }
+
+  async pauseRental(id: number, dto: PauseRentalDto, actor: OperationalActor) {
+    return changeRental(this.prisma, 'VEHICLE', await this.findOne(id, actor), actor, dto.expectedUpdatedAt);
+  }
+
+  async updateTelemetry(id: number, dto: UpdateTelemetryDto, actor: OperationalActor) {
+    const scope = await this.vehicleScope(actor);
+    const vehicle = await this.prisma.vehicle.findFirst({ where: { ...scope, id } });
     if (!vehicle) {
       throw new NotFoundException(`Không tìm thấy phương tiện #${id}`);
     }
@@ -1256,10 +1585,7 @@ export class VehiclesService {
     const addedHours = dto.addedMachineHours || 0;
     const addedKm = dto.addedOdoKm || 0;
 
-    const newTotalHours = vehicle.totalMachineHours + addedHours;
-    const newServiceHours = vehicle.hoursSinceLastService + addedHours;
-    const newOdoKm = vehicle.odoKm + addedKm;
-    const newAlertTier = this.calculateAlertTier(newServiceHours);
+    if (addedHours < 0 || addedKm < 0) throw new BadRequestException('Số giờ máy và km tăng thêm không được âm.');
     const now = new Date();
     const speedProvided = dto.currentSpeedKmH !== undefined;
     const movingSince = speedProvided
@@ -1269,27 +1595,26 @@ export class VehiclesService {
       : vehicle.movingSince;
 
     const updated = await this.prisma.vehicle.update({
-      where: { id },
+      where: { id, AND: scope },
       data: {
-        totalMachineHours: newTotalHours,
-        hoursSinceLastService: newServiceHours,
-        alertTier: newAlertTier,
-        odoKm: newOdoKm,
-        currentLat: dto.currentLat ?? vehicle.currentLat,
-        currentLng: dto.currentLng ?? vehicle.currentLng,
-        currentLocationName: dto.currentLocationName ?? vehicle.currentLocationName,
-        currentSpeedKmH: dto.currentSpeedKmH ?? vehicle.currentSpeedKmH,
-        movingSince,
-        status: dto.status ?? vehicle.status,
+        totalMachineHours: { increment: addedHours },
+        hoursSinceLastService: { increment: addedHours },
+        odoKm: { increment: addedKm },
+        currentLat: dto.currentLat ?? undefined,
+        currentLng: dto.currentLng ?? undefined,
+        currentLocationName: dto.currentLocationName ?? undefined,
+        currentSpeedKmH: dto.currentSpeedKmH ?? undefined,
+        movingSince: speedProvided ? movingSince : undefined,
+        status: dto.status ?? undefined,
         lastGpsUpdate: now,
       },
     });
     if (speedProvided) await this.reconcileNoActiveOrderAlert(updated, now);
-    await this.maintenance.refreshVehicleOccurrences(id);
-    return updated;
+    const maintenance = await this.maintenance.refreshVehicleOccurrences(id);
+    return { ...updated, alertTier: maintenance.alertTier };
   }
 
-  private async reconcileNoActiveOrderAlert(vehicle: { id: number; code: string; plate: string | null; managementUnitId: number | null; currentSpeedKmH: number | null; movingSince: Date | null; currentLocationName: string | null; complexCode: string; unit: Unit }, now: Date) {
+  private async reconcileNoActiveOrderAlert(vehicle: { id: number; code: string; plate: string | null; managementUnitId: number | null; currentSpeedKmH: number | null; movingSince: Date | null; currentLocationName: string | null; complexCode: string; unit: string }, now: Date) {
     const dedupeKey = `GPS:NO_ACTIVE_ORDER:${vehicle.id}`;
     const movingLongEnough = isMovingLongEnough(vehicle.currentSpeedKmH, vehicle.movingSince, now);
     if (!movingLongEnough || !vehicle.managementUnitId) {
@@ -1323,11 +1648,11 @@ export class VehiclesService {
     const scope = managementUnitId ? { managementUnitId } : await this.vehicleScope(actor);
     const vehicle = await this.prisma.vehicle.findFirst({
       where: {
-        ...scope,
+        AND: [scope],
         OR: [{ code: { contains: q } }, { plate: { contains: q } }, { oldCode: { contains: q } }, { bravoCode: { contains: q } }],
       },
       include: {
-        managementUnit: { include: { managerAssignments: { where: { managerType: 'PRIMARY', effectiveFrom: { lte: new Date() }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }] }, include: { manager: { select: { id: true, code: true, fullName: true, phone: true } } }, orderBy: { effectiveFrom: 'desc' }, take: 1 } } },
+        managementUnit: { include: { responsibleEmployee: unitPersonnelFields.responsibleEmployee, managerAssignments: { where: { managerType: 'PRIMARY', effectiveFrom: { lte: new Date() }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }] }, include: { manager: { select: { id: true, code: true, fullName: true, phone: true } } }, orderBy: { effectiveFrom: 'desc' }, take: 1 } } },
         defaultDriver: { select: { id: true, code: true, fullName: true, phone: true } },
         workAssignments: { where: { status: { in: ['ASSIGNED', 'ACCEPTED'] }, workOrder: { status: { in: [WorkOrderStatus.ASSIGNED, WorkOrderStatus.DRIVER_ACCEPTED, WorkOrderStatus.IN_PROGRESS] } } }, include: { workOrder: { include: { driverAssignments: { where: { status: { in: ['ASSIGNED', 'ACCEPTED'] } }, include: { driver: { include: { user: { select: { id: true, code: true, fullName: true, phone: true } } } } }, take: 1 }, dispatchOrder: true } } }, take: 1, orderBy: { createdAt: 'desc' } },
       },
@@ -1338,7 +1663,7 @@ export class VehiclesService {
   }
 
   async getStatistics(filter: VehicleFilterDto | undefined, actor: OperationalActor) {
-    const where: Prisma.VehicleWhereInput = await this.vehicleScope(actor);
+    const where: Prisma.VehicleWhereInput = { ...await this.vehicleScope(actor, true), ...rentalFilterWhere(filter) };
     if (filter?.assetGroup && filter.assetGroup !== 'ALL') {
       where.assetGroup = filter.assetGroup;
     }
@@ -1481,10 +1806,8 @@ export class VehiclesService {
     const operationalTotal = totalEquipment - liquidated;
     const availabilityRate = operationalTotal > 0 ? ((activeEquipment / operationalTotal) * 100).toFixed(1) : '0';
     const assignedUnit = operationalTotal - unassignedUnit;
-    const ALLOWED_FLEET_GROUPS = new Set(['MAY_CONG_TRINH', 'MAY_NONG_NGHIEP', 'XE_VAN_TAI_CONG_VU']);
     const assetGroupCounts = Object.fromEntries(
       vehicleGroups
-        .filter((group) => filter?.isAssignable !== true || ALLOWED_FLEET_GROUPS.has(group.assetGroup!))
         .map((group) => [group.assetGroup!, group._count._all]),
     );
 
@@ -1519,6 +1842,7 @@ export class VehiclesService {
 
   async archive(id: number, reason: string, actor: OperationalActor) {
     const current = await this.findOne(id, actor);
+    if (await this.prisma.fleetTransfer.count({ where: { vehicleId: id, stage: { notIn: ['COMPLETED', 'RETURNED'] } } })) throw new ConflictException('Xe/MMTB đang có hồ sơ điều chuyển. Hoàn tất hoặc trả lại đề nghị trước khi loại biên.');
     if (
       current.status === VehicleStatus.TAM_DUNG &&
       isLiquidatedAssignedUnit(current.assignedUnitCode) &&
@@ -1546,7 +1870,7 @@ export class VehiclesService {
           manufacturerRef: true,
           modelRef: true,
           homeDepot: true,
-          managementUnit: true,
+          managementUnit: { include: { responsibleEmployee: unitPersonnelFields.responsibleEmployee } },
           defaultDriver: { select: { id: true, fullName: true, phone: true } },
           currentImplements: true,
         },
@@ -1696,6 +2020,8 @@ export class VehiclesService {
       active: item.active,
       vehicleCount: item._count.vehicles,
       modelCount: item._count.models,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
     }));
   }
 
@@ -1724,6 +2050,9 @@ export class VehiclesService {
   }
 
   async deleteManufacturer(id: number) {
+    const item = await this.prisma.vehicleManufacturer.findUnique({ where: { id }, include: { _count: { select: { vehicles: true, models: true } } } });
+    if (!item) throw new NotFoundException('Không tìm thấy hãng sản xuất.');
+    if (item._count.vehicles || item._count.models || await this.prisma.vehicle.count({ where: { manufacturer: item.name } })) throw new ConflictException('Hãng đang có xe hoặc model liên kết. Hãy ngưng hoạt động để giữ lịch sử.');
     return this.prisma.vehicleManufacturer.delete({ where: { id } });
   }
 
@@ -1748,6 +2077,8 @@ export class VehiclesService {
       categoryHint: m.categoryHint,
       active: m.active,
       vehicleCount: m._count.vehicles,
+      createdAt: m.createdAt,
+      updatedAt: m.updatedAt,
     }));
   }
 
@@ -1775,6 +2106,9 @@ export class VehiclesService {
   }
 
   async deleteModel(id: number) {
+    const item = await this.prisma.vehicleModel.findUnique({ where: { id }, include: { _count: { select: { vehicles: true } }, manufacturer: true } });
+    if (!item) throw new NotFoundException('Không tìm thấy model.');
+    if (item._count.vehicles || await this.prisma.vehicle.count({ where: { modelName: item.name, manufacturer: item.manufacturer.name } })) throw new ConflictException('Model đang có xe liên kết. Hãy ngưng hoạt động để giữ lịch sử.');
     return this.prisma.vehicleModel.delete({ where: { id } });
   }
 
@@ -1934,7 +2268,7 @@ export class VehiclesService {
     return `${hours}:${minutes} ${day}/${month}/${year}`;
   }
 
-  async getFleetHistoryEvents(filter: FleetHistoryFilterDto) {
+  async getFleetHistoryEvents(filter: FleetHistoryFilterDto, actor: OperationalActor) {
     const {
       complexCode,
       unit,
@@ -1946,6 +2280,12 @@ export class VehiclesService {
     } = filter;
 
     const vehicleWhere: Prisma.VehicleWhereInput = {};
+    const scope = await scopedManagementUnitIds(this.prisma, actor);
+    if (scope) {
+      const broad = await entryComplexes(this.prisma, actor);
+      const received = receivedLoanProfileScope(actor, scope);
+      vehicleWhere.OR = [{ managementUnitId: { in: scope } }, ...(broad.length ? [{ complexCode: { in: broad } }] : []), ...received];
+    }
     if (complexCode && complexCode !== 'ALL' && complexCode !== 'ALL_KLH') {
       vehicleWhere.complexCode = complexCode;
     }
@@ -1956,6 +2296,15 @@ export class VehiclesService {
       vehicleWhere.id = Number(vehicleId);
     }
 
+    const permissions = actor.permissionGroup?.permissions;
+    const fleetView = permits(permissions, 'fleet', 'view');
+    const rentalView = permits(permissions, 'rental', 'view');
+    if (actor.permissionGroupId && fleetView !== rentalView) {
+      const vehicles = await this.prisma.vehicle.findMany({ where: vehicleWhere, select: { id: true, catalogAttributes: true } });
+      vehicleWhere.id = { in: vehicles.filter(row => (rentalOwnership(row.catalogAttributes) === 'THUÊ') === rentalView).map(row => row.id) };
+    }
+
+    // shortcut: tổng hợp lịch sử trong bộ nhớ; chuyển phân trang SQL khi lượng sự kiện tăng lớn.
     const events: any[] = [];
 
     // 1. WORKSHOP REQUESTS (Bảo dưỡng & Sửa chữa BTSC)
@@ -1985,7 +2334,6 @@ export class VehiclesService {
             },
           },
           orderBy: { createdAt: 'desc' },
-          take: 200,
         });
 
         for (const wr of workshopRequests) {
@@ -2000,6 +2348,7 @@ export class VehiclesService {
             description: wr.issueDescription || `${typeLabel} tại xưởng BTSC`,
             meta: `${this.formatVNDate(wr.createdAt)} • ${unitName} • KTV/Người lập: ${reporterName}`,
             actionText: 'Xem phiếu xưởng',
+            actorName: wr.reportedBy?.fullName,
             badgeType: 'bts',
             createdAt: wr.createdAt,
             vehicleId: v?.id,
@@ -2012,6 +2361,7 @@ export class VehiclesService {
         }
       } catch (err) {
         console.error('Lỗi truy vấn WorkshopRequest trong getFleetHistoryEvents:', err);
+        throw err;
       }
     }
 
@@ -2047,7 +2397,6 @@ export class VehiclesService {
             },
           },
           orderBy: { createdAt: 'desc' },
-          take: 200,
         });
 
         for (const vda of driverAssignments) {
@@ -2062,6 +2411,7 @@ export class VehiclesService {
             description: vda.reason || `Bàn giao quyền điều khiển phương tiện cho tài xế ${driverName} (${typeStr})`,
             meta: `${this.formatVNDate(vda.effectiveFrom || vda.createdAt)} • ${v?.assignedUnitCode || v?.unit || 'Đội xe'} • Người duyệt: ${assignerName}`,
             actionText: 'Xem hồ sơ lái xe',
+            actorName: vda.assignedBy?.fullName,
             badgeType: 'driver',
             createdAt: vda.effectiveFrom || vda.createdAt,
             vehicleId: v?.id,
@@ -2074,69 +2424,7 @@ export class VehiclesService {
         }
       } catch (err) {
         console.error('Lỗi truy vấn VehicleDriverAssignment trong getFleetHistoryEvents:', err);
-      }
-    }
-
-    // 3. FUEL DISPENSE TICKETS (Cấp phát nhiên liệu)
-    if (type === 'ALL' || type === 'fuel') {
-      try {
-        const fuelWhere: Prisma.FuelDispenseTicketWhereInput = {};
-        if (Object.keys(vehicleWhere).length > 0) {
-          fuelWhere.vehicle = vehicleWhere;
-        }
-        if (search) {
-          fuelWhere.OR = [
-            { ticketCode: { contains: search } },
-            { vehicle: { code: { contains: search } } },
-            { vehicle: { plate: { contains: search } } },
-            { vehicle: { name: { contains: search } } },
-            { driver: { fullName: { contains: search } } },
-          ];
-        }
-        const fuelTickets = await this.prisma.fuelDispenseTicket.findMany({
-          where: fuelWhere,
-          include: {
-            vehicle: {
-              select: { id: true, code: true, plate: true, name: true, unit: true, complexCode: true, assignedUnitCode: true },
-            },
-            warehouse: {
-              select: { id: true, name: true },
-            },
-            operator: {
-              select: { id: true, fullName: true },
-            },
-            driver: {
-              select: { id: true, fullName: true },
-            },
-          },
-          orderBy: { dispensedAt: 'desc' },
-          take: 200,
-        });
-
-        for (const ft of fuelTickets) {
-          const v = ft.vehicle;
-          const operatorName = ft.operator?.fullName || ft.driver?.fullName || 'Thủ kho xăng dầu';
-          const whName = ft.warehouse?.name || 'Kho nhiên liệu';
-          const excessText = ft.isExcess ? ` (Vượt định mức ${ft.varianceLiters.toFixed(1)}L)` : ' (Đúng định mức)';
-          events.push({
-            id: `FUEL-${ft.id}`,
-            code: ft.ticketCode,
-            title: `Cấp phát ${ft.dispensedLiters}L dầu DO - Phiếu ${ft.ticketCode}`,
-            description: `Cấp nhiên liệu tại ${whName} cho xe ${v?.name || ''} (${v?.plate || v?.code || ''}). Chỉ số máy/ODO: ${ft.engineOdoHours}${excessText}.`,
-            meta: `${this.formatVNDate(ft.dispensedAt)} • ${whName} • Thủ kho: ${operatorName}`,
-            actionText: 'Xem phiếu cấp dầu',
-            badgeType: 'fuel',
-            createdAt: ft.dispensedAt,
-            vehicleId: v?.id,
-            vehicleCode: v?.code,
-            vehicleName: v?.name,
-            plate: v?.plate,
-            unit: v?.unit,
-            complexCode: v?.complexCode,
-          });
-        }
-      } catch (err) {
-        console.error('Lỗi truy vấn FuelDispenseTicket trong getFleetHistoryEvents:', err);
+        throw err;
       }
     }
 
@@ -2166,7 +2454,6 @@ export class VehiclesService {
             },
           },
           orderBy: { createdAt: 'desc' },
-          take: 100,
         });
 
         for (const mr of maintenanceRecords) {
@@ -2179,6 +2466,7 @@ export class VehiclesService {
             description: mr.conclusion || `Thực hiện bảo dưỡng định kỳ kỹ thuật theo tiêu chuẩn mốc ${mr.currentHours}h máy cho xe ${v?.name} (${v?.plate || v?.code}).`,
             meta: `${this.formatVNDate(mr.createdAt)} • Xưởng BTSC • KTV: ${techName}`,
             actionText: 'Xem biên bản bảo dưỡng',
+            actorName: mr.technician?.fullName,
             badgeType: 'bts',
             createdAt: mr.createdAt,
             vehicleId: v?.id,
@@ -2191,77 +2479,32 @@ export class VehiclesService {
         }
       } catch (err) {
         console.error('Lỗi truy vấn MaintenanceRecord trong getFleetHistoryEvents:', err);
+        throw err;
       }
     }
 
-    // 5. VEHICLE ALLOCATIONS / DELIVERY (Bàn giao & phân bổ xe)
-    if (type === 'ALL' || type === 'delivery') {
-      try {
-        const allocWhere: Prisma.VehicleWhereInput = {
-          ...vehicleWhere,
-        };
-        if (search) {
-          allocWhere.OR = [
-            { code: { contains: search } },
-            { plate: { contains: search } },
-            { name: { contains: search } },
-            { transferHistory: { contains: search } },
-          ];
+    const additional = await fleetHistoryExtra(this.prisma, vehicleWhere, type);
+    events.push(...additional.filter(row => !search || JSON.stringify(row).toLocaleLowerCase('vi-VN').includes(search.toLocaleLowerCase('vi-VN'))));
+    const fromTime = filter.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(filter.fromDate) ? Date.parse(`${filter.fromDate}T00:00:00+07:00`) : null;
+    const toTime = filter.toDate && /^\d{4}-\d{2}-\d{2}$/.test(filter.toDate) ? Date.parse(`${filter.toDate}T23:59:59.999+07:00`) : null;
+    if (fromTime != null || toTime != null) {
+      for (let i = events.length - 1; i >= 0; i--) {
+        const t = events[i]?.createdAt ? new Date(events[i].createdAt).getTime() : NaN;
+        if (!Number.isFinite(t) || (fromTime != null && t < fromTime) || (toTime != null && t > toTime)) {
+          events.splice(i, 1);
         }
-        const allocVehicles = await this.prisma.vehicle.findMany({
-          where: allocWhere,
-          select: {
-            id: true,
-            code: true,
-            plate: true,
-            name: true,
-            unit: true,
-            complexCode: true,
-            assignedUnitCode: true,
-            allocationDate: true,
-            transferHistory: true,
-            managerName: true,
-            createdAt: true,
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 100,
-        });
-
-        for (const v of allocVehicles) {
-          const date = v.allocationDate || v.createdAt;
-          const unitLabel = v.assignedUnitCode || v.unit || 'Ban Cơ Giới KLH';
-          events.push({
-            id: `ALLOC-${v.id}`,
-            code: `QĐ-PB-${v.code}`,
-            title: `Bàn giao & phân bổ phương tiện: ${v.name} (${v.plate || v.code})`,
-            description: v.transferHistory || `Phân bổ quyền quản lý sử dụng xe về đơn vị ${unitLabel} thuộc Khu liên hợp ${v.complexCode}.`,
-            meta: `${this.formatVNDate(date)} • Ban Cơ Giới KLH • Quản lý: ${v.managerName || 'Bộ phận Quản lý Xe'}`,
-            actionText: 'Xem quyết định phân bổ',
-            badgeType: 'delivery',
-            createdAt: date,
-            vehicleId: v.id,
-            vehicleCode: v.code,
-            vehicleName: v.name,
-            plate: v.plate,
-            unit: v.unit,
-            complexCode: v.complexCode,
-          });
-        }
-      } catch (err) {
-        console.error('Lỗi truy vấn Vehicle Allocations trong getFleetHistoryEvents:', err);
       }
     }
-
-    // Sắp xếp thời gian giảm dần
-    events.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    events.sort((a, b) => (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || String(a.id).localeCompare(String(b.id), 'vi', { numeric: true })) * (filter.sortDirection === 'desc' ? -1 : 1));
 
     // Thống kê KPIs thực tế
     const stats = {
       totalEvents: events.length,
       btsCount: events.filter(e => e.badgeType === 'bts').length,
       driverCount: events.filter(e => e.badgeType === 'driver').length,
-      fuelCount: events.filter(e => e.badgeType === 'fuel').length,
       deliveryCount: events.filter(e => e.badgeType === 'delivery').length,
+      diaryCount: events.filter(e => e.badgeType === 'diary').length,
+      alertCount: events.filter(e => e.badgeType === 'alert').length,
     };
 
     // Phân trang

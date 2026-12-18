@@ -11,9 +11,14 @@ import {
   StreamableFile,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { assertCatalogApplication } from '../common/utils/application-access';
 import { CatalogsService } from './catalogs.service';
 import { CatalogType, Role } from '@prisma/client';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { CatalogWrite } from '../common/guards/catalog-write.guard';
 import { Roles } from '../common/decorators/roles.decorator';
+import { OperationalActor } from '../common/utils/operational-access';
+import { assertEmployeeDirectoryAdmin } from './employee-hrm.service';
 
 @Controller('catalogs')
 export class CatalogsController {
@@ -27,8 +32,16 @@ export class CatalogsController {
     @Query('type') type?: CatalogType,
     @Query('search') search?: string,
     @Query('parentCode') parentCode?: string,
+    @CurrentUser() actor?: OperationalActor,
   ) {
-    return this.catalogsService.findAll(type, search, parentCode);
+    return this.catalogsService.findAll(type, search, parentCode, actor);
+  }
+
+  @Get('reference-documents/:key')
+  referenceDocument(@Param('key') key: string, @Res({ passthrough: true }) response: Response) {
+    const document = this.catalogsService.getReferenceDocument(key);
+    response.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${document.filename}"`, 'Cache-Control': 'no-store' });
+    return new StreamableFile(document.stream);
   }
 
   @Get('templates/:type')
@@ -52,27 +65,53 @@ export class CatalogsController {
   }
 
   @Post()
-  @Roles(Role.SUPER_ADMIN)
-  async create(@Body() body: any) {
-    return this.catalogsService.create(body);
+  @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
+  @CatalogWrite('edit', { allowPermissionGroup: true })
+  async create(@Body() body: any, @CurrentUser() actor: any) {
+    assertCatalogApplication(actor, body.type);
+    if (body.type === CatalogType.DEPARTMENT) assertEmployeeDirectoryAdmin(actor);
+    await this.catalogsService.assertDelegatedWrite(actor, body);
+    return this.catalogsService.create({ ...body, createdUser: actor.username, updatedUser: actor.username });
   }
 
   @Put(':id')
-  @Roles(Role.SUPER_ADMIN)
-  async update(@Param('id') id: string, @Body() body: any) {
-    return this.catalogsService.update(id, body);
+  @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
+  @CatalogWrite('edit', { allowPermissionGroup: true })
+  async update(@Param('id') id: string, @Body() body: any, @CurrentUser() actor: any) {
+    const { type } = await this.catalogsService.findOne(id);
+    assertCatalogApplication(actor, type);
+    if (body.type) assertCatalogApplication(actor, body.type);
+    if (type === CatalogType.DEPARTMENT || body.type === CatalogType.DEPARTMENT) assertEmployeeDirectoryAdmin(actor);
+    await this.catalogsService.assertDelegatedWrite(actor, body, id);
+    return this.catalogsService.update(id, { ...body, updatedUser: actor.username });
+  }
+
+  @Post(':id/deactivate')
+  @CatalogWrite('deactivate', { allowPermissionGroup: true })
+  async deactivate(@Param('id') id: string, @CurrentUser() actor: any) {
+    const { type } = await this.catalogsService.findOne(id);
+    assertCatalogApplication(actor, type);
+    if (type === CatalogType.DEPARTMENT) assertEmployeeDirectoryAdmin(actor);
+    await this.catalogsService.assertDelegatedWrite(actor, {}, id);
+    return this.catalogsService.deactivate(id, actor.username);
   }
 
   @Delete(':id')
   @Roles(Role.SUPER_ADMIN)
-  async delete(@Param('id') id: string) {
+  @CatalogWrite('delete')
+  async delete(@Param('id') id: string, @CurrentUser() actor: any) {
+    assertCatalogApplication(actor, (await this.catalogsService.findOne(id)).type);
     return this.catalogsService.delete(id);
   }
 
   @Post('bulk-sync')
-  @Roles(Role.SUPER_ADMIN)
-  async bulkSync(@Body() body: { type: CatalogType; items: any[] }) {
-    return this.catalogsService.bulkSync(body.type, body.items);
+  @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
+  @CatalogWrite('edit', { allowPermissionGroup: true })
+  async bulkSync(@Body() body: { type: CatalogType; items: any[] }, @CurrentUser() actor: any) {
+    assertCatalogApplication(actor, body.type);
+    if (body.type === CatalogType.DEPARTMENT) assertEmployeeDirectoryAdmin(actor);
+    for (const item of body.items || []) await this.catalogsService.assertDelegatedWrite(actor, { ...item, type: body.type });
+    return this.catalogsService.bulkSync(body.type, body.items?.map((item) => ({ ...item, updatedUser: actor.username, createdUser: actor.username })));
   }
 
   // --------------------------------------------------------------------------
@@ -85,24 +124,28 @@ export class CatalogsController {
 
   @Post('companies')
   @Roles(Role.SUPER_ADMIN)
+  @CatalogWrite()
   async createCompany(@Body() body: any) {
     return this.catalogsService.createCompany(body);
   }
 
   @Put('companies/:id')
   @Roles(Role.SUPER_ADMIN)
+  @CatalogWrite()
   async updateCompany(@Param('id') id: string, @Body() body: any) {
     return this.catalogsService.updateCompany(Number(id), body);
   }
 
   @Delete('companies/:id')
   @Roles(Role.SUPER_ADMIN)
+  @CatalogWrite('delete')
   async deleteCompany(@Param('id') id: string) {
     return this.catalogsService.deleteCompany(Number(id));
   }
 
   @Post('companies/bulk-sync')
   @Roles(Role.SUPER_ADMIN)
+  @CatalogWrite()
   async bulkSyncCompanies(@Body() body: { items: any[] }) {
     return this.catalogsService.bulkSyncCompanies(body.items);
   }
@@ -111,31 +154,37 @@ export class CatalogsController {
   // Employees
   // --------------------------------------------------------------------------
   @Get('employees/list')
-  async findAllEmployees() {
-    return this.catalogsService.findAllEmployees();
+  async findAllEmployees(@CurrentUser() actor: OperationalActor) {
+    return this.catalogsService.findAllEmployees(actor);
   }
 
   @Post('employees')
   @Roles(Role.SUPER_ADMIN)
-  async createEmployee(@Body() body: any) {
-    return this.catalogsService.createEmployee(body);
+  async createEmployee(@Body() body: any, @CurrentUser() actor: OperationalActor) {
+    assertEmployeeDirectoryAdmin(actor);
+    return this.catalogsService.createEmployee(body, actor);
   }
 
   @Put('employees/:id')
   @Roles(Role.SUPER_ADMIN)
-  async updateEmployee(@Param('id') id: string, @Body() body: any) {
-    return this.catalogsService.updateEmployee(Number(id), body);
+  async updateEmployee(@Param('id') id: string, @Body() body: any, @CurrentUser() actor: OperationalActor) {
+    assertEmployeeDirectoryAdmin(actor);
+    return this.catalogsService.updateEmployee(Number(id), body, actor);
   }
 
   @Delete('employees/:id')
   @Roles(Role.SUPER_ADMIN)
-  async deleteEmployee(@Param('id') id: string) {
+  @CatalogWrite('delete')
+  async deleteEmployee(@Param('id') id: string, @CurrentUser() actor: OperationalActor) {
+    assertEmployeeDirectoryAdmin(actor);
     return this.catalogsService.deleteEmployee(Number(id));
   }
 
   @Post('employees/bulk-sync')
   @Roles(Role.SUPER_ADMIN)
-  async bulkSyncEmployees(@Body() body: { items: any[] }) {
+  @CatalogWrite()
+  async bulkSyncEmployees(@Body() body: { items: any[] }, @CurrentUser() actor: OperationalActor) {
+    assertEmployeeDirectoryAdmin(actor);
     return this.catalogsService.bulkSyncEmployees(body.items);
   }
 
@@ -149,24 +198,28 @@ export class CatalogsController {
 
   @Post('personnel')
   @Roles(Role.SUPER_ADMIN)
+  @CatalogWrite()
   async createPersonnel(@Body() body: any) {
     return this.catalogsService.createPersonnel(body);
   }
 
   @Put('personnel/:id')
   @Roles(Role.SUPER_ADMIN)
+  @CatalogWrite()
   async updatePersonnel(@Param('id') id: string, @Body() body: any) {
     return this.catalogsService.updatePersonnel(Number(id), body);
   }
 
   @Delete('personnel/:id')
   @Roles(Role.SUPER_ADMIN)
+  @CatalogWrite('delete')
   async deletePersonnel(@Param('id') id: string) {
     return this.catalogsService.deletePersonnel(Number(id));
   }
 
   @Post('personnel/bulk-sync')
   @Roles(Role.SUPER_ADMIN)
+  @CatalogWrite()
   async bulkSyncPersonnel(@Body() body: { items: any[] }) {
     return this.catalogsService.bulkSyncPersonnel(body.items);
   }

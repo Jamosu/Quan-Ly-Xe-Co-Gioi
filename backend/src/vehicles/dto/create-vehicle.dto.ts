@@ -1,9 +1,21 @@
+import { complexCodePattern } from '../../common/utils/active-complex';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { FuelQuotaUnit, MaintenanceAlertTier, Unit, VehicleCategory, VehicleStatus } from '@prisma/client';
-import { IsBoolean, IsDate, IsEnum, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
+import { FuelQuotaUnit, MaintenanceAlertTier, VehicleCategory, VehicleStatus } from '@prisma/client';
+import { Matches, IsBoolean, IsDate, IsEnum, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min, IsObject, ValidateNested } from 'class-validator';
+import { FleetCatalogAttributesDto } from '../../common/dto/fleet-catalog-attributes.dto';
+import { RentalFieldsDto } from '../../common/dto/rental.dto';
 
-export class CreateVehicleDto {
+export class CreateVehicleDto extends RentalFieldsDto {
+  @ApiPropertyOptional({ description: 'Mã biểu tượng hiển thị trên bản đồ GPS; null dùng biểu tượng chung' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-z0-9][a-z0-9_-]{0,31}$/, { message: 'Mã biểu tượng GPS không hợp lệ.' })
+  gpsIcon?: string | null;
+
+  @ApiPropertyOptional({ type: FleetCatalogAttributesDto })
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => FleetCatalogAttributesDto)
+  catalogAttributes?: FleetCatalogAttributesDto;
   @ApiProperty({ example: 'CHT-MĐA-001', description: 'Mã định danh MMTB mới' })
   @IsNotEmpty()
   @IsString()
@@ -39,16 +51,14 @@ export class CreateVehicleDto {
   @IsString()
   vehicleSubtype?: string;
 
-  @ApiPropertyOptional({ enum: Unit, default: Unit.KOUN_MOM })
+  @ApiPropertyOptional({ description: 'Mã Khu liên hợp hiện hành' })
   @IsOptional()
-  @IsEnum(Unit, {
-    message: 'Đơn vị quản lý (unit) phải thuộc một trong các giá trị hợp lệ: NT1, NT2, XN_BO, TT_BTSC, BAN_CO_GIOI, TOAN_KLH',
-  })
-  unit?: Unit;
+  @Matches(complexCodePattern)
+  unit?: string;
 
-  @ApiPropertyOptional({ example: 'KOUN_MOM', default: 'KOUN_MOM' })
+  @ApiPropertyOptional({ description: 'Mã Khu liên hợp hiện hành' })
   @IsOptional()
-  @IsString()
+  @Matches(complexCodePattern)
   complexCode?: string;
 
   @ApiPropertyOptional({ example: 'ATT-A23-0025', description: 'Mã Bravo ERP' })
@@ -114,6 +124,7 @@ export class CreateVehicleDto {
   @ApiPropertyOptional({ example: 17.0, description: 'Định mức nhiên liệu' })
   @IsOptional()
   @IsNumber()
+  @Min(0)
   fuelQuotaRate?: number;
 
   @ApiPropertyOptional({ enum: FuelQuotaUnit, default: FuelQuotaUnit.L_PER_HOUR })
@@ -136,11 +147,12 @@ export class CreateVehicleDto {
   @IsString()
   assignedUnitCode?: string;
 
-  @ApiProperty({ example: 1, description: 'ID xí nghiệp/khu vực quản lý chính thức' })
+  @ApiPropertyOptional({ example: 1, description: 'Đơn vị hiện tại; hồ sơ mới chưa phân bổ' })
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  managementUnitId: number;
+  managementUnitId?: number;
 
   @ApiPropertyOptional({ example: 'DP', description: 'Mã khu vực (DP, LP, AD)' })
   @IsOptional()

@@ -1,10 +1,12 @@
+import { requireActiveComplex } from '../common/utils/active-complex';
+import { assertEntryCreate, entryComplexes } from '../permissions/entry-scope';
 import {
   BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EquipmentUsageMode, ImplementCategory, ImplementRequirement, ImplementStatus, Prisma, Role, TechnicalCondition, Unit, VehicleStatus } from '@prisma/client';
+import { EquipmentUsageMode, ImplementCategory, ImplementRequirement, OperationalEntityType, Prisma, Role, Unit, VehicleStatus } from '@prisma/client';
 import { read as xlsxRead, utils as xlsxUtils } from 'xlsx';
 import { PrismaService } from '../prisma/prisma.service';
 import { AttachImplementDto } from './dto/attach-implement.dto';
@@ -12,10 +14,19 @@ import { CreateImplementDto } from './dto/create-implement.dto';
 import { DetachImplementDto } from './dto/detach-implement.dto';
 import { ImplementFilterDto } from './dto/implement-filter.dto';
 import { UpdateImplementDto } from './dto/update-implement.dto';
-import { OperationalActor } from '../common/utils/operational-access';
+import { hasGlobalOperationalAccess, OperationalActor } from '../common/utils/operational-access';
 import { scopedManagementUnitIds } from '../common/utils/management-scope';
 import { canonicalizeMasterDataValues } from '../common/utils/master-data-normalization';
-import { isLiquidatedAssignedUnit, operationalVehicleWhere } from '../common/utils/vehicle-lifecycle';
+import { canonicalFleetAttributes, recordOwnershipStatusAudit } from '../common/utils/fleet-catalog-attributes';
+import { resolveAssetClassification, validateFleetGroup } from '../common/utils/fleet-groups';
+import { changeRental, guardRentalEdit, rentalData, rentalFilterWhere, rentalOwnership, recordRentalAudit } from '../common/utils/rental';
+import { PauseRentalDto, RenewRentalDto } from '../common/dto/rental.dto';
+import { isLiquidatedAssignedUnit, LIQUIDATED_ASSIGNED_UNIT, operationalVehicleWhere } from '../common/utils/vehicle-lifecycle';
+import { RESERVED_BORROWING_STAGES } from '../common/utils/fleet-borrowing';
+import { assertFleetIdentity } from '../common/utils/fleet-identity-guard';
+import { InitialFleetUnitDto } from '../common/dto/initial-fleet-unit.dto';
+import { initialFleetUnit, auditInitialFleetUnit } from '../common/utils/initial-fleet-unit';
+import { receivedLoanProfileScope } from '../vehicles/fleet-profile-history-access';
 
 @Injectable()
 export class ImplementsService {
@@ -34,18 +45,20 @@ export class ImplementsService {
     };
   }
 
-  private async buildWhere(filter: ImplementFilterDto, actor: OperationalActor): Promise<Prisma.AgriculturalImplementWhereInput> {
-    const { search, category, unit, status, technicalCondition, vehicleId, usageMode, assetScope, managerUserId, managementUnitId } = filter;
-    const conditions: Prisma.AgriculturalImplementWhereInput[] = [];
+  private async buildWhere(filter: ImplementFilterDto, actor: OperationalActor, profileRead = false): Promise<Prisma.AgriculturalImplementWhereInput> {
+    const { search, category, unit, status, vehicleId, usageMode, assetScope, managerUserId, managementUnitId, regionCode } = filter;
+    const conditions: Prisma.AgriculturalImplementWhereInput[] = [rentalFilterWhere(filter)];
+    if (filter.assetGroup) conditions.push({ assetGroup: filter.assetGroup });
+    if (filter.vehicleTypeId) conditions.push({ vehicleTypeId: filter.vehicleTypeId });
     if (category) conditions.push({ category });
     if (unit) conditions.push({ unit });
     if (status) conditions.push({ status });
-    if (technicalCondition) conditions.push({ technicalCondition });
     if (vehicleId) conditions.push({ currentVehicleId: vehicleId });
     if (usageMode) conditions.push({ usageMode });
     if (assetScope === 'VEHICLE_RELATED') conditions.push({ usageMode: EquipmentUsageMode.ATTACHABLE });
     if (assetScope === 'OTHER') conditions.push({ usageMode: { in: [EquipmentUsageMode.STANDALONE, EquipmentUsageMode.UNCLASSIFIED] } });
     if (managementUnitId) conditions.push({ managementUnitId });
+    if (regionCode) conditions.push({ currentVehicle: { is: { regionCode } } });
     if (managerUserId) {
       const now = new Date();
       conditions.push({
@@ -67,12 +80,20 @@ export class ImplementsService {
       conditions.push({ currentVehicle: { is: { OR: [{ defaultDriverId: actor.id }, { secondaryDriverId: actor.id }, { assignedUsers: { some: { id: actor.id } } }] } } });
     } else {
       const allowedIds = await scopedManagementUnitIds(this.prisma, actor);
-      if (allowedIds) conditions.push({ managementUnitId: { in: allowedIds } });
+      if (allowedIds) conditions.push(actor.permissionGroupId ? { OR: [
+        { managementUnitId: { in: allowedIds } },
+        { managementUnitId: null, unit: { in: await entryComplexes(this.prisma, actor) } },
+        ...(profileRead ? receivedLoanProfileScope(actor, allowedIds) : []),
+      ] } : { managementUnitId: { in: allowedIds } });
     }
     return conditions.length ? { AND: conditions } : {};
   }
 
-  async create(dto: CreateImplementDto) {
+  async create(dto: CreateImplementDto, actor?: OperationalActor, initial?:InitialFleetUnitDto) {
+    const unit = await requireActiveComplex(this.prisma, dto.unit);
+    if (actor?.permissionGroupId && !hasGlobalOperationalAccess(actor) && !initial?.initialUnitId) await assertEntryCreate(this.prisma,actor,unit,rentalOwnership(dto.catalogAttributes));
+    await validateFleetGroup(this.prisma, dto.assetGroup);
+    if (dto.assignedUnitCode?.trim()) throw new BadRequestException('MMTB mới phải được tiếp nhận và phân bổ sau khi tạo hồ sơ.');
     const existing = await this.prisma.agriculturalImplement.findUnique({
       where: { code: dto.code },
     });
@@ -81,25 +102,43 @@ export class ImplementsService {
       throw new ConflictException(`Nông cụ mã ${dto.code} đã tồn tại trong hệ thống.`);
     }
 
+    if (dto.status === VehicleStatus.DANG_XU_LY_XUONG || dto.status === VehicleStatus.HOAT_DONG) {
+      throw new BadRequestException('Trạng thái này chỉ được cập nhật theo luồng vận hành hoặc phiếu xưởng.');
+    }
     const { compatibleVehicleTypeIds = [], ...data } = dto;
     const canonicalReferences = await this.canonicalImplementReferences(data);
-    return this.prisma.agriculturalImplement.create({
+    const { clearReview, ...classification } = await resolveAssetClassification(this.prisma, data);
+    const rental = rentalData(dto, rentalOwnership(dto.catalogAttributes));
+    const save = async (db: Prisma.TransactionClient, assignment?:Awaited<ReturnType<typeof initialFleetUnit>>) => db.agriculturalImplement.create({
       data: {
         ...data,
+        ...rental,
+        catalogAttributes: await canonicalFleetAttributes(this.prisma, dto.catalogAttributes, undefined, false, undefined, dto.standardPurpose),
         ...canonicalReferences,
-        unit: dto.unit || Unit.KOUN_MOM,
+        ...classification,
+        unit,
+        ...(assignment?{...assignment.common,gatheringLocation:canonicalReferences.gatheringLocation??assignment.target.mainDepot?.name??null}:{}),
         compatibleVehicleTypes: compatibleVehicleTypeIds.length
           ? { create: compatibleVehicleTypeIds.map((vehicleTypeId) => ({ vehicleTypeId, source: 'MANUAL' })) }
           : undefined,
       },
-      include: { compatibleVehicleTypes: { include: { vehicleType: true } } },
+      include: { vehicleType: true, compatibleVehicleTypes: { include: { vehicleType: true } } },
     });
+    return this.prisma.$transaction(async tx => {
+      if(initial?.initialUnitId&&!actor)throw new BadRequestException('Import có đơn vị sử dụng cần người thực hiện.');
+      const assignment=actor?await initialFleetUnit(tx,actor,unit,rentalOwnership(dto.catalogAttributes),initial):undefined;
+      await assertFleetIdentity(tx,'IMPLEMENT',data);
+      const result = await save(tx,assignment);
+      if(actor)await auditInitialFleetUnit(tx,'IMPLEMENT',result.id,actor,assignment);
+      if(actor&&rentalOwnership(dto.catalogAttributes)==='THUÊ')await recordRentalAudit(tx, 'IMPLEMENT', result.id, actor, {}, result, 'RENTAL_CREATE');
+      return result;
+    },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable}).catch(error=>{if(['P2002','P2034'].includes(error?.code))throw new ConflictException('Mã nhận dạng MMTB trùng hoặc vừa được cập nhật. Tải lại để kiểm tra.');throw error;});
   }
 
   async findAll(filter: ImplementFilterDto, actor: OperationalActor) {
     const { page = 1, limit = 20 } = filter;
     const skip = (page - 1) * limit;
-    const where = await this.buildWhere(filter, actor);
+    const where = await this.buildWhere(filter, actor, true);
 
     const [total, items] = await Promise.all([
       this.prisma.agriculturalImplement.count({ where }),
@@ -108,9 +147,16 @@ export class ImplementsService {
         skip,
         take: limit,
         include: {
+          vehicleType: true,
+          attachmentLogs: {
+            where: { endWearMm: { not: null } },
+            orderBy: [{ detachedAt: 'desc' }, { id: 'desc' }], take: 1,
+            select: { endWearMm: true, detachedAt: true },
+          },
           currentVehicle: {
             select: {
               id: true,
+              regionCode: true,
               code: true,
               plate: true,
               name: true,
@@ -149,7 +195,7 @@ export class ImplementsService {
   }
 
   async getFilterOptions(filter: ImplementFilterDto, actor: OperationalActor) {
-    const where = await this.buildWhere(filter, actor);
+    const where = await this.buildWhere(filter, actor, true);
     const [items, categories, catalogUnits, catalogLocations, managerAssignments] = await Promise.all([
       this.prisma.agriculturalImplement.findMany({
         where,
@@ -219,17 +265,17 @@ export class ImplementsService {
         count: item._count.id,
       })),
       managers,
-      statuses: Object.values(ImplementStatus),
-      technicalConditions: Object.values(TechnicalCondition),
+      statuses: Object.values(VehicleStatus),
       usageModes: Object.values(EquipmentUsageMode),
     };
   }
 
-  async findOne(id: number, actor?: OperationalActor) {
-    const scope = actor ? await this.buildWhere(new ImplementFilterDto(), actor) : {};
+  async findOne(id: number, actor?: OperationalActor, profileRead = false) {
+    const scope = actor ? await this.buildWhere(new ImplementFilterDto(), actor, profileRead) : {};
     const implement = await this.prisma.agriculturalImplement.findFirst({
       where: { id, ...scope },
       include: {
+        vehicleType: true,
         currentVehicle: true,
         attachmentLogs: {
           take: 10,
@@ -250,11 +296,55 @@ export class ImplementsService {
     return implement;
   }
 
+  async repairHistory(id: number, actor: OperationalActor) {
+    await this.findOne(id, actor, true);
+    const [legacy, workshop] = await Promise.all([
+      this.prisma.repairTicket.findMany({
+        where: { implementId: id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, code: true, status: true, issueDescription: true, createdAt: true, receivedDate: true, completedDate: true, incidentPhotoUrl: true,
+          reportedByDriver: { select: { id: true, fullName: true } } },
+      }),
+      this.prisma.workshopRequest.findMany({
+        where: { implementId: id, type: 'REPAIR' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, code: true, status: true, issueDescription: true, createdAt: true, completedAt: true, photoUrlsJson: true,
+          reportedBy: { select: { id: true, fullName: true } } },
+      }),
+    ]);
+    const items = [
+      ...legacy.map(item => ({ ...item, source: 'REPAIR_TICKET' as const })),
+      ...workshop.map(({ photoUrlsJson, ...item }) => ({ ...item, source: 'WORKSHOP_REQUEST' as const, receivedDate: item.createdAt,
+        incidentPhotoUrl: Array.isArray(photoUrlsJson) ? photoUrlsJson.find((photo): photo is string => typeof photo === 'string') ?? null : null })),
+    ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || a.source.localeCompare(b.source) || b.id - a.id);
+    return { items, total: items.length };
+  }
+
   async update(id: number, dto: UpdateImplementDto, actor?: OperationalActor) {
-    await this.findOne(id, actor);
+    const current = await this.findOne(id, actor);
+    const liquidated = isLiquidatedAssignedUnit(current.assignedUnitCode);
+    if (liquidated && dto.status !== undefined && dto.status !== VehicleStatus.TAM_DUNG) {
+      throw new BadRequestException('MMTB đã loại biên không được đưa lại vào vận hành.');
+    }
+    await validateFleetGroup(this.prisma, dto.assetGroup, current.assetGroup);
+    const ownership = rentalOwnership(dto.catalogAttributes) ?? rentalOwnership(current.catalogAttributes);
+    await guardRentalEdit(this.prisma, 'IMPLEMENT', current, dto, ownership);
+    const rental = rentalData(dto, ownership, current);
+    if ((dto.assignedUnitCode !== undefined && dto.assignedUnitCode !== current.assignedUnitCode) ||
+      (dto.unit !== undefined && dto.unit !== current.unit && (!!current.managementUnitId || !!current.assignedUnitCode))) {
+      throw new BadRequestException('Thay đổi đơn vị phải thực hiện tại Phân bổ & Điều chuyển để lưu lịch sử giao nhận.');
+    }
+    if (dto.status !== undefined && dto.status !== current.status &&
+      (current.status === VehicleStatus.DANG_XU_LY_XUONG || dto.status === VehicleStatus.DANG_XU_LY_XUONG || dto.status === VehicleStatus.HOAT_DONG)) {
+      throw new BadRequestException('Cập nhật trạng thái qua luồng vận hành hoặc phiếu xưởng.');
+    }
+    if (dto.unit !== undefined && dto.unit !== current.unit) {
+      const unit = await requireActiveComplex(this.prisma, dto.unit);
+      if (actor && !hasGlobalOperationalAccess(actor)) await assertEntryCreate(this.prisma, actor, unit, rentalOwnership(current.catalogAttributes));
+    }
     const { compatibleVehicleTypeIds, ...data } = dto;
-    const canonicalReferences = await this.canonicalImplementReferences(data);
+    const canonicalReferences = await this.canonicalImplementReferences({ ...data, ...(liquidated ? { assignedUnitCode: undefined } : {}) });
+    const { clearReview, ...classification } = await resolveAssetClassification(this.prisma, data, current);
     return this.prisma.$transaction(async (tx) => {
+      await assertFleetIdentity(tx,'IMPLEMENT',data,current);
       if (compatibleVehicleTypeIds) {
         await tx.implementVehicleTypeCompatibility.deleteMany({ where: { implementId: id } });
         if (compatibleVehicleTypeIds.length) {
@@ -264,15 +354,27 @@ export class ImplementsService {
           });
         }
       }
-      return tx.agriculturalImplement.update({
-        where: { id },
-        data: { ...data, ...canonicalReferences },
-        include: { compatibleVehicleTypes: { include: { vehicleType: true } } },
+      const updated = await tx.agriculturalImplement.update({
+        where: { id, updatedAt: current.updatedAt },
+        data: { ...data, ...rental, ...canonicalReferences, ...classification, ...(liquidated ? { assignedUnitCode: current.assignedUnitCode } : {}), catalogAttributes: await canonicalFleetAttributes(this.prisma, dto.catalogAttributes, current.catalogAttributes, clearReview, undefined, dto.standardPurpose ?? current.standardPurpose) },
+        include: { vehicleType: true, compatibleVehicleTypes: { include: { vehicleType: true } } },
       });
-    });
+      if (actor && clearReview) await tx.operationalAuditLog.create({ data: { entityType: 'IMPLEMENT', entityId: id, actorId: actor.id, action: 'ASSET_CLASSIFICATION_UPDATED', oldValue: { vehicleTypeId: current.vehicleTypeId, assetGroup: current.assetGroup }, newValue: { vehicleTypeId: updated.vehicleTypeId, assetGroup: updated.assetGroup } } });
+      if (actor) await recordRentalAudit(tx, 'IMPLEMENT', id, actor, current, updated);
+      if (actor) await recordOwnershipStatusAudit(tx, 'IMPLEMENT', actor.id, current, updated);
+      return updated;
+    },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable}).catch(error=>{if(['P2002','P2034'].includes(error?.code))throw new ConflictException('Mã nhận dạng MMTB trùng hoặc vừa được cập nhật. Tải lại để kiểm tra.');throw error;});
   }
 
-  async compatibleVehicles(id: number, unit: Unit | undefined, actor: OperationalActor) {
+  async renewRental(id: number, dto: RenewRentalDto, actor: OperationalActor) {
+    return changeRental(this.prisma, 'IMPLEMENT', await this.findOne(id, actor), actor, dto.expectedUpdatedAt, dto);
+  }
+
+  async pauseRental(id: number, dto: PauseRentalDto, actor: OperationalActor) {
+    return changeRental(this.prisma, 'IMPLEMENT', await this.findOne(id, actor), actor, dto.expectedUpdatedAt);
+  }
+
+  async compatibleVehicles(id: number, unit: string | undefined, actor: OperationalActor) {
     const implement = await this.prisma.agriculturalImplement.findUnique({
       where: { id },
       include: { compatibleVehicleTypes: true },
@@ -301,7 +403,7 @@ export class ImplementsService {
   async attachToVehicle(id: number, dto: AttachImplementDto, actor: OperationalActor) {
     const implement = await this.findOne(id, actor);
 
-    if (implement.status === ImplementStatus.ATTACHED) {
+    if (implement.currentVehicleId !== null && implement.currentVehicleId !== undefined) {
       throw new BadRequestException(
         `Nông cụ ${implement.code} hiện đang được gắn vào xe #${implement.currentVehicleId}. Hãy tháo ra trước.`,
       );
@@ -310,12 +412,13 @@ export class ImplementsService {
     if (implement.usageMode !== EquipmentUsageMode.ATTACHABLE) {
       throw new ConflictException({ code: 'IMPLEMENT_NOT_ATTACHABLE', message: `Thiết bị ${implement.code} không phải thiết bị gắn kèm hoặc chưa được phân loại.` });
     }
-    if (implement.status === ImplementStatus.MAINTENANCE || implement.technicalCondition !== TechnicalCondition.GOOD) {
+    if (implement.status !== VehicleStatus.CHO_PHAN_CONG || isLiquidatedAssignedUnit(implement.assignedUnitCode)) {
       throw new ConflictException({ code: 'IMPLEMENT_STATUS', message: `Thiết bị ${implement.code} không đủ điều kiện kỹ thuật để gắn.` });
     }
 
-    const vehicle = await this.prisma.vehicle.findUnique({
-      where: { id: dto.vehicleId },
+    const allowedIds = await scopedManagementUnitIds(this.prisma, actor);
+    const vehicle = await this.prisma.vehicle.findFirst({
+      where: { id: dto.vehicleId, ...(allowedIds ? { managementUnitId: { in: allowedIds } } : {}) },
       include: { vehicleType: true },
     });
 
@@ -345,7 +448,6 @@ export class ImplementsService {
       this.prisma.agriculturalImplement.update({
         where: { id },
         data: {
-          status: ImplementStatus.ATTACHED,
           currentVehicleId: vehicle.id,
           attachedAt: now,
         },
@@ -372,10 +474,9 @@ export class ImplementsService {
   async detachFromVehicle(id: number, dto: DetachImplementDto, actor: OperationalActor) {
     const implement = await this.findOne(id, actor);
 
-    if (implement.status !== ImplementStatus.ATTACHED || !implement.currentVehicleId) {
+    if (!implement.currentVehicleId) {
       throw new BadRequestException(`Nông cụ ${implement.code} hiện không ở trạng thái đang gắn.`);
     }
-
     const vehicleId = implement.currentVehicleId;
     const now = new Date();
 
@@ -389,20 +490,20 @@ export class ImplementsService {
       orderBy: { attachedAt: 'desc' },
     });
 
-    let newTechnicalCondition = implement.technicalCondition;
-    if (dto.endWearMm && dto.endWearMm >= 15) {
-      newTechnicalCondition = TechnicalCondition.NEED_REPAIR;
-    } else if (dto.endWearMm && dto.endWearMm >= 8) {
-      newTechnicalCondition = TechnicalCondition.WORN_OUT;
+    const wear = dto.endWearMm ?? 0;
+    let status = implement.status;
+    if (status === VehicleStatus.CHO_PHAN_CONG || status === VehicleStatus.HOAT_DONG || status === VehicleStatus.BAO_DUONG) {
+      if (wear >= 15) status = VehicleStatus.SUA_CHUA;
+      else if (wear >= 8) status = VehicleStatus.BAO_DUONG;
+      else if (status === VehicleStatus.HOAT_DONG) status = VehicleStatus.CHO_PHAN_CONG;
     }
 
     const [updatedImplement] = await this.prisma.$transaction([
       this.prisma.agriculturalImplement.update({
         where: { id },
         data: {
-          status: ImplementStatus.IN_DEPOT,
+          status,
           currentVehicleId: null,
-          technicalCondition: newTechnicalCondition,
         },
       }),
       ...(activeLog
@@ -426,27 +527,27 @@ export class ImplementsService {
   }
 
   async getStatistics(filter: ImplementFilterDto, actor: OperationalActor) {
-    const where = await this.buildWhere(filter, actor);
-    const [total, attached, inDepot, maintenance, good, wornOut, needRepair, unassignedUnit] =
+    const where = await this.buildWhere(filter, actor, true);
+    const [total, attached, inDepot, maintenance, good, inWorkshop, needRepair, unassignedUnit] =
       await Promise.all([
         this.prisma.agriculturalImplement.count({ where }),
         this.prisma.agriculturalImplement.count({
-          where: { ...where, status: ImplementStatus.ATTACHED },
+          where: { ...where, currentVehicleId: { not: null } },
         }),
         this.prisma.agriculturalImplement.count({
-          where: { ...where, status: ImplementStatus.IN_DEPOT },
+          where: { ...where, status: VehicleStatus.CHO_PHAN_CONG, currentVehicleId: null },
         }),
         this.prisma.agriculturalImplement.count({
-          where: { ...where, status: ImplementStatus.MAINTENANCE },
+          where: { ...where, status: VehicleStatus.BAO_DUONG },
         }),
         this.prisma.agriculturalImplement.count({
-          where: { ...where, technicalCondition: TechnicalCondition.GOOD },
+          where: { ...where, status: { in: [VehicleStatus.CHO_PHAN_CONG, VehicleStatus.HOAT_DONG] } },
         }),
         this.prisma.agriculturalImplement.count({
-          where: { ...where, technicalCondition: TechnicalCondition.WORN_OUT },
+          where: { ...where, status: VehicleStatus.DANG_XU_LY_XUONG },
         }),
         this.prisma.agriculturalImplement.count({
-          where: { ...where, technicalCondition: TechnicalCondition.NEED_REPAIR },
+          where: { ...where, status: VehicleStatus.SUA_CHUA },
         }),
         this.prisma.agriculturalImplement.count({
           where: {
@@ -465,18 +566,38 @@ export class ImplementsService {
       attached,
       inDepot,
       maintenance,
+      inWorkshop,
       unassignedUnit,
       condition: {
         good,
-        wornOut,
+        wornOut: maintenance,
         needRepair,
       },
     };
   }
 
-  async remove(id: number) {
-    await this.findOne(id);
-    return this.prisma.agriculturalImplement.delete({ where: { id } });
+  async archive(id: number, reason: string, actor: OperationalActor) {
+    if (reason.trim().length < 3) throw new BadRequestException('Nhập lý do loại biên MMTB, ít nhất 3 ký tự.');
+    const current = await this.findOne(id, actor);
+    if (current.currentVehicleId) throw new ConflictException('Tháo MMTB khỏi xe trước khi loại biên.');
+    if (current.status === VehicleStatus.TAM_DUNG && isLiquidatedAssignedUnit(current.assignedUnitCode)) return current;
+    const data = { status: VehicleStatus.TAM_DUNG, assignedUnitCode: LIQUIDATED_ASSIGNED_UNIT, managementUnitId: null };
+    return this.prisma.$transaction(async tx => {
+      const [transfer, loan] = await Promise.all([
+        tx.fleetTransfer.findFirst({ where: { implementId: id, stage: { notIn: ['COMPLETED', 'RETURNED'] } }, select: { id: true } }),
+        tx.fleetBorrowing.findFirst({ where: { implementId: id, stage: { in: RESERVED_BORROWING_STAGES } }, select: { id: true } }),
+      ]);
+      if (transfer || loan) throw new ConflictException('Hoàn tất hồ sơ điều chuyển hoặc mượn MMTB trước khi loại biên.');
+      const updated = await tx.agriculturalImplement.update({ where: { id, updatedAt: current.updatedAt }, data });
+      await tx.operationalAuditLog.create({ data: {
+        entityType: OperationalEntityType.IMPLEMENT, entityId: id, actorId: actor.id, action: 'ARCHIVE_LIQUIDATED', reason: reason.trim(),
+        oldValue: { status: current.status, assignedUnitCode: current.assignedUnitCode, managementUnitId: current.managementUnitId }, newValue: data,
+      } });
+      return updated;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch(error => {
+      if (['P2025', 'P2034'].includes(error?.code)) throw new ConflictException('Hồ sơ MMTB đã thay đổi. Tải lại trước khi loại biên.');
+      throw error;
+    });
   }
 
   /**
@@ -486,7 +607,7 @@ export class ImplementsService {
    *   A  - MA_THIET_BI   (ma tai san / code, bat buoc)
    *   B  - TEN_THIET_BI  (ten thiet bi)
    *   C  - NHOM_TB       (ten nhom workbook: dung de xac dinh usageMode va sourceGroup)
-   *   D  - DON_VI        (Unit enum: NT1, NT2...)
+   *   D  - DON_VI        (mã Khu liên hợp trong danh mục)
    *   E  - CHUNG_LOAI    (ImplementCategory enum string, optional)
    *   F  - MUC_DICH      (standardPurpose, optional)
    *
@@ -496,7 +617,7 @@ export class ImplementsService {
    *   - Phu kien cong trinh (gau, bua, dam taluy)              -> ATTACHABLE
    *   - Chua xac dinh hoac trong                               -> UNCLASSIFIED
    */
-  async importFromWorkbook(buffer: Buffer, unit?: Unit): Promise<{ created: number; updated: number; skipped: number; errors: string[] }> {
+  async importFromWorkbook(buffer: Buffer, unit?: string): Promise<{ created: number; updated: number; skipped: number; errors: string[] }> {
     const wb = xlsxRead(buffer, { type: 'buffer', cellDates: true });
     const sheetName = wb.SheetNames[0];
     if (!sheetName) throw new BadRequestException('File Excel khong co sheet nao.');
@@ -544,7 +665,7 @@ export class ImplementsService {
       const code = row[0]?.toString().trim();
       const name = row[1]?.toString().trim() || code;
       const nhomTb = row[2]?.toString().trim() || '';
-      const rowUnit = (row[3]?.toString().trim() as Unit) || unit || Unit.KOUN_MOM;
+      const rowUnit = row[3]?.toString().trim() || unit;
       const categoryRaw = row[4]?.toString().trim() || '';
       const purpose = row[5]?.toString().trim() || undefined;
 
@@ -554,6 +675,7 @@ export class ImplementsService {
       const category = resolveCategory(categoryRaw);
 
       try {
+        await requireActiveComplex(this.prisma, rowUnit);
         const existing = await this.prisma.agriculturalImplement.findUnique({ where: { code } });
         if (existing) {
           await this.prisma.agriculturalImplement.update({
@@ -581,8 +703,7 @@ export class ImplementsService {
               category: resolvedCategory,
               sourceGroup: nhomTb || null,
               standardPurpose: purpose,
-              status: ImplementStatus.IN_DEPOT,
-              technicalCondition: TechnicalCondition.GOOD,
+              status: VehicleStatus.CHO_PHAN_CONG,
             },
           });
           created++;

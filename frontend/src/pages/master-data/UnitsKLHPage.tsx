@@ -1,3 +1,4 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useState } from 'react';
 import { FilterBar } from '../../components/filters/FilterBar';
 import { DataTable, Column } from '../../components/data-display/DataTable';
@@ -190,11 +191,11 @@ export const UnitsKLHPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Cấp quản lý:</label>
-              <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
+              <SelectText className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
                 <option>Cấp 1 (Khu Liên Hợp)</option>
                 <option>Cấp 2 (Xí nghiệp)</option>
                 <option>Cấp 3 (Đội xe)</option>
-              </select>
+              </SelectText>
             </div>
             <div>
               <label className="font-bold text-slate-700 block mb-1">Lãnh đạo phụ trách:</label>

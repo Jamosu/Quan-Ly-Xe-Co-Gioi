@@ -15,35 +15,6 @@ interface TemplateDefinition {
   columns: TemplateColumn[];
 }
 
-const commonCatalogRows = [
-  ['Nhóm danh mục', 'Mã chuẩn', 'Diễn giải'],
-  ['Khu liên hợp', 'KOUN_MOM', 'Khu liên hợp Koun Mom (Campuchia)'],
-  ['Khu liên hợp', 'SNOUL', 'Khu liên hợp Snoul (Campuchia)'],
-  ['Khu liên hợp', 'NAM_LAO', 'Khu liên hợp Nam Lào (Attapeu, Lào)'],
-  ['Nhóm tài sản', 'MAY_CONG_TRINH', 'Máy công trình'],
-  ['Nhóm tài sản', 'MAY_NONG_NGHIEP', 'Máy nông nghiệp'],
-  ['Nhóm tài sản', 'XE_VAN_TAI_CONG_VU', 'Xe vận tải & công vụ'],
-  ['Nhóm tài sản', 'THIET_BI_PHU_TRO', 'Thiết bị phụ trợ & nông cụ'],
-  ['Nhóm nông cụ', 'DAN_CAY', 'Dàn cày nông nghiệp'],
-  ['Nhóm nông cụ', 'DAN_BUA', 'Dàn bừa đĩa & san phẳng'],
-  ['Nhóm nông cụ', 'DAN_XOI', 'Dàn xới đất & làm luống'],
-  ['Nhóm nông cụ', 'DAN_RAI_PHAN', 'Dàn rải phân & vôi'],
-  ['Nhóm nông cụ', 'RO_MOOC', 'Rơ-moóc chuyên dụng'],
-  ['Nhóm nông cụ', 'DAN_PHUN_THUOC', 'Dàn phun thuốc BVTV'],
-  ['Hạng GPLX', 'HANG_A', 'Hạng A (Mô tô >125CC)'],
-  ['Hạng GPLX', 'HANG_B1', 'Hạng B1 (Xe con ≤3.5T, số tự động)'],
-  ['Hạng GPLX', 'HANG_B2', 'Hạng B2 (Máy cày, ô tô con <9 chỗ, tải ≤3.5T)'],
-  ['Hạng GPLX', 'HANG_C', 'Hạng C (Xe tải >3.5T)'],
-  ['Hạng GPLX', 'HANG_CE', 'Hạng CE (Đầu kéo Container/Rơ-móc)'],
-  ['Hạng GPLX', 'HANG_D1', 'Hạng D1 (Xe chở người ≤20 chỗ)'],
-  ['Hạng GPLX', 'HANG_D2', 'Hạng D2 (Xe chở người >20 chỗ)'],
-  ['Đơn vị hệ thống', 'KOUN_MOM', 'Nông trường 1'],
-  ['Đơn vị hệ thống', 'KOUN_MOM', 'Nông trường 2'],
-  ['Đơn vị hệ thống', 'KOUN_MOM', 'Xí nghiệp bò'],
-  ['Đơn vị hệ thống', 'KOUN_MOM', 'Trung tâm BTSC'],
-  ['Đơn vị hệ thống', 'KOUN_MOM', 'Ban Cơ giới'],
-];
-
 const definitions: Record<OperationalTemplateType, TemplateDefinition> = {
   VEHICLE: {
     filename: 'Template_Import_Ho_So_Xe_THACO_AGRI.xlsx',
@@ -81,8 +52,8 @@ const definitions: Record<OperationalTemplateType, TemplateDefinition> = {
       ['Số điện thoại / Zalo NS', 'managerPhone', '0825456565'], ['Hãng sản xuất / Hiệu', 'brand', 'KUBOTA'],
       ['Model nông cụ', 'model', 'DP244'], ['Năm sản xuất', 'year', 2023], ['Quốc gia xuất xứ', 'origin', 'THÁI LAN'],
       ['Tình trạng mua sắm', 'purchaseCondition', 'MUA MỚI'], ['Pháp nhân sở hữu', 'companyOwner', 'THACO AGRI'],
-      ['Tình trạng kỹ thuật (*)', 'technicalCondition', 'GOOD'], ['Cảnh báo độ mòn', 'alertTier', 'GREEN'],
-      ['Trạng thái vận hành (*)', 'status', 'IN_DEPOT'], ['Mã xe cơ giới gắn kèm', 'attachedVehicleCode', 'CHT-MKE-012'],
+      ['Cảnh báo độ mòn', 'alertTier', 'GREEN'],
+      ['Trạng thái vận hành', 'status', 'CHO_PHAN_CONG'], ['Mã xe cơ giới gắn kèm', 'attachedVehicleCode', 'CHT-MKE-012'],
       ['Ngày gắn vào xe', 'attachedAt', '10/08/2026'], ['Công năng / Tiêu chuẩn kỹ thuật', 'standardPurpose', 'Cày sâu 35-40cm'],
       ['Ghi chú bảo dưỡng / sửa chữa', 'maintenanceNotes', 'Theo dõi độ mòn định kỳ'],
     ].map(([header, field, sample]) => ({ header: String(header), field: String(field), sample })),
@@ -99,8 +70,8 @@ const definitions: Record<OperationalTemplateType, TemplateDefinition> = {
       ['SĐT người quản lý cũ', 'oldManagerPhone', '05974160290'], ['Đơn vị tiếp nhận mới (*)', 'newUnitName', 'XN Chuối LP2'],
       ['Khu vực / Nông trường mới', 'newRegion', 'LP'], ['Vị trí / Nơi làm việc mới (*)', 'newLocation', 'Lô 7 LP1'],
       ['Người tiếp nhận / Quản lý (*)', 'newManager', 'Lê Cao Nghị'], ['SĐT người tiếp nhận (*)', 'newManagerPhone', '0977423100'],
-      ['Mã tài xế bàn giao (nếu có)', 'driverCode', 'TX-NT1-008'], ['Họ tên tài xế phụ trách', 'driverName', 'Nguyễn Văn Tuấn'],
-      ['Số điện thoại tài xế', 'driverPhone', '0912345678'], ['Ngày phân bổ / Bàn giao (*)', 'assignedDate', '15/08/2026'],
+      ['Người bàn giao (điều chuyển)', 'handoverPerson', 'Người giao'], ['Người tiếp nhận (*)', 'receiverPerson', 'Người nhận'],
+      ['Ngày phân bổ / Bàn giao (*)', 'assignedDate', '15/08/2026'],
       ['Số quyết định / Công văn', 'decisionNumber', '128/QĐ-KLH-2026'], ['Mục đích điều động / Nhiệm vụ', 'purpose', 'Vận hành theo kế hoạch sản xuất'],
       ['Ghi chú biên bản bàn giao', 'transferHistory', 'Bàn giao đầy đủ phụ kiện'],
     ].map(([header, field, sample]) => ({ header: String(header), field: String(field), sample })),
@@ -145,33 +116,6 @@ export const toIsoDate = (value: unknown): string | undefined => {
   return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString().slice(0, 10);
 };
 
-export const downloadOperationalTemplate = (type: OperationalTemplateType) => {
-  const definition = definitions[type];
-  const headers = definition.columns.map((column) => column.header);
-  const samples = definition.columns.map((column) => column.sample ?? '');
-  const dataSheet = XLSX.utils.aoa_to_sheet([headers, samples]);
-  dataSheet['!cols'] = definition.columns.map((column) => ({ wch: Math.min(34, Math.max(16, column.header.length + 3)) }));
-  dataSheet['!autofilter'] = { ref: `A1:${XLSX.utils.encode_col(headers.length - 1)}2` };
-
-  const guideSheet = XLSX.utils.aoa_to_sheet([
-    ['TEMPLATE IMPORT THACO AGRI', definition.title],
-    ['Hướng dẫn', 'Giữ nguyên tên cột. Xóa dòng dữ liệu mẫu trước khi nhập dữ liệu thật. Các cột có (*) là bắt buộc.'],
-    ['Định dạng ngày', 'dd/mm/yyyy'],
-    ['Tên sheet dữ liệu', definition.dataSheet],
-    ['Số cột', definition.columns.length],
-  ]);
-  guideSheet['!cols'] = [{ wch: 26 }, { wch: 100 }];
-
-  const catalogSheet = XLSX.utils.aoa_to_sheet(commonCatalogRows);
-  catalogSheet['!cols'] = [{ wch: 24 }, { wch: 28 }, { wch: 58 }];
-
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, dataSheet, definition.dataSheet);
-  XLSX.utils.book_append_sheet(workbook, catalogSheet, 'Danh_Muc_Chuan');
-  XLSX.utils.book_append_sheet(workbook, guideSheet, 'Huong_Dan');
-  XLSX.writeFile(workbook, definition.filename, { compression: true });
-};
-
 export const parseOperationalImport = async (file: File, type: OperationalTemplateType): Promise<Record<string, unknown>[]> => {
   const definition = definitions[type];
   const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
@@ -201,3 +145,4 @@ export const parseOperationalImport = async (file: File, type: OperationalTempla
 };
 
 export const getOperationalTemplateFilename = (type: OperationalTemplateType) => definitions[type].filename;
+export const getOperationalTemplateDefinition = (type: OperationalTemplateType) => definitions[type];

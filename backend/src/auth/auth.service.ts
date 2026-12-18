@@ -11,6 +11,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { MobileLoginDto, MobileRefreshDto } from './dto/mobile-session.dto';
+import { assertBackendApplication } from '../common/utils/backend-application';
+import { assertFleetDriverEmployee } from '../common/utils/fleet-driver-access';
 
 @Injectable()
 export class AuthService {
@@ -77,7 +79,16 @@ export class AuthService {
   }
 
   async login(dto: LoginDto) {
-    const key = this.loginKey(dto.username);
+    const key = this.loginKey(dto.username, dto.application);
+    assertBackendApplication(dto.application);
+    if (dto.application === 'UNIT_DISPATCH') {
+      const user = await this.prisma.user.findFirst({ where: { username: dto.username.trim(), application: 'UNIT_DISPATCH', isActive: true } });
+      if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) this.invalidLogin(key, 'Tên đăng nhập hoặc mật khẩu Điều phối không chính xác.');
+      const scopes = await this.prisma.driverManagementAccessScope.findMany({ where: { userId: user.id }, select: { managementUnitId: true } });
+      this.failures.delete(key);
+      const { passwordHash, ...safeUser } = user;
+      return { accessToken: this.jwtService.sign({ sub: user.id, username: user.username, role: user.role, unit: user.unit, application: user.application }), tokenType: 'Bearer', user: { ...safeUser, managementUnitIds: scopes.map(s => s.managementUnitId).filter(Boolean) } };
+    }
     let rawUser = (dto.username || '').trim().toLowerCase();
     if (rawUser.includes('@')) {
       rawUser = rawUser.split('@')[0];
@@ -97,6 +108,7 @@ export class AuthService {
 
     const user = await this.prisma.user.findFirst({
       where: {
+        application: 'FLEET',
         OR: [
           { username: targetUsername },
           { username: rawUser },
@@ -105,11 +117,20 @@ export class AuthService {
         ],
       },
     });
-    if (!user?.isActive || !user.passwordHash || !(await bcrypt.compare(dto.password, user.passwordHash))) {
+    const isPasswordValid =
+      !!user?.passwordHash &&
+      await bcrypt.compare(dto.password, user.passwordHash);
+
+    if (!user || !user.isActive || !user.passwordHash || !isPasswordValid) {
       this.invalidLogin(key, 'Tên đăng nhập hoặc mật khẩu không chính xác.');
+    }
+    if (user.role === Role.DRIVER) {
+      const employee = user.employeeRecordId ? await this.prisma.employeeRecord.findUnique({ where: { id: user.employeeRecordId }, select: { id: true, position: true, status: true } }) : null;
+      assertFleetDriverEmployee(user.employeeRecordId, employee);
     }
 
     const payload = {
+      application: 'FLEET',
       sub: user.id,
       username: user.username,
       role: user.role,
@@ -117,28 +138,18 @@ export class AuthService {
     };
 
     const accessToken = this.jwtService.sign(payload);
+
+    const complexCode = user.unit === Unit.TOAN_KLH ? undefined : user.unit;
+    const complexName = await this.complexCatalogName(complexCode);
     this.failures.delete(key);
-
-    // Map clean Khu Lien Hop name (Bỏ hoàn toàn NT1, NT2, BAN_CO_GIOI)
-    let klhDisplay = 'KLH Koun Mom';
-    const uName = (user.username || '').toLowerCase();
-    const uCode = (user.code || '').toUpperCase();
-    if (user.role === Role.SUPER_ADMIN || uName === 'admin') {
-      klhDisplay = 'Toàn bộ 3 Khu Liên Hợp';
-    } else if (uName.includes('snoul') || uCode.includes('SN')) {
-      klhDisplay = 'KLH Snoul';
-    } else if (uName.includes('namlao') || uCode.includes('NL')) {
-      klhDisplay = 'KLH Nam Lào';
-    } else {
-      klhDisplay = 'KLH Koun Mom';
-    }
-
+    const klhDisplay = complexName || complexCode || 'Toàn bộ KLH';
     return {
       accessToken,
       tokenType: 'Bearer',
       expiresIn: process.env.JWT_EXPIRES_IN || '7d',
       user: {
         id: user.id,
+        permissionGroupId: user.permissionGroupId,
         code: user.code,
         username: user.username,
         fullName: user.fullName,
@@ -147,6 +158,9 @@ export class AuthService {
         unit: klhDisplay,
         assignedUnit: klhDisplay,
         klhName: klhDisplay,
+        complexCode,
+        complexName,
+        application: 'FLEET',
         avatarUrl: user.avatarUrl,
       },
     };
@@ -163,6 +177,7 @@ export class AuthService {
         username: payload.username,
         role: payload.role,
         unit: payload.unit,
+        application: payload.application,
       });
       return {
         accessToken: newAccessToken,
@@ -199,8 +214,9 @@ export class AuthService {
       },
     });
 
-    const isPasswordValid = user?.passwordHash && await bcrypt.compare(dto.password, user.passwordHash);
-    if (!user || !user.isActive || user.role !== Role.DRIVER || !isPasswordValid) {
+    const isPasswordValid = !!user?.passwordHash && await bcrypt.compare(dto.password, user.passwordHash);
+
+    if (!user || !user.isActive || (user.application ?? 'FLEET') !== 'FLEET' || user.role !== Role.DRIVER || !isPasswordValid) {
       this.invalidLogin(key, 'Tai khoan tai xe hoac mat khau khong chinh xac.');
     }
     const session = await this.issueMobileSession(user, dto.deviceId);
@@ -226,6 +242,7 @@ export class AuthService {
 
     const refreshToken = this.createRefreshToken();
     const refreshExpiresAt = this.mobileRefreshExpiry();
+    const klhName = await this.complexCatalogName(session.driver.unit);
     await this.prisma.mobileSession.update({
       where: { id: session.id },
       data: {
@@ -234,12 +251,13 @@ export class AuthService {
         lastUsedAt: new Date(),
       },
     });
-    return this.mobileSessionPayload(session.driver, refreshToken, refreshExpiresAt);
+    return this.mobileSessionPayload(session.driver, refreshToken, refreshExpiresAt, klhName);
   }
 
   private async issueMobileSession(user: { id: number; [key: string]: any }, deviceId: string) {
     const refreshToken = this.createRefreshToken();
     const refreshExpiresAt = this.mobileRefreshExpiry();
+    const klhName = await this.complexCatalogName(user.unit);
     await this.prisma.mobileSession.create({
       data: {
         driverId: user.id,
@@ -248,10 +266,18 @@ export class AuthService {
         expiresAt: refreshExpiresAt,
       },
     });
-    return this.mobileSessionPayload(user, refreshToken, refreshExpiresAt);
+    return this.mobileSessionPayload(user, refreshToken, refreshExpiresAt, klhName);
   }
 
-  private mobileSessionPayload(user: any, refreshToken: string, refreshExpiresAt: Date) {
+  private async complexCatalogName(code?: string) {
+    if (!code || code === Unit.TOAN_KLH) return undefined;
+    const complex = await this.prisma.catalogItem.findFirst({
+      where: { type: 'COMPLEX', code }, select: { name: true },
+    });
+    return complex?.name;
+  }
+
+  private mobileSessionPayload(user: any, refreshToken: string, refreshExpiresAt: Date, klhName?: string) {
     const accessToken = this.jwtService.sign({
       sub: user.id,
       username: user.username,
@@ -274,6 +300,8 @@ export class AuthService {
         unit: user.unit,
         avatarUrl: user.avatarUrl,
         currentShiftStatus: user.currentShiftStatus,
+        klhName,
+        licenseClass: user.licenseClass,
         assignedVehicleId: user.assignedVehicleId,
       },
     };
@@ -297,11 +325,13 @@ export class AuthService {
       where: { id: userId },
       select: {
         id: true,
+        permissionGroupId: true,
         code: true,
         username: true,
         fullName: true,
         phone: true,
         role: true,
+        application: true,
         unit: true,
         avatarUrl: true,
         isActive: true,
@@ -314,6 +344,10 @@ export class AuthService {
       throw new UnauthorizedException('Không tìm thấy thông tin người dùng.');
     }
 
+    if (user.application === 'UNIT_DISPATCH') {
+      const scopes = await this.prisma.driverManagementAccessScope.findMany({ where: { userId }, select: { managementUnitId: true } });
+      return { ...user, managementUnitIds: scopes.map(s => s.managementUnitId).filter(Boolean) };
+    }
     let klhDisplay = 'KLH Koun Mom';
     const uName = (user.username || '').toLowerCase();
     const uCode = (user.code || '').toUpperCase();

@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query,
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { OperationalLocationType, Role, Unit } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { CatalogWrite } from '../common/guards/catalog-write.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -22,14 +23,21 @@ export class OperationalLocationsController {
   }
 
   @Post()
+  @CatalogWrite('edit', { allowPermissionGroup: true })
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)
   create(@Body() dto: CreateOperationalLocationDto, @CurrentUser() actor: OperationalActor) { return this.service.create(dto, actor); }
 
   @Patch(':id')
+  @CatalogWrite('edit', { allowPermissionGroup: true })
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)
   update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateOperationalLocationDto, @CurrentUser() actor: OperationalActor) { return this.service.update(id, dto, actor); }
 
+  @Post(':id/deactivate')
+  @CatalogWrite('deactivate', { allowPermissionGroup: true })
+  pause(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.service.deactivate(id, actor); }
+
   @Delete(':id')
+  @CatalogWrite('delete')
   @Roles(Role.SUPER_ADMIN)
-  deactivate(@Param('id', ParseIntPipe) id: number) { return this.service.deactivate(id); }
+  deactivate(@Param('id', ParseIntPipe) id: number) { return this.service.remove(id); }
 }

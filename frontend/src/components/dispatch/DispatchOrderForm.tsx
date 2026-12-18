@@ -1,3 +1,6 @@
+import { useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
+import { assetOperatingState, fleetOperatingLabels, isEquipmentServiceable } from '../../utils/fleetSummary';
+import { ResponsiveTable } from '../data-display/ResponsiveTable';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -57,11 +60,6 @@ import {
   ConstructionSiteItem,
   TransportRouteItem,
 } from '../../data/locationCatalogData';
-import {
-  mockComplexes,
-  mockEnterprises,
-  mockFarms,
-} from '../../data/dispatchPlanningData';
 import {
   getWeeksOfYear,
   WeekOption,
@@ -504,6 +502,7 @@ const KLH_COMPLEX_NAMES: Record<string, string> = {
 };
 
 export const DispatchOrderForm: React.FC = () => {
+  useFleetStatusCatalog(state => state.names);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedKLH = useAppStore((state) => state.selectedKLH);
@@ -599,9 +598,9 @@ export const DispatchOrderForm: React.FC = () => {
     parentCode?: string;
     areaHa?: number;
   }
-  const [complexes, setComplexes] = useState<AdminUnitItem[]>(mockComplexes);
-  const [enterprises, setEnterprises] = useState<AdminUnitItem[]>(mockEnterprises);
-  const [farms, setFarms] = useState<AdminUnitItem[]>(mockFarms);
+  const [complexes, setComplexes] = useState<AdminUnitItem[]>([]);
+  const [enterprises, setEnterprises] = useState<AdminUnitItem[]>([]);
+  const [farms, setFarms] = useState<AdminUnitItem[]>([]);
   const [catalogJobs, setCatalogJobs] = useState<MasterJobItem[]>([]);
   const [catalogTransportRoutes, setCatalogTransportRoutes] = useState<TransportRouteItem[]>([]);
   const [managementUnits, setManagementUnits] = useState<DriverManagementUnit[]>([]);
@@ -617,7 +616,7 @@ export const DispatchOrderForm: React.FC = () => {
 
   useEffect(() => {
     catalogsApi
-      .getCatalogs('COMPLEX', 'catalogs_complexes', mockComplexes)
+      .getCatalogs('COMPLEX', 'catalogs_complexes')
       .then((data) => {
         if (data?.length) {
           setComplexes(
@@ -632,7 +631,7 @@ export const DispatchOrderForm: React.FC = () => {
       .catch(() => {});
 
     catalogsApi
-      .getCatalogs('ENTERPRISE', 'catalogs_enterprises', mockEnterprises)
+      .getCatalogs('ENTERPRISE', 'catalogs_enterprises')
       .then((data) => {
         if (data?.length) {
           setEnterprises(
@@ -647,7 +646,7 @@ export const DispatchOrderForm: React.FC = () => {
       .catch(() => {});
 
     catalogsApi
-      .getCatalogs('FARM', 'catalogs_farms', mockFarms)
+      .getCatalogs('FARM', 'catalogs_farms')
       .then((data) => {
         if (data?.length) {
           setFarms(
@@ -1014,7 +1013,7 @@ export const DispatchOrderForm: React.FC = () => {
 
   // 5. Phân cấp đơn vị quản lý (Hình 1)
   const complexOptions: SelectOption[] = useMemo(() => {
-    const list = complexes.length > 0 ? complexes : mockComplexes;
+    const list = complexes;
     return list.map((k) => ({
       value: k.code,
       label: `${k.name} (${k.code})`,
@@ -1023,7 +1022,7 @@ export const DispatchOrderForm: React.FC = () => {
 
   const availableEnterprises = useMemo(() => {
     if (!form.complexCode) return [];
-    const list = enterprises.length > 0 ? enterprises : mockEnterprises;
+    const list = enterprises;
     return list.filter((item) => item.parentCode === form.complexCode);
   }, [form.complexCode, enterprises]);
 
@@ -1058,7 +1057,7 @@ export const DispatchOrderForm: React.FC = () => {
 
   const availableFarms = useMemo(() => {
     if (!form.enterpriseCode) return [];
-    const allFarms = farms.length > 0 ? farms : mockFarms;
+    const allFarms = farms;
     const list = allFarms.filter((item) => item.parentCode === form.enterpriseCode);
     return list.length > 0
       ? list
@@ -1072,7 +1071,7 @@ export const DispatchOrderForm: React.FC = () => {
     }));
   }, [availableFarms]);
 
-  const selectedComplex = (complexes.length > 0 ? complexes : mockComplexes).find((item) => item.code === form.complexCode);
+  const selectedComplex = (complexes).find((item) => item.code === form.complexCode);
   const selectedEnterprise = availableEnterprises.find((item) => item.code === form.enterpriseCode);
   const selectedFarm = availableFarms.find((item) => item.code === form.farmCode);
   const selectedManagementUnit = useMemo(() => {
@@ -1322,7 +1321,7 @@ export const DispatchOrderForm: React.FC = () => {
     transportRoutes.filter((route) => route.routeFlowType === 'TWO_WAY').map((route) => route.returnTonnage).filter((value) => value && value > 0),
   )].map((value) => ({ value: String(value), label: `${value} Tấn` })), [transportRoutes]);
 
-  // 8. Tùy chọn nguồn lực điều động (Hình 3): kết hợp context backend + fallback demo
+  // 8. Tùy chọn nguồn lực điều động (Hình 3): kết hợp context backend
   // Sắp xếp: Xe sẵn sàng trước (rank 0), sau đó xe bận do đang lái/đang ca (rank 1), sau đó xe sửa chữa/bảo dưỡng (rank 2)
   const vehicleOptions: SelectOption[] = useMemo(() => {
     const list: Array<SelectOption & { rank: number; sortKey: string }> = [];
@@ -1420,12 +1419,12 @@ export const DispatchOrderForm: React.FC = () => {
         if (seen.has(String(item.id)) || seen.has(item.code)) return;
         seen.add(String(item.id));
         seen.add(item.code);
-        const isSelectable = item.selection?.selectable ?? (item.status !== 'MAINTENANCE' && item.technicalCondition !== 'NEED_REPAIR');
+        const isSelectable = item.selection?.selectable ?? isEquipmentServiceable(item);
         const reasons = item.selection?.reasons.map((reason) => reason.message).join('; ');
         list.push({
           value: String(item.id),
           label: `${item.code} — ${item.name}`,
-          subLabel: reasons || `${item.status} • ${item.technicalCondition}`,
+          subLabel: reasons || fleetOperatingLabels[assetOperatingState(item)],
           disabled: !isSelectable,
         });
       });
@@ -2616,7 +2615,7 @@ export const DispatchOrderForm: React.FC = () => {
                     <SearchableSelect
                       value={form.complexCode}
                       onChange={(val) => {
-                        const comp = mockComplexes.find((c) => c.code === val);
+                        const comp = complexes.find((c) => c.code === val);
                         setForm((old) => ({
                           ...old,
                           complexCode: val,
@@ -2927,7 +2926,7 @@ export const DispatchOrderForm: React.FC = () => {
               /* CHẾ ĐỘ 2: DẠNG BẢNG MỞ RỘNG (VỚI MIN-WIDTH RỘNG RÃI ĐỂ KHÔNG BỊ CẮT CHỮ) */
               <div className="rounded-xl border border-slate-200/90 overflow-hidden shadow-2xs">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse min-w-[1150px]">
+                  <ResponsiveTable className="w-full text-left text-xs border-collapse min-w-[1150px]">
                     <thead className="bg-slate-50 border-b border-slate-200/90 text-slate-700 font-extrabold text-[11px]">
                       <tr>
                         <th className="p-3 w-12 text-center">#</th>
@@ -3018,7 +3017,7 @@ export const DispatchOrderForm: React.FC = () => {
                         </td>
                       </tr>
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
               </div>
             )}

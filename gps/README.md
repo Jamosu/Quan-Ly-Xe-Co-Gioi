@@ -1,6 +1,6 @@
 # GPS Fleet cho máy chủ riêng
 
-Gói này cập nhật lịch sử hành trình và GPS cảm biến trên [phiên bản Fleet tương thích](https://github.com/Jamosu/Quan-Ly-Xe-Co-Gioi/tree/13f50820d690c78eb13ebbd0ec9df9d527294a0b). Mã ở thư mục gốc của main thuộc phiên bản cũ. Hãy chạy lệnh dưới đây để tạo bộ mã nguồn cần triển khai. Gói này chưa bao gồm quản lý lớp phủ KMZ.
+Gói này cập nhật lịch sử hành trình và GPS cảm biến trên [phiên bản Fleet tương thích](https://github.com/Jamosu/Quan-Ly-Xe-Co-Gioi/tree/13f50820d690c78eb13ebbd0ec9df9d527294a0b). Nhánh main đã tích hợp bản GPS này trong backend và frontend. Chỉ cần chạy prepare.py nếu muốn dựng lại bản GPS riêng. Hãy chạy lệnh dưới đây để tạo bộ mã nguồn cần triển khai. Gói này chưa bao gồm quản lý lớp phủ KMZ.
 
 ## Chuẩn bị
 

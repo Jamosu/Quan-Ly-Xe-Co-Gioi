@@ -1,3 +1,11 @@
+import { documentUrl, driveDocumentUrl } from '../common/utils/document-url';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { createReadStream } from 'fs';
+import { unlink } from 'fs/promises';
+import { createHash } from 'crypto';
+import { BadRequestException, ForbiddenException, ValidationPipe, UploadedFile, UseInterceptors, Res, StreamableFile } from '@nestjs/common';
+import type { Response } from 'express';
+import { privateDocumentPath, storePlanDocument } from '../fleet-operations/plan-extraction';
 import {
   Body,
   Controller,
@@ -16,9 +24,12 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { CreateVehicleDto } from './dto/create-vehicle.dto';
+import { ImportVehicleDto } from './dto/import-vehicle.dto';
 import { ArchiveVehicleDto } from './dto/archive-vehicle.dto';
 import { UpdateTelemetryDto } from './dto/update-telemetry.dto';
 import { UpdateVehicleDto } from './dto/update-vehicle.dto';
+import { UpdateVehicleInspectionDto } from './dto/update-vehicle-inspection.dto';
+import { VehicleMeterChangeDto } from './dto/vehicle-meter-change.dto';
 import { VehicleFilterDto } from './dto/vehicle-filter.dto';
 import { VehicleFilterOptionsDto } from './dto/vehicle-filter-options.dto';
 import { FleetHistoryFilterDto } from './dto/fleet-history-filter.dto';
@@ -27,6 +38,8 @@ import { AvailabilityService } from '../availability/availability.service';
 import { TimelineQueryDto } from '../availability/dto/timeline-query.dto';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { OperationalActor } from '../common/utils/operational-access';
+import { CatalogWrite } from '../common/guards/catalog-write.guard';
+import { ContractorHistoryDto, PauseRentalDto, RenewRentalDto } from '../common/dto/rental.dto';
 
 @ApiTags('Vehicles - Quản lý Xe Cơ Giới & PTVC')
 @ApiBearerAuth()
@@ -34,6 +47,11 @@ import { OperationalActor } from '../common/utils/operational-access';
 @Controller('vehicles')
 export class VehiclesController {
   constructor(private readonly vehiclesService: VehiclesService, private readonly availabilityService: AvailabilityService) {}
+
+  @Get('rental-contractors/history')
+  contractorHistory(@Query() query: ContractorHistoryDto, @CurrentUser() actor: OperationalActor) {
+    return this.vehiclesService.contractorHistory(query.name, actor);
+  }
 
   @Get(':id/timeline')
   @ApiOperation({ summary: 'Timeline bận/rảnh và khung giờ phù hợp của xe' })
@@ -46,6 +64,13 @@ export class VehiclesController {
   @ApiOperation({ summary: 'Thêm phương tiện / xe cơ giới mới vào hệ thống' })
   async create(@Body() dto: CreateVehicleDto, @CurrentUser() actor: OperationalActor) {
     return this.vehiclesService.create(dto, actor);
+  }
+
+  @Post('import-row')
+  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)
+  importRow(@Body() dto: ImportVehicleDto, @CurrentUser() actor: OperationalActor) {
+    const {initialUnitId,initialUnitDate,...profile}=dto;
+    return this.vehiclesService.create(profile, actor, {initialUnitId,initialUnitDate});
   }
 
   @Get()
@@ -96,8 +121,8 @@ export class VehiclesController {
 
   @Get('history/events')
   @ApiOperation({ summary: 'Lấy danh sách lịch sử biến động thực tế của phương tiện từ CSDL' })
-  async getFleetHistoryEvents(@Query() filter: FleetHistoryFilterDto) {
-    return this.vehiclesService.getFleetHistoryEvents(filter);
+  async getFleetHistoryEvents(@Query() filter: FleetHistoryFilterDto, @CurrentUser() actor: OperationalActor) {
+    return this.vehiclesService.getFleetHistoryEvents(filter, actor);
   }
 
   // --------------------------------------------------------------------------
@@ -110,6 +135,7 @@ export class VehiclesController {
   }
 
   @Post('manufacturers')
+  @CatalogWrite('edit')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
   @ApiOperation({ summary: 'Tạo hãng sản xuất mới' })
   async createManufacturer(@Body() body: { name: string; countryName?: string; countryCode?: string }) {
@@ -117,6 +143,7 @@ export class VehiclesController {
   }
 
   @Patch('manufacturers/:id')
+  @CatalogWrite('edit')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
   @ApiOperation({ summary: 'Cập nhật hãng sản xuất' })
   async updateManufacturer(
@@ -127,6 +154,7 @@ export class VehiclesController {
   }
 
   @Delete('manufacturers/:id')
+  @CatalogWrite('delete')
   @Roles(Role.SUPER_ADMIN)
   @ApiOperation({ summary: 'Xóa hãng sản xuất' })
   async deleteManufacturer(@Param('id', ParseIntPipe) id: number) {
@@ -140,6 +168,7 @@ export class VehiclesController {
   }
 
   @Post('models')
+  @CatalogWrite('edit')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
   @ApiOperation({ summary: 'Tạo model xe mới' })
   async createModel(@Body() body: { name: string; manufacturerId: number; categoryHint?: any }) {
@@ -147,6 +176,7 @@ export class VehiclesController {
   }
 
   @Patch('models/:id')
+  @CatalogWrite('edit')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
   @ApiOperation({ summary: 'Cập nhật model xe' })
   async updateModel(
@@ -157,6 +187,7 @@ export class VehiclesController {
   }
 
   @Delete('models/:id')
+  @CatalogWrite('delete')
   @Roles(Role.SUPER_ADMIN)
   @ApiOperation({ summary: 'Xóa model xe' })
   async deleteModel(@Param('id', ParseIntPipe) id: number) {
@@ -164,6 +195,7 @@ export class VehiclesController {
   }
 
   @Post('catalogs/merge')
+  @CatalogWrite('delete')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
   @ApiOperation({ summary: 'Gộp các danh mục trùng lặp và chuyển đổi toàn bộ hồ sơ xe liên quan' })
   async mergeCatalogItems(
@@ -185,7 +217,7 @@ export class VehiclesController {
   @Get(':id')
   @ApiOperation({ summary: 'Xem chi tiết lý lịch hồ sơ xe và lịch sử bảo dưỡng' })
   async findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) {
-    return this.vehiclesService.findOne(id, actor);
+    return this.vehiclesService.findOne(id, actor, true);
   }
 
   @Patch(':id')
@@ -199,17 +231,84 @@ export class VehiclesController {
     return this.vehiclesService.update(id, dto, actor);
   }
 
+  @Patch(':id/inspection')
+  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER, Role.WORKSHOP_MANAGER)
+  @ApiOperation({ summary: 'Gắn loại đăng kiểm và cập nhật kỳ hạn của xe/MMTB' })
+  updateInspection(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateVehicleInspectionDto, @CurrentUser() actor: OperationalActor) {
+    return this.vehiclesService.updateInspection(id, dto, actor);
+  }
+
+  @Patch(':id/fuel-evidence')
+  @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER, Role.DISPATCHER)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 15 * 1024 * 1024, files: 1 } }))
+  async updateWithFuelEvidence(@Param('id', ParseIntPipe) id: number, @Body('data') data: unknown, @Body('reason') reason: string, @Body('documentUrl') link: string | undefined, @Body('expectedUpdatedAt') expectedUpdatedAt: string, @UploadedFile() file: Express.Multer.File, @CurrentUser() actor: OperationalActor) {
+    if (actor.role !== Role.SUPER_ADMIN && actor.permissionGroup?.code !== 'A03') throw new ForbiddenException('Chỉ A03 – Chuyên viên Ban Cơ giới được sửa định mức nhiên liệu.');
+    let parsed: unknown; try { parsed = typeof data === 'string' ? JSON.parse(data) : data; } catch { throw new BadRequestException('Thông tin xe không hợp lệ.'); }
+    const dto = await new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }).transform(parsed, { type: 'body', metatype: UpdateVehicleDto });
+    if (link !== undefined && typeof link !== 'string') throw new BadRequestException('Đường dẫn minh chứng không hợp lệ.');
+    if (file && link?.trim()) throw new BadRequestException('Chọn file hoặc đường dẫn minh chứng.');
+    const document = link?.trim() ? { url: (actor.application === 'FLEET' ? driveDocumentUrl : documentUrl)(link), name: 'Biên bản trực tuyến', key: undefined } : await storePlanDocument(file);
+    try { return await this.vehiclesService.update(id, dto, actor, { ...document, reason, expectedUpdatedAt }); }
+    catch (error) { if (document.key) await unlink(privateDocumentPath(document.key)).catch(() => {}); throw error; }
+  }
+  @Get(':id/fuel-history')
+  fuelHistory(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.vehiclesService.fuelHistory(id, actor); }
+  @Patch(':id/meter-evidence')
+  @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER, Role.DISPATCHER)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 15 * 1024 * 1024, files: 1 } }))
+  async changeMeter(@Param('id', ParseIntPipe) id: number, @Body('data') data: unknown, @Body('reason') reason: string, @Body('documentUrl') link: string | undefined, @Body('expectedUpdatedAt') expectedUpdatedAt: string, @UploadedFile() file: Express.Multer.File, @CurrentUser() actor: OperationalActor) {
+    if (actor.role !== Role.SUPER_ADMIN && actor.permissionGroup?.code !== 'A03') throw new ForbiddenException('Chỉ Chuyên viên Ban Cơ giới được điều chỉnh đồng hồ.');
+    let parsed: unknown; try { parsed = typeof data === 'string' ? JSON.parse(data) : data; } catch { throw new BadRequestException('Thông tin đồng hồ không hợp lệ.'); }
+    const dto = await new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }).transform(parsed, { type: 'body', metatype: VehicleMeterChangeDto });
+    if (link !== undefined && typeof link !== 'string') throw new BadRequestException('Đường dẫn minh chứng không hợp lệ.');
+    if (file && link?.trim()) throw new BadRequestException('Chọn file hoặc đường dẫn minh chứng.');
+    const document = link?.trim() ? { url: (actor.application === 'FLEET' ? driveDocumentUrl : documentUrl)(link), name: 'Biên bản trực tuyến', key: undefined } : await storePlanDocument(file);
+    try { return await this.vehiclesService.changeMeter(id, dto, { ...document, ...(file ? { sha256: createHash('sha256').update(file.buffer).digest('hex') } : {}), reason, expectedUpdatedAt }, actor); }
+    catch (error) { if (document.key) await unlink(privateDocumentPath(document.key)).catch(() => {}); throw error; }
+  }
+  @Get(':id/meter-history')
+  meterHistory(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.vehiclesService.meterHistory(id, actor); }
+  @Get(':id/meter-history/:eventId/document')
+  async meterDocument(@Param('id', ParseIntPipe) id: number, @Param('eventId', ParseIntPipe) eventId: number, @CurrentUser() actor: OperationalActor, @Res({ passthrough: true }) response: Response) {
+    const file = await this.vehiclesService.meterDocument(id, eventId, actor);
+    response.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return new StreamableFile(createReadStream(file.path));
+  }
+  @Get(':id/fuel-history/:eventId/document')
+  async fuelDocument(@Param('id', ParseIntPipe) id: number, @Param('eventId', ParseIntPipe) eventId: number, @CurrentUser() actor: OperationalActor, @Res({ passthrough: true }) response: Response) {
+    const file = await this.vehiclesService.fuelDocument(id, eventId, actor);
+    response.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return new StreamableFile(createReadStream(file.path));
+  }
+
   @Patch(':id/telemetry')
+  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER, Role.WORKSHOP_MANAGER)
   @ApiOperation({ summary: 'Cập nhật GPS, ODO, giờ máy và tính lại các mốc BDC2 theo loại xe' })
   async updateTelemetry(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateTelemetryDto,
+    @CurrentUser() actor: OperationalActor,
   ) {
-    return this.vehiclesService.updateTelemetry(id, dto);
+    return this.vehiclesService.updateTelemetry(id, dto, actor);
+  }
+
+  @Patch(':id/rental/renew')
+  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER, Role.WORKSHOP_MANAGER)
+  @ApiOperation({ summary: 'Gia hạn hoặc tiếp tục kỳ thuê xe' })
+  renewRental(@Param('id', ParseIntPipe) id: number, @Body() dto: RenewRentalDto, @CurrentUser() actor: OperationalActor) {
+    return this.vehiclesService.renewRental(id, dto, actor);
+  }
+
+  @Patch(':id/rental/pause')
+  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER, Role.WORKSHOP_MANAGER)
+  @ApiOperation({ summary: 'Tạm dừng thuê xe' })
+  pauseRental(@Param('id', ParseIntPipe) id: number, @Body() dto: PauseRentalDto, @CurrentUser() actor: OperationalActor) {
+    return this.vehiclesService.pauseRental(id, dto, actor);
   }
 
   @Delete(':id')
-  @Roles(Role.SUPER_ADMIN)
+  @CatalogWrite('delete', { allowPermissionGroup: true })
+  @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
   @ApiOperation({ summary: 'Lưu trữ hồ sơ phương tiện; không xóa dữ liệu và lịch sử' })
   async archive(
     @Param('id', ParseIntPipe) id: number,

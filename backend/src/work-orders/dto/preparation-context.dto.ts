@@ -1,7 +1,8 @@
+import { complexCodePattern } from '../../common/utils/active-complex';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDate, IsEnum, IsInt, IsNotEmpty, IsOptional, IsString } from 'class-validator';
-import { Unit, WorkOrderCategory } from '@prisma/client';
+import { Matches, IsDate, IsEnum, IsInt, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { WorkOrderCategory } from '@prisma/client';
 
 export class PreparationContextDto {
   @ApiProperty({ description: 'ID xí nghiệp/khu vực quản lý' })
@@ -13,9 +14,9 @@ export class PreparationContextDto {
   @IsEnum(WorkOrderCategory)
   category: WorkOrderCategory;
 
-  @ApiProperty({ enum: Unit })
-  @IsEnum(Unit)
-  unit: Unit;
+  @ApiProperty({ description: 'Mã Khu liên hợp hiện hành' })
+  @Matches(complexCodePattern)
+  unit: string;
 
   @ApiProperty({ description: 'Mã khu liên hợp cụ thể của lệnh' })
   @IsString()

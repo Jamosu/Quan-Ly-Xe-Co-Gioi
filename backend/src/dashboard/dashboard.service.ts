@@ -1,8 +1,5 @@
-import { PendingReads } from '../common/utils/pending-reads';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
-  Prisma,
-  ImplementStatus,
   MaintenanceAlertTier,
   PlanStatus,
   RepairStatus,
@@ -134,6 +131,7 @@ export class DashboardService {
       standbyVehicles,
       maintenanceVehicles,
       repairVehicles,
+      workshopVehicles,
       totalImplements,
       attachedImplements,
       totalPlans,
@@ -153,8 +151,9 @@ export class DashboardService {
       this.prisma.vehicle.count({ where: { ...vehicleWhere, status: VehicleStatus.TAM_DUNG } }),
       this.prisma.vehicle.count({ where: { ...vehicleWhere, status: VehicleStatus.BAO_DUONG } }),
       this.prisma.vehicle.count({ where: { ...vehicleWhere, status: VehicleStatus.SUA_CHUA } }),
+      this.prisma.vehicle.count({ where: { ...vehicleWhere, status: VehicleStatus.DANG_XU_LY_XUONG } }),
       this.prisma.agriculturalImplement.count({ where: implementWhere }),
-      this.prisma.agriculturalImplement.count({ where: { ...implementWhere, status: ImplementStatus.ATTACHED } }),
+      this.prisma.agriculturalImplement.count({ where: { ...implementWhere, currentVehicleId: { not: null } } }),
       this.prisma.productionPlan.count({ where: planWhere }),
       this.prisma.productionPlan.count({ where: { ...planWhere, status: PlanStatus.IN_PROGRESS } }),
       this.prisma.productionPlan.count({ where: { ...planWhere, status: PlanStatus.COMPLETED } }),
@@ -204,6 +203,7 @@ export class DashboardService {
           stopped: standbyVehicles,
           maintenance: maintenanceVehicles,
           repair: repairVehicles,
+          workshop: workshopVehicles,
           availabilityRate: `${availabilityRate}%`,
           gpsEquipped: gpsEquippedVehicles,
           noGps: noGpsVehicles,
@@ -240,8 +240,6 @@ export class DashboardService {
     };
   }
 
-  private readonly pendingMap = new PendingReads<Awaited<ReturnType<DashboardService['readMap']>>>();
-
   async getLiveFleetMap(unit?: Unit, complexCode?: string, managementUnitId?: number, actor?: OperationalActor) {
     if (managementUnitId && actor) await assertManagementUnitAccess(this.prisma, actor, managementUnitId);
     let managementUnitIds: number[] | undefined;
@@ -260,10 +258,6 @@ export class DashboardService {
     }
     if (managementUnitIds) where.managementUnitId = { in: managementUnitIds };
 
-    return this.pendingMap.run([where], () => this.readMap(where));
-  }
-
-  private async readMap(where: Prisma.VehicleWhereInput) {
     return this.prisma.vehicle.findMany({
       where,
       select: {

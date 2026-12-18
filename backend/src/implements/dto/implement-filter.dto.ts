@@ -1,10 +1,26 @@
+import { complexCodePattern } from '../../common/utils/active-complex';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { EquipmentUsageMode, ImplementCategory, ImplementStatus, TechnicalCondition, Unit } from '@prisma/client';
+import { EquipmentUsageMode, ImplementCategory, VehicleStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsEnum, IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
+import { Matches, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 
 export class ImplementFilterDto extends PaginationDto {
+  @ApiPropertyOptional({ description: 'Loại Xe/MMTB trong danh mục chung' })
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1)
+  vehicleTypeId?: number;
+  @ApiPropertyOptional({ description: 'Mã nhóm tài sản' })
+  @IsOptional() @IsString()
+  assetGroup?: string;
+
+  @ApiPropertyOptional({ enum: ['KLH', 'THUÊ'] })
+  @IsOptional() @IsIn(['KLH', 'THUÊ'])
+  ownership?: 'KLH' | 'THUÊ';
+
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'EXPIRED', 'MISSING_DATES', 'PAUSED'] })
+  @IsOptional() @IsIn(['ACTIVE', 'EXPIRED', 'MISSING_DATES', 'PAUSED'])
+  rentalStatus?: 'ACTIVE' | 'EXPIRED' | 'MISSING_DATES' | 'PAUSED';
+
   @ApiPropertyOptional({ default: 50, description: 'Số lượng mục trên một trang' })
   @IsOptional()
   @Type(() => Number)
@@ -18,20 +34,15 @@ export class ImplementFilterDto extends PaginationDto {
   @IsEnum(ImplementCategory)
   category?: ImplementCategory;
 
-  @ApiPropertyOptional({ enum: Unit, description: 'Đơn vị quản lý' })
+  @ApiPropertyOptional({ description: 'Mã Khu liên hợp hiện hành' })
   @IsOptional()
-  @IsEnum(Unit)
-  unit?: Unit;
+  @Matches(complexCodePattern)
+  unit?: string;
 
-  @ApiPropertyOptional({ enum: ImplementStatus, description: 'Trạng thái (Đang gắn/Trong kho/Bảo trì)' })
+  @ApiPropertyOptional({ enum: VehicleStatus, description: 'Trạng thái (Đang gắn/Trong kho/Bảo trì)' })
   @IsOptional()
-  @IsEnum(ImplementStatus)
-  status?: ImplementStatus;
-
-  @ApiPropertyOptional({ enum: TechnicalCondition, description: 'Tình trạng kỹ thuật (Tốt/Hao mòn/Cần sửa)' })
-  @IsOptional()
-  @IsEnum(TechnicalCondition)
-  technicalCondition?: TechnicalCondition;
+  @IsEnum(VehicleStatus)
+  status?: VehicleStatus;
 
   @ApiPropertyOptional({ description: 'ID xe đang gắn thiết bị' })
   @IsOptional()
@@ -62,4 +73,8 @@ export class ImplementFilterDto extends PaginationDto {
   @IsInt()
   @Min(1)
   managementUnitId?: number;
+
+  @ApiPropertyOptional({ description: 'Mã khu vực của xe đang gắn với nông cụ' })
+  @IsOptional() @IsString()
+  regionCode?: string;
 }

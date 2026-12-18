@@ -1,3 +1,4 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useState, useEffect } from 'react';
 import { FilterBar } from '../../components/filters/FilterBar';
 import { DataTable, Column } from '../../components/data-display/DataTable';
@@ -93,10 +94,10 @@ export const SparePartsPage: React.FC = () => {
       width: '70px',
       render: (row) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${row.partName}`}
         />
       ),
@@ -241,13 +242,13 @@ export const SparePartsPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Nhóm vật tư:</label>
-              <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
+              <SelectText className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
                 <option>Lọc & Lõi lọc</option>
                 <option>Dầu nhờn bôi trơn</option>
                 <option>Dầu thủy lực</option>
                 <option>Lốp & Săm yếm</option>
                 <option>Phụ tùng nông cụ</option>
-              </select>
+              </SelectText>
             </div>
             <div>
               <label className="font-bold text-slate-700 block mb-1">Đơn giá tham chiếu (VNĐ):</label>

@@ -1,3 +1,4 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FilterBar } from '../../components/filters/FilterBar';
@@ -8,6 +9,7 @@ import { StatCard } from '../../components/data-display/StatCard';
 import { KPIGrid } from '../../components/data-display/KPIGrid';
 import { apiClient } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
+import { TracksolidGPSPage } from './TracksolidGPSPage';
 import {
   Navigation,
   Maximize2,
@@ -88,6 +90,11 @@ const gpsAgeLabel = (value?: string | null) => {
 };
 
 export const GPSRealtimePage: React.FC = () => {
+  const [params] = useSearchParams();
+  return params.get('sosId') ? <GPSRescuePage /> : <TracksolidGPSPage />;
+};
+
+const GPSRescuePage: React.FC = () => {
   const selectedKLH = useAppStore((state) => state.selectedKLH);
   const setHeaderAlert = useAppStore((state) => state.setHeaderAlert);
   const [searchParams] = useSearchParams();
@@ -251,14 +258,7 @@ export const GPSRealtimePage: React.FC = () => {
     <div className="space-y-4">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-heading">
-            Bản đồ GPS Realtime toàn đội xe
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Giám sát vị trí trực tiếp, tốc độ, mức nhiên liệu que đo và phân biệt xe chạy theo lệnh vs xe chạy tự do.
-          </p>
-        </div>
+        <h1 className="sr-only">Bản đồ GPS Realtime toàn đội xe</h1>
 
         <div className="flex items-center gap-2">
           <Button variant="outline" size="md" icon={<Maximize2 className="w-4 h-4" />}>
@@ -277,7 +277,7 @@ export const GPSRealtimePage: React.FC = () => {
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15"><ShieldAlert className="h-5 w-5" /></span>
               <div>
                 <h2 className="text-sm font-extrabold">Theo dõi cứu hộ SOS #{sosId}</h2>
-                <p className="text-[11px] text-rose-100">Vị trí bên dưới lấy từ tọa độ sự cố và telemetry GPS, không dùng marker mô phỏng.</p>
+                <p className="text-[11px] text-rose-100">Vị trí từ tọa độ SOS và GPS.</p>
               </div>
             </div>
             {rescueContext && <Badge variant={rescueContext.rescueOrder ? 'green' : 'amber'}>{rescueContext.rescueOrder ? 'Đã phân công cứu hộ' : 'Chờ phân công'}</Badge>}
@@ -295,7 +295,7 @@ export const GPSRealtimePage: React.FC = () => {
                 <p className="font-mono text-[10px] text-slate-500">{rescueContext.sos.lat.toFixed(6)}, {rescueContext.sos.lng.toFixed(6)}</p>
                 <p className="mt-1 text-[10px] font-semibold text-slate-500">GPS xe: {gpsAgeLabel(rescueContext.incidentVehicle.lastGpsUpdate)}</p>
                 {(!rescueContext.incidentVehicle.lastGpsUpdate || new Date(rescueContext.incidentVehicle.lastGpsUpdate) < new Date(rescueContext.sos.createdAt)) && (
-                  <p className="mt-2 rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800">Telemetry của xe cũ hơn thời điểm phát SOS; đang dùng tọa độ SOS làm vị trí sự cố.</p>
+                  <p className="mt-2 rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800">GPS cũ hơn lúc báo sự cố. Đang dùng tọa độ SOS.</p>
                 )}
               </div>
 
@@ -316,16 +316,16 @@ export const GPSRealtimePage: React.FC = () => {
               ) : (
                 <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
                   <p className="text-xs font-extrabold text-amber-900">Phân công cứu hộ khẩn cấp</p>
-                  <select value={rescueVehicleId} onChange={(event) => handleRescueVehicleChange(event.target.value)} className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs">
+                  <SelectText value={rescueVehicleId} onChange={value => handleRescueVehicleChange(value)} className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs">
                     <option value="">Chọn xe cứu hộ...</option>
                     {rescueContext.candidateVehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicle.plate || vehicle.code} · {vehicle.name}</option>)}
-                  </select>
-                  <select value={rescueDriverId} onChange={(event) => setRescueDriverId(event.target.value)} className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs">
+                  </SelectText>
+                  <SelectText value={rescueDriverId} onChange={value => setRescueDriverId(value)} className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs">
                     <option value="">Chọn tài xế...</option>
                     {rescueContext.candidateDrivers
                       .filter((driver) => !selectedCandidate || driver.unit === selectedCandidate.unit)
                       .map((driver) => <option key={driver.id} value={driver.id}>{driver.code} · {driver.fullName}</option>)}
-                  </select>
+                  </SelectText>
                   <input type="datetime-local" min={inputDateTime(new Date())} value={plannedEndTime} onChange={(event) => setPlannedEndTime(event.target.value)} className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs" />
                   {selectedCandidate && <p className="text-[10px] text-amber-800">Vị trí xe: {selectedCandidate.currentLocationName || 'Chưa cập nhật'} · {gpsAgeLabel(selectedCandidate.lastGpsUpdate)}</p>}
                   <Button variant="primary" size="sm" disabled={rescueSaving || !rescueVehicleId || !rescueDriverId || !plannedEndTime} onClick={() => void dispatchRescue()}>
@@ -462,7 +462,7 @@ export const GPSRealtimePage: React.FC = () => {
           <div className="relative z-10 w-full flex items-center justify-between bg-slate-800/80 backdrop-blur-md px-3 py-2 rounded-xl text-white text-xs border border-slate-700/80">
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="font-semibold">{rescueContext ? `GPS cứu hộ SOS #${rescueContext.sos.id} · Sơ đồ tương quan tọa độ` : 'Vệ Tinh Trực Tuyến · KLH Koun Mom (Bản Đồ Nông Trường)'}</span>
+              <span className="font-semibold">{rescueContext ? `GPS cứu hộ SOS #${rescueContext.sos.id} · Sơ đồ tương quan tọa độ` : 'Giám sát GPS trực tuyến'}</span>
             </div>
             <div className="flex items-center gap-2 text-[11px] text-slate-300">
               <span>Độ phóng đại: 14x</span>

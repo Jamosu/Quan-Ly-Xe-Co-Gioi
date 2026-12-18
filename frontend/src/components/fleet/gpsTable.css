@@ -1,0 +1,19 @@
+/* Keep the search and actions on one line, leaving expanded filters full width. */
+@media (min-width: 1024px) {
+  .gps-table .data-table-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+  }
+  .gps-table .data-table-filters > * {
+    grid-column: 1 / -1;
+    margin-block: 0;
+  }
+  .gps-table .data-table-filters > :first-child {
+    grid-area: 1 / 1;
+  }
+  .gps-table .data-table-filters > .flex:last-child:not(:first-child) {
+    grid-area: 1 / 2;
+  }
+}

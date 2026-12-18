@@ -1,18 +1,25 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { MaintenanceAlertTier, MaintenanceStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsDate, IsEnum, IsNotEmpty, IsNumber, IsObject, IsOptional } from 'class-validator';
+import { IsDate, IsInt, IsNumber, IsObject, IsOptional, IsString, Min } from 'class-validator';
 
 export class CreateMaintenanceDto {
+  @ApiPropertyOptional({ description: 'Nội dung tiếp nhận bảo dưỡng do nhân sự nhập' })
+  @IsOptional() @IsString()
+  issueDescription?: string;
+
   @ApiPropertyOptional({ description: 'Kỳ BDC2 được tạo từ lịch nhắc bảo dưỡng' })
   @IsOptional()
   @IsNumber()
   occurrenceId?: number;
 
-  @ApiProperty({ example: 1, description: 'ID phương tiện cần bảo dưỡng' })
-  @IsNotEmpty()
-  @IsNumber()
-  vehicleId: number;
+  @ApiPropertyOptional({ example: 1, description: 'ID phương tiện cần bảo dưỡng' })
+  @IsOptional() @IsInt() @Min(1)
+  vehicleId?: number;
+
+  @ApiPropertyOptional({ description: 'ID nông cụ cần bảo dưỡng' })
+  @IsOptional() @IsInt() @Min(1)
+  implementId?: number;
 
   @ApiPropertyOptional({ example: 252.5, description: 'Số giờ máy thực tế lúc đưa vào bảo dưỡng' })
   @IsOptional()

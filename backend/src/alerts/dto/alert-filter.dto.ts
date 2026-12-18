@@ -19,6 +19,11 @@ export class AlertFilterDto {
   @IsOptional()
   limit = 20;
 
+  @ApiPropertyOptional({ enum: ['1'], description: 'Lấy một danh sách cảnh báo chưa đọc cho mỗi nhóm trên chuông thông báo' })
+  @IsIn(['1'])
+  @IsOptional()
+  bell?: '1';
+
   @ApiPropertyOptional()
   @IsString()
   @IsOptional()
@@ -28,6 +33,23 @@ export class AlertFilterDto {
   @IsEnum(AlertCategory)
   @IsOptional()
   category?: AlertCategory;
+
+  @ApiPropertyOptional({ enum: ['MAINTENANCE', 'DIARY', 'DISPATCH'] })
+  @IsIn(['MAINTENANCE', 'DIARY', 'DISPATCH'])
+  @IsOptional()
+  purpose?: 'MAINTENANCE' | 'DIARY' | 'DISPATCH';
+
+  @ApiPropertyOptional({ enum: ['1'] })
+  @IsIn(['1'])
+  @IsOptional()
+  overview?: '1';
+
+  @ApiPropertyOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  id?: number;
 
   @ApiPropertyOptional({ enum: AlertSeverity })
   @IsEnum(AlertSeverity)
@@ -48,6 +70,11 @@ export class AlertFilterDto {
   @IsString()
   @IsOptional()
   search?: string;
+
+  @ApiPropertyOptional({ enum: ['asc', 'desc'] })
+  @IsIn(['asc', 'desc'])
+  @IsOptional()
+  sortDirection?: 'asc' | 'desc';
 
   @ApiPropertyOptional({ type: String, format: 'date-time' })
   @Type(() => Date)

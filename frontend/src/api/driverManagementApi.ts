@@ -13,9 +13,16 @@ export interface DriverManagementUnit {
   unitType: DriverManagementUnitType;
   parentId?: number | null;
   mainDepotId?: number | null;
+  depotIds?: number[];
+  depots?: Array<{ managementUnitId: number; depotId: number; depot: { id: number; code: string; name: string; address?: string | null; active: boolean; complexCode?: string } }>;
+  responsibleEmployeeId?: number | null;
+  planningPersonnel?: Array<{ id: number; empCode: string; fullName: string; status: string }>;
+  responsibleEmployee?: { id: number; empCode: string; fullName: string; phone?: string | null; position?: string | null; status: string } | null;
   status: DriverManagementStatus;
   description?: string | null;
   parent?: Pick<DriverManagementUnit, 'id' | 'code' | 'name'> | null;
+  regions?: Array<{ code: string; name: string }>;
+  managementRegion?: { code: string; name: string };
   mainDepot?: { id: number; code: string; name: string; complexCode?: string; regionName?: string; address?: string } | null;
   managerName?: string | null;
   managerPhone?: string | null;
@@ -45,6 +52,14 @@ export interface ManagementUnitManagerAssignment {
   legacyCatalog?: { id: string; address?: string | null } | null;
 }
 
+export const isRegionalManagementUnit = (unit: DriverManagementUnit) => unit.level === 'OWNER' && !!unit.managementRegion;
+
+export interface UnitPersonnelHistory {
+  kind?: 'MECHANICAL_HEAD' | 'PLANNER';
+  id: number; employeeId: number; employeeCode: string; employeeName: string; employeePhone?: string;
+  position?: string; startedAt: string; endedAt?: string | null; reason?: string;
+}
+
 const unwrap = <T>(response: any): T => {
   let value = response?.data ?? response;
   for (let i = 0; i < 3 && value && !Array.isArray(value) && typeof value === 'object' && 'data' in value; i += 1) value = value.data;
@@ -54,15 +69,16 @@ const unwrap = <T>(response: any): T => {
 // Kept deliberately separate from the generic CatalogItem API: these records
 // own driver history and authorization, not vehicle usage master data.
 export const driverManagementApi = {
-  async getUnits(params: Record<string, unknown> = {}) {
-    return unwrap<DriverManagementUnit[]>(await apiClient.get('/driver-management/units', { params }));
+  async getUnits(params: Record<string, unknown> = {}, signal?: AbortSignal) {
+    return unwrap<DriverManagementUnit[]>(await apiClient.get('/driver-management/units', { params, signal }));
   },
   async createUnit(data: Partial<DriverManagementUnit>) {
     return unwrap<DriverManagementUnit>(await apiClient.post('/driver-management/units', data));
   },
-  async updateUnit(id: number, data: Partial<DriverManagementUnit>) {
+  async updateUnit(id: number, data: Partial<DriverManagementUnit> & { managerEmployeeId?: number | null; replaceExisting?: boolean; expectedEmployeeId?: number | null; plannerEmployeeIds?: number[]; expectedPlannerEmployeeIds?: number[]; reason?: string }) {
     return unwrap<DriverManagementUnit>(await apiClient.patch(`/driver-management/units/${id}`, data));
   },
+  async getPersonnelHistory(id: number) { return unwrap<UnitPersonnelHistory[]>(await apiClient.get(`/driver-management/units/${id}/personnel-history`)); },
   async deactivateUnit(id: number) {
     return unwrap<DriverManagementUnit>(await apiClient.post(`/driver-management/units/${id}/deactivate`));
   },

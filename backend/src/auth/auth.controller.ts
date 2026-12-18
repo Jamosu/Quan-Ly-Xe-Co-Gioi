@@ -18,6 +18,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { AuthService } from './auth.service';
 import { UserPresenceService } from '../users/user-presence.service';
 import { LoginDto } from './dto/login.dto';
+import { CatalogWrite } from '../common/guards/catalog-write.guard';
 import { RegisterDto } from './dto/register.dto';
 import { MobileLoginDto, MobileRefreshDto } from './dto/mobile-session.dto';
 
@@ -31,6 +32,7 @@ export class AuthController {
 
   @Roles(Role.SUPER_ADMIN)
   @Post('register')
+  @CatalogWrite('delete')
   @ApiOperation({ summary: 'Đăng ký tài khoản người dùng nội bộ' })
   @ApiResponse({ status: 201, description: 'Tạo tài khoản thành công' })
   async register(@Body() dto: RegisterDto) {
@@ -53,7 +55,7 @@ export class AuthController {
     }
 
     // Set cookie cho browser/proxy Vite
-    response.cookie('access_token', result.accessToken, {
+    response.cookie(dto.application === 'UNIT_DISPATCH' ? 'unit_dispatch_token' : 'access_token', result.accessToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production' ? true : false,
       sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
@@ -103,12 +105,13 @@ export class AuthController {
   @ApiOperation({ summary: 'Đăng xuất khỏi hệ thống' })
   async logout(
     @CurrentUser('id') userId: number,
+    @CurrentUser('application') application: string,
     @Res({ passthrough: true }) response: Response,
   ) {
     if (userId) {
       this.userPresenceService.setOffline(userId);
     }
-    response.clearCookie('access_token');
+    response.clearCookie(application === 'UNIT_DISPATCH' ? 'unit_dispatch_token' : 'access_token');
     return { message: 'Đăng xuất thành công' };
   }
 

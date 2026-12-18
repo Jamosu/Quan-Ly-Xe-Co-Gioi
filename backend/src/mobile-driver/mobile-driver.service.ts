@@ -17,8 +17,6 @@ import {
   AlertCategory,
   AlertSeverity,
   AlertStatus,
-  ImplementStatus,
-  TechnicalCondition,
   WorkshopRequestSource,
   WorkshopRequestStatus,
   WorkshopRequestType,
@@ -662,12 +660,12 @@ export class MobileDriverService {
         },
       });
       if (isImplement) {
-        await tx.agriculturalImplement.update({
-          where: { id: dto.assetId },
-          data: { technicalCondition: TechnicalCondition.NEED_REPAIR, status: ImplementStatus.MAINTENANCE },
+        await tx.agriculturalImplement.updateMany({
+          where: { id: dto.assetId, status: { not: VehicleStatus.DANG_XU_LY_XUONG } },
+          data: { status: VehicleStatus.SUA_CHUA },
         });
       } else {
-        await tx.vehicle.update({ where: { id: dto.assetId }, data: { status: VehicleStatus.SUA_CHUA } });
+        await tx.vehicle.updateMany({ where: { id: dto.assetId, status: { not: VehicleStatus.DANG_XU_LY_XUONG } }, data: { status: VehicleStatus.SUA_CHUA } });
       }
       await this.alerts.emit({
         ruleCode: 'EQUIPMENT_BREAKDOWN',

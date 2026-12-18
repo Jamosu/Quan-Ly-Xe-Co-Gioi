@@ -1,3 +1,4 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
@@ -1001,10 +1002,10 @@ export const ConstructionDispatchPage: React.FC = () => {
       align: 'center',
       render: (row) => (
         <AuditUserPopover
-          createdDate={row.workDate || '14-03-2026'}
-          createdUser="admin"
-          updatedDate={row.workDate || '14-03-2026'}
-          updatedUser="admin"
+          createdDate={row.workDate || '—'}
+          createdUser="—"
+          updatedDate={row.workDate || '—'}
+          updatedUser="—"
           title={`Ca máy: ${row.code}`}
         />
       ),
@@ -1225,10 +1226,10 @@ export const ConstructionDispatchPage: React.FC = () => {
       align: 'center',
       render: (row) => (
         <AuditUserPopover
-          createdDate={row.workDate || '14-03-2026'}
-          createdUser="admin"
-          updatedDate={row.workDate || '14-03-2026'}
-          updatedUser="admin"
+          createdDate={row.workDate || '—'}
+          createdUser="—"
+          updatedDate={row.workDate || '—'}
+          updatedUser="—"
           title={`Biên bản: ${row.code}`}
         />
       ),
@@ -1298,7 +1299,45 @@ export const ConstructionDispatchPage: React.FC = () => {
 
       {/* 4. KPI Summary Cards 8 nhóm chuẩn hóa 4x2 */}
       <KPIGrid cols={4}>
-        {/* Hàng 1: Toàn bộ | Lệnh trễ phân công | Đôn đốc | Kế hoạch tuần tới */}
+        {/* Hàng 1: Chờ duyệt phân công | Đã phân công | Đang vận hành | Nghiệm thu */}
+        <StatCard
+          label="Chờ duyệt ca máy & thợ thi công"
+          value={statusCounts.CHUA_PHAN_CONG}
+          icon={<Clock className="h-5 w-5 text-amber-600" />}
+          pillText="Chờ duyệt phân công"
+          pillVariant="warning"
+          onClick={() => setStatusFilter(statusFilter === 'CHUA_PHAN_CONG' ? 'ALL' : 'CHUA_PHAN_CONG')}
+          className={statusFilter === 'CHUA_PHAN_CONG' ? 'ring-2 ring-amber-500/30 border-amber-500' : ''}
+        />
+        <StatCard
+          label="Đã phân công máy & giao việc"
+          value={statusCounts.DA_GIAO_VIEC}
+          icon={<Send className="h-5 w-5 text-indigo-600" />}
+          pillText="Đã phân công"
+          pillVariant="neutral"
+          onClick={() => setStatusFilter(statusFilter === 'DA_GIAO_VIEC' ? 'ALL' : 'DA_GIAO_VIEC')}
+          className={statusFilter === 'DA_GIAO_VIEC' ? 'ring-2 ring-indigo-500/30 border-indigo-500' : ''}
+        />
+        <StatCard
+          label="Máy đang thi công ngoài công trình"
+          value={statusCounts.DANG_LAM_VIEC}
+          icon={<Activity className="h-5 w-5 text-emerald-600" />}
+          pillText="Đang vận hành"
+          pillVariant="success"
+          onClick={() => setStatusFilter(statusFilter === 'DANG_LAM_VIEC' ? 'ALL' : 'DANG_LAM_VIEC')}
+          className={statusFilter === 'DANG_LAM_VIEC' ? 'ring-2 ring-emerald-500/30 border-emerald-500' : ''}
+        />
+        <StatCard
+          label="Đã hoàn thành ca máy & nghiệm thu"
+          value={statusCounts.COMPLETED}
+          icon={<CheckCircle2 className="h-5 w-5 text-teal-600" />}
+          pillText="Nghiệm thu"
+          pillVariant="success"
+          onClick={() => setStatusFilter(statusFilter === 'COMPLETED' ? 'ALL' : 'COMPLETED')}
+          className={statusFilter === 'COMPLETED' ? 'ring-2 ring-teal-500/30 border-teal-500' : ''}
+        />
+
+        {/* Hàng 2: Toàn bộ | Lệnh trễ phân công | Đôn đốc | Kế hoạch tuần tới */}
         <StatCard
           label={selectedDate === 'ALL' ? 'Tổng ca máy điều độ' : `Tổng ca máy (${selectedDate})`}
           value={statusCounts.ALL}
@@ -1345,44 +1384,6 @@ export const ConstructionDispatchPage: React.FC = () => {
           }}
           className={statusFilter === 'FUTURE_UNASSIGNED' ? 'ring-2 ring-purple-500/30 border-purple-500' : ''}
         />
-
-        {/* Hàng 2: Chờ duyệt phân công | Đã phân công | Đang vận hành | Nghiệm thu */}
-        <StatCard
-          label="Chờ duyệt ca máy & thợ thi công"
-          value={statusCounts.CHUA_PHAN_CONG}
-          icon={<Clock className="h-5 w-5 text-amber-600" />}
-          pillText="Chờ duyệt phân công"
-          pillVariant="warning"
-          onClick={() => setStatusFilter(statusFilter === 'CHUA_PHAN_CONG' ? 'ALL' : 'CHUA_PHAN_CONG')}
-          className={statusFilter === 'CHUA_PHAN_CONG' ? 'ring-2 ring-amber-500/30 border-amber-500' : ''}
-        />
-        <StatCard
-          label="Đã phân công máy & giao việc"
-          value={statusCounts.DA_GIAO_VIEC}
-          icon={<Send className="h-5 w-5 text-indigo-600" />}
-          pillText="Đã phân công"
-          pillVariant="neutral"
-          onClick={() => setStatusFilter(statusFilter === 'DA_GIAO_VIEC' ? 'ALL' : 'DA_GIAO_VIEC')}
-          className={statusFilter === 'DA_GIAO_VIEC' ? 'ring-2 ring-indigo-500/30 border-indigo-500' : ''}
-        />
-        <StatCard
-          label="Máy đang thi công ngoài công trình"
-          value={statusCounts.DANG_LAM_VIEC}
-          icon={<Activity className="h-5 w-5 text-emerald-600" />}
-          pillText="Đang vận hành"
-          pillVariant="success"
-          onClick={() => setStatusFilter(statusFilter === 'DANG_LAM_VIEC' ? 'ALL' : 'DANG_LAM_VIEC')}
-          className={statusFilter === 'DANG_LAM_VIEC' ? 'ring-2 ring-emerald-500/30 border-emerald-500' : ''}
-        />
-        <StatCard
-          label="Đã hoàn thành ca máy & nghiệm thu"
-          value={statusCounts.COMPLETED}
-          icon={<CheckCircle2 className="h-5 w-5 text-teal-600" />}
-          pillText="Nghiệm thu"
-          pillVariant="success"
-          onClick={() => setStatusFilter(statusFilter === 'COMPLETED' ? 'ALL' : 'COMPLETED')}
-          className={statusFilter === 'COMPLETED' ? 'ring-2 ring-teal-500/30 border-teal-500' : ''}
-        />
       </KPIGrid>
 
       {/* Filter Bar theo chuẩn Enterprise (Hình 2: Grid trường có tiêu đề + Hàng nút thao tác) */}
@@ -1421,9 +1422,9 @@ export const ConstructionDispatchPage: React.FC = () => {
               Hạng mục công trình
             </label>
             <div className="relative">
-              <select
+              <SelectText
                 value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
+                onChange={value => setSelectedCategory(value)}
                 className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 px-3 text-xs font-semibold text-slate-800 focus:bg-white focus:border-primary focus:outline-none transition-colors cursor-pointer truncate shadow-2xs"
               >
                 <option value="ALL">Tất cả hạng mục ({JOB_CATEGORIES.length})</option>
@@ -1432,7 +1433,7 @@ export const ConstructionDispatchPage: React.FC = () => {
                     {c.label}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -1442,9 +1443,9 @@ export const ConstructionDispatchPage: React.FC = () => {
               Máy / Thiết bị thi công
             </label>
             <div className="relative">
-              <select
+              <SelectText
                 value={selectedMachine}
-                onChange={(e) => setSelectedMachine(e.target.value)}
+                onChange={value => setSelectedMachine(value)}
                 className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 px-3 text-xs font-semibold text-slate-800 focus:bg-white focus:border-primary focus:outline-none transition-colors cursor-pointer truncate shadow-2xs"
               >
                 <option value="ALL">Tất cả máy ({availableMachines.length})</option>
@@ -1453,7 +1454,7 @@ export const ConstructionDispatchPage: React.FC = () => {
                     {m.label}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -1463,9 +1464,9 @@ export const ConstructionDispatchPage: React.FC = () => {
               Thợ máy / Lái xe
             </label>
             <div className="relative">
-              <select
+              <SelectText
                 value={selectedOperator}
-                onChange={(e) => setSelectedOperator(e.target.value)}
+                onChange={value => setSelectedOperator(value)}
                 className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 px-3 text-xs font-semibold text-slate-800 focus:bg-white focus:border-primary focus:outline-none transition-colors cursor-pointer truncate shadow-2xs"
               >
                 <option value="ALL">Tất cả thợ máy ({availableOperators.length})</option>
@@ -1474,7 +1475,7 @@ export const ConstructionDispatchPage: React.FC = () => {
                     {op}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -1484,10 +1485,10 @@ export const ConstructionDispatchPage: React.FC = () => {
               Tuần kế hoạch (từ → đến)
             </label>
             <div className="flex items-center gap-1">
-              <select
+              <SelectText
                 value={weekFrom}
-                onChange={(e) => {
-                  const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
+                onChange={value => {
+                  const val = value === 'ALL' ? 'ALL' : Number(value);
                   if (val === 'ALL') {
                     setWeekFrom('ALL');
                     setWeekTo('ALL');
@@ -1507,12 +1508,12 @@ export const ConstructionDispatchPage: React.FC = () => {
                     {w.label}
                   </option>
                 ))}
-              </select>
+              </SelectText>
               <span className="text-slate-400 text-xs font-bold shrink-0">→</span>
-              <select
+              <SelectText
                 value={weekTo}
-                onChange={(e) => {
-                  const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
+                onChange={value => {
+                  const val = value === 'ALL' ? 'ALL' : Number(value);
                   if (val === 'ALL') {
                     setWeekFrom('ALL');
                     setWeekTo('ALL');
@@ -1534,7 +1535,7 @@ export const ConstructionDispatchPage: React.FC = () => {
                       {w.label}
                     </option>
                   ))}
-              </select>
+              </SelectText>
             </div>
           </div>
         </div>
@@ -1659,9 +1660,9 @@ export const ConstructionDispatchPage: React.FC = () => {
         {(view === 'table' || view === 'scheduler') && (
           <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-1.5 shadow-xs">
             <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Lọc trạng thái:</span>
-            <select
+            <SelectText
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={value => setStatusFilter(value)}
               className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-900 focus:border-primary focus:outline-none cursor-pointer"
             >
               <option value="ALL">Toàn bộ trạng thái ({statusCounts.ALL})</option>
@@ -1673,7 +1674,7 @@ export const ConstructionDispatchPage: React.FC = () => {
               <option value="DANG_LAM_VIEC">Đang vận hành ({statusCounts.DANG_LAM_VIEC})</option>
               <option value="COMPLETED">Nghiệm thu ({statusCounts.COMPLETED})</option>
               {statusCounts.TAM_DUNG > 0 && <option value="TAM_DUNG">Tạm dừng máy ({statusCounts.TAM_DUNG})</option>}
-            </select>
+            </SelectText>
           </div>
         )}
       </div>
@@ -1947,14 +1948,14 @@ export const ConstructionDispatchPage: React.FC = () => {
 
             <label>
               <span className="mb-1 block font-bold text-slate-700">Ca làm việc</span>
-              <select
+              <SelectText
                 value={formData.shiftType}
-                onChange={(e) => setFormData({ ...formData, shiftType: e.target.value as any })}
+                onChange={value => setFormData({ ...formData, shiftType: value as any })}
                 className="w-full rounded-xl border border-slate-200 p-2 text-xs font-semibold focus:border-primary focus:outline-none"
               >
                 <option value="CA_NGAY">Ca Ngày (07:00 - 17:00)</option>
                 <option value="CA_DEM">Ca Đêm (18:00 - 04:00)</option>
-              </select>
+              </SelectText>
             </label>
 
             <label className="sm:col-span-2">
@@ -1971,13 +1972,13 @@ export const ConstructionDispatchPage: React.FC = () => {
 
             <label>
               <span className="mb-1 block font-bold text-slate-700">Hạng mục công việc</span>
-              <select
+              <SelectText
                 value={formData.jobCategory}
-                onChange={(e) => {
-                  const cat = JOB_CATEGORIES.find((c) => c.value === e.target.value);
+                onChange={selectedValue => {
+                  const cat = JOB_CATEGORIES.find((c) => c.value === selectedValue);
                   setFormData({
                     ...formData,
-                    jobCategory: e.target.value,
+                    jobCategory: selectedValue,
                     workVolumeUnit: (cat?.unit as any) || 'm³',
                     fuelQuotaLitersPerHour: cat?.defaultQuota || formData.fuelQuotaLitersPerHour,
                   });
@@ -1989,7 +1990,7 @@ export const ConstructionDispatchPage: React.FC = () => {
                     {c.label}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </label>
 
             <label className="sm:col-span-3">

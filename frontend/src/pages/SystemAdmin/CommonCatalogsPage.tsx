@@ -1,3 +1,5 @@
+import { SelectText } from '../../components/common/SelectText';
+import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAppStore } from '../../store/useAppStore';
@@ -34,21 +36,12 @@ import {
   Landmark,
 } from 'lucide-react';
 import { Button } from '../../components/common/Button';
+import { ExcelExportButton } from '../../components/common/ExcelExportButton';
 import {
-  mockCompanyEntities,
-  mockComplexes,
-  mockRegions,
-  mockDepartments,
-  mockEnterprises,
-  mockFarms,
-  mockTeams,
-  mockPlots,
-  mockLandParcels,
-  mockPositions,
   CompanyEntity,
   CatalogItem,
 } from '../../data/catalogData';
-import { getStoredData, setStoredData } from '../../utils/storage';
+import { setStoredData } from '../../utils/storage';
 import { catalogsApi } from '../../api/catalogsApi';
 import { SearchableSelect, SelectOption } from '../../components/common/SearchableSelect';
 import {
@@ -65,62 +58,22 @@ export const CommonCatalogsPage: React.FC = () => {
   const rawTab = searchParams.get('tab') || 'cong-ty';
   const activeTab = rawTab === 'khu-vuc' || rawTab === 'phong-ban' ? 'xi-nghiep' : rawTab;
 
-  // Master lists with persistent storage
-  const [companies, setCompanies] = useState<CompanyEntity[]>(() =>
-    getStoredData('catalogs_companies', mockCompanyEntities)
-  );
-  const [complexes, setComplexes] = useState<CatalogItem[]>(() => {
-    const stored = getStoredData('catalogs_complexes', null);
-    if (
-      !stored ||
-      !Array.isArray(stored) ||
-      stored.length === 0 ||
-      stored.some((c: any) => !c.areaHa || c.name.includes('?'))
-    ) {
-      setStoredData('catalogs_complexes', mockComplexes);
-      return mockComplexes;
-    }
-    return stored;
-  });
+  // Master data loaded from the server
+  const [companies, setCompanies] = useState<CompanyEntity[]>([]);
+  const [complexes, setComplexes] = useState<CatalogItem[]>([]);
   const [popoverEnterpriseComplex, setPopoverEnterpriseComplex] = useState<CatalogItem | null>(null);
   const [popoverAuditComplex, setPopoverAuditComplex] = useState<CatalogItem | null>(null);
   const [popoverAuditEnterprise, setPopoverAuditEnterprise] = useState<CatalogItem | null>(null);
   const [popoverAuditFarm, setPopoverAuditFarm] = useState<CatalogItem | null>(null);
   const [enterpriseSearchKw, setEnterpriseSearchKw] = useState('');
-  const [regions, setRegions] = useState<CatalogItem[]>(() => {
-    const stored = getStoredData<CatalogItem[] | null>('catalogs_regions', null);
-    if (stored && Array.isArray(stored) && stored.length > 0) {
-      return stored;
-    }
-    setStoredData('catalogs_regions', mockRegions);
-    return mockRegions || [];
-  });
-  const [departments, setDepartments] = useState<CatalogItem[]>(() =>
-    getStoredData('catalogs_departments', mockDepartments)
-  );
-  const [enterprises, setEnterprises] = useState<CatalogItem[]>(() =>
-    getStoredData('catalogs_enterprises', mockEnterprises)
-  );
-  const [farms, setFarms] = useState<CatalogItem[]>(() =>
-    getStoredData('catalogs_farms', mockFarms)
-  );
-  const [teams, setTeams] = useState<CatalogItem[]>(() => {
-    const stored = getStoredData<CatalogItem[] | null>('catalogs_teams', null);
-    if (!stored || !Array.isArray(stored) || stored.length < mockTeams.length || stored.some((t: any) => t.code === 'DOI_CG_01')) {
-      setStoredData('catalogs_teams', mockTeams);
-      return mockTeams;
-    }
-    return stored;
-  });
-  const [plots, setPlots] = useState<CatalogItem[]>(() =>
-    getStoredData('catalogs_plots', mockPlots)
-  );
-  const [landParcels, setLandParcels] = useState<CatalogItem[]>(() =>
-    getStoredData('catalogs_land_parcels', mockLandParcels)
-  );
-  const [positions, setPositions] = useState<CatalogItem[]>(() =>
-    getStoredData('catalogs_positions', mockPositions)
-  );
+  const [regions, setRegions] = useState<CatalogItem[]>([]);
+  const [departments, setDepartments] = useState<CatalogItem[]>([]);
+  const [enterprises, setEnterprises] = useState<CatalogItem[]>([]);
+  const [farms, setFarms] = useState<CatalogItem[]>([]);
+  const [teams, setTeams] = useState<CatalogItem[]>([]);
+  const [plots, setPlots] = useState<CatalogItem[]>([]);
+  const [landParcels, setLandParcels] = useState<CatalogItem[]>([]);
+  const [positions, setPositions] = useState<CatalogItem[]>([]);
 
   // Filters State
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -168,15 +121,17 @@ export const CommonCatalogsPage: React.FC = () => {
   useEffect(() => {
     const loadCatalogsFromBackend = async () => {
       try {
-        const [compData, complexesData, deptsData, entsData, farmsData, teamsData, plotsData, parcelsData] = await Promise.all([
-          catalogsApi.getCompanies(mockCompanyEntities),
-          catalogsApi.getCatalogs('COMPLEX', 'catalogs_complexes', mockComplexes),
-          catalogsApi.getCatalogs('DEPARTMENT', 'catalogs_departments', mockDepartments),
-          catalogsApi.getCatalogs('ENTERPRISE', 'catalogs_enterprises', mockEnterprises),
-          catalogsApi.getCatalogs('FARM', 'catalogs_farms', mockFarms),
-          catalogsApi.getCatalogs('TEAM', 'catalogs_teams', mockTeams),
-          catalogsApi.getCatalogs('PLOT', 'catalogs_plots', mockPlots),
-          catalogsApi.getCatalogs('LAND_PARCEL', 'catalogs_land_parcels', mockLandParcels),
+        const [compData, complexesData, deptsData, entsData, farmsData, teamsData, plotsData, parcelsData, regionsData, positionsData] = await Promise.all([
+          catalogsApi.getCompanies(),
+          catalogsApi.getCatalogs('COMPLEX', 'catalogs_complexes'),
+          catalogsApi.getCatalogs('DEPARTMENT', 'catalogs_departments'),
+          catalogsApi.getCatalogs('ENTERPRISE', 'catalogs_enterprises'),
+          catalogsApi.getCatalogs('FARM', 'catalogs_farms'),
+          catalogsApi.getCatalogs('TEAM', 'catalogs_teams'),
+          catalogsApi.getCatalogs('PLOT', 'catalogs_plots'),
+          catalogsApi.getCatalogs('LAND_PARCEL', 'catalogs_land_parcels'),
+          catalogsApi.getCatalogs('REGION'),
+          catalogsApi.getCatalogs('POSITION'),
         ]);
         if (compData) setCompanies(compData);
         if (complexesData) setComplexes(complexesData);
@@ -186,8 +141,10 @@ export const CommonCatalogsPage: React.FC = () => {
         if (teamsData) setTeams(teamsData);
         if (plotsData) setPlots(plotsData);
         if (parcelsData) setLandParcels(parcelsData);
+        if (regionsData) setRegions(regionsData);
+        if (positionsData) setPositions(positionsData);
       } catch (err) {
-        console.warn('Could not load catalogs from backend, using local storage:', err);
+        console.warn('Could not load catalogs from backend:', err);
       }
     };
     loadCatalogsFromBackend();
@@ -236,9 +193,9 @@ export const CommonCatalogsPage: React.FC = () => {
     }
   }, [globalKLH, complexes]);
 
-  // Pagination State (Default 50 rows per page per user request)
+  // Shared table default: 30 rows per page.
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useState(30);
 
   // Reset page to 1 when applied filters or activeTab change
   useEffect(() => {
@@ -284,18 +241,24 @@ export const CommonCatalogsPage: React.FC = () => {
           <span className="text-slate-300">|</span>
           <div className="flex items-center gap-1.5">
             <span>Số dòng/trang:</span>
-            <select
+            <SelectText
+              aria-label="Số dòng/trang"
               value={pageSize}
-              onChange={(e) => {
-                setPageSize(Number(e.target.value));
+              onChange={value => {
+                setPageSize(Number(value));
                 setCurrentPage(1);
               }}
               className="border border-slate-300 rounded px-1.5 py-0.5 bg-white text-slate-700 font-medium focus:outline-none focus:border-emerald-600"
             >
-              <option value={20}>20</option>
+              <option value={1}>1</option>
+              <option value={5}>5</option>
+              <option value={10}>10</option>
+              <option value={15}>15</option>
+              <option value={30}>30</option>
               <option value={50}>50</option>
               <option value={100}>100</option>
-            </select>
+              <option value={200}>200</option>
+            </SelectText>
           </div>
         </div>
 
@@ -915,10 +878,10 @@ export const CommonCatalogsPage: React.FC = () => {
         'Tên nông trường': f.name,
         'Xí nghiệp': f.parentName || '',
         'Trạng thái': f.status === 'HOAT_DONG' ? 'Hoạt động' : 'Không hoạt động',
-        'Người tạo': f.createdUser || 'admin',
-        'Ngày tạo': f.createdDate || f.createdAt || '14-03-2026',
-        'Người sửa': f.updatedUser || 'admin',
-        'Ngày sửa': f.updatedDate || '01-08-2026',
+        'Người tạo': f.createdUser || '—',
+        'Ngày tạo': f.createdDate || f.createdAt || '—',
+        'Người sửa': f.updatedUser || '—',
+        'Ngày sửa': f.updatedDate || '—',
       }));
       const worksheet = XLSX.utils.json_to_sheet(dataToExport);
       const workbook = XLSX.utils.book_new();
@@ -1004,9 +967,9 @@ export const CommonCatalogsPage: React.FC = () => {
               parentName: enterpriseName || enterprises[0]?.name || 'BE01 - Xí nghiệp Chuối DP1',
               status: 'HOAT_DONG',
               areaHa: isNaN(areaHa as number) ? undefined : areaHa,
-              createdUser: 'admin',
+              createdUser: useAppStore.getState().currentUser?.username || '',
               createdDate: new Date().toLocaleDateString('vi-VN').replace(/\//g, '-'),
-              updatedUser: 'admin',
+              updatedUser: useAppStore.getState().currentUser?.username || '',
               updatedDate: new Date().toLocaleDateString('vi-VN').replace(/\//g, '-'),
             });
             addedCount++;
@@ -1172,9 +1135,9 @@ export const CommonCatalogsPage: React.FC = () => {
             enterpriseName: entName || undefined,
             status: 'HOAT_DONG',
             areaHa: areaHa !== undefined && !isNaN(areaHa) ? areaHa : undefined,
-            createdUser: 'admin',
+            createdUser: useAppStore.getState().currentUser?.username || '',
             createdDate: new Date().toLocaleDateString('vi-VN').replace(/\//g, '-'),
-            updatedUser: 'admin',
+            updatedUser: useAppStore.getState().currentUser?.username || '',
             updatedDate: new Date().toLocaleDateString('vi-VN').replace(/\//g, '-'),
           });
           addedCount++;
@@ -1207,7 +1170,7 @@ export const CommonCatalogsPage: React.FC = () => {
         'Xi nghiệp': p.enterpriseName || '',
         'Diện tích (ha)': p.areaHa ?? '',
         'Trạng thái': p.status === 'HOAT_DONG' ? 'Hoạt động' : 'Không hoạt động',
-        'User': p.createdUser || 'admin',
+        'User': p.createdUser || '—',
       }));
       const worksheet = XLSX.utils.json_to_sheet(dataToExport);
       const workbook = XLSX.utils.book_new();
@@ -1351,9 +1314,9 @@ export const CommonCatalogsPage: React.FC = () => {
             plotStatus: plotStatusVal || undefined,
             status: 'HOAT_DONG',
             areaHa: areaHa !== undefined && !isNaN(areaHa) ? areaHa : undefined,
-            createdUser: 'admin',
+            createdUser: useAppStore.getState().currentUser?.username || '',
             createdDate: new Date().toLocaleDateString('vi-VN').replace(/\//g, '-'),
-            updatedUser: 'admin',
+            updatedUser: useAppStore.getState().currentUser?.username || '',
             updatedDate: new Date().toLocaleDateString('vi-VN').replace(/\//g, '-'),
           });
           addedCount++;
@@ -1388,7 +1351,7 @@ export const CommonCatalogsPage: React.FC = () => {
         'Diện tích (ha)': p.areaHa ?? '',
         'Trạng thái thửa': p.plotStatus || '',
         'Trạng thái': p.status === 'HOAT_DONG' ? 'Hoạt động' : 'Không hoạt động',
-        'User': p.createdUser || 'admin',
+        'User': p.createdUser || '—',
       }));
       const worksheet = XLSX.utils.json_to_sheet(dataToExport);
       const workbook = XLSX.utils.book_new();
@@ -2179,7 +2142,7 @@ export const CommonCatalogsPage: React.FC = () => {
           description: formData.regionCode || formData.description,
           createdAt: currentDate,
           createdDate: new Date().toISOString().slice(0, 10),
-          createdUser: 'admin',
+          createdUser: useAppStore.getState().currentUser?.username || '',
         };
         catalogsApi.saveCatalogItem(newItem, target.key, target.list).then((next) => target.setter(next));
 
@@ -2196,7 +2159,7 @@ export const CommonCatalogsPage: React.FC = () => {
             parentName: resolvedParentName || formData.parentName,
             status: 'HOAT_DONG',
             createdDate: new Date().toISOString().slice(0, 10),
-            createdUser: 'admin',
+            createdUser: useAppStore.getState().currentUser?.username || '',
           };
           catalogsApi.saveCatalogItem(regionItem, 'catalogs_regions', regions).then((next) => setRegions(next));
         }
@@ -2222,7 +2185,7 @@ export const CommonCatalogsPage: React.FC = () => {
           status: (formData.status as any) || editingItem.status || 'HOAT_DONG',
           description: formData.regionCode || formData.description,
           updatedDate: new Date().toISOString().slice(0, 10),
-          updatedUser: 'admin',
+          updatedUser: useAppStore.getState().currentUser?.username || '',
         };
         catalogsApi.saveCatalogItem(updatedItem, target.key, target.list).then((next) => target.setter(next));
 
@@ -2239,7 +2202,7 @@ export const CommonCatalogsPage: React.FC = () => {
             parentName: resolvedParentName || formData.parentName || editingItem.parentName,
             status: 'HOAT_DONG',
             createdDate: new Date().toISOString().slice(0, 10),
-            createdUser: 'admin',
+            createdUser: useAppStore.getState().currentUser?.username || '',
           };
           catalogsApi.saveCatalogItem(regionItem, 'catalogs_regions', regions).then((next) => setRegions(next));
         }
@@ -2790,25 +2753,25 @@ export const CommonCatalogsPage: React.FC = () => {
                 Import Excel
               </Button>
 
-              <Button
+              <ExcelExportButton
                 variant="outline"
                 size="sm"
                 className="h-9 text-xs font-bold border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer shadow-xs"
                 icon={<Download className="h-3.5 w-3.5" />}
-                onClick={() => {
+                onExport={() => {
                   if (genericCatalogTabs.includes(activeTab as GenericCatalogTabId)) {
-                    void handleExportGenericCatalog();
+                    return handleExportGenericCatalog();
                   } else if (activeTab === 'nong-truong') {
-                    handleExportExcelFarms();
+                    return handleExportExcelFarms();
                   } else if (activeTab === 'danh-muc-lo') {
-                    handleExportExcelPlots();
+                    return handleExportExcelPlots();
                   } else if (activeTab === 'danh-muc-thua') {
-                    handleExportExcelParcels();
+                    return handleExportExcelParcels();
                   }
                 }}
               >
                 Xuất file
-              </Button>
+              </ExcelExportButton>
 
               <Button
                 size="sm"
@@ -2844,7 +2807,7 @@ export const CommonCatalogsPage: React.FC = () => {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <ResponsiveTable paginate={false} className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50/80 text-slate-700 border-b border-slate-200/80 font-bold">
                     <th className="py-2.5 px-3 text-center w-12">STT</th>
@@ -2894,9 +2857,9 @@ export const CommonCatalogsPage: React.FC = () => {
                         <td className="py-2.5 px-3 text-center relative">
                           <AuditUserPopover
                             createdDate={c.createdAt}
-                            createdUser="admin"
+                            createdUser="—"
                             updatedDate={c.createdAt}
-                            updatedUser="admin"
+                            updatedUser="—"
                           />
                         </td>
                         <td className="py-2 px-3 text-center">
@@ -2928,7 +2891,7 @@ export const CommonCatalogsPage: React.FC = () => {
                     ))
                   )}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
             {renderPagination(filtered.length)}
           </div>
@@ -2974,7 +2937,7 @@ export const CommonCatalogsPage: React.FC = () => {
             </div>
 
             <div className="overflow-x-auto min-h-[300px]">
-              <table className="w-full text-left text-xs">
+              <ResponsiveTable paginate={false} className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50/80 text-slate-700 border-b border-slate-200/80 font-bold">
                     <th className="py-2.5 px-3 text-center w-14">STT</th>
@@ -3188,10 +3151,10 @@ export const CommonCatalogsPage: React.FC = () => {
                             </td>
                             <td className="py-2.5 px-3 text-center relative">
                               <AuditUserPopover
-                                createdDate={c.createdDate || '2026-02-27'}
-                                createdUser={c.createdUser || 'admin'}
-                                updatedDate={c.updatedDate || '2026-03-14'}
-                                updatedUser={c.updatedUser || 'admin'}
+                                createdDate={c.createdDate || '—'}
+                                createdUser={c.createdUser || '—'}
+                                updatedDate={c.updatedDate || '—'}
+                                updatedUser={c.updatedUser || '—'}
                                 title={`Xem thông tin tạo/sửa của ${c.name}`}
                               />
                             </td>
@@ -3226,7 +3189,7 @@ export const CommonCatalogsPage: React.FC = () => {
                     })
                   )}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
             {renderPagination(filtered.length)}
           </div>
@@ -3279,7 +3242,7 @@ export const CommonCatalogsPage: React.FC = () => {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <ResponsiveTable paginate={false} className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50/80 text-slate-700 border-b border-slate-200/80 font-bold">
                     <th className="py-2.5 px-3 text-center w-14">STT</th>
@@ -3408,9 +3371,9 @@ export const CommonCatalogsPage: React.FC = () => {
                         <td className="py-2 px-3 text-center relative">
                           <AuditUserPopover
                             createdDate={e.createdDate || e.createdAt}
-                            createdUser={e.createdUser || 'admin'}
+                            createdUser={e.createdUser || '—'}
                             updatedDate={e.updatedDate}
-                            updatedUser={e.updatedUser || 'admin'}
+                            updatedUser={e.updatedUser || '—'}
                             title={`Xem thông tin tạo/sửa của ${e.name}`}
                           />
                         </td>
@@ -3443,7 +3406,7 @@ export const CommonCatalogsPage: React.FC = () => {
                     ))
                   )}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
             {renderPagination(filtered.length)}
           </div>
@@ -3505,7 +3468,7 @@ export const CommonCatalogsPage: React.FC = () => {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <ResponsiveTable paginate={false} className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50/80 text-slate-700 border-b border-slate-200/80 font-bold">
                     <th className="py-2.5 px-3 text-center w-12">STT</th>
@@ -3577,9 +3540,9 @@ export const CommonCatalogsPage: React.FC = () => {
                         <td className="py-2.5 px-3 text-center relative">
                           <AuditUserPopover
                             createdDate={f.createdDate || f.createdAt}
-                            createdUser={f.createdUser || 'admin'}
+                            createdUser={f.createdUser || '—'}
                             updatedDate={f.updatedDate}
-                            updatedUser={f.updatedUser || 'admin'}
+                            updatedUser={f.updatedUser || '—'}
                           />
                         </td>
                         <td className="py-2.5 px-3 text-center">
@@ -3611,7 +3574,7 @@ export const CommonCatalogsPage: React.FC = () => {
                     );
                   }))}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
             {renderPagination(filtered.length)}
           </div>
@@ -3652,7 +3615,7 @@ export const CommonCatalogsPage: React.FC = () => {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <ResponsiveTable paginate={false} className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50/80 text-slate-700 border-b border-slate-200/80 font-bold">
                     <th className="py-2.5 px-3 text-center w-12">STT</th>
@@ -3701,10 +3664,10 @@ export const CommonCatalogsPage: React.FC = () => {
                         </td>
                         <td className="py-2.5 px-3 text-center relative">
                           <AuditUserPopover
-                            createdDate="14-03-2026"
-                            createdUser="admin"
-                            updatedDate="01-08-2026"
-                            updatedUser="admin"
+                            createdDate="—"
+                            createdUser="—"
+                            updatedDate="—"
+                            updatedUser="—"
                             title={`Xem thông tin tạo/sửa của ${t.name}`}
                           />
                         </td>
@@ -3737,7 +3700,7 @@ export const CommonCatalogsPage: React.FC = () => {
                     ))
                   )}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
             {renderPagination(filtered.length)}
           </div>
@@ -3813,7 +3776,7 @@ export const CommonCatalogsPage: React.FC = () => {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <ResponsiveTable paginate={false} className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50/80 text-slate-700 border-b border-slate-200/80 font-bold">
                     <th className="py-2.5 px-3 text-center w-12">STT</th>
@@ -3897,9 +3860,9 @@ export const CommonCatalogsPage: React.FC = () => {
                           <td className="py-2.5 px-3 text-center relative">
                             <AuditUserPopover
                               createdDate={p.createdDate || (p as any).createdAt}
-                              createdUser={p.createdUser || 'admin'}
+                              createdUser={p.createdUser || '—'}
                               updatedDate={p.updatedDate || (p as any).updatedAt}
-                              updatedUser={p.updatedUser || 'admin'}
+                              updatedUser={p.updatedUser || '—'}
                               title={`Xem thông tin tạo/sửa của ${p.name}`}
                             />
                           </td>
@@ -3933,7 +3896,7 @@ export const CommonCatalogsPage: React.FC = () => {
                     })
                   )}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
             {renderPagination(filtered.length)}
           </div>
@@ -4024,7 +3987,7 @@ export const CommonCatalogsPage: React.FC = () => {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <ResponsiveTable paginate={false} className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-50/80 text-slate-700 border-b border-slate-200/80 font-bold">
                     <th className="py-2.5 px-3 text-center w-12">STT</th>
@@ -4121,9 +4084,9 @@ export const CommonCatalogsPage: React.FC = () => {
                           <td className="py-2.5 px-3 text-center relative">
                             <AuditUserPopover
                               createdDate={p.createdDate || (p as any).createdAt}
-                              createdUser={p.createdUser || 'admin'}
+                              createdUser={p.createdUser || '—'}
                               updatedDate={p.updatedDate || (p as any).updatedAt}
-                              updatedUser={p.updatedUser || 'admin'}
+                              updatedUser={p.updatedUser || '—'}
                               title={`Xem thông tin tạo/sửa của ${p.name}`}
                             />
                           </td>
@@ -4157,7 +4120,7 @@ export const CommonCatalogsPage: React.FC = () => {
                     })
                   )}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
             {renderPagination(filtered.length)}
           </div>
@@ -4494,9 +4457,9 @@ export const CommonCatalogsPage: React.FC = () => {
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                             Chọn {childInfo.childType.toLowerCase()} để xem nhanh:
                           </label>
-                          <select
+                          <SelectText
                             value={selectedChildInfo}
-                            onChange={(e) => setSelectedChildInfo(e.target.value)}
+                            onChange={value => setSelectedChildInfo(value)}
                             className="w-full border border-slate-300 rounded p-1.5 text-xs bg-white focus:outline-none focus:border-emerald-600 font-medium"
                           >
                             <option value="">
@@ -4509,13 +4472,13 @@ export const CommonCatalogsPage: React.FC = () => {
                                 {idx + 1}. [{child.code}] {child.name} - {child.areaHa !== undefined ? `${child.areaHa.toLocaleString('vi-VN')} ha` : 'Chưa có DT'} ({child.status === 'HOAT_DONG' ? 'Hoạt động' : 'Tạm dừng'})
                               </option>
                             ))}
-                          </select>
+                          </SelectText>
                         </div>
 
                         {/* Mini table / details of the children list */}
                         {childInfo.childList.length > 0 ? (
                           <div className="max-h-36 overflow-y-auto rounded border border-slate-200 bg-white">
-                            <table className="w-full text-left text-[11px]">
+                            <ResponsiveTable paginate={false} className="w-full text-left text-[11px]">
                               <thead className="bg-slate-100 text-slate-700 font-bold sticky top-0">
                                 <tr className="border-b border-slate-200">
                                   <th className="py-1 px-2 text-center w-8">#</th>
@@ -4548,7 +4511,7 @@ export const CommonCatalogsPage: React.FC = () => {
                                     </tr>
                                   ))}
                               </tbody>
-                            </table>
+                            </ResponsiveTable>
                           </div>
                         ) : (
                           <div className="p-2 text-center text-[11px] text-slate-400 italic bg-white rounded border border-dashed border-slate-200">

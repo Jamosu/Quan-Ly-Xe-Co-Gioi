@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query,
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { CatalogWrite } from '../common/guards/catalog-write.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -21,19 +22,26 @@ export class DriverManagementController {
   @ApiOperation({ summary: 'Danh sách đơn vị chủ quản và Đội/Tổ tài xế' })
   units(@Query() query: DriverManagementUnitFilterDto, @CurrentUser() actor: OperationalActor) { return this.service.findUnits(query, actor); }
 
+  @Get('units/:id/personnel-history')
+  personnelHistory(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.service.personnelHistory(id, actor); }
+
   @Post('units')
+  @CatalogWrite('edit', { allowPermissionGroup: true })
   @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
   createUnit(@Body() dto: CreateDriverManagementUnitDto, @CurrentUser() actor: OperationalActor) { return this.service.createUnit(dto, actor); }
 
   @Patch('units/:id')
+  @CatalogWrite('edit', { allowPermissionGroup: true })
   @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
   updateUnit(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateDriverManagementUnitDto, @CurrentUser() actor: OperationalActor) { return this.service.updateUnit(id, dto, actor); }
 
   @Delete('units/:id')
+  @CatalogWrite('delete')
   @Roles(Role.SUPER_ADMIN)
   deleteUnit(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.service.deleteUnit(id, actor); }
 
   @Post('units/:id/deactivate')
+  @CatalogWrite('deactivate', { allowPermissionGroup: true })
   @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER)
   deactivate(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor) { return this.service.deactivateUnit(id, actor); }
 
@@ -47,14 +55,17 @@ export class DriverManagementController {
   unresolvedManagers(@CurrentUser() actor: OperationalActor) { return this.service.unresolvedManagers(actor); }
 
   @Post('managers')
+  @CatalogWrite()
   @Roles(Role.SUPER_ADMIN)
   createManager(@Body() dto: CreateManagerAssignmentDto, @CurrentUser() actor: OperationalActor) { return this.service.createManagerAssignment(dto, actor); }
 
   @Post('managers/:id/end')
+  @CatalogWrite('deactivate')
   @Roles(Role.SUPER_ADMIN)
   endManager(@Param('id', ParseIntPipe) id: number, @Body() dto: EndManagerAssignmentDto, @CurrentUser() actor: OperationalActor) { return this.service.endManagerAssignment(id, dto, actor); }
 
   @Post('managers/:id/replace')
+  @CatalogWrite()
   @Roles(Role.SUPER_ADMIN)
   replaceManager(@Param('id', ParseIntPipe) id: number, @Body() dto: CreateManagerAssignmentDto, @CurrentUser() actor: OperationalActor) { return this.service.replaceManagerAssignment(id, dto, actor); }
 

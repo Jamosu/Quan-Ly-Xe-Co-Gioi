@@ -24,7 +24,7 @@ export class OperationConfirmationsService {
     const { page = 1, limit = 20, search, type, status } = filter; const where: Prisma.OperationConfirmationWhereInput = {};
     if (type) where.type = type; if (status) where.status = status; if (search) where.OR = [{ code: { contains: search } }, { routeLocation: { contains: search } }];
     if (!hasGlobalOperationalAccess(actor)) where.AND = actor.role === Role.DRIVER ? [{ OR: [{ dispatchOrder: { driverId: actor.id } }, { transportOrder: { driverId: actor.id } }] }] : [{ OR: [{ dispatchOrder: { unit: actor.unit } }, { transportOrder: { unit: actor.unit } }] }];
-    const [total, items] = await Promise.all([this.prisma.operationConfirmation.count({ where }), this.prisma.operationConfirmation.findMany({ where, skip: (page - 1) * limit, take: limit, include, orderBy: { createdAt: 'desc' } })]);
+    const [total, items] = await Promise.all([this.prisma.operationConfirmation.count({ where }), this.prisma.operationConfirmation.findMany({ where, skip: (page - 1) * limit, take: limit, include, orderBy: [{ createdAt: filter.sortDirection ?? 'asc' }, { id: filter.sortDirection ?? 'asc' }] })]);
     return { items, pagination: { total, page, limit, totalPages: Math.ceil(total / limit) } };
   }
   async confirm(id: number, actor: OperationalActor) {

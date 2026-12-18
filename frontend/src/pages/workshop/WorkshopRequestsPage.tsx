@@ -1,216 +1,214 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, ClipboardList, Columns as Columns3, List, Loader2, Plus, RefreshCw, Search, Truck, Wrench } from 'lucide-react';
+import { ListKanbanSwitch } from '../../components/data-display/ListKanbanSwitch';
+import { ListToolbar } from '../../components/filters/ListToolbar';
+import { SelectText } from '../../components/common/SelectText';
+import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Columns, List, Plus, Search } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
+import { WorkshopNavigation } from '../../components/workshop/WorkshopNavigation';
+import { useAppStore } from '../../store/useAppStore';
 
-type RequestType = 'MAINTENANCE' | 'REPAIR';
-type AssetType = 'VEHICLE' | 'IMPLEMENT';
-type RequestStatus = 'RECEIVED' | 'ASSESSED' | 'PLANNED' | 'IN_PROGRESS' | 'WAITING_PARTS' | 'WAITING_VENDOR' | 'READY_FOR_ACCEPTANCE' | 'REWORK_REQUIRED' | 'HANDED_OVER' | 'COMPLETED' | 'CANCELLED';
-type RepairRoute = 'INTERNAL' | 'WARRANTY_VENDOR' | 'OUTSOURCED_VENDOR';
-
-interface Asset {
-  id: number;
-  code: string;
-  plate?: string;
-  name: string;
-  unit?: string;
-  conditionStatus?: string;
-  technicalCondition?: string;
+export type RequestType = 'MAINTENANCE' | 'REPAIR' | 'INSPECTION';
+type Status = 'RECEIVED' | 'ASSESSED' | 'PLANNED' | 'IN_PROGRESS' | 'WAITING_PARTS' | 'WAITING_VENDOR' | 'READY_FOR_ACCEPTANCE' | 'REWORK_REQUIRED' | 'HANDED_OVER' | 'COMPLETED' | 'CANCELLED';
+interface DocumentItem { id: number; type: string; status: string; documentNo?: string; notes?: string; fileUrl?: string }
+interface RequestItem {
+  id: number; code: string; type: RequestType; status: Status; repairRoute: string; issueDescription: string;
+  rootCause?: string; resolution?: string; plannedStartAt?: string; plannedEndAt?: string;
+  createdAt: string; lastProcessedAt?: string; inspectionDate?: string; inspectionExpiryDate?: string;
+  vendorName?: string; vendorContact?: string; vendorSentAt?: string; vendorExpectedReturnAt?: string; vendorReturnedAt?: string;
+  estimatedCostVnd?: number; actualCostVnd?: number; cancellationReason?: string;
+  vehicle?: { id: number; code: string; plate?: string; name: string }; implement?: { id: number; code: string; name: string };
+  documents: DocumentItem[]; reportedBy?: { fullName: string };
+  history?: Array<{ id: number; action: string; reason: string; createdAt: string; oldValue?: { documents?: DocumentItem[]; rootCause?: string; resolution?: string }; newValue?: { processedAt?: string; status?: string; type?: string; notes?: string; documentNo?: string }; actor: { fullName: string; username: string } }>;
 }
-
-interface DocumentItem {
-  id: number;
-  type: string;
-  status: string;
-  documentNo?: string;
-}
-
-interface WorkshopRequest {
-  id: number;
-  code: string;
-  type: RequestType;
-  source: string;
-  status: RequestStatus;
-  repairRoute: RepairRoute;
-  priority: string;
-  issueDescription: string;
-  rootCause?: string;
-  resolution?: string;
-  vendorName?: string;
-  vendorContact?: string;
-  vendorSentAt?: string;
-  vendorExpectedReturnAt?: string;
-  vendorReturnedAt?: string;
-  vendorNotes?: string;
-  estimatedCostVnd: number;
-  actualCostVnd: number;
-  createdAt: string;
-  vehicle?: Asset;
-  implement?: Asset;
-  assignedTechnician?: { id: number; fullName: string };
-  documents: DocumentItem[];
-}
-
-const unwrap = (response: any) => response.data?.data ?? response.data;
-const typeLabels: Record<RequestType, string> = { MAINTENANCE: 'Bảo dưỡng', REPAIR: 'Sửa chữa' };
-const statusLabels: Record<RequestStatus, string> = {
-  RECEIVED: 'Chờ tiếp nhận', ASSESSED: 'Đã đánh giá', PLANNED: 'Đã lập kế hoạch', IN_PROGRESS: 'Đang thực hiện',
-  WAITING_PARTS: 'Chờ vật tư', WAITING_VENDOR: 'Chờ nhà cung cấp', READY_FOR_ACCEPTANCE: 'Chờ nghiệm thu',
-  REWORK_REQUIRED: 'Cần sửa lại', HANDED_OVER: 'Đã bàn giao', COMPLETED: 'Hoàn tất', CANCELLED: 'Đã hủy',
+export const statusLabels: Record<Status, string> = {
+  RECEIVED: 'Chờ tiếp nhận', ASSESSED: 'Đã đánh giá', PLANNED: 'Đã lập kế hoạch', IN_PROGRESS: 'Đang thực hiện', WAITING_PARTS: 'Chờ vật tư', WAITING_VENDOR: 'Chờ nhà cung cấp', READY_FOR_ACCEPTANCE: 'Chờ nghiệm thu', REWORK_REQUIRED: 'Cần làm lại', HANDED_OVER: 'Đã bàn giao', COMPLETED: 'Hoàn tất', CANCELLED: 'Chưa hoàn thành · cần tiếp nhận lại',
 };
-const routeLabels: Record<RepairRoute, string> = { INTERNAL: 'Sửa nội bộ', WARRANTY_VENDOR: 'Bảo hành NCC', OUTSOURCED_VENDOR: 'Thuê ngoài' };
-const sourceLabels: Record<string, string> = { MANUAL: 'Tạo thủ công', ASSET_PROFILE: 'Hồ sơ tài sản', MAINTENANCE_PLAN: 'Kế hoạch bảo dưỡng', SOS: 'SOS', ASSET_CONDITION: 'Tình trạng tài sản' };
-const documentLabels: Record<string, string> = {
-  BM09_REQUEST: 'BM09 · Phiếu yêu cầu', BM01_INCIDENT: 'BM01 · Biên bản sự việc', BM02_REPAIR: 'BM02 · Phiếu sửa chữa',
-  BM03_VENDOR_FEEDBACK: 'BM03 · Phản hồi NCC', BM10_REPAIR_HISTORY: 'BM10 · Lịch sử sửa chữa',
-  BM11_TECHNICAL_REPORT: 'BM11 · Báo cáo kỹ thuật', BM12_ACCEPTANCE: 'BM12 · Biên bản nghiệm thu',
-};
-const documentStatusLabels: Record<string, string> = { NOT_STARTED: 'Chưa thực hiện', IN_PROGRESS: 'Đang thực hiện', WAITING_APPROVAL: 'Chờ duyệt', COMPLETED: 'Hoàn tất' };
-const stages: Array<{ title: string; statuses: RequestStatus[]; color: string }> = [
-  { title: 'Chờ tiếp nhận', statuses: ['RECEIVED'], color: 'border-slate-300' },
+export const nextSteps: Record<Status, Status[]> = { RECEIVED: ['ASSESSED'], ASSESSED: ['PLANNED'], PLANNED: ['IN_PROGRESS'], IN_PROGRESS: ['READY_FOR_ACCEPTANCE', 'WAITING_PARTS', 'WAITING_VENDOR'], WAITING_PARTS: ['IN_PROGRESS'], WAITING_VENDOR: ['IN_PROGRESS'], READY_FOR_ACCEPTANCE: ['HANDED_OVER', 'REWORK_REQUIRED'], REWORK_REQUIRED: ['IN_PROGRESS'], HANDED_OVER: ['COMPLETED'], COMPLETED: [], CANCELLED: ['RECEIVED'] };
+const types: Record<RequestType, string> = { REPAIR: 'Sửa chữa', MAINTENANCE: 'Bảo dưỡng', INSPECTION: 'Kiểm định' };
+const documents: Record<string, string> = { BM09_REQUEST: 'BM09 · Phiếu yêu cầu', BM01_INCIDENT: 'BM01 · Biên bản sự việc', BM02_REPAIR: 'BM02 · Phiếu sửa chữa', BM03_VENDOR_FEEDBACK: 'BM03 · Phản hồi NCC', BM10_REPAIR_HISTORY: 'BM10 · Lịch sử xử lý', BM11_TECHNICAL_REPORT: 'BM11 · Báo cáo kỹ thuật / kết quả', BM12_ACCEPTANCE: 'BM12 · Biên bản nghiệm thu & bàn giao' };
+const routes: Record<string, string> = { INTERNAL: 'Thực hiện nội bộ', WARRANTY_VENDOR: 'Bảo hành NCC', OUTSOURCED_VENDOR: 'Thuê ngoài' };
+const stages: Array<{ title: string; statuses: Status[]; color: string }> = [
+  { title: 'Tiếp nhận', statuses: ['RECEIVED', 'CANCELLED'], color: 'border-slate-300' },
   { title: 'Đánh giá & kế hoạch', statuses: ['ASSESSED', 'PLANNED'], color: 'border-sky-300' },
   { title: 'Đang thực hiện', statuses: ['IN_PROGRESS', 'WAITING_PARTS', 'WAITING_VENDOR', 'REWORK_REQUIRED'], color: 'border-amber-300' },
-  { title: 'Chờ nghiệm thu', statuses: ['READY_FOR_ACCEPTANCE'], color: 'border-violet-300' },
+  { title: 'Nghiệm thu', statuses: ['READY_FOR_ACCEPTANCE'], color: 'border-violet-300' },
   { title: 'Bàn giao', statuses: ['HANDED_OVER'], color: 'border-emerald-300' },
-  { title: 'Hoàn tất', statuses: ['COMPLETED', 'CANCELLED'], color: 'border-green-300' },
+  { title: 'Hoàn tất', statuses: ['COMPLETED'], color: 'border-green-400' },
 ];
+const terminal = (status: Status) => status === 'COMPLETED';
+const unwrap = (response: any) => response.data?.data ?? response.data;
+const assetName = (item: RequestItem) => { const asset = item.vehicle || item.implement; return asset ? `${'plate' in asset && asset.plate ? `${asset.plate} · ` : ''}${asset.code} · ${asset.name}` : 'Chưa xác định tài sản'; };
+const displayTime = (value?: string) => value ? new Date(value).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa ghi nhận';
+const localInput = (value?: string) => { if (!value) return ''; const date = new Date(value); return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19); };
+const input = 'mt-1 w-full rounded-xl border border-slate-200 bg-white p-2 text-sm';
 
-const assetName = (item: WorkshopRequest) => {
-  const asset = item.vehicle || item.implement;
-  return asset ? `${asset.plate ? `${asset.plate} · ` : ''}${asset.code} · ${asset.name}` : 'Chưa xác định tài sản';
-};
-const dateInput = (value?: string) => value ? new Date(value).toISOString().slice(0, 10) : '';
-
-export const WorkshopRequestsPage: React.FC = () => {
+import { canUseScreen, usePermissions } from '../../store/usePermissions';
+export function WorkshopRequestsPage({ domain }: { domain?: RequestType }) {
   const location = useLocation();
-  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const legacyRepair = location.pathname.endsWith('/phieu-sua-chua');
-  const defaultKanban = location.pathname.endsWith('/tien-do');
-  const tab: RequestType = legacyRepair || params.get('tab') === 'repair' ? 'REPAIR' : 'MAINTENANCE';
-  const view = (params.get('view') || (defaultKanban ? 'kanban' : 'table')) as 'table' | 'kanban';
-  const [requests, setRequests] = useState<WorkshopRequest[]>([]);
-  const [search, setSearch] = useState('');
-  const [assetType, setAssetType] = useState<'' | AssetType>('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [selected, setSelected] = useState<WorkshopRequest | null>(null);
+  const type = domain || (location.pathname.endsWith('/sua-chua') || location.pathname.endsWith('/phieu-sua-chua') || params.get('tab') === 'repair' ? 'REPAIR' : 'MAINTENANCE');
+  const view = params.get('view') === 'kanban' ? 'kanban' : 'table';
+  const user = useAppStore(state => state.currentUser);
+  usePermissions();
+  const permissionScreen = type==='REPAIR'?'repairs':type==='INSPECTION'?'inspection':'maintenance';
+  const canWrite = ['SUPER_ADMIN', 'WORKSHOP_MANAGER'].includes(user?.role || '');
+  const canEdit = canWrite && canUseScreen(permissionScreen,'edit');
+  const canCreate = canWrite && canUseScreen(permissionScreen,'create');
+  const [items, setItems] = useState<RequestItem[]>([]), [selected, setSelected] = useState<RequestItem | null>(null);
+  const [loading, setLoading] = useState(false), [saving, setSaving] = useState(false);
+  const [error, setError] = useState(''), [formError, setFormError] = useState('');
+  const [search, setSearch] = useState(''), [assetType, setAssetType] = useState('');
+  const [create, setCreate] = useState(false);
+  const [assetSearch, setAssetSearch] = useState('');
+  const [assetOptions, setAssetOptions] = useState<Array<{ id: number; code: string; plate?: string; name: string }>>([]);
+  const [assetLoading, setAssetLoading] = useState(false);
+  const [createForm, setCreateForm] = useState({ assetType: params.get('assetType')?.toUpperCase() || 'VEHICLE', assetId: params.get('assetId') || '', issueDescription: '' });
   const [edit, setEdit] = useState<Record<string, any>>({});
-  const [showCreate, setShowCreate] = useState(false);
-  const [createForm, setCreateForm] = useState({ assetType: (params.get('assetType')?.toUpperCase() || 'VEHICLE') as AssetType, assetId: params.get('assetId') || '', issueDescription: '', repairRoute: 'INTERNAL' as RepairRoute });
-  const [saving, setSaving] = useState(false);
-
-  const changeParams = (changes: Record<string, string | null>) => {
-    const next = new URLSearchParams(params);
-    Object.entries(changes).forEach(([key, value]) => value ? next.set(key, value) : next.delete(key));
-    setParams(next, { replace: true });
-  };
-
+  const [target, setTarget] = useState<Status>('RECEIVED'), [note, setNote] = useState(''), [processedAt, setProcessedAt] = useState('');
+  const [document, setDocument] = useState<DocumentItem | null>(null);
+  const [docForm, setDocForm] = useState({ status: 'IN_PROGRESS', notes: '', documentNo: '', processedAt: '' });
+  const sequence = useRef(0), detailSequence = useRef(0);
+  const requestId = params.get('requestId');
+  const changeParams = (changes: Record<string, string | null>) => { const next = new URLSearchParams(params); Object.entries(changes).forEach(([key, value]) => value ? next.set(key, value) : next.delete(key)); setParams(next, { replace: true }); };
   const load = useCallback(async () => {
-    setLoading(true); setError('');
+    const current = ++sequence.current; setLoading(true); setError('');
     try {
-      const query = { type: tab, assetType: assetType || undefined, search: search || undefined, page: 1, limit: 1000 };
-      const requestRes = await apiClient.get('/workshop/requests', { params: query });
-      const requestData = unwrap(requestRes) || {};
-      setRequests(requestData.items || []);
-      const requestedId = Number(params.get('requestId'));
-      if (requestedId) {
-        const found = (requestData.items || []).find((item: WorkshopRequest) => item.id === requestedId);
-        if (found) openDetail(found);
-        else {
-          const detail = unwrap(await apiClient.get(`/workshop/requests/${requestedId}`));
-          if (detail?.type === tab) openDetail(detail);
-        }
-      }
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Không tải được dữ liệu công việc xưởng.');
-    } finally { setLoading(false); }
-  }, [tab, assetType, search, params.get('requestId')]);
-
+      const data = unwrap(await apiClient.get('/workshop/requests', { params: { type, assetType: assetType || undefined, search: search || undefined, page: 1, limit: 1000 } }));
+      if (sequence.current === current) setItems(data.items || []);
+    } catch (err: any) { if (sequence.current === current) { setItems([]); setError(err?.response?.data?.message || 'Không tải được phiếu.'); } }
+    finally { if (sequence.current === current) setLoading(false); }
+  }, [type, search, assetType]);
+  const populate = (item: RequestItem) => {
+    setSelected(item); setTarget(item.status); setNote(''); setProcessedAt(''); setFormError('');
+    setEdit({ rootCause: item.rootCause || '', resolution: item.resolution || '', repairRoute: item.repairRoute || 'INTERNAL', plannedStartAt: localInput(item.plannedStartAt), plannedEndAt: localInput(item.plannedEndAt), vendorName: item.vendorName || '', vendorContact: item.vendorContact || '', vendorSentAt: localInput(item.vendorSentAt), vendorExpectedReturnAt: localInput(item.vendorExpectedReturnAt), vendorReturnedAt: localInput(item.vendorReturnedAt), estimatedCostVnd: item.estimatedCostVnd || 0, actualCostVnd: item.actualCostVnd || 0, cancellationReason: '', inspectionDate: item.inspectionDate?.slice(0, 10) || '', inspectionExpiryDate: item.inspectionExpiryDate?.slice(0, 10) || '' });
+  };
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { if (params.get('assetId')) setShowCreate(true); }, []);
-
-  const openDetail = (item: WorkshopRequest) => {
-    setSelected(item);
-    setEdit({ status: item.status, repairRoute: item.repairRoute, rootCause: item.rootCause || '', resolution: item.resolution || '', vendorName: item.vendorName || '', vendorContact: item.vendorContact || '', vendorSentAt: dateInput(item.vendorSentAt), vendorExpectedReturnAt: dateInput(item.vendorExpectedReturnAt), vendorReturnedAt: dateInput(item.vendorReturnedAt), vendorNotes: item.vendorNotes || '', estimatedCostVnd: item.estimatedCostVnd || 0, actualCostVnd: item.actualCostVnd || 0 });
-    changeParams({ requestId: String(item.id) });
-  };
-  const closeDetail = () => { setSelected(null); changeParams({ requestId: null }); };
-  const setTab = (next: RequestType) => navigate(`/xuong-btsc/yeu-cau?tab=${next === 'REPAIR' ? 'repair' : 'maintenance'}&view=${view}`);
-  const setView = (next: 'table' | 'kanban') => changeParams({ view: next });
-
-  const createRequest = async () => {
-    if (!createForm.assetId || !createForm.issueDescription.trim()) return;
-    setSaving(true);
+  useEffect(() => {
+    const handlePageRefresh = () => {
+      void load();
+    };
+    window.addEventListener('thaco_refresh_current_page', handlePageRefresh);
+    return () => window.removeEventListener('thaco_refresh_current_page', handlePageRefresh);
+  }, [load]);
+  useEffect(() => {
+    const current = ++detailSequence.current;
+    setSelected(null); setDocument(null); setCreate(false);
+    if (!requestId) return;
+    apiClient.get(`/workshop/requests/${requestId}`).then(response => { const data = unwrap(response); if (current === detailSequence.current && data.type === type) populate(data); }).catch(() => { if (current === detailSequence.current) setError('Không tải được chi tiết phiếu.'); });
+    return () => { ++detailSequence.current; };
+  }, [requestId, type]);
+  useEffect(() => { if (params.get('assetId') || (domain === 'INSPECTION' && params.get('section') === 'intake')) setCreate(true); }, [params.get('section')]);
+  useEffect(() => {
+    if (!create) return;
+    const controller = new AbortController(); setAssetLoading(true);
+    const path = type === 'INSPECTION' || createForm.assetType === 'VEHICLE' ? '/vehicles' : '/implements';
+    apiClient.get(path, { params: { search: assetSearch || undefined, page: 1, limit: 50 }, signal: controller.signal }).then(async response => {
+      const data = unwrap(response);
+      const rows = Array.isArray(data) ? data : data.items || [];
+      if (params.get('assetId') && !rows.some((row: { id: number }) => row.id === Number(params.get('assetId')))) rows.unshift(unwrap(await apiClient.get(`${path}/${params.get('assetId')}`, { signal: controller.signal })));
+      if (!controller.signal.aborted) setAssetOptions(rows);
+    }).catch(() => { if (!controller.signal.aborted) { setAssetOptions([]); setFormError('Không tải được tài sản. Vui lòng tìm lại.'); } }).finally(() => { if (!controller.signal.aborted) setAssetLoading(false); });
+    return () => controller.abort();
+  }, [create, createForm.assetType, type, assetSearch]);
+  const open = (item: RequestItem) => { populate(item); changeParams({ requestId: String(item.id) }); };
+  const close = () => { if (saving) return; setSelected(null); setDocument(null); changeParams({ requestId: null }); };
+  const saveRequest = async (event: React.FormEvent) => {
+    event.preventDefault(); if (!canEdit || !selected || saving) return;
+    if(!canUseScreen(permissionScreen,target==='CANCELLED'?'cancel':['COMPLETED','HANDED_OVER'].includes(target)?'confirm':'edit')) {setFormError('Chưa được cấp quyền thực hiện bước này.');return;}
+    setSaving(true); setFormError('');
     try {
-      const created = unwrap(await apiClient.post('/workshop/requests', { type: tab, source: 'MANUAL', vehicleId: createForm.assetType === 'VEHICLE' ? Number(createForm.assetId) : undefined, implementId: createForm.assetType === 'IMPLEMENT' ? Number(createForm.assetId) : undefined, issueDescription: createForm.issueDescription, repairRoute: createForm.repairRoute }));
-      setShowCreate(false); setCreateForm((old) => ({ ...old, issueDescription: '' })); await load(); openDetail(created);
-    } finally { setSaving(false); }
+      const payload = { ...edit, status: target, explanationReason: note.trim(), processedAt: new Date(processedAt).toISOString() };
+      for (const key of ['plannedStartAt', 'plannedEndAt', 'vendorSentAt', 'vendorExpectedReturnAt', 'vendorReturnedAt', 'inspectionDate', 'inspectionExpiryDate']) payload[key] = payload[key] ? new Date(payload[key]).toISOString() : undefined;
+      const data = unwrap(await apiClient.patch(`/workshop/requests/${selected.id}`, payload));
+      populate(data); await load();
+    } catch (err: any) { setFormError(err?.response?.data?.message || 'Không lưu được lần xử lý.'); }
+    finally { setSaving(false); }
   };
-
-  const saveDetail = async () => {
-    if (!selected) return;
-    setSaving(true);
+  const saveDocument = async (event: React.FormEvent) => {
+    event.preventDefault(); if (!canEdit || !selected || !document || saving) return;
+    setSaving(true); setFormError('');
     try {
-      const payload = { ...edit };
-      ['vendorSentAt', 'vendorExpectedReturnAt', 'vendorReturnedAt'].forEach((key) => { payload[key] = payload[key] ? new Date(payload[key]).toISOString() : undefined; });
-      const updated = unwrap(await apiClient.patch(`/workshop/requests/${selected.id}`, payload));
-      setSelected(updated); await load();
-    } finally { setSaving(false); }
+      await apiClient.patch(`/workshop/requests/${selected.id}/documents/${document.type}`, { ...docForm, notes: docForm.notes.trim(), processedAt: new Date(docForm.processedAt).toISOString() });
+      const data = unwrap(await apiClient.get(`/workshop/requests/${selected.id}`));
+      setSelected(data); setDocument(null); await load();
+    } catch (err: any) { setFormError(err?.response?.data?.message || 'Không lưu được biểu mẫu.'); }
+    finally { setSaving(false); }
   };
-
-  const updateDocument = async (document: DocumentItem, status: string) => {
-    if (!selected) return;
-    await apiClient.patch(`/workshop/requests/${selected.id}/documents/${document.type}`, { status });
-    const updated = unwrap(await apiClient.get(`/workshop/requests/${selected.id}`));
-    setSelected(updated);
+  const createRequest = async (event: React.FormEvent) => {
+    event.preventDefault(); if (!canCreate || saving) return;
+    setSaving(true); setFormError('');
+    try {
+      const data = unwrap(await apiClient.post('/workshop/requests', { type, source: 'MANUAL', vehicleId: type === 'INSPECTION' || createForm.assetType === 'VEHICLE' ? Number(createForm.assetId) : undefined, implementId: type !== 'INSPECTION' && createForm.assetType === 'IMPLEMENT' ? Number(createForm.assetId) : undefined, issueDescription: createForm.issueDescription.trim() }));
+      setCreate(false); setCreateForm(old => ({ ...old, issueDescription: '' })); open(data); await load();
+    } catch (err: any) { setFormError(err?.response?.data?.message || 'Không lập được phiếu.'); }
+    finally { setSaving(false); }
   };
+  const available = selected ? nextSteps[selected.status].filter(status => type !== 'INSPECTION' || !['WAITING_PARTS', 'WAITING_VENDOR'].includes(status)) : [];
+  const card = (item: RequestItem) => <button key={item.id} onClick={() => open(item)} className="w-full rounded-xl border border-slate-200 bg-white p-3 text-left shadow-sm hover:border-primary"><b className="text-xs text-primary">{item.code}</b><div className="mt-2"><Badge size="sm" variant={item.status === 'CANCELLED' ? 'red' : item.status === 'COMPLETED' ? 'green' : 'blue'}>{statusLabels[item.status]}</Badge></div><p className="mt-2 line-clamp-2 text-xs font-semibold">{item.issueDescription}</p><p className="mt-2 truncate text-xs text-slate-500">{assetName(item)}</p><p className="mt-2 text-[11px] text-slate-500">Lập: {displayTime(item.createdAt)}</p><p className="text-[11px] text-slate-500">Xử lý: {displayTime(item.lastProcessedAt)}</p></button>;
+  const field = (key: string, label: string, fieldType = 'text') => <label className="block text-xs font-semibold text-slate-600">{label}<input type={fieldType} step={fieldType === 'datetime-local' ? 1 : undefined} min={fieldType === 'number' ? 0 : undefined} disabled={!canEdit || saving || terminal(selected?.status || 'RECEIVED')} value={edit[key] || (fieldType === 'number' ? 0 : '')} onChange={event => setEdit({ ...edit, [key]: fieldType === 'number' ? Number(event.target.value) : event.target.value })} className={input} /></label>;
+  return <div className="space-y-5">
+    <WorkshopNavigation section={params.get('section') === 'intake' ? 'intake' : 'tracking'} domain={type === 'REPAIR' ? 'repair' : type === 'INSPECTION' ? 'inspection' : 'maintenance'} />
+    <div className="grid grid-cols-3 auto-rows-fr gap-2.5">{[
+      { label: 'Đang xử lý', count: items.filter(item => !terminal(item.status)).length, border: 'border-sky-400', valueColor: 'text-sky-800', dot: 'bg-sky-500' },
+      { label: 'Hoàn tất', count: items.filter(item => item.status === 'COMPLETED').length, border: 'border-emerald-500', valueColor: 'text-emerald-800', dot: 'bg-emerald-500' },
+      { label: 'Chờ tiếp nhận', count: items.filter(item => ['RECEIVED', 'CANCELLED'].includes(item.status)).length, border: 'border-amber-400', valueColor: 'text-amber-800', dot: 'bg-amber-500' },
+    ].map(({ label, count, border, valueColor, dot }) => <div key={label} className={`flex h-full flex-col justify-between gap-1 rounded-xl border border-b-[3px] bg-white px-3.5 py-2.5 shadow-2xs ${border}`}><p className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600"><span>{label}</span><span className={`h-2 w-2 rounded-full ${dot}`} /></p><b className={`text-xl font-extrabold tabular-nums ${valueColor}`}>{count}</b></div>)}</div>
+    <ListToolbar
+      search={<label className="relative flex-1"><Search className="absolute left-3 top-3 text-slate-400" size={16} /><input aria-label="Tìm phiếu" value={search} onChange={event => setSearch(event.target.value)} placeholder="Tìm mã phiếu, biển số, tài sản..." className="w-full rounded-xl border py-2 pl-9 text-sm" /></label>}
+      filters={<>
+        {type !== 'INSPECTION' && <SelectText aria-label="Loại tài sản" className="rounded-xl border px-3 text-sm" value={assetType} onChange={value => setAssetType(value)}><option value="">Tất cả tài sản</option><option value="VEHICLE">Xe</option><option value="IMPLEMENT">Thiết bị</option></SelectText>}
+      </>}
+      actions={<>
+        <div className="flex flex-wrap gap-2">{type === 'INSPECTION' && <Link className="rounded-xl border bg-white px-3 py-2 text-sm" to="/xuong-btsc/dang-kiem?section=expiry">Tra cứu kỳ hạn</Link>}{canCreate && <Button icon={<Plus size={16} />} onClick={() => { setFormError(''); setCreate(true); }}>{type === 'INSPECTION' ? 'Lập phiếu kiểm định' : 'Tạo yêu cầu'}</Button>}</div>
+      </>}
+    />
+    {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+    <ListKanbanSwitch view={view === 'table' ? 'list' : 'kanban'} summary={loading ? 'Đang tải phiếu…' : error ? undefined : `${items.length} phiếu`} onChange={mode => changeParams({ view: mode === 'list' ? 'table' : 'kanban' })} />
+    {loading ? <p className="p-8 text-center text-slate-500">Đang tải dữ liệu...</p> : view === 'kanban' ? <>
+      <div className="overflow-x-auto"><div className="grid min-w-[1200px] grid-cols-6 gap-3">{stages.map(stage => <section aria-label={stage.title} key={stage.title} className={`min-h-64 rounded-2xl border-t-4 ${stage.color} bg-slate-100 p-2`}><h3 className="mb-3 text-xs font-bold">{stage.title} · {items.filter(item => stage.statuses.includes(item.status)).length}</h3><div className="space-y-2">{items.filter(item => stage.statuses.includes(item.status)).map(card)}</div></section>)}</div></div>
 
-  const activeCount = requests.filter((r) => !['COMPLETED', 'CANCELLED'].includes(r.status)).length;
-  const externalCount = requests.filter((r) => r.repairRoute !== 'INTERNAL' && !['COMPLETED', 'CANCELLED'].includes(r.status)).length;
-  const waitingCount = requests.filter((r) => ['WAITING_PARTS', 'WAITING_VENDOR'].includes(r.status)).length;
-  const completedCount = requests.filter((r) => r.status === 'COMPLETED').length;
-
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div><h1 className="text-2xl font-extrabold text-slate-900">Công việc xưởng BTSC</h1><p className="mt-1 text-sm text-slate-500">Một luồng từ tiếp nhận, đánh giá, thực hiện đến nghiệm thu và bàn giao.</p></div>
-        <div className="flex gap-2"><Button variant="outline" icon={<RefreshCw className="h-4 w-4" />} onClick={() => void load()}>Làm mới</Button><Button icon={<Plus className="h-4 w-4" />} onClick={() => setShowCreate(true)}>Tạo yêu cầu</Button></div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-2">
-        <div className="flex gap-1">{(['MAINTENANCE', 'REPAIR'] as RequestType[]).map((value) => <button key={value} onClick={() => setTab(value)} className={`rounded-xl px-5 py-2.5 text-sm font-bold ${tab === value ? 'bg-primary text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}>{value === 'MAINTENANCE' ? 'Bảo dưỡng' : 'Sửa chữa'}</button>)}</div>
-        <div className="flex gap-1 rounded-xl bg-slate-100 p-1"><button onClick={() => setView('kanban')} className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold ${view === 'kanban' ? 'bg-white text-primary shadow-sm' : 'text-slate-500'}`}><Columns3 className="h-4 w-4" />Kanban</button><button onClick={() => setView('table')} className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold ${view === 'table' ? 'bg-white text-primary shadow-sm' : 'text-slate-500'}`}><List className="h-4 w-4" />Danh sách</button></div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {[['Đang mở', activeCount, Wrench, 'text-sky-700 bg-sky-50'], ['Chờ vật tư/NCC', waitingCount, Truck, 'text-amber-700 bg-amber-50'], ['Sửa ngoài', externalCount, ClipboardList, 'text-violet-700 bg-violet-50'], ['Hoàn tất', completedCount, CheckCircle2, 'text-emerald-700 bg-emerald-50']].map(([label, value, Icon, color]: any) => <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4"><div className="flex items-center justify-between"><div><p className="text-xs font-semibold text-slate-500">{label}</p><p className="mt-1 text-2xl font-extrabold text-slate-900">{value}</p></div><div className={`rounded-xl p-2.5 ${color}`}><Icon className="h-5 w-5" /></div></div></div>)}
-      </div>
-
-      <div className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-white p-3 sm:flex-row">
-        <div className="relative flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm mã phiếu, biển số, mã tài sản..." className="h-9 w-full rounded-xl border border-slate-200 pl-9 pr-3 text-sm outline-none focus:border-primary" /></div>
-        <select value={assetType} onChange={(e) => setAssetType(e.target.value as any)} className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Tất cả tài sản</option><option value="VEHICLE">Xe</option><option value="IMPLEMENT">Thiết bị</option></select>
-      </div>
-
-      {error && <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{error}</div>}
-      {loading ? <div className="flex h-48 items-center justify-center text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin" />Đang tải dữ liệu thật...</div> : view === 'kanban' ? (
-        <div className="grid min-w-[1100px] grid-cols-6 gap-3 overflow-x-auto pb-2">{stages.map((stage) => { const items = requests.filter((r) => stage.statuses.includes(r.status)); return <section key={stage.title} className={`min-h-72 rounded-2xl border-t-4 ${stage.color} bg-slate-100 p-2`}><div className="mb-2 flex items-center justify-between px-1"><h3 className="text-xs font-extrabold text-slate-700">{stage.title}</h3><span className="rounded-full bg-white px-2 py-0.5 text-xs font-bold text-slate-500">{items.length}</span></div><div className="space-y-2">{items.map((item) => <button key={item.id} onClick={() => openDetail(item)} className="w-full rounded-xl border border-slate-200 bg-white p-3 text-left shadow-sm hover:border-primary"><div className="flex items-start justify-between gap-2"><span className="text-xs font-extrabold text-primary">{item.code}</span><Badge size="sm" variant={item.status === 'COMPLETED' ? 'green' : item.status.includes('WAITING') ? 'amber' : 'blue'}>{statusLabels[item.status]}</Badge></div><p className="mt-2 line-clamp-2 text-xs font-semibold text-slate-800">{item.issueDescription}</p><p className="mt-2 truncate text-[11px] text-slate-500">{assetName(item)}</p></button>)}{!items.length && <p className="py-8 text-center text-xs text-slate-400">Không có công việc</p>}</div></section>; })}</div>
-      ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white"><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-3">Mã phiếu</th><th className="px-4 py-3">Tài sản</th><th className="px-4 py-3">Nội dung</th><th className="px-4 py-3">Nguồn</th><th className="px-4 py-3">Trạng thái</th><th className="px-4 py-3">Phân luồng</th></tr></thead><tbody className="divide-y divide-slate-100">{requests.map((item) => <tr key={item.id} onClick={() => openDetail(item)} className="cursor-pointer hover:bg-slate-50"><td className="px-4 py-3 font-bold text-primary">{item.code}</td><td className="px-4 py-3 font-semibold text-slate-700">{assetName(item)}</td><td className="max-w-xs truncate px-4 py-3 text-slate-600">{item.issueDescription}</td><td className="px-4 py-3 text-xs text-slate-500">{sourceLabels[item.source] || item.source}</td><td className="px-4 py-3"><Badge size="sm" variant={item.status === 'COMPLETED' ? 'green' : item.status.includes('WAITING') ? 'amber' : 'blue'}>{statusLabels[item.status]}</Badge></td><td className="px-4 py-3 text-xs">{routeLabels[item.repairRoute]}</td></tr>)}{!requests.length && <tr><td colSpan={6} className="py-12 text-center text-slate-400">Chưa có yêu cầu {typeLabels[tab].toLowerCase()}.</td></tr>}</tbody></table></div></div>
-      )}
-
-      <Modal isOpen={Boolean(selected)} onClose={closeDetail} title={selected?.code || 'Chi tiết yêu cầu'} subtitle={selected ? `${typeLabels[selected.type]} · ${assetName(selected)}` : ''} size="3xl" footer={<><Button variant="outline" onClick={closeDetail}>Đóng</Button><Button disabled={saving} onClick={() => void saveDetail()}>{saving ? 'Đang lưu...' : 'Lưu thay đổi'}</Button></>}>
-        {selected && <div className="grid gap-6 lg:grid-cols-2"><div className="space-y-4"><div className="grid grid-cols-2 gap-3"><label className="text-xs font-semibold text-slate-600">Trạng thái<select value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-sm">{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="text-xs font-semibold text-slate-600">Phân luồng<select value={edit.repairRoute} onChange={(e) => setEdit({ ...edit, repairRoute: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-sm">{Object.entries(routeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div><label className="block text-xs font-semibold text-slate-600">Mô tả<textarea value={selected.issueDescription} readOnly className="mt-1 h-20 w-full rounded-xl border border-slate-200 bg-slate-50 p-2 text-sm" /></label><label className="block text-xs font-semibold text-slate-600">Nguyên nhân<textarea value={edit.rootCause} onChange={(e) => setEdit({ ...edit, rootCause: e.target.value })} className="mt-1 h-20 w-full rounded-xl border border-slate-200 p-2 text-sm" /></label><label className="block text-xs font-semibold text-slate-600">Giải pháp<textarea value={edit.resolution} onChange={(e) => setEdit({ ...edit, resolution: e.target.value })} className="mt-1 h-20 w-full rounded-xl border border-slate-200 p-2 text-sm" /></label><div className="grid grid-cols-2 gap-3"><label className="text-xs font-semibold text-slate-600">Chi phí dự kiến<input type="number" min="0" value={edit.estimatedCostVnd} onChange={(e) => setEdit({ ...edit, estimatedCostVnd: Number(e.target.value) })} className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-sm" /></label><label className="text-xs font-semibold text-slate-600">Chi phí thực tế<input type="number" min="0" value={edit.actualCostVnd} onChange={(e) => setEdit({ ...edit, actualCostVnd: Number(e.target.value) })} className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-sm" /></label></div>{edit.repairRoute !== 'INTERNAL' && <div className="space-y-3 rounded-xl border border-violet-200 bg-violet-50 p-3"><h3 className="text-sm font-bold text-violet-800">Thông tin nhà cung cấp</h3><div className="grid grid-cols-2 gap-3"><input placeholder="Tên nhà cung cấp *" value={edit.vendorName} onChange={(e) => setEdit({ ...edit, vendorName: e.target.value })} className="rounded-lg border p-2 text-sm" /><input placeholder="Người liên hệ" value={edit.vendorContact} onChange={(e) => setEdit({ ...edit, vendorContact: e.target.value })} className="rounded-lg border p-2 text-sm" /><label className="text-xs">Ngày gửi *<input type="date" value={edit.vendorSentAt} onChange={(e) => setEdit({ ...edit, vendorSentAt: e.target.value })} className="mt-1 w-full rounded-lg border p-2 text-sm" /></label><label className="text-xs">Hẹn trả *<input type="date" value={edit.vendorExpectedReturnAt} onChange={(e) => setEdit({ ...edit, vendorExpectedReturnAt: e.target.value })} className="mt-1 w-full rounded-lg border p-2 text-sm" /></label><label className="text-xs">Ngày nhận lại<input type="date" value={edit.vendorReturnedAt} onChange={(e) => setEdit({ ...edit, vendorReturnedAt: e.target.value })} className="mt-1 w-full rounded-lg border p-2 text-sm" /></label></div></div>}</div><div><h3 className="mb-3 text-sm font-extrabold text-slate-800">Hồ sơ biểu mẫu</h3><div className="space-y-2">{selected.documents.map((document) => <div key={document.type} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3"><span className="text-xs font-semibold text-slate-700">{documentLabels[document.type] || document.type}</span><select value={document.status} onChange={(e) => void updateDocument(document, e.target.value)} className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs">{Object.entries(documentStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>)}</div><div className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-500"><p>Nguồn: <strong>{sourceLabels[selected.source] || selected.source}</strong></p><p className="mt-1">Kỹ thuật viên: <strong>{selected.assignedTechnician?.fullName || 'Chưa phân công'}</strong></p><p className="mt-1">Khởi tạo: <strong>{new Date(selected.createdAt).toLocaleString('vi-VN')}</strong></p></div></div></div>}
-      </Modal>
-
-      <Modal isOpen={showCreate} onClose={() => setShowCreate(false)} title={`Tạo yêu cầu ${typeLabels[tab].toLowerCase()}`} subtitle="Nhập ID tài sản hoặc mở từ hồ sơ xe/thiết bị để được điền sẵn." footer={<><Button variant="outline" onClick={() => setShowCreate(false)}>Hủy</Button><Button disabled={saving || !createForm.assetId || !createForm.issueDescription.trim()} onClick={() => void createRequest()}>Tạo yêu cầu</Button></>}>
-        <div className="space-y-3"><div className="grid grid-cols-2 gap-3"><label className="text-xs font-semibold">Loại tài sản<select value={createForm.assetType} onChange={(e) => setCreateForm({ ...createForm, assetType: e.target.value as AssetType })} className="mt-1 w-full rounded-xl border p-2 text-sm"><option value="VEHICLE">Xe</option><option value="IMPLEMENT">Thiết bị</option></select></label><label className="text-xs font-semibold">ID tài sản<input type="number" min="1" value={createForm.assetId} onChange={(e) => setCreateForm({ ...createForm, assetId: e.target.value })} className="mt-1 w-full rounded-xl border p-2 text-sm" /></label></div>{tab === 'REPAIR' && <label className="block text-xs font-semibold">Phân luồng<select value={createForm.repairRoute} onChange={(e) => setCreateForm({ ...createForm, repairRoute: e.target.value as RepairRoute })} className="mt-1 w-full rounded-xl border p-2 text-sm">{Object.entries(routeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}<label className="block text-xs font-semibold">Nội dung yêu cầu<textarea autoFocus value={createForm.issueDescription} onChange={(e) => setCreateForm({ ...createForm, issueDescription: e.target.value })} className="mt-1 h-28 w-full rounded-xl border p-2 text-sm" placeholder={tab === 'REPAIR' ? 'Mô tả hư hỏng...' : 'Nội dung bảo dưỡng...'} /></label></div>
-      </Modal>
-    </div>
-  );
-};
-
+    </> : <div className="rounded-2xl border bg-white overflow-hidden"><ResponsiveTable primaryColumns={[0, 2]} className="w-full table-fixed text-left text-xs"><thead className="bg-slate-50 text-slate-500"><tr><th className="p-3">Phiếu / tài sản</th><th className="p-3">Nội dung</th><th className="p-3">Ngày lập phiếu</th><th className="p-3">Xử lý gần nhất</th><th className="p-3">Tình trạng xử lý</th></tr></thead><tbody className="divide-y">{items.map(item => <tr key={item.id} className="hover:bg-slate-50"><td className="p-3 break-words"><button className="text-primary font-bold text-left" onClick={() => open(item)}>{item.code}</button><p className="mt-1 text-slate-500 line-clamp-2">{assetName(item)}</p></td><td className="p-3"><p className="line-clamp-2">{item.issueDescription}</p></td><td className="p-3">{displayTime(item.createdAt)}</td><td className="p-3">{displayTime(item.lastProcessedAt)}</td><td className="p-3"><Badge size="sm" variant={item.status === 'CANCELLED' ? 'red' : item.status === 'COMPLETED' ? 'green' : 'blue'}>{statusLabels[item.status]}</Badge></td></tr>)}{!items.length && <tr><td colSpan={5} className="p-10 text-center text-slate-400">Chưa có phiếu.</td></tr>}</tbody></ResponsiveTable></div>}
+    {selected && <Modal isOpen onClose={() => { if (!document) close(); }} title={selected.code} subtitle={`${types[type]} · ${assetName(selected)}`} size="3xl" hideFooter><div className="space-y-5">
+      <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 text-sm space-y-2"><div className="flex flex-wrap items-center justify-between gap-2"><span className="inline-flex items-center rounded-full bg-white px-2.5 py-0.5 text-xs font-bold text-slate-800 ring-1 ring-slate-200">{statusLabels[selected.status]}</span><span className="text-xs text-slate-500">Xử lý gần nhất: {displayTime(selected.lastProcessedAt)}</span></div><p className="text-xs text-slate-600">Lập phiếu: {displayTime(selected.createdAt)} · {selected.reportedBy?.fullName || 'Chưa ghi nhận người lập'}</p><p className="pt-1 font-medium text-slate-800">{selected.issueDescription}</p>{selected.status === 'CANCELLED' && <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-red-700">Lý do hủy: {selected.cancellationReason}. Cần tiếp nhận lại; tài sản chưa hoàn thành xử lý.</p>}</div>
+      <div className="grid gap-5 lg:grid-cols-2"><form onSubmit={saveRequest} className="space-y-3">
+        {!terminal(selected.status) && canEdit && <><label className="block text-xs font-semibold">Bước cần ghi nhận<SelectText aria-label="Bước cần ghi nhận" disabled={saving} className={input} value={target} onChange={value => setTarget(value as Status)}><option value={selected.status}>Ghi nhận thêm tại bước hiện tại</option>{available.map(step => <option key={step} value={step}>{statusLabels[step]}</option>)}{target === 'CANCELLED' && <option value="CANCELLED">Hủy xử lý · về tiếp nhận</option>}</SelectText></label>
+        <label className="block text-xs font-semibold">Ngày giờ xử lý *<input aria-label="Ngày giờ xử lý" required type="datetime-local" step="1" min={localInput(selected.lastProcessedAt || selected.createdAt)} value={processedAt} onChange={event => setProcessedAt(event.target.value)} disabled={saving} className={input} /></label>
+        <label className="block text-xs font-semibold">Nội dung xử lý / kết quả *<textarea aria-label="Nội dung xử lý / kết quả" required value={note} onChange={event => setNote(event.target.value)} disabled={saving} className={`${input} h-24`} placeholder="Nhập thông tin thực tế của lần xử lý này..." /></label></>}
+        {target === 'CANCELLED' ? <><p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">Phiếu sẽ về Chờ tiếp nhận. Biểu mẫu được đặt lại và bản cũ lưu trong lịch sử.</p><label className="block text-xs font-semibold text-red-700">Lý do hủy xử lý *<textarea required value={edit.cancellationReason} onChange={event => setEdit({ ...edit, cancellationReason: event.target.value })} className={`${input} h-20`} /></label></> : <>
+          {field('rootCause', type === 'INSPECTION' ? 'Nội dung đánh giá kiểm định' : 'Đánh giá / nguyên nhân')}
+          <label className="block text-xs font-semibold text-slate-600">Phương án / kết quả thực hiện<textarea disabled={!canEdit || saving || terminal(selected.status)} value={edit.resolution} onChange={event => setEdit({ ...edit, resolution: event.target.value })} className={`${input} h-20`} /></label>
+          <div className="grid grid-cols-2 gap-3">{field('plannedStartAt', 'Bắt đầu dự kiến', 'datetime-local')}{field('plannedEndAt', 'Kết thúc dự kiến', 'datetime-local')}</div>
+          {type === 'INSPECTION' ? <div className="grid grid-cols-2 gap-3">{field('inspectionDate', 'Ngày kiểm định đạt', 'date')}{field('inspectionExpiryDate', 'Hạn kiểm định mới', 'date')}</div> : <>
+            <label className="block text-xs font-semibold">Phân luồng<SelectText disabled={!canEdit || saving || terminal(selected.status)} value={edit.repairRoute} onChange={value => setEdit({ ...edit, repairRoute: value })} className={input}>{Object.entries(routes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</SelectText></label>
+            <div className="grid grid-cols-2 gap-3">{field('estimatedCostVnd', 'Chi phí dự kiến', 'number')}{field('actualCostVnd', 'Chi phí thực tế', 'number')}</div>
+            {edit.repairRoute !== 'INTERNAL' && <div className="rounded-xl border border-violet-200 p-3 space-y-3">{field('vendorName', 'Nhà cung cấp *')}{field('vendorContact', 'Người liên hệ')}{field('vendorSentAt', 'Ngày gửi *', 'datetime-local')}{field('vendorExpectedReturnAt', 'Hẹn trả *', 'datetime-local')}{field('vendorReturnedAt', 'Ngày nhận lại', 'datetime-local')}</div>}
+          </>}
+        </>}
+        {formError && !document && <p role="alert" className="text-sm text-red-600">{formError}</p>}
+        {!terminal(selected.status) && canEdit && <div className="flex flex-wrap gap-2"><Button type="submit" disabled={saving}>{saving ? 'Đang lưu...' : target === 'CANCELLED' ? 'Xác nhận hủy xử lý · về tiếp nhận' : target === selected.status ? 'Lưu ghi nhận' : `Ghi nhận: ${statusLabels[target]}`}</Button><Button type="button" variant="danger" disabled={saving || !canUseScreen(permissionScreen,'cancel')} onClick={() => { setTarget('CANCELLED'); setFormError(''); }}>Hủy xử lý · về tiếp nhận</Button></div>}
+      </form><div className="space-y-4"><h3 className="text-sm font-bold">Hồ sơ biểu mẫu</h3><p className="text-xs text-slate-500">Hoàn tất biểu mẫu phù hợp trước khi chuyển bước.</p><div className="space-y-2">{selected.documents.filter(doc => selected.repairRoute !== 'INTERNAL' || doc.type !== 'BM03_VENDOR_FEEDBACK').map(doc => <button type="button" key={doc.type} disabled={saving} onClick={() => { setDocument(doc); setFormError(''); setDocForm({ status: doc.status === 'COMPLETED' ? 'COMPLETED' : 'IN_PROGRESS', notes: doc.notes || '', documentNo: doc.documentNo || '', processedAt: '' }); }} className="w-full rounded-xl border p-3 text-left hover:border-primary"><b className="text-xs">{documents[doc.type] || doc.type}</b><span className={`mt-1 block text-xs ${doc.status === 'COMPLETED' ? 'text-emerald-700' : 'text-slate-500'}`}>{doc.status === 'COMPLETED' ? 'Đã hoàn tất' : doc.status === 'NOT_STARTED' ? 'Chưa nhập thông tin' : 'Đang ghi nhận'}</span></button>)}</div>
+        <h3 className="text-sm font-bold">Lịch sử xử lý</h3>{selected.history?.length ? <div className="max-h-80 overflow-y-auto space-y-2">{selected.history.map(event => <div key={event.id} className="rounded-xl border bg-slate-50 p-3 text-xs"><b>{event.action === 'DOCUMENT' ? documents[event.newValue?.type || ''] || 'Biểu mẫu' : event.action === 'RESET_TO_RECEIVED' ? 'Hủy xử lý · về tiếp nhận' : statusLabels[event.action as Status] || event.action}</b><p className="mt-1">{event.reason}</p>{event.newValue?.notes && <p className="mt-1 whitespace-pre-wrap">{event.newValue.notes}</p>}{event.action === 'RESET_TO_RECEIVED' && <details className="mt-2"><summary className="cursor-pointer font-semibold">Thông tin trước khi làm lại</summary><p>{event.oldValue?.rootCause}</p><p>{event.oldValue?.resolution}</p>{event.oldValue?.documents?.map(doc => <p key={doc.type} className="mt-1 whitespace-pre-wrap">{documents[doc.type]}: {doc.notes || 'Chưa ghi nội dung'}</p>)}</details>}<p className="mt-2 text-slate-500">Xử lý: {displayTime(event.newValue?.processedAt)} · {event.actor.fullName} ({event.actor.username})</p><p className="text-slate-400">Lưu trên hệ thống: {displayTime(event.createdAt)}</p></div>)}</div> : <p className="text-xs text-slate-500">Chưa ghi nhận lần xử lý nào.</p>}
+      </div></div><div className="flex justify-end border-t border-slate-200/80 pt-3"><Button variant="outline" onClick={close} disabled={saving}>Đóng</Button></div>
+    </div></Modal>}
+    {document && selected && <Modal isOpen onClose={() => { if (!saving) setDocument(null); }} title={documents[document.type] || document.type} size="lg" hideFooter><form onSubmit={saveDocument} className="space-y-4">
+      <label className="block text-xs font-semibold">Số biểu mẫu / số chứng nhận<input aria-label="Số biểu mẫu / số chứng nhận" readOnly={!canEdit || terminal(selected.status)} value={docForm.documentNo} onChange={event => setDocForm({ ...docForm, documentNo: event.target.value })} className={input} /></label>
+      <label className="block text-xs font-semibold">Nội dung biểu mẫu *<textarea aria-label="Nội dung biểu mẫu" required readOnly={!canEdit || terminal(selected.status)} value={docForm.notes} onChange={event => setDocForm({ ...docForm, notes: event.target.value })} className={`${input} h-36`} placeholder="Nội dung, kết quả thực tế và người liên quan..." /></label>
+      {!terminal(selected.status) && canEdit && <><label className="block text-xs font-semibold">Ngày giờ ghi nhận biểu mẫu *<input aria-label="Ngày giờ ghi nhận biểu mẫu" required type="datetime-local" step="1" min={localInput(selected.lastProcessedAt || selected.createdAt)} value={docForm.processedAt} onChange={event => setDocForm({ ...docForm, processedAt: event.target.value })} className={input} /></label><label className="block text-xs font-semibold">Mức hoàn thành<SelectText aria-label="Mức hoàn thành" className={input} value={docForm.status} onChange={value => setDocForm({ ...docForm, status: value })}><option value="IN_PROGRESS">Đang ghi nhận</option><option value="COMPLETED">Hoàn tất biểu mẫu</option></SelectText></label></>}
+      {formError && <p role="alert" className="text-sm text-red-600">{formError}</p>}<div className="flex flex-wrap justify-end gap-2 border-t border-slate-200/80 pt-3"><Button variant="outline" disabled={saving} onClick={() => setDocument(null)}>Đóng biểu mẫu</Button>{canEdit && !terminal(selected.status) && <Button type="submit" disabled={saving}>Lưu biểu mẫu</Button>}</div>
+    </form></Modal>}
+    {create && canCreate && <Modal isOpen onClose={() => { if (!saving) setCreate(false); }} title={`Lập phiếu ${types[type].toLowerCase()}`} hideFooter><form onSubmit={createRequest} className="space-y-4">
+      <p className="text-xs text-slate-500">Phiếu mới bắt đầu ở bước tiếp nhận. Tìm và chọn tài sản cần xử lý.</p>
+      {type !== 'INSPECTION' && <label className="block text-xs font-semibold">Loại tài sản<SelectText value={createForm.assetType} onChange={value => setCreateForm({ ...createForm, assetType: value, assetId: '' })} className={input}><option value="VEHICLE">Xe</option><option value="IMPLEMENT">Thiết bị</option></SelectText></label>}
+      <label className="block text-xs font-semibold">Tìm tài sản<input aria-label="Tìm tài sản" value={assetSearch} onChange={event => setAssetSearch(event.target.value)} className={input} placeholder="Nhập biển số, mã hoặc tên..." /></label>
+      <label className="block text-xs font-semibold">Tài sản *<SelectText aria-label="Tài sản" required disabled={assetLoading || saving} value={createForm.assetId} onChange={value => setCreateForm({ ...createForm, assetId: value })} className={input}><option value="">{assetLoading ? 'Đang tìm...' : 'Chọn tài sản'}</option>{assetOptions.map(asset => <option key={asset.id} value={asset.id}>{asset.plate || asset.code} · {asset.name}</option>)}</SelectText></label>
+      <label className="block text-xs font-semibold">Nội dung yêu cầu<textarea required value={createForm.issueDescription} onChange={event => setCreateForm({ ...createForm, issueDescription: event.target.value })} className={`${input} h-28`} /></label>
+      {formError && <p role="alert" className="text-sm text-red-600">{formError}</p>}<div className="flex flex-wrap justify-end gap-2 border-t border-slate-200/80 pt-3"><Button variant="outline" disabled={saving} onClick={() => setCreate(false)}>Đóng</Button><Button type="submit" disabled={saving || !createForm.issueDescription.trim()}>Lập phiếu</Button></div>
+    </form></Modal>}
+  </div>;
+}
 export default WorkshopRequestsPage;

@@ -318,7 +318,7 @@ export const schedulingApi = {
   },
   async createLocation(data: Record<string, unknown>) { return payload<OperationalLocation>(await apiClient.post('/operational-locations', data)); },
   async updateLocation(id: number, data: Record<string, unknown>) { return payload<OperationalLocation>(await apiClient.patch(`/operational-locations/${id}`, data)); },
-  async deactivateLocation(id: number) { return payload<OperationalLocation>(await apiClient.delete(`/operational-locations/${id}`)); },
+  async deactivateLocation(id: number) { return payload<OperationalLocation>(await apiClient.post(`/operational-locations/${id}/deactivate`)); },
   async submitAcceptance(id: number) { return payload<OperationalWorkOrderRecord>(await apiClient.post(`/work-orders/${id}/submit-acceptance`)); },
   async approveAcceptance(id: number, reason?: string) { return payload<OperationalWorkOrderRecord>(await apiClient.post(`/work-orders/${id}/acceptance/approve`, { reason })); },
   async rejectAcceptance(id: number, reason: string) { return payload<OperationalWorkOrderRecord>(await apiClient.post(`/work-orders/${id}/acceptance/reject`, { reason })); },

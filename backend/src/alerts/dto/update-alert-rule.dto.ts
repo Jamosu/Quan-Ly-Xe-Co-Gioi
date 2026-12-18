@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { AlertRuleStatus, AlertSeverity } from '@prisma/client';
-import { IsEnum, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
+import { AlertCategory, AlertRuleStatus, AlertSeverity } from '@prisma/client';
+import { IsEnum, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class UpdateAlertRuleDto {
   @ApiPropertyOptional()
@@ -29,4 +29,10 @@ export class UpdateAlertRuleDto {
   @IsOptional()
   @IsObject()
   configJson?: Record<string, unknown>;
+}
+
+export class CreateAlertRuleDto extends UpdateAlertRuleDto {
+  @IsString() @IsNotEmpty() @MaxLength(191) code: string;
+  @IsString() @IsNotEmpty() @MaxLength(191) name: string;
+  @IsEnum(AlertCategory) category: AlertCategory;
 }

@@ -1,19 +1,36 @@
+import { FleetAssetImportButton } from '../../components/fleet/FleetAssetImportButton';
+import { DetailField, DetailSection } from '../../components/fleet/FleetDetailLayout';
+import { useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
+import { canUseScreen, usePermissions } from '../../store/usePermissions';
+import { assetOperatingState, fleetOperatingLabels, isEquipmentAttached } from '../../utils/fleetSummary';
+import { isLiquidatedAssignedUnit } from '../../utils/vehicleLifecycle';
+import { SelectText } from '../../components/common/SelectText';
+import { PageSizeSelect } from '../../components/data-display/PageSizeSelect';
+import type { CatalogItem } from '../../data/catalogData';
+import { RentalFields } from '../../components/fleet/RentalFields';
+import type { RentalFields as RentalValues } from '../../utils/fleetRental';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { DataTable, Column } from '../../components/data-display/DataTable';
 import { Button } from '../../components/common/Button';
+import { AdvanceExcelExport, ExcelExportButton } from '../../components/common/ExcelExportButton';
 import { Badge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
 import { StatCard } from '../../components/data-display/StatCard';
 import { KPIGrid } from '../../components/data-display/KPIGrid';
 import { SearchableSelect, SelectOption } from '../../components/common/SearchableSelect';
 import { apiClient, apiService } from '../../api/client';
+import { FleetTransferHistory } from '../../components/fleet/FleetTransferHistory';
+import { FLEET_ATTRIBUTE_CATALOGS } from '../../config/fleetAttributeCatalogs';
+import { ASSET_CODE_LABEL, assetCodeDisplay, equipmentAssetCodes, RECEPTION_CONDITION_LABEL, receptionConditionLabel, vehicleCondition } from '../../utils/fleetReception';
+import { fleetProfileStatus, PROFILE_STATUS_LABEL } from '../../utils/ownershipCatalog';
 import { AuditUserPopover } from '../../components/common/AuditUserPopover';
 import { TableRowActions } from '../../components/common/TableRowActions';
 
 import { catalogsApi } from '../../api/catalogsApi';
 import { useAppStore } from '../../store/useAppStore';
+import { useScopeCatalog } from '../../hooks/useScopeCatalog';
 import { useManagementFilterCatalog } from '../../hooks/useManagementFilterCatalog';
 import { VehicleProfile } from '../../types';
 import { parseOperationalImport } from '../../utils/operationalExcelTemplates';
@@ -24,7 +41,6 @@ import {
   Package,
   Wrench,
   Tractor,
-  Download,
   Search,
   ChevronLeft,
   ChevronRight,
@@ -47,12 +63,12 @@ import {
   Edit,
   Plus,
   RadioTower,
-  Upload,
   Sprout,
   Droplets,
   ExternalLink,
   HelpCircle,
   Users,
+  History,
 } from 'lucide-react';
 import { EditEquipmentModal } from '../../components/fleet/EditEquipmentModal';
 
@@ -67,9 +83,14 @@ export interface AttachedVehicle {
   manufacturer?: string | null;
   modelName?: string | null;
   vehicleSubtype?: string | null;
+  regionCode?: string | null;
 }
 
-export interface ImplementItem {
+export interface ImplementItem extends RentalValues {
+  vehicleTypeId?: number | null;
+  vehicleType?: { id: number; code: string; name: string; assetGroup?: string | null; implementCategory?: string | null } | null;
+  assetGroup?: string | null;
+  catalogAttributes?: import('../../config/fleetAttributeCatalogs').FleetCatalogAttributes;
   id: number;
   code: string;
   name: string;
@@ -79,8 +100,8 @@ export interface ImplementItem {
   managementUnitId?: number | null;
   currentVehicleId?: number | null;
   currentVehicle?: AttachedVehicle | null;
-  status: 'ATTACHED' | 'IN_DEPOT' | 'MAINTENANCE';
-  technicalCondition: 'GOOD' | 'WORN_OUT' | 'NEED_REPAIR';
+  status: string;
+  technicalCondition?: string;
   standardPurpose?: string | null;
   managerName?: string | null;
   gatheringLocation?: string | null;
@@ -92,6 +113,8 @@ export interface ImplementItem {
   compatibleVehicleTypes?: Array<{ vehicleTypeId: number }>;
   createdAt: string;
   updatedAt: string;
+  totalMachineHours?: number | null;
+  odoKm?: number | null;
 }
 
 export type EquipmentDomain = 'ALL' | 'NONG_NGHIEP' | 'CONG_TRINH' | 'VAN_CHUYEN';
@@ -146,7 +169,7 @@ export const DOMAIN_META: Record<'NONG_NGHIEP' | 'CONG_TRINH' | 'VAN_CHUYEN', { 
 
 type TabType = 'all' | 'in_depot' | 'attached' | 'maintenance' | 'repair';
 type TableViewMode = 'excel_23' | 'compact';
-type DetailTab = 'identity' | 'technical' | 'assignment' | 'operation' | 'repairs';
+type DetailTab = 'identity' | 'technical' | 'assignment' | 'operation' | 'repairs' | 'transfers';
 
 const ALL = 'ALL';
 
@@ -159,75 +182,35 @@ const CATEGORY_NAMES: Record<string, { label: string; badge: string }> = {
   DAN_PHUN_THUOC: { label: 'Dàn phun thuốc BVTV', badge: 'bg-teal-100 text-teal-800 border-teal-300' },
 };
 
-const displayValue = (value?: React.ReactNode) => {
-  if (value === null || value === undefined || value === '') return '—';
-  return value;
-};
-
-const DetailField: React.FC<{
-  label: string;
-  value?: React.ReactNode;
-  mono?: boolean;
-  className?: string;
-  badge?: React.ReactNode;
-}> = ({ label, value, mono = false, className = '', badge }) => (
-  <div className={`rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 transition-colors hover:bg-white hover:shadow-xs ${className}`}>
-    <div className="flex items-center justify-between gap-1">
-      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</span>
-      {badge}
-    </div>
-    <div className={`mt-1 text-xs font-bold text-slate-900 break-words ${mono ? 'font-mono' : ''}`}>
-      {displayValue(value)}
-    </div>
-  </div>
-);
-
 const statusMeta = (item: ImplementItem) => {
-  const s = item.status as string;
-  if (s === 'inactive' || s === 'TAM_DUNG' || s === 'NGUNG_HOAT_DONG') {
-    return {
-      label: 'Ngưng hoạt động',
-      badgeClass: 'bg-slate-100 text-slate-700 border-slate-300',
-      dotClass: 'bg-slate-400',
-    };
-  }
-  // 1. Hư hỏng / Đang sửa chữa (Đỏ Rose)
-  if (item.technicalCondition === 'NEED_REPAIR') {
-    return {
-      label: 'Đang sửa chữa (Hư hỏng)',
-      badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
-      dotClass: 'bg-rose-500',
-    };
-  }
-  // 2. Đang bảo dưỡng / Hao mòn (Vàng Amber)
-  if (item.technicalCondition === 'WORN_OUT' || item.status === 'MAINTENANCE') {
-    return {
-      label: item.status === 'MAINTENANCE' ? 'Đang bảo dưỡng' : 'Hao mòn / Cần bảo dưỡng',
-      badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
-      dotClass: 'bg-amber-500',
-    };
-  }
-  // 3. Đang gắn trên xe kéo (Xanh Sky)
-  if (item.status === 'ATTACHED') {
-    return {
-      label: `Đang gắn xe: ${item.currentVehicle?.code || 'Xe kéo'}`,
-      badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
-      dotClass: 'bg-sky-500',
-    };
-  }
-  // 4. Còn hoạt động sẵn sàng (Xanh Emerald)
+  const state = assetOperatingState(item);
+  const variant = state === 'REPAIR' ? 'rose' : state === 'MAINTENANCE' ? 'amber' : state === 'WORKSHOP' ? 'purple'
+    : state === 'READY' || state === 'ACTIVE' ? 'emerald' : 'slate';
   return {
-    label: 'Còn hoạt động (Sẵn sàng)',
-    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    dotClass: 'bg-emerald-500',
+    label: isLiquidatedAssignedUnit(item.assignedUnitCode) ? 'Đã loại biên / Thanh lý' : fleetOperatingLabels[state],
+    badgeClass: {
+      rose: 'bg-rose-50 text-rose-700 border-rose-200', amber: 'bg-amber-50 text-amber-700 border-amber-200',
+      purple: 'bg-purple-50 text-purple-700 border-purple-200', emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      slate: 'bg-slate-100 text-slate-700 border-slate-300',
+    }[variant],
+    dotClass: { rose: 'bg-rose-500', amber: 'bg-amber-500', purple: 'bg-purple-500', emerald: 'bg-emerald-500', slate: 'bg-slate-400' }[variant],
   };
 };
 
 interface EquipmentPageProps {
+  groups?: CatalogItem[];
+  defaultOwnership?: string;
   assetScope?: 'ALL' | 'VEHICLE_RELATED' | 'OTHER';
+  profileOnly?: boolean;
+  profileId?: number;
+  profileAction?: 'view' | 'edit' | 'create';
+  onProfileClose?: () => void;
+  onProfileSaved?: () => void;
 }
 
-export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL' }) => {
+export const EquipmentPage: React.FC<EquipmentPageProps> = ({ groups = [], assetScope = 'ALL', profileOnly = false, profileId, profileAction = 'view', onProfileClose, onProfileSaved, defaultOwnership }) => {
+  usePermissions();
+  const statusNames = useFleetStatusCatalog(state => state.names);
   const isOtherAssets = assetScope === 'OTHER';
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -251,9 +234,10 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
   const [isCreatingEquipment, setIsCreatingEquipment] = useState(false);
   const [detailTab, setDetailTab] = useState<DetailTab>('identity');
   const [repairHistory, setRepairHistory] = useState<any[]>([]);
-  const [importing, setImporting] = useState(false);
-  const [importMessage, setImportMessage] = useState('');
-  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [repairHistoryError, setRepairHistoryError] = useState('');
+  const [repairHistoryLoading, setRepairHistoryLoading] = useState(false);
+  const repairHistoryRequest = useRef(0);
+  const [profileError, setProfileError] = useState('');
 
   // Attach modal state
   const [attachingItem, setAttachingItem] = useState<ImplementItem | null>(null);
@@ -263,22 +247,52 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
   const [attachMessage, setAttachMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const openEquipmentProfile = (item: ImplementItem) => {
+    const request = ++repairHistoryRequest.current;
     setDetailTab('identity');
     setRepairHistory([]);
+    setRepairHistoryError('');
+    setRepairHistoryLoading(true);
     setSelectedEquipment(item);
-    void apiClient.get('/repairs', { params: { implementId: item.id, limit: 100 } }).then((response) => {
+    void apiClient.get(`/implements/${item.id}/repair-history`).then((response) => {
+      if (request !== repairHistoryRequest.current) return;
       const payload = response.data?.data || response.data || {};
-      setRepairHistory(Array.isArray(payload.items) ? payload.items : []);
-    });
+      if (!Array.isArray(payload.items)) throw new Error('Invalid repair history');
+      setRepairHistory(payload.items);
+    }).catch(() => { if (request === repairHistoryRequest.current) setRepairHistoryError('Không tải được lịch sử sửa chữa. Vui lòng thử mở lại hồ sơ.'); })
+      .finally(() => { if (request === repairHistoryRequest.current) setRepairHistoryLoading(false); });
   };
+  useEffect(() => {
+    if (profileOnly) return;
+    const assetId = Number(searchParams.get('assetId'));
+    if (!Number.isInteger(assetId) || assetId < 1) return;
+    const item = equipmentList.find((row) => row.id === assetId);
+    if (item) openEquipmentProfile(item);
+  }, [searchParams, equipmentList]);
+  useEffect(() => {
+    if (!profileOnly) return;
+    if (profileAction === 'create') { setIsCreatingEquipment(true); return; }
+    if (!profileId) return;
+    let active = true;
+    void apiClient.get(`/implements/${profileId}`).then((response) => {
+      if (!active) return;
+      const item = response.data?.data || response.data;
+      if (profileAction === 'edit') setEditingEquipment(item);
+      else openEquipmentProfile(item);
+    }).catch(() => { if (active) setProfileError('Không mở được hồ sơ MMTB. Vui lòng thử lại.'); });
+    return () => { active = false; };
+  }, [profileOnly, profileId, profileAction]);
 
-  const handleDeleteEquipment = async (item: ImplementItem) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa nông cụ ${item.code} (${item.name})?`)) return;
+  const handleArchiveEquipment = async (item: ImplementItem) => {
+    if (isLiquidatedAssignedUnit(item.assignedUnitCode)) return;
+    const reason = window.prompt(`Nhập lý do loại biên ${item.code}. Hồ sơ và lịch sử sẽ được giữ lại.`)?.trim();
+    if (reason === undefined) return;
+    if (reason.length < 3) { alert('Lý do loại biên phải có ít nhất 3 ký tự.'); return; }
     try {
-      await apiService.updateImplement(item.id, { status: 'DELETED' });
-      setEquipmentList((prev) => prev.filter((e) => e.id !== item.id));
+      const response = await apiClient.delete(`/implements/${item.id}`, { data: { reason } });
+      const archived = response.data?.data || response.data;
+      setEquipmentList((prev) => prev.map((e) => e.id === item.id ? { ...e, ...archived } : e));
     } catch (e: any) {
-      alert(e?.response?.data?.message || 'Không thể xóa nông cụ này');
+      alert(e?.response?.data?.message || 'Không thể loại biên MMTB này');
     }
   };
 
@@ -294,8 +308,12 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
   const categoryParam = searchParams.get('category');
   const [selectedCategory, setSelectedCategory] = useState(categoryParam || ALL);
   const globalKLH = useAppStore((state) => state.selectedKLH);
+  const complexCatalog = useScopeCatalog('COMPLEX', !profileOnly);
+  const regionCatalog = useScopeCatalog('REGION', !profileOnly);
+  const globalRegion = useAppStore((state) => state.selectedRegion);
   const isAreaManager = useAppStore((state) => state.currentUser?.role === 'FARM_MANAGER');
   const [selectedComplex, setSelectedComplex] = useState(globalKLH || ALL);
+  const [selectedRegion, setSelectedRegion] = useState(globalRegion || ALL);
 
   useEffect(() => {
     const cat = searchParams.get('category');
@@ -308,11 +326,18 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
   useEffect(() => {
     if (globalKLH !== undefined) {
       setSelectedComplex(globalKLH);
-      setSelectedRegion(ALL);
+      setSelectedRegion(globalRegion || ALL);
       setSelectedUnit(ALL);
       setPage(1);
     }
   }, [globalKLH]);
+
+  useEffect(() => {
+    if (globalRegion !== undefined) {
+      setSelectedRegion(globalRegion);
+      setPage(1);
+    }
+  }, [globalRegion]);
 
   useEffect(() => {
     const handleKlhChanged = (e: any) => {
@@ -322,17 +347,24 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       setSelectedUnit(ALL);
       setPage(1);
     };
+    const handleRegionChanged = (e: any) => {
+      const newRegion = e.detail?.region || ALL;
+      setSelectedRegion(newRegion);
+      setPage(1);
+    };
     window.addEventListener('thaco_klh_changed', handleKlhChanged);
-    return () => window.removeEventListener('thaco_klh_changed', handleKlhChanged);
+    window.addEventListener('thaco_region_changed', handleRegionChanged);
+    return () => {
+      window.removeEventListener('thaco_klh_changed', handleKlhChanged);
+      window.removeEventListener('thaco_region_changed', handleRegionChanged);
+    };
   }, []);
-  const [selectedRegion, setSelectedRegion] = useState(ALL);
   const [selectedDomain, setSelectedDomain] = useState<EquipmentDomain>('ALL');
   const [selectedManufacturer, setSelectedManufacturer] = useState(ALL);
   const [selectedModel, setSelectedModel] = useState(ALL);
   const [selectedOrigin, setSelectedOrigin] = useState(ALL);
   const [selectedYear, setSelectedYear] = useState(ALL);
   const [selectedStatus, setSelectedStatus] = useState(ALL);
-  const [selectedCondition, setSelectedCondition] = useState(ALL);
   const [selectedAlertTier, setSelectedAlertTier] = useState(ALL);
   const [selectedManager, setSelectedManager] = useState(ALL);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
@@ -342,7 +374,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
 
   // Pagination
   const [page, setPage] = useState(1);
-  const pageSize = 20;
+  const [pageSize, setPageSize] = useState(30);
 
   // Stats from backend
   const [stats, setStats] = useState({
@@ -360,6 +392,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
   }>({ units: [], locations: [], categories: [], managers: [] });
 
   const loadData = async () => {
+    if (profileOnly) return;
     setLoading(true);
     const unit = selectedComplex !== ALL ? selectedComplex : undefined;
     const scopeParam = assetScope === 'ALL' ? undefined : assetScope;
@@ -421,29 +454,6 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
     return () => window.removeEventListener('thaco_refresh_current_page', handlePageRefresh);
   }, [selectedComplex, selectedManager, assetScope]);
 
-  const handleImportExcel = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    setImporting(true);
-    setImportMessage('');
-    try {
-      const formData = new FormData();
-      formData.append('file', file);
-      const res = await apiClient.post('/implements/import', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
-      const { created = 0, updated = 0, skipped = 0, errors = [] } = res.data?.data ?? res.data ?? {};
-      const summary = `Import hoàn tất: ${created} tạo mới, ${updated} cập nhật, ${skipped} bỏ qua.`;
-      const errMsg = errors.length ? ` Lỗi: ${errors.slice(0, 3).join(' | ')}${errors.length > 3 ? '...' : ''}` : '';
-      setImportMessage(summary + errMsg);
-      await loadData();
-    } catch (error: any) {
-      setImportMessage(error?.response?.data?.message || error?.message || 'Import thiết bị / nông cụ thất bại.');
-    } finally {
-      setImporting(false);
-    }
-  };
 
 
 
@@ -461,9 +471,9 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
   const getItemManager = (item: ImplementItem) => item.managementUnit?.managerAssignments?.[0]?.manager?.fullName
     || (item.managerName?.normalize('NFC').trim())
     || getProp(item.standardPurpose, 'Quản lý')
-    || 'Ban Cơ Giới';
+    || '—';
   const getItemManagerId = (item: ImplementItem) => item.managementUnit?.managerAssignments?.[0]?.manager?.id;
-  const getItemLocation = (item: ImplementItem) => (item.gatheringLocation?.normalize('NFC').trim()) || getProp(item.standardPurpose, 'Nơi tập kết') || 'Bãi xe Trung tâm';
+  const getItemLocation = (item: ImplementItem) => (item.gatheringLocation?.normalize('NFC').trim()) || getProp(item.standardPurpose, 'Nơi tập kết') || '—';
   const getItemPhone = (item: ImplementItem) => item.managementUnit?.managerAssignments?.[0]?.manager?.phone
     || (item.managerPhone?.normalize('NFC').trim())
     || getProp(item.standardPurpose, 'Zalo/SĐT')
@@ -476,7 +486,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
     || '';
   const getItemBrand = (item: ImplementItem) => getProp(item.standardPurpose, 'Hãng') || '—';
   const getItemModel = (item: ImplementItem) => getProp(item.standardPurpose, 'Model') || '—';
-  const getItemPurchaseCondition = (item: ImplementItem) => getProp(item.standardPurpose, 'Tình trạng mua') || 'ĐQSD';
+  const getItemPurchaseCondition = (item: ImplementItem) => getProp(item.standardPurpose, 'Tình trạng mua') || getProp(item.standardPurpose, 'Tình trạng mua sắm') || getProp(item.standardPurpose, 'Tình trạng khi tiếp nhận') || '—';
   const getItemYear = (item: ImplementItem) => getProp(item.standardPurpose, 'Năm SX') || '—';
   const getItemNotes = (item: ImplementItem) => getProp(item.standardPurpose, 'Ghi chú') || '—';
 
@@ -509,11 +519,12 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
   const getItemComplex = (item: ImplementItem): string => item.unit?.normalize('NFC').trim() || '';
 
   const getItemRegion = (item: ImplementItem): string => {
+    if (item.currentVehicle?.regionCode) return item.currentVehicle.regionCode;
     const text = (((item.standardPurpose || '') + ' ' + (item.gatheringLocation || '') + ' ' + (getItemUnit(item) || '') + ' ' + (item.unit || '') + ' ' + (item.managerName || ''))).normalize('NFC').toUpperCase();
     if (text.includes('DP')) return 'DP';
     if (text.includes('LP')) return 'LP';
     if (text.includes('AD')) return 'AD';
-    return 'KLH';
+    return '';
   };
 
   // Lọc danh sách gốc theo Khu liên hợp đã chọn
@@ -526,10 +537,11 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
   const dynamicStats = useMemo(() => {
     const list = klhEquipment;
     const total = list.length;
-    const attached = list.filter((it) => it.status === 'ATTACHED').length;
-    const inDepot = list.filter((it) => it.status === 'IN_DEPOT' && it.technicalCondition !== 'NEED_REPAIR' && it.technicalCondition !== 'WORN_OUT').length;
-    const maintenance = list.filter((it) => it.technicalCondition === 'WORN_OUT' || (it.status === 'MAINTENANCE' && it.technicalCondition !== 'NEED_REPAIR')).length;
-    const repair = list.filter((it) => it.technicalCondition === 'NEED_REPAIR').length;
+    const attached = list.filter((it) => isEquipmentAttached(it)).length;
+    const inDepot = list.filter((it) => assetOperatingState(it) === 'READY' && !isEquipmentAttached(it)).length;
+    const maintenance = list.filter((it) => assetOperatingState(it) === 'MAINTENANCE').length;
+    const repair = list.filter((it) => assetOperatingState(it) === 'REPAIR').length;
+    const workshop = list.filter(item => assetOperatingState(item) === 'WORKSHOP').length;
     const gpsCount = list.filter((it) => it.currentVehicleId !== null && it.currentVehicleId !== undefined).length;
     const unassignedUnit = list.filter((it) => isItemInUnit(it, '__UNASSIGNED__')).length;
 
@@ -549,6 +561,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       inDepot,
       maintenance,
       repair,
+      workshop,
       gpsCount,
       unassignedUnit,
       nongNghiep,
@@ -679,11 +692,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
     }));
   }, [categoryOptions, categoryCounts]);
 
-  const complexSelectOptions = useMemo<SelectOption[]>(() => [
-    { value: 'KOUN_MOM', label: 'Khu liên hợp Koun Mom', subLabel: `${dynamicStats.total} bộ` },
-    { value: 'SNOUL', label: 'Khu liên hợp Snoul', subLabel: '0 bộ' },
-    { value: 'NAM_LAO', label: 'Khu liên hợp Nam Lào', subLabel: '0 bộ' },
-  ], [dynamicStats.total]);
+  const complexSelectOptions: SelectOption[] = complexCatalog?.map(({ code, name }) => ({ value: code, label: name })) || [];
 
   const regionSelectOptions = useMemo<SelectOption[]>(() => {
     const counts: Record<string, number> = {};
@@ -691,13 +700,11 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       const r = getItemRegion(it);
       counts[r] = (counts[r] || 0) + 1;
     });
-    return [
-      { value: 'DP', label: 'Khu vực Daun Penh (DP)', subLabel: `${counts['DP'] || 0} bộ` },
-      { value: 'LP', label: 'Khu vực Lumphat (LP)', subLabel: `${counts['LP'] || 0} bộ` },
-      { value: 'AD', label: 'Khu vực Andong Meas (AD)', subLabel: `${counts['AD'] || 0} bộ` },
-      { value: 'KLH', label: 'Văn phòng KLH Koun Mom', subLabel: `${counts['KLH'] || 0} bộ` },
-    ];
-  }, [klhEquipment]);
+    const options = (regionCatalog || [])
+      .filter(row => selectedComplex === ALL || row.parentCode === selectedComplex)
+      .map(row => [row.metadataJson?.vehicleRegionCode || row.code, row.name] as const);
+    return [...new Map(options)].map(([value, label]) => ({ value, label, subLabel: `${counts[value] || 0} bộ` }));
+  }, [klhEquipment, regionCatalog, selectedComplex]);
 
   const manufacturerSelectOptions = useMemo<SelectOption[]>(() => {
     const counts = new Map<string, number>();
@@ -804,18 +811,19 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
   }, [yearOptions, klhEquipment]);
 
   const statusSelectOptions = useMemo<SelectOption[]>(() => [
-    { value: 'active', label: 'Bình thường (Sẵn sàng)', subLabel: `${dynamicStats.inDepot} bộ` },
+    { value: 'active', label: fleetOperatingLabels.READY, subLabel: `${dynamicStats.inDepot} bộ` },
     { value: 'ATTACHED', label: 'Đang gắn trên xe', subLabel: `${dynamicStats.attached} bộ` },
-    { value: 'maintenance', label: 'Đang bảo dưỡng (Hao mòn)', subLabel: `${dynamicStats.maintenance} bộ` },
-    { value: 'repair', label: 'Đang sửa chữa (Hư hỏng)', subLabel: `${dynamicStats.repair} bộ` },
+    { value: 'maintenance', label: fleetOperatingLabels.MAINTENANCE, subLabel: `${dynamicStats.maintenance} bộ` },
+    { value: 'repair', label: fleetOperatingLabels.REPAIR, subLabel: `${dynamicStats.repair} bộ` },
+    { value: 'workshop', label: fleetOperatingLabels.WORKSHOP, subLabel: String(dynamicStats.workshop) },
     { value: 'IN_DEPOT', label: 'Lưu tại bãi tập kết', subLabel: `${dynamicStats.inDepot} bộ` },
-  ], [dynamicStats]);
+  ], [dynamicStats, statusNames]);
 
   const alertTierSelectOptions = useMemo<SelectOption[]>(() => [
     { value: 'RED', label: 'Cảnh báo Đỏ (≤20h / Hư hỏng)', subLabel: `${dynamicStats.repair} bộ` },
     { value: 'AMBER', label: 'Cảnh báo Vàng (≤50h / Mòn chảo)', subLabel: `${dynamicStats.maintenance} bộ` },
     { value: 'GREEN', label: 'Bình thường (Xanh)', subLabel: `${dynamicStats.attached + dynamicStats.inDepot} bộ` },
-  ], [dynamicStats]);
+  ], [dynamicStats, statusNames]);
 
   const managerSelectOptions = useMemo<SelectOption[]>(() => {
     const list: SelectOption[] = [];
@@ -854,7 +862,6 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
     selectedOrigin !== ALL ? selectedOrigin : '',
     selectedYear !== ALL ? selectedYear : '',
     selectedStatus !== ALL ? selectedStatus : '',
-    selectedCondition !== ALL ? selectedCondition : '',
     selectedAlertTier !== ALL ? selectedAlertTier : '',
     selectedManager !== ALL ? selectedManager : '',
   ].filter(Boolean).length;
@@ -874,7 +881,6 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
     setSelectedOrigin(ALL);
     setSelectedYear(ALL);
     setSelectedStatus(ALL);
-    setSelectedCondition(ALL);
     setSelectedAlertTier(ALL);
     setSelectedManager(ALL);
     setPage(1);
@@ -884,10 +890,11 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
   const filteredList = useMemo(() => {
     return klhEquipment.filter((item) => {
       // 1. Tab Filter
-      if (activeTab === 'attached' && item.status !== 'ATTACHED') return false;
-      if (activeTab === 'in_depot' && (item.status !== 'IN_DEPOT' || item.technicalCondition === 'NEED_REPAIR' || item.technicalCondition === 'WORN_OUT')) return false;
-      if (activeTab === 'maintenance' && !(item.technicalCondition === 'WORN_OUT' || (item.status === 'MAINTENANCE' && item.technicalCondition !== 'NEED_REPAIR'))) return false;
-      if (activeTab === 'repair' && item.technicalCondition !== 'NEED_REPAIR') return false;
+      if (activeTab === 'attached' && !isEquipmentAttached(item)) return false;
+      const state = assetOperatingState(item);
+      if (activeTab === 'in_depot' && (state !== 'READY' || isEquipmentAttached(item))) return false;
+      if (activeTab === 'maintenance' && state !== 'MAINTENANCE') return false;
+      if (activeTab === 'repair' && state !== 'REPAIR') return false;
       if (vehicleIdFilter && String(item.currentVehicleId || '') !== vehicleIdFilter) return false;
 
       // 3. Region Filter (Khu vực địa lý: DP, LP, AD, KLH)
@@ -974,25 +981,21 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
 
       // 10. Status Filter (Trạng thái hệ thống)
       if (selectedStatus !== ALL) {
-        if (selectedStatus === 'active' && (item.technicalCondition !== 'GOOD' || item.status === 'MAINTENANCE')) return false;
-        if (selectedStatus === 'maintenance' && !(item.technicalCondition === 'WORN_OUT' || (item.status === 'MAINTENANCE' && item.technicalCondition !== 'NEED_REPAIR'))) return false;
-        if (selectedStatus === 'repair' && item.technicalCondition !== 'NEED_REPAIR') return false;
-        if (selectedStatus === 'ATTACHED' && item.status !== 'ATTACHED') return false;
-        if (selectedStatus === 'IN_DEPOT' && item.status !== 'IN_DEPOT') return false;
+        if (selectedStatus === 'active' && (state !== 'READY' && state !== 'ACTIVE')) return false;
+        if (selectedStatus === 'maintenance' && state !== 'MAINTENANCE') return false;
+        if (selectedStatus === 'workshop' && state !== 'WORKSHOP') return false;
+        if (selectedStatus === 'repair' && state !== 'REPAIR') return false;
+        if (selectedStatus === 'ATTACHED' && !isEquipmentAttached(item)) return false;
+        if (selectedStatus === 'IN_DEPOT' && (state !== 'READY' || isEquipmentAttached(item))) return false;
       }
 
       // 11. Condition Filter (Tình trạng kỹ thuật)
-      if (selectedCondition !== ALL) {
-        if (selectedCondition === 'NEED_REPAIR' && item.technicalCondition !== 'NEED_REPAIR') return false;
-        if (selectedCondition === 'WORN_OUT' && item.technicalCondition !== 'WORN_OUT') return false;
-        if (selectedCondition === 'GOOD' && item.technicalCondition !== 'GOOD') return false;
-      }
 
       // 12. AlertTier Filter (Cảnh báo bảo dưỡng)
       if (selectedAlertTier !== ALL) {
-        if (selectedAlertTier === 'RED' && item.technicalCondition !== 'NEED_REPAIR') return false;
-        if (selectedAlertTier === 'AMBER' && item.technicalCondition !== 'WORN_OUT') return false;
-        if (selectedAlertTier === 'GREEN' && (item.technicalCondition !== 'GOOD' || item.status === 'MAINTENANCE')) return false;
+        if (selectedAlertTier === 'RED' && state !== 'REPAIR') return false;
+        if (selectedAlertTier === 'AMBER' && state !== 'MAINTENANCE') return false;
+        if (selectedAlertTier === 'GREEN' && (state !== 'READY' && state !== 'ACTIVE')) return false;
       }
 
       // 13. Column-Level Quick Searches
@@ -1045,7 +1048,6 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
     selectedOrigin,
     selectedYear,
     selectedStatus,
-    selectedCondition,
     selectedAlertTier,
     selectedManager,
     searchCode,
@@ -1088,6 +1090,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       setTimeout(() => {
         setAttachingItem(null);
         void loadData();
+        onProfileSaved?.();
       }, 700);
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message || 'Không thể gắn xe.';
@@ -1101,14 +1104,16 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
     if (!window.confirm(`Xác nhận tháo nông cụ ${item.code} - ${item.name} về lại bãi tập kết?`)) return;
     try {
       await apiService.detachImplement(item.id, 'Tháo hoàn thành ca máy');
+      setSelectedEquipment(null);
       void loadData();
+      onProfileSaved?.();
     } catch (err: any) {
       alert(err.response?.data?.message || 'Lỗi khi tháo nông cụ.');
     }
   };
 
   // Handle Export Excel
-  const handleExportExcel = () => {
+  const handleExportExcel = async (advance: AdvanceExcelExport) => {
     try {
       const exportData = filteredList.map((item, idx) => ({
         'STT': idx + 1,
@@ -1123,8 +1128,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
         'NHÂN SỰ QUẢN LÝ': getItemManager(item),
         'ĐỊA CHỈ (NƠI TẬP KẾT)': getItemLocation(item),
         'SỐ LIÊN LẠC (ZALO)': getItemPhone(item),
-        'TÌNH TRẠNG KỸ THUẬT': item.technicalCondition === 'NEED_REPAIR' ? 'Hư hỏng' : 'Bình thường',
-        'TRẠNG THÁI VẬN HÀNH': item.status === 'ATTACHED' ? 'Đang gắn xe' : item.status === 'MAINTENANCE' ? 'Đang bảo dưỡng' : 'Sẵn sàng tại bãi',
+        'TRẠNG THÁI VẬN HÀNH': statusMeta(item).label,
         'XE ĐANG GẮN KÈM': item.currentVehicle ? `${item.currentVehicle.code} - ${item.currentVehicle.name}` : 'Chưa gắn xe',
         'GHI CHÚ TỪ EXCEL': item.standardPurpose || '',
       }));
@@ -1132,9 +1136,10 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       const worksheet = XLSX.utils.json_to_sheet(exportData);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, 'DS_NONG_CU_THIET_BI');
+      await advance('download');
       XLSX.writeFile(
         workbook,
-        `DS_NONG_CU_THIET_BI_THACO_AGRI_KOUN_MOM_${new Date().toISOString().slice(0, 10)}.xlsx`
+        `DS_NONG_CU_THIET_BI_THACO_AGRI${selectedComplex === ALL ? '' : `_${selectedComplex}`}_${new Date().toISOString().slice(0, 10)}.xlsx`
       );
     } catch (error) {
       console.error('Không thể xuất Excel', error);
@@ -1209,10 +1214,10 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
         );
       },
       filterElement: (
-        <select
+        <SelectText
           value={selectedCategory}
-          onChange={(e) => {
-            setSelectedCategory(e.target.value);
+          onChange={value => {
+            setSelectedCategory(value);
             setPage(1);
           }}
           className="h-7 w-full rounded border border-slate-300 bg-white px-1 text-[11px] text-slate-800 outline-none focus:border-emerald-600"
@@ -1223,7 +1228,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
               {c.label}
             </option>
           ))}
-        </select>
+        </SelectText>
       ),
     },
     {
@@ -1244,10 +1249,10 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
         );
       },
       filterElement: (
-        <select
+        <SelectText
           value={selectedYear}
-          onChange={(e) => {
-            setSelectedYear(e.target.value);
+          onChange={value => {
+            setSelectedYear(value);
             setPage(1);
           }}
           className="h-7 w-full rounded border border-slate-300 bg-white px-1 text-[11px] text-slate-800 outline-none focus:border-emerald-600"
@@ -1258,7 +1263,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
               {y.label}
             </option>
           ))}
-        </select>
+        </SelectText>
       ),
     },
     {
@@ -1298,10 +1303,10 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
         );
       },
       filterElement: (
-        <select
+        <SelectText
           value={selectedLocation !== ALL ? selectedLocation : selectedUnit}
-          onChange={(e) => {
-            const val = e.target.value;
+          onChange={value => {
+            const val = value;
             if (val === ALL) {
               setSelectedLocation(ALL);
               setSelectedUnit(ALL);
@@ -1335,7 +1340,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
               ))}
             </optgroup>
           )}
-        </select>
+        </SelectText>
       ),
     },
     {
@@ -1361,10 +1366,10 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
         );
       },
       filterElement: (
-        <select
+        <SelectText
           value={selectedStatus}
-          onChange={(e) => {
-            setSelectedStatus(e.target.value);
+          onChange={value => {
+            setSelectedStatus(value);
             setPage(1);
           }}
           className="h-7 w-full rounded border border-slate-300 bg-white px-1 text-[11px] text-slate-800 outline-none focus:border-emerald-600"
@@ -1375,7 +1380,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
               {s.label}
             </option>
           ))}
-        </select>
+        </SelectText>
       ),
     },
     {
@@ -1385,10 +1390,10 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       align: 'center',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -1399,17 +1404,19 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       width: '130px',
       align: 'center',
       render: (item) => {
-        const isAttached = item.status === 'ATTACHED';
+        const isAttached = isEquipmentAttached(item);
         const isMaintenance = item.status === 'MAINTENANCE';
         return (
           <div className="flex items-center justify-center gap-1">
             <TableRowActions
               onView={() => openEquipmentProfile(item)}
               onEdit={() => setEditingEquipment(item)}
-              onDelete={() => handleDeleteEquipment(item)}
+              onDelete={() => handleArchiveEquipment(item)}
               viewTitle="Xem chi tiết lý lịch nông cụ"
               editTitle="Chỉnh sửa nông cụ"
-              deleteTitle="Xóa nông cụ"
+              deleteTitle="Loại biên MMTB"
+              archive
+              disabledDelete={isLiquidatedAssignedUnit(item.assignedUnitCode)}
             />
             {isAttached ? (
               <button
@@ -1448,7 +1455,6 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
             setSelectedManufacturer(ALL);
             setSelectedModel(ALL);
             setSelectedOrigin(ALL);
-            setSelectedCondition(ALL);
             setSelectedAlertTier(ALL);
             setPage(1);
           }}
@@ -1564,36 +1570,6 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       },
     },
     {
-      key: 'technicalCondition',
-      title: 'TÌNH TRẠNG KỸ THUẬT',
-      sortable: true,
-      width: '150px',
-      render: (item) => {
-        if (item.technicalCondition === 'NEED_REPAIR') {
-          return (
-            <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-              <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-              Hư hỏng (Sửa chữa)
-            </span>
-          );
-        }
-        if (item.technicalCondition === 'WORN_OUT' || item.status === 'MAINTENANCE') {
-          return (
-            <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-              Đang bảo dưỡng
-            </span>
-          );
-        }
-        return (
-          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            Bình thường
-          </span>
-        );
-      },
-    },
-    {
       key: 'status',
       title: 'TRẠNG THÁI VẬN HÀNH',
       sortable: true,
@@ -1615,10 +1591,10 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       align: 'center',
       render: (item) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${item.name}`}
         />
       ),
@@ -1629,17 +1605,19 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       width: '130px',
       align: 'center',
       render: (item) => {
-        const isAttached = item.status === 'ATTACHED';
+        const isAttached = isEquipmentAttached(item);
         const isMaintenance = item.status === 'MAINTENANCE';
         return (
           <div className="flex items-center justify-center gap-1">
             <TableRowActions
               onView={() => openEquipmentProfile(item)}
               onEdit={() => setEditingEquipment(item)}
-              onDelete={() => handleDeleteEquipment(item)}
+              onDelete={() => handleArchiveEquipment(item)}
               viewTitle="Xem chi tiết lý lịch nông cụ"
               editTitle="Chỉnh sửa nông cụ"
-              deleteTitle="Xóa nông cụ"
+              deleteTitle="Loại biên MMTB"
+              archive
+              disabledDelete={isLiquidatedAssignedUnit(item.assignedUnitCode)}
             />
             {isAttached ? (
               <button
@@ -1668,6 +1646,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
 
   return (
     <div className="space-y-4">
+      <div hidden={profileOnly} className="space-y-4">
 
 
       {/* ═══ ROW 1: TRẠNG THÁI VẬN HÀNH & GIÁM SÁT (6 THẺ ĐỒNG BỘ) ═══ */}
@@ -1700,8 +1679,8 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
             {selectedCategory !== ALL
               ? `Nhóm: ${selectedCategory === 'DAN_BUA_XOI' ? 'Dàn bừa & xới làm đất' : (CATEGORY_NAMES[selectedCategory]?.label || selectedCategory)}`
               : selectedComplex !== ALL
-              ? `Phân bổ tại ${selectedComplex === 'KOUN_MOM' ? 'KLH Koun Mom' : selectedComplex === 'SNOUL' ? 'KLH Snoul' : 'KLH Nam Lào'}`
-              : '100% Dữ liệu thực từ database'}
+              ? `Phân bổ tại ${complexCatalog?.find(({ code }) => code === selectedComplex)?.name || selectedComplex}`
+              : 'Hồ sơ thiết bị trong phạm vi đang xem'}
           </div>
         </button>
 
@@ -1895,7 +1874,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
             </div>
           </div>
           <div className="text-[11px] font-semibold text-slate-500">
-            Quản lý toàn bộ 1.026 thiết bị phụ trợ (Nông cụ, Gàu máy đào, Rơ-moóc...)
+            Quản lý {loading ? '…' : equipmentList.length.toLocaleString('vi-VN')} thiết bị phụ trợ (Nông cụ, Gàu máy đào, Rơ-moóc...)
           </div>
         </div>
       )}
@@ -2057,7 +2036,6 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <input ref={importInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImportExcel} />
             <button
               type="button"
               onClick={() => setIsCreatingEquipment(true)}
@@ -2068,11 +2046,11 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
             </button>
 
             <Link
-              to="/danh-muc/loai-xe?tab=implements"
+              to="/danh-muc/loai-xe?tab=types&group=THIET_BI_PHU_TRO"
               className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 transition-all hover:bg-emerald-100"
             >
               <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
-              Danh mục 6 Chủng loại Thiết bị
+              Danh mục chủng loại
               <ExternalLink className="h-3 w-3 text-emerald-600" />
             </Link>
 
@@ -2085,35 +2063,22 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
               Tải file mẫu
             </button>
 
-            <button
-              type="button"
-              onClick={() => importInputRef.current?.click()}
-              disabled={importing}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-800 transition-all hover:bg-sky-100 disabled:opacity-50"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              {importing ? 'Đang import...' : 'Import Excel'}
-            </button>
+            <FleetAssetImportButton kind="IMPLEMENT" complex={selectedComplex} types={[]} categories={[]} ownership={defaultOwnership === 'THUÊ' ? 'THUÊ' : 'KLH'} disabled={loading} onSaved={loadData} />
 
-            <button
-              type="button"
-              onClick={handleExportExcel}
+            <ExcelExportButton
+              hasDownloadStep
+              variant="outline"
+              onExport={handleExportExcel}
               className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 transition-all hover:bg-slate-100"
             >
-              <Download className="h-3.5 w-3.5 text-emerald-700" />
               Xuất Excel
-            </button>
+            </ExcelExportButton>
           </div>
         </div>
 
-        {importMessage && (
-          <div className={`rounded-xl border px-3 py-2 text-xs font-semibold ${importMessage.startsWith('Đã import') ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
-            {importMessage}
-          </div>
-        )}
 
         {/* ROW 2: SEARCH INPUT & ADVANCED FILTER TOGGLE */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center justify-between">
+        <div className="mobile-search-row flex flex-col gap-3 sm:flex-row sm:items-center justify-between">
           <div className="flex-1">
             <div className="relative">
               <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -2136,7 +2101,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="mobile-search-actions flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
@@ -2171,7 +2136,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
 
         {/* METADATA CỦA TOÀN BỘ BỘ LỌC NÂNG CAO (8 Ô LƯỚI CHUẨN 4 CỘT) */}
         {showAdvancedFilters && (
-          <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="advanced-filter-grid gap-3 border-t border-slate-100 pt-3">
             <div>
               <label className="mb-1 block text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
                 Đơn vị sử dụng (Xí nghiệp / Đội)
@@ -2243,7 +2208,11 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
               </label>
               <SearchableSelect
                 value={selectedRegion}
-                onChange={(val) => { setSelectedRegion(val); setPage(1); }}
+                onChange={(val) => {
+                  setSelectedRegion(val);
+                  useAppStore.getState().setSelectedRegion(val);
+                  setPage(1);
+                }}
                 options={regionSelectOptions}
                 placeholder="Tất cả khu vực"
                 emptyOptionLabel="Tất cả khu vực"
@@ -2403,9 +2372,10 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
           <div className="font-medium">
             Hiển thị <span className="font-bold text-slate-900">{filteredList.length > 0 ? (page - 1) * pageSize + 1 : 0}</span> –{' '}
             <span className="font-bold text-slate-900">{Math.min(page * pageSize, filteredList.length)}</span> trên{' '}
-            <span className="font-bold text-slate-900">{filteredList.length.toLocaleString('vi-VN')}</span> thiết bị (20 dòng/trang)
+            <span className="font-bold text-slate-900">{filteredList.length.toLocaleString('vi-VN')}</span> thiết bị ({pageSize} dòng/trang)
           </div>
 
+          <PageSizeSelect value={pageSize} onChange={size => { setPageSize(size); setPage(1); }} />
           <div className="flex items-center gap-1.5 flex-wrap">
             {/* Nút Trang Trước */}
             <button
@@ -2485,10 +2455,12 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       </section>
 
       {/* 6. MODAL GẮN NÔNG CỤ VÀO XE CƠ GIỚI THỰC TẾ */}
+      </div>
+      {profileOnly && profileError && <div role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{profileError}<Button variant="outline" onClick={onProfileClose}>Đóng</Button></div>}
       {attachingItem && (
         <Modal
           isOpen={Boolean(attachingItem)}
-          onClose={() => setAttachingItem(null)}
+          onClose={() => { setAttachingItem(null); onProfileClose?.(); }}
           title={`Gắn thiết bị vào xe: ${attachingItem.code} - ${attachingItem.name}`}
           size="md"
         >
@@ -2531,7 +2503,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
             )}
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-              <Button variant="outline" size="sm" onClick={() => setAttachingItem(null)}>
+              <Button variant="outline" size="sm" onClick={() => { setAttachingItem(null); onProfileClose?.(); }}>
                 Hủy bỏ
               </Button>
               <Button
@@ -2552,69 +2524,70 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
       {selectedEquipment && (
         <Modal
           isOpen={Boolean(selectedEquipment)}
-          onClose={() => setSelectedEquipment(null)}
+          onClose={() => { setSelectedEquipment(null); onProfileClose?.(); }}
           title={`Hồ sơ chi tiết: ${selectedEquipment.code} - ${selectedEquipment.name}`}
           size="xl"
         >
           <div className="space-y-4">
             {/* Modal Header Card */}
-            <div className="rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 p-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-base font-black text-emerald-900">
+                    <span className="font-mono text-sm font-bold text-slate-900">
                       {selectedEquipment.code}
                     </span>
-                    <span className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${statusMeta(selectedEquipment).badgeClass}`}>
+                    <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusMeta(selectedEquipment).badgeClass}`}>
                       {statusMeta(selectedEquipment).label}
                     </span>
-                    <span className={`rounded-md border px-2 py-0.5 text-xs font-bold ${CATEGORY_NAMES[selectedEquipment.category]?.badge}`}>
-                      {CATEGORY_NAMES[selectedEquipment.category]?.label || selectedEquipment.category}
+                    <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${CATEGORY_NAMES[selectedEquipment.category]?.badge}`}>
+                      {selectedEquipment.vehicleType?.name || CATEGORY_NAMES[selectedEquipment.category]?.label || selectedEquipment.category}
                     </span>
                   </div>
-                  <h3 className="mt-1 text-sm font-extrabold text-slate-900">
+                  <h3 className="text-[13px] font-semibold text-slate-800">
                     {selectedEquipment.name}
                   </h3>
-                  <div className="mt-1 text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
                     <span>{getItemUnit(selectedEquipment)} · {getItemBrand(selectedEquipment)}</span>
                     {getItemLocation(selectedEquipment) && (
-                      <span className="inline-flex items-center gap-1 text-emerald-900 font-bold bg-emerald-100/90 px-2 py-0.5 rounded-md text-[11px] border border-emerald-300">
-                        <MapPin className="h-3 w-3 text-emerald-700" />
-                        Nơi tập kết: {getItemLocation(selectedEquipment)}
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                        Nơi tập kết: <strong className="font-semibold text-slate-800">{getItemLocation(selectedEquipment)}</strong>
                       </span>
                     )}
                     {getItemManager(selectedEquipment) && (
-                      <span className="inline-flex items-center gap-1 text-blue-900 font-bold bg-blue-100/90 px-2 py-0.5 rounded-md text-[11px] border border-blue-300">
-                        <UserCheck className="h-3 w-3 text-blue-700" />
-                        Quản lý: {getItemManager(selectedEquipment)} {getItemPhone(selectedEquipment) ? `(${getItemPhone(selectedEquipment)})` : ''}
+                      <span className="inline-flex items-center gap-1">
+                        <UserCheck className="h-3.5 w-3.5 text-slate-400" />
+                        Quản lý: <strong className="font-semibold text-slate-800">{getItemManager(selectedEquipment)} {getItemPhone(selectedEquipment) ? `(${getItemPhone(selectedEquipment)})` : ''}</strong>
                       </span>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    disabled={!['SUPER_ADMIN', 'DISPATCHER', 'FARM_MANAGER'].includes(useAppStore.getState().currentUser?.role || '') || !canUseScreen((selectedEquipment.catalogAttributes?.ownership || defaultOwnership) === 'THUÊ' ? 'rental' : 'fleet', 'edit')}
                     onClick={() => {
                       const item = selectedEquipment;
                       setSelectedEquipment(null);
                       setEditingEquipment(item);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800 shadow-xs hover:bg-amber-100 transition-colors"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
                   >
                     <Edit className="h-3.5 w-3.5" />
                     Sửa hồ sơ
                   </button>
-                  {selectedEquipment.status === 'ATTACHED' ? (
+                  {isEquipmentAttached(selectedEquipment) ? (
                     <Button
                       variant="outline"
                       size="sm"
+                      disabled={!['SUPER_ADMIN', 'DISPATCHER', 'FARM_MANAGER'].includes(useAppStore.getState().currentUser?.role || '')}
                       onClick={() => {
                         const item = selectedEquipment;
-                        setSelectedEquipment(null);
                         void handleDetach(item);
                       }}
-                      className="border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 text-xs font-bold shadow-xs"
+                      className="border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 text-xs font-semibold"
                     >
                       <Unlink className="h-3.5 w-3.5 mr-1" />
                       Tháo khỏi xe
@@ -2623,12 +2596,13 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
                     <Button
                       variant="outline"
                       size="sm"
+                      disabled={!['SUPER_ADMIN', 'DISPATCHER', 'FARM_MANAGER'].includes(useAppStore.getState().currentUser?.role || '')}
                       onClick={() => {
                         const item = selectedEquipment;
                         setSelectedEquipment(null);
                         void openAttachModal(item);
                       }}
-                      className="border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100 text-xs font-bold shadow-xs"
+                      className="border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100 text-xs font-semibold"
                     >
                       <Link2 className="h-3.5 w-3.5 mr-1" />
                       Gắn vào xe cơ giới
@@ -2639,13 +2613,14 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
             </div>
 
             {/* Modal Tabs */}
-            <div className="flex border-b border-slate-200">
+            <div className="flex gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 sm:flex-wrap">
               {[
-                { key: 'identity', label: '1. Định danh & Mua sắm', icon: Tag },
-                { key: 'technical', label: '2. Thông số & Kỹ thuật', icon: Gauge },
-                { key: 'assignment', label: '3. Phân bổ & Bãi tập kết', icon: Building2 },
-                { key: 'operation', label: '4. Vận hành & Xe đang gắn', icon: Tractor },
-                { key: 'repairs', label: '5. Báo hỏng & Sửa chữa', icon: Wrench },
+                { key: 'identity', label: 'Định danh & Mua sắm', icon: Tag },
+                { key: 'technical', label: 'Thông số & Kỹ thuật', icon: Gauge },
+                { key: 'assignment', label: 'Phân bổ & Bãi tập kết', icon: Building2 },
+                { key: 'operation', label: 'Vận hành & Xe đang gắn', icon: Tractor },
+                { key: 'repairs', label: 'Báo hỏng & Sửa chữa', icon: Wrench },
+                { key: 'transfers', label: 'Điều chuyển / Mượn xe', icon: History },
               ].map((tab) => {
                 const Icon = tab.icon;
                 const active = detailTab === tab.key;
@@ -2654,92 +2629,85 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
                     key={tab.key}
                     type="button"
                     onClick={() => setDetailTab(tab.key as DetailTab)}
-                    className={`flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-bold transition-all ${
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                       active
-                        ? 'border-primary text-primary bg-primary-50/50'
-                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                        ? 'bg-white text-emerald-800 shadow-xs'
+                        : 'text-slate-600 hover:bg-white/60 hover:text-slate-900'
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
                     {tab.label}
                   </button>
                 );
               })}
             </div>
 
-            {/* Tab Contents: Cố định min-height [415px] để không bị co giật khi chuyển tab */}
-            <div className="pt-2 min-h-[415px]">
+            {/* Tab Contents */}
+            <div className="min-h-[380px] space-y-3">
               {detailTab === 'identity' && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-                  <DetailField label="1. Mã MMTB mới" value={selectedEquipment.code} mono />
-                  <DetailField label="2. Tên MMTB" value={selectedEquipment.name} />
-                  <DetailField label="3. Tình trạng mua" value={getItemPurchaseCondition(selectedEquipment)} />
-                  <DetailField label="4. Chủng loại hệ thống" value={CATEGORY_NAMES[selectedEquipment.category]?.label || selectedEquipment.category} />
-                  <DetailField label="5. Nhóm MMTB" value={getProp(selectedEquipment.standardPurpose, 'Nhóm') || 'NHÓM TB SXTT & CHĂN NUÔI'} />
-                  <DetailField label="6. Đơn vị sử dụng" value={getItemUnit(selectedEquipment)} />
-                  <DetailField label="7. Đơn vị chủ quản" value="THACO AGRI" />
-                  <DetailField label="8. Khu liên hợp" value="KLH KOUN MOM" mono />
-                  <DetailField label="9. Nguồn dữ liệu Excel" value="Sheet 03.1 NHÓM TB & TB CG AGRI" />
+                <div className="space-y-3">
+                  {selectedEquipment.catalogAttributes?.ownership === 'THUÊ' && <RentalFields value={selectedEquipment} />}
+                  <DetailSection title="Định danh & phân loại">
+                    <DetailField label="Mã MMTB mới" value={selectedEquipment.code} mono />
+                    <DetailField label={ASSET_CODE_LABEL} value={assetCodeDisplay(equipmentAssetCodes(selectedEquipment.standardPurpose || ''))} mono />
+                    <DetailField label="Tên MMTB" value={selectedEquipment.name} />
+                    <DetailField label="Loại Xe/MMTB" value={selectedEquipment.vehicleType?.name || CATEGORY_NAMES[selectedEquipment.category]?.label || selectedEquipment.category} />
+                    <DetailField label="Nhóm MMTB" value={groups.find(group => group.code === selectedEquipment.assetGroup)?.name || selectedEquipment.assetGroup || 'Chưa phân nhóm'} />
+                    <DetailField label="Nhóm nguồn Excel" value={selectedEquipment.sourceGroup} />
+                  </DetailSection>
+                  <DetailSection title="Tiếp nhận & sở hữu">
+                    <DetailField label={RECEPTION_CONDITION_LABEL} value={receptionConditionLabel(getItemPurchaseCondition(selectedEquipment))} />
+                    <DetailField label="Tình trạng xe" value={vehicleCondition(getItemPurchaseCondition(selectedEquipment), selectedEquipment.catalogAttributes)} />
+                    <DetailField label="Năm nhập" value={selectedEquipment.catalogAttributes?.receivedYear} mono />
+                    <DetailField label="Đơn vị sử dụng" value={getItemUnit(selectedEquipment)} />
+                    <DetailField label="Khu liên hợp" value={getItemComplex(selectedEquipment)} mono />
+                    <DetailField label="Pháp nhân sở hữu" value={getProp(selectedEquipment.standardPurpose, 'Pháp nhân sở hữu')} />
+                    {selectedEquipment.catalogAttributes?.ownership !== 'THUÊ' && <DetailField label="Nhà cung cấp mua sắm" value={getProp(selectedEquipment.standardPurpose, 'Nhà cung cấp')} />}
+                    <DetailField label={PROFILE_STATUS_LABEL} value={fleetProfileStatus(selectedEquipment.catalogAttributes)} />
+                    {FLEET_ATTRIBUTE_CATALOGS.filter(field => !['contractStatus', 'ownership'].includes(field.key)).map((field) => (
+                      <DetailField key={field.key} label={field.title} value={selectedEquipment.catalogAttributes?.[field.key]} />
+                    ))}
+                  </DetailSection>
                 </div>
               )}
 
               {detailTab === 'technical' && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-                  <DetailField label="10. Thương hiệu (Nhãn hiệu)" value={getItemBrand(selectedEquipment)} />
-                  <DetailField label="11. Model" value={getItemModel(selectedEquipment)} mono />
-                  <DetailField label="12. Năm sản xuất" value={getItemYear(selectedEquipment)} mono />
-                  <DetailField label="13. Xuất xứ" value={getProp(selectedEquipment.standardPurpose, 'Xuất xứ') || 'Việt Nam / Trung Quốc'} />
-                  <DetailField label="14. Tình trạng kỹ thuật" value={selectedEquipment.technicalCondition === 'NEED_REPAIR' ? 'Hư hỏng (XSC)' : 'Bình thường'} />
-                  <DetailField label="15. Ghi chú kỹ thuật từ Excel" value={selectedEquipment.standardPurpose || 'Không có ghi chú thêm'} />
-                </div>
+                <DetailSection title="Thông số & ghi chú kỹ thuật">
+                  <DetailField label="Thương hiệu (Nhãn hiệu)" value={getItemBrand(selectedEquipment)} />
+                  <DetailField label="Model" value={getItemModel(selectedEquipment)} mono />
+                  <DetailField label="Năm sản xuất" value={getItemYear(selectedEquipment)} mono />
+                  <DetailField label="Xuất xứ" value={getProp(selectedEquipment.standardPurpose, 'Xuất xứ')} />
+                  <DetailField label="Ghi chú kỹ thuật từ Excel" value={selectedEquipment.standardPurpose || 'Không có ghi chú thêm'} className="sm:col-span-2" />
+                </DetailSection>
               )}
 
               {detailTab === 'assignment' && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-                  <DetailField label="16. Đơn vị quản lý" value={getItemUnit(selectedEquipment)} />
-                  <DetailField
-                    label="17. Địa chỉ (Nơi tập kết)"
-                    value={getItemLocation(selectedEquipment)}
-                    className="border-emerald-200 bg-emerald-50/60 font-bold"
-                  />
-                  <DetailField
-                    label="18. Nhân sự quản lý"
-                    value={getItemManager(selectedEquipment)}
-                    className="border-blue-200 bg-blue-50/60 font-bold"
-                  />
-                  <DetailField
-                    label="19. Số liên lạc (Zalo / SĐT)"
-                    value={getItemPhone(selectedEquipment)}
-                    mono
-                    className="border-blue-200 bg-blue-50/60"
-                  />
-                  <DetailField label="20. Tình trạng hoạt động" value={statusMeta(selectedEquipment).label} />
-                  <DetailField label="21. Ghi chú điều chuyển" value={getItemNotes(selectedEquipment)} />
-                </div>
+                <DetailSection title="Phân bổ, quản lý & nơi tập kết">
+                  <DetailField label="Đơn vị quản lý" value={getItemUnit(selectedEquipment)} />
+                  <DetailField label="Địa chỉ (Nơi tập kết)" value={getItemLocation(selectedEquipment)} />
+                  <DetailField label="Nhân sự quản lý" value={getItemManager(selectedEquipment)} />
+                  <DetailField label="Số liên lạc (Zalo / SĐT)" value={getItemPhone(selectedEquipment)} mono />
+                  <DetailField label="Tình trạng hoạt động" value={statusMeta(selectedEquipment).label} />
+                  <DetailField label="Ghi chú điều chuyển" value={getItemNotes(selectedEquipment)} />
+                </DetailSection>
               )}
 
               {detailTab === 'operation' && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-                    <DetailField label="Trạng thái gắn xe hiện tại" value={statusMeta(selectedEquipment).label} />
+                <div className="space-y-3">
+                  <DetailSection title="Trạng thái vận hành & gắn xe">
+                    <DetailField label="Trạng thái gắn xe hiện tại" value={isEquipmentAttached(selectedEquipment) ? 'Đang gắn xe' : 'Chưa gắn xe'} />
                     <DetailField label="Phương tiện cơ giới kéo/gắn" value={selectedEquipment.currentVehicle ? `${selectedEquipment.currentVehicle.code} - ${selectedEquipment.currentVehicle.name}` : 'Chưa gắn xe (Tại bãi đội)'} />
                     <DetailField label="Thời điểm gắn" value={selectedEquipment.attachedAt ? new Date(selectedEquipment.attachedAt).toLocaleString('vi-VN') : '—'} />
-                  </div>
+                  </DetailSection>
 
                   {selectedEquipment.currentVehicle ? (
-                    <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4">
-                      <h5 className="text-xs font-bold text-sky-900 mb-2 flex items-center gap-1.5">
-                        <Tractor className="h-4 w-4 text-sky-700" />
-                        Thông tin phương tiện cơ giới đang mang nông cụ:
-                      </h5>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                        <div><span className="text-slate-500">Mã MMTB:</span> <b>{selectedEquipment.currentVehicle.code}</b></div>
-                        <div><span className="text-slate-500">Tên xe:</span> <b>{selectedEquipment.currentVehicle.name}</b></div>
-                        <div><span className="text-slate-500">Biển số:</span> <b>{selectedEquipment.currentVehicle.plate || 'Chưa gắn biển'}</b></div>
-                        <div><span className="text-slate-500">Đơn vị:</span> <b>{selectedEquipment.currentVehicle.assignedUnitCode || '—'}</b></div>
-                        <div><span className="text-slate-500">Trạng thái xe:</span> <b>{selectedEquipment.currentVehicle.status}</b></div>
-                      </div>
-                    </div>
+                    <DetailSection title="Phương tiện cơ giới đang mang nông cụ">
+                      <DetailField label="Mã MMTB" value={selectedEquipment.currentVehicle.code} mono />
+                      <DetailField label="Tên xe" value={selectedEquipment.currentVehicle.name} />
+                      <DetailField label="Biển số" value={selectedEquipment.currentVehicle.plate || 'Chưa gắn biển'} mono />
+                      <DetailField label="Đơn vị" value={selectedEquipment.currentVehicle.assignedUnitCode} />
+                      <DetailField label="Trạng thái xe" value={selectedEquipment.currentVehicle.status} />
+                    </DetailSection>
                   ) : (
                     <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
                       <Package className="mx-auto h-8 w-8 text-slate-300 mb-2" />
@@ -2749,15 +2717,12 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
                 </div>
               )}
 
+              {detailTab === 'transfers' && <FleetTransferHistory implementId={selectedEquipment.id} />}
               {detailTab === 'repairs' && (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap justify-end gap-2">
-                    <Button size="sm" variant="outline" onClick={() => navigate(`/xuong-btsc/yeu-cau?tab=maintenance&assetType=implement&assetId=${selectedEquipment.id}`)}>Tạo yêu cầu bảo dưỡng</Button>
-                    <Button size="sm" icon={<Wrench className="h-4 w-4" />} onClick={() => navigate(`/xuong-btsc/yeu-cau?tab=repair&assetType=implement&assetId=${selectedEquipment.id}`)}>Báo sửa chữa</Button>
-                  </div>
                   <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800">Thiết bị phụ trợ không phát sinh lịch BDC1/BDC2. Hồ sơ này chỉ lưu quy trình báo hỏng – sửa chữa.</div>
-                  {repairHistory.length ? repairHistory.map((repair) => (
-                    <div key={repair.id} className="rounded-xl border border-slate-200 p-3 text-xs">
+                  {repairHistoryLoading ? <p role="status" className="text-sm text-slate-500">Đang tải lịch sử sửa chữa…</p> : repairHistoryError ? <p role="alert" className="text-sm text-rose-700">{repairHistoryError}</p> : repairHistory.length ? repairHistory.map((repair) => (
+                    <div key={`${repair.source}:${repair.id}`} className="rounded-xl border border-slate-200 p-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2"><b className="font-mono text-primary">{repair.code}</b><Badge variant={repair.status === 'COMPLETED' ? 'green' : 'amber'}>{repair.status}</Badge></div>
                       <p className="mt-2 font-semibold text-slate-800">{repair.issueDescription}</p>
                       <div className="mt-2 grid gap-2 text-slate-500 sm:grid-cols-3"><span>Báo bởi: {repair.reportedBy?.fullName || repair.reportedByDriver?.fullName || '—'}</span><span>Xe đang dùng: {selectedEquipment.currentVehicle?.plate || selectedEquipment.currentVehicle?.code || 'Không gắn xe'}</span><span>Tiếp nhận: {new Date(repair.createdAt || repair.receivedDate).toLocaleString('vi-VN')}</span></div>
@@ -2769,7 +2734,7 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              <Button variant="outline" size="sm" onClick={() => setSelectedEquipment(null)}>
+              <Button variant="outline" size="sm" onClick={() => { setSelectedEquipment(null); onProfileClose?.(); }}>
                 Đóng
               </Button>
             </div>
@@ -2779,15 +2744,18 @@ export const EquipmentPage: React.FC<EquipmentPageProps> = ({ assetScope = 'ALL'
 
       {/* 8. MODAL CHỈNH SỬA / THÊM MỚI NÔNG CỤ */}
       <EditEquipmentModal
+        defaultOwnership={defaultOwnership}
         isOpen={isCreatingEquipment || Boolean(editingEquipment)}
         isCreate={isCreatingEquipment}
         onClose={() => {
           setIsCreatingEquipment(false);
           setEditingEquipment(null);
+          onProfileClose?.();
         }}
         equipment={editingEquipment}
         onSuccess={(saved) => {
           setIsCreatingEquipment(false);
+          onProfileSaved?.();
           setEditingEquipment(null);
           setEquipmentList((prev) => {
             const idx = prev.findIndex((it) => it.id === saved.id);

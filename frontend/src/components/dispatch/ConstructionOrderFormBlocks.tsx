@@ -1,3 +1,5 @@
+import { SelectText } from '../common/SelectText';
+import { ResponsiveTable } from '../data-display/ResponsiveTable';
 import React, { useMemo, useState } from 'react';
 import {
   CalendarDays,
@@ -652,17 +654,17 @@ export const ConstructionOrderFormBlocks: React.FC<ConstructionOrderFormBlocksPr
                       sourceOrder ? 'bg-slate-100 cursor-not-allowed' : 'bg-white'
                     }`}
                   />
-                  <select
+                  <SelectText
                     value={form.targetUnit || 'km'}
                     disabled={Boolean(sourceOrder)}
-                    onChange={(e) => update('targetUnit', e.target.value)}
+                    onChange={value => update('targetUnit', value)}
                     className="w-2/5 h-10 rounded-xl border border-slate-200 bg-white px-2 text-xs font-bold text-slate-800 shadow-2xs focus:border-amber-600 focus:outline-none"
                   >
                     <option value="km">km</option>
                     <option value="m³">m³</option>
                     <option value="giờ máy">giờ máy</option>
                     <option value="m²">m²</option>
-                  </select>
+                  </SelectText>
                 </div>
                 <span className="text-[10.5px] text-slate-500 font-medium block text-center">
                   Khối lượng dự kiến
@@ -707,7 +709,7 @@ export const ConstructionOrderFormBlocks: React.FC<ConstructionOrderFormBlocksPr
           /* CHẾ ĐỘ 2: DẠNG BẢNG MỞ RỘNG */
           <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-2xs">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
+              <ResponsiveTable className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-amber-50/70 border-b border-amber-200/80 text-amber-950 font-extrabold text-[11px] uppercase tracking-wider">
                     <th className="p-3 w-10 text-center">STT</th>
@@ -769,7 +771,7 @@ export const ConstructionOrderFormBlocks: React.FC<ConstructionOrderFormBlocksPr
                     );
                   })}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
           </div>
         )}

@@ -1,3 +1,5 @@
+import { schedulingPolicyForUnit } from '../common/utils/scheduling-policy';
+import { assertBorrowingResourceUse, borrowingResourceScope, RESERVED_BORROWING_STAGES } from '../common/utils/fleet-borrowing';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   DispatchStatus,
@@ -18,9 +20,10 @@ import {
   VehicleOperationalDomain,
   WorkOrderCategory,
 } from '@prisma/client';
+import { isUnitDispatch } from '../common/utils/application-access';
 import { OperationalActor, scopedUnit } from '../common/utils/operational-access';
 import { PrismaService } from '../prisma/prisma.service';
-import { assertManagementUnitAccess, resourceManagementUnitIds } from '../common/utils/management-scope';
+import { assertManagementUnitAccess, resourceManagementUnitIds, scopedManagementUnitIds } from '../common/utils/management-scope';
 import { AvailabilitySearchDto } from './dto/availability-search.dto';
 import { ProximityRecommendationDto } from './dto/proximity-recommendation.dto';
 import { BusyInterval, calculateFreeSlots, mergeBusyIntervals, overlaps, withBuffer } from './availability-engine';
@@ -106,6 +109,11 @@ export class AvailabilityService {
       vehicleWhere.vehicleType = { is: { operationalDomain: recommendationDomain[targetOrder.category] } };
     }
 
+    if (targetOrder.managementUnitId) {
+      await assertManagementUnitAccess(this.prisma, actor, targetOrder.managementUnitId);
+      const ids = await resourceManagementUnitIds(this.prisma, targetOrder.managementUnitId);
+      Object.assign(vehicleWhere, await borrowingResourceScope(this.prisma, 'VEHICLE', ids, plannedStartAt, targetOrder.plannedEndAt));
+    }
     const vehicles = await this.prisma.vehicle.findMany({
       where: vehicleWhere,
       include: { vehicleType: true, homeDepot: true },
@@ -293,23 +301,23 @@ export class AvailabilityService {
   async search(dto: AvailabilitySearchDto, actor: OperationalActor) {
     this.validateWindow(dto.startAt, dto.endAt);
     if (dto.managementUnitId) await assertManagementUnitAccess(this.prisma, actor, dto.managementUnitId);
-    const managementUnitIds = dto.managementUnitId
-      ? await resourceManagementUnitIds(this.prisma, dto.managementUnitId)
-      : [];
-    const unit = scopedUnit(actor, dto.unit);
-    const policyUnit = unit ?? (actor.unit === Unit.TOAN_KLH ? Unit.KOUN_MOM : actor.unit);
-    const policy = await this.prisma.schedulingPolicy.findUnique({ where: { unit: policyUnit } });
+    const allowed = isUnitDispatch(actor) ? await scopedManagementUnitIds(this.prisma, actor) : null;
+    const managementUnitIds = dto.managementUnitId ? await resourceManagementUnitIds(this.prisma, dto.managementUnitId) : allowed ?? [];
+    if (dto.managementUnitId || allowed) (dto as AvailabilitySearchDto & { borrowingUnitIds?: number[] }).borrowingUnitIds = managementUnitIds;
+    const unit = isUnitDispatch(actor) ? dto.unit : scopedUnit(actor, dto.unit);
+    const policyUnit = dto.complexCode || unit || (actor.unit === Unit.TOAN_KLH ? Unit.KOUN_MOM : actor.unit);
+    const policy = await schedulingPolicyForUnit(this.prisma, policyUnit);
     const vehicleBuffer = policy?.vehicleBufferMinutes ?? 0;
     const driverBuffer = policy?.driverBufferMinutes ?? 0;
 
     const vehicleWhere: Record<string, unknown> = {};
-    if (dto.managementUnitId) vehicleWhere.managementUnitId = { in: managementUnitIds };
+    if (dto.managementUnitId || allowed) Object.assign(vehicleWhere, await borrowingResourceScope(this.prisma, 'VEHICLE', managementUnitIds, dto.startAt, dto.endAt));
     if (dto.vehicleIds?.length) {
       vehicleWhere.id = { in: dto.vehicleIds };
     } else {
       Object.assign(vehicleWhere, operationalVehicleWhere);
       if (dto.category) {
-        const domain: Record<WorkOrderCategory, VehicleOperationalDomain> = {
+        const domain: Partial<Record<WorkOrderCategory, VehicleOperationalDomain>> = {
           [WorkOrderCategory.AGRICULTURE]: VehicleOperationalDomain.AGRICULTURE,
           [WorkOrderCategory.CONSTRUCTION]: VehicleOperationalDomain.CONSTRUCTION,
           [WorkOrderCategory.TRANSPORT]: VehicleOperationalDomain.TRANSPORT,
@@ -335,7 +343,7 @@ export class AvailabilityService {
 
     const targetUnit = unit || (dto.complexCode ? (dto.complexCode as Unit) : undefined);
     const driverWhere: Record<string, unknown> = { role: Role.DRIVER, isActive: true };
-    if (dto.managementUnitId) {
+    if (dto.managementUnitId || allowed) {
       driverWhere.driverProfile = { is: { managementAssignments: { some: {
         AND: [
           { OR: [
@@ -391,6 +399,7 @@ export class AvailabilityService {
       driverLegacyDispatch,
       driverLegacyTransport,
       driverFeedTrips,
+      borrowingRecords,
     ] = await Promise.all([
       this.prisma.workVehicleAssignment.findMany({
         where: {
@@ -422,9 +431,11 @@ export class AvailabilityService {
       this.prisma.dispatchOrder.findMany({ where: { id: dto.excludeDispatchOrderId ? { not: dto.excludeDispatchOrderId } : undefined, driverId: { in: driverIds }, status: { in: ACTIVE_DISPATCH }, operationalWorkOrder: { is: null }, departureTime: { lt: dto.endAt }, plannedEndTime: { gt: dto.startAt } } }),
       this.prisma.transportOrder.findMany({ where: { driverId: { in: driverIds }, status: { in: ACTIVE_TRANSPORT }, operationalWorkOrder: { is: null }, departureTime: { lt: dto.endAt }, plannedEndTime: { gt: dto.startAt } } }),
       this.prisma.internalFeedTrip.findMany({ where: { driverId: { in: driverIds }, operationalWorkOrder: { is: null }, completedFeedTime: null, slaWindowStart: { lt: dto.endAt }, slaWindowEnd: { gt: dto.startAt } } }),
+      this.prisma.fleetBorrowing.findMany({ where: { vehicleId: { in: vehicleIds }, stage: { in: RESERVED_BORROWING_STAGES } } }),
     ]);
 
     const vehicleGroups = {
+      borrowings: this.groupByResource(borrowingRecords, item => item.vehicleId!),
       assignments: this.groupByResource(vehicleAssignments, (item) => item.vehicleId),
       executions: this.groupByResource(vehicleExecutions, (item) => item.vehicleId),
       maintenance: this.groupByResource(maintenanceRecords, (item) => item.vehicleId),
@@ -494,15 +505,17 @@ export class AvailabilityService {
   }
 
   async assertResourcesAvailable(input: {
+    managementUnitId?: number;
     startAt: Date;
     endAt: Date;
-    unit: Unit;
+    unit: string;
     category?: WorkOrderCategory;
     vehicleId: number;
     driverId?: number;
     excludeWorkOrderId?: number;
   }, actor: OperationalActor) {
     const result = await this.search({
+      managementUnitId: input.managementUnitId,
       startAt: input.startAt,
       endAt: input.endAt,
       unit: input.unit,
@@ -617,7 +630,10 @@ export class AvailabilityService {
 
     const buffered = mergeBusyIntervals(intervals.map((item) => withBuffer(item, bufferMinutes)));
     const reasons = this.intervalReasons(intervals, dto, bufferMinutes, 'VEHICLE_TIME_CONFLICT', (item) => this.vehicleIntervalMessage(item));
-    if ([VehicleStatus.TAM_DUNG, VehicleStatus.BAO_DUONG, VehicleStatus.SUA_CHUA].includes(vehicle.status)) {
+    const borrowingUnitIds = (dto as AvailabilitySearchDto & { borrowingUnitIds?: number[] }).borrowingUnitIds ?? [vehicle.managementUnitId].filter(Boolean);
+    try { await assertBorrowingResourceUse(this.prisma, 'VEHICLE', vehicle, borrowingUnitIds, dto.startAt, dto.endAt, preloaded?.borrowings); }
+    catch (error) { if (!(error instanceof ConflictException)) throw error; reasons.unshift({ code: 'BORROWING_RESOURCE_UNAVAILABLE', severity: 'BLOCK', message: 'Xe đang cho mượn, chưa nhận bàn giao hoặc ngoài thời hạn mượn.' }); }
+    if (vehicle.status !== VehicleStatus.CHO_PHAN_CONG && vehicle.status !== VehicleStatus.HOAT_DONG) {
       reasons.unshift({ code: `VEHICLE_STATUS_${vehicle.status}`, severity: 'BLOCK', message: `Trạng thái xe ${vehicle.status} không cho phép phân công.` });
     }
     if (isLiquidatedAssignedUnit(vehicle.assignedUnitCode)) {

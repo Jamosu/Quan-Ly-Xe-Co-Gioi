@@ -1,3 +1,7 @@
+import { SelectText } from '../../components/common/SelectText';
+import type { CatalogItem } from '../../data/catalogData';
+import { catalogsApi } from '../../api/catalogsApi';
+import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Calendar,
@@ -44,11 +48,6 @@ import {
 } from './ProductionPlanPage';
 import { getStoredPlots } from '../../data/dispatchPlanningData';
 import { getStoredJobs, getStoredStages } from '../../data/dispatchPlanningData';
-import {
-  mockComplexes,
-  mockEnterprises,
-  mockFarms,
-} from '../../data/dispatchPlanningData';
 
 // Các thứ trong tuần làm việc cơ giới
 export const DAYS_OF_WEEK = [
@@ -211,7 +210,15 @@ export const CreateProductionPlanPage: React.FC = () => {
   // ==========================================
   // 1 2 3 4: PHÂN CẤP TỪ DANH MỤC DÙNG CHUNG
   // ==========================================
-  const complexesList = useMemo(() => mockComplexes, []);
+  const [complexesList, setComplexesList] = useState<CatalogItem[]>([]);
+  const [enterpriseCatalog, setEnterpriseCatalog] = useState<CatalogItem[]>([]);
+  const [farmCatalog, setFarmCatalog] = useState<CatalogItem[]>([]);
+  useEffect(() => {
+    catalogsApi.getCatalogs('COMPLEX').then(setComplexesList);
+    catalogsApi.getCatalogs('ENTERPRISE').then(setEnterpriseCatalog);
+    catalogsApi.getCatalogs('FARM').then(setFarmCatalog);
+  }, []);
+
 
   // Cấp 1: Khu liên hợp
   const [complexCode, setComplexCode] = useState<string>(() => {
@@ -226,9 +233,9 @@ export const CreateProductionPlanPage: React.FC = () => {
   // Cấp 2: Xí nghiệp (lọc theo complexCode)
   const availableEnterprises = useMemo(() => {
     if (!complexCode) return [];
-    const list = mockEnterprises.filter((e) => e.parentCode === complexCode);
+    const list = enterpriseCatalog.filter((e) => e.parentCode === complexCode);
     return list;
-  }, [complexCode]);
+  }, [complexCode, enterpriseCatalog]);
 
   const [enterpriseCode, setEnterpriseCode] = useState<string>(() => {
     if (editingPlan?.enterpriseCode) return editingPlan.enterpriseCode;
@@ -243,9 +250,9 @@ export const CreateProductionPlanPage: React.FC = () => {
   // Cấp 3: Nông trường (lọc theo enterpriseCode)
   const availableFarms = useMemo(() => {
     if (!enterpriseCode) return [];
-    const list = mockFarms.filter((f) => f.parentCode === enterpriseCode);
-    return list.length > 0 ? list : mockFarms.filter((f) => f.parentCode?.startsWith(enterpriseCode.slice(0, 3)));
-  }, [enterpriseCode]);
+    const list = farmCatalog.filter((f) => f.parentCode === enterpriseCode);
+    return list.length > 0 ? list : farmCatalog.filter((f) => f.parentCode?.startsWith(enterpriseCode.slice(0, 3)));
+  }, [enterpriseCode, farmCatalog]);
 
   const [farmCode, setFarmCode] = useState<string>(() => {
     if (editingPlan?.farmCode) return editingPlan.farmCode;
@@ -589,7 +596,7 @@ export const CreateProductionPlanPage: React.FC = () => {
   // Đồng bộ khi đổi Nông trường
   const handleFarmChange = (newCode: string) => {
     setFarmCode(newCode);
-    const farm = mockFarms.find((f) => f.code === newCode);
+    const farm = farmCatalog.find((f) => f.code === newCode);
     const matchingPlot = farm
       ? getStoredPlots().find((plot) => {
           const farmName = farm.name.toLowerCase();
@@ -716,165 +723,7 @@ export const CreateProductionPlanPage: React.FC = () => {
     void plan;
     void tasks;
     return;
-    /* legacy browser-side generator disabled; approval now generates orders atomically on the backend
-    try {
-      const storageKey = 'thaco_all_dispatch_orders_master_v4';
-      const existing = JSON.parse(localStorage.getItem(storageKey) || '[]') as any[];
-      const created: any[] = [];
 
-      const planYear = plan.startDate ? new Date(plan.startDate).getFullYear() : new Date().getFullYear();
-      const planWeek = plan.weekNumber || getWeekNumber(plan.startDate || new Date());
-      const cleanPlanCode = (plan.code || '')
-        .replace(/^KH-/, '')
-        .replace(/^(20\d\d-)?W\d+-?/, '')
-        .replace(/KOUN_MOM/g, 'KM')
-        .replace(/SNOUL/g, 'SN')
-        .replace(/NAM_LAO/g, 'NL');
-      const planIdPart = cleanPlanCode || (plan.id ? String(plan.id).replace(/^AGRI-/, '').slice(-8) : '0001');
-
-      const baseMondayStr = plan.startDate ? String(plan.startDate).slice(0, 10) : '2026-09-07';
-      const baseMonday = new Date(baseMondayStr + 'T00:00:00');
-
-      const MOCK_OPERATORS = [
-        { id: 93001, fullName: 'Nguyễn Văn Hùng', phone: '0988 123 456', licenseClass: 'Máy kéo hạng A4' },
-        { id: 93002, fullName: 'Sokha Chamnan', phone: '+855 88 765 4321', licenseClass: 'Chứng chỉ cơ giới nông nghiệp' },
-        { id: 93003, fullName: 'Trần Minh Đức', phone: '0977 456 789', licenseClass: 'Máy kéo hạng A4' },
-        { id: 93004, fullName: 'Phạm Quốc Bảo', phone: '0909 888 999', licenseClass: 'Chứng chỉ cơ giới' },
-        { id: 93005, fullName: 'Keo Samnang', phone: '+855 97 123 4567', licenseClass: 'Máy kéo hạng A4' },
-        { id: 93006, fullName: 'Bounmy Xaysana', phone: '+856 20 555 1234', licenseClass: 'Chứng chỉ cơ giới nông nghiệp' },
-      ];
-
-      // DUYỆT TỪNG KẾ HOẠCH CON (TASK) -> MỖI TASK LÀ 1 LỆNH ĐIỀU XE ĐỘC LẬP
-      tasks.forEach((task, tIdx) => {
-        const taskVehicles = Math.max(1, Number(task.assignedVehiclesCount) || 1);
-        const { fromDay, toDay } = parseScheduledDays(task.scheduledDays);
-        const days = getDaysInRange(fromDay, toDay);
-
-        days.forEach((dayName, dayIdx) => {
-          const dayOrderIdx = DAYS_OF_WEEK.findIndex((d) => dayName.startsWith(d));
-          const actualDate = new Date(baseMonday);
-          if (dayOrderIdx !== -1) {
-            actualDate.setDate(baseMonday.getDate() + dayOrderIdx);
-          }
-          const year = actualDate.getFullYear();
-          const month = String(actualDate.getMonth() + 1).padStart(2, '0');
-          const day = String(actualDate.getDate()).padStart(2, '0');
-          const dayDateStr = `${year}-${month}-${day}`;
-          const dayDateDisplay = `${day}/${month}`;
-
-          // Mã lệnh điều xe: LDX-NN-{NĂM}-W{TUẦN}-{MÃ_KH}-{SỐ_THỨ_TỰ_TASK}
-          const taskSeq = String(tIdx + 1).padStart(2, '0');
-          const code = days.length > 1
-            ? `LDX-NN-${planYear}-W${planWeek}-${planIdPart}-${taskSeq}-D${dayIdx + 1}`
-            : `LDX-NN-${planYear}-W${planWeek}-${planIdPart}-${taskSeq}`;
-
-          if (existing.some((order) => order.code === code) || created.some((order) => order.code === code)) return;
-
-          // Danh sách các xe được chọn trong tổ máy kéo
-          const baseVehiclePrefix = task.recommendedVehicle?.includes('70') || task.recommendedVehicle?.includes('75')
-            ? 'MK-75'
-            : (task.recommendedVehicle?.includes('bánh cao') || task.recommendedVehicle?.includes('Boom')
-              ? 'MK-BC'
-              : (task.recommendedVehicle?.includes('40') ? 'MK-40' : 'MK-50'));
-
-          const vehicleList: string[] = [];
-          for (let v = 1; v <= taskVehicles; v++) {
-            vehicleList.push(`${baseVehiclePrefix}-0${((tIdx * 2 + v - 1) % 8) + 1}`);
-          }
-          const primaryVehicleCode = vehicleList[0];
-
-          // Phân công thợ máy
-          const assignedDriver = MOCK_OPERATORS[(tIdx * 2 + dayIdx) % MOCK_OPERATORS.length];
-
-          const noteParts: string[] = [];
-          if (plan.notes) noteParts.push(`[Ghi chú kế hoạch]: ${plan.notes}`);
-          if (task.notes) noteParts.push(`[Ghi chú công việc]: ${task.notes}`);
-
-          const depTime = new Date(`${dayDateStr}T06:30:00`);
-          const endTime = new Date(depTime.getTime() + 8 * 3600000);
-
-          const targetArea = Number(task.targetAreaHa) || 0;
-          const plannedFuel = Math.round(targetArea * 8);
-
-          const newOrder = {
-            id: Date.now() + created.length + tIdx * 100 + dayIdx * 10,
-            code,
-            orderCategory: 'NONG_NGHIEP',
-            categoryLabel: 'Nông nghiệp',
-            sourceType: 'PRODUCTION_ORDER',
-            unit: plan.farmName || plan.enterpriseName || plan.complexName || 'Nông trường Chuối ERC 1',
-            purpose: `${task.jobName} (Tổ ${taskVehicles} máy kéo) - ${dayName} (${dayDateDisplay})`,
-            origin: `Bãi máy ${plan.farmName || plan.enterpriseName || plan.complexName || 'Trung tâm'}`,
-            destination: task.lotPlot || plan.defaultPlot || 'Lô quy hoạch',
-            departureTime: depTime.toISOString(),
-            plannedEndTime: endTime.toISOString(),
-            status: 'CHO_PHAN_CONG',
-            isDelayed: false,
-
-            // Thiết bị & Danh sách tổ xe (Mặc định TRỐNG khi tạo lệnh để điều phối sau)
-            vehicle: undefined,
-            assignedVehicleList: [],
-            assignedVehiclesCount: taskVehicles,
-
-            // Nhân sự vận hành (Mặc định TRỐNG)
-            driver: undefined,
-            secondaryDriverName: undefined,
-
-            // Nông cụ & khối lượng riêng của kế hoạch con (Mặc định TRỐNG)
-            implement: undefined,
-
-            workVolumeTarget: targetArea,
-            workVolumeUnit: 'Ha',
-            plannedFuelLiters: plannedFuel,
-            fuelStatus: 'CHUA_CAP',
-
-            // Liên kết kế hoạch lớn & kế hoạch con
-            planCode: plan.code,
-            planTitle: plan.title,
-            complexName: plan.complexName,
-            enterpriseName: plan.enterpriseName,
-            farmName: plan.farmName,
-            taskJobCode: task.jobCode,
-            taskJobName: task.jobName,
-            taskPlot: task.lotPlot,
-            taskStageName: task.stageName || plan.stageName,
-
-            notes: noteParts.length > 0 ? noteParts.join('\n') : (task.notes || 'Nạp tự động từ Kế hoạch cơ giới sản xuất tuần'),
-            planNotes: plan.notes || '',
-            taskNotes: task.notes || '',
-          };
-
-          created.push(newOrder);
-
-          // Lưu bất đồng bộ xuống Database backend
-          try {
-            apiClient.post('/dispatch-orders', {
-              code: newOrder.code,
-              unit: 'KOUN_MOM',
-              purpose: newOrder.purpose,
-              origin: newOrder.origin,
-              destination: newOrder.destination,
-              sourceType: 'PRODUCTION_ORDER',
-              departureTime: newOrder.departureTime,
-              plannedEndTime: newOrder.plannedEndTime,
-              notes: newOrder.notes,
-            }).catch(() => {});
-          } catch {}
-        });
-      });
-
-      if (created.length > 0) {
-        // Xóa bất kỳ lệnh gộp cũ chưa có hậu tố task nếu có trùng mã cơ sở
-        const filteredExisting = existing.filter((ex) => {
-          if (ex.code === `LDX-NN-${planYear}-W${planWeek}-${planIdPart}`) return false;
-          return true;
-        });
-        localStorage.setItem(storageKey, JSON.stringify([...created, ...filteredExisting]));
-      }
-    } catch (err) {
-      console.warn('Sync to dispatch master failed:', err);
-    }
-    */
   };
 
   // Xóa dòng công việc
@@ -919,24 +768,18 @@ export const CreateProductionPlanPage: React.FC = () => {
     const firstTask = normalizedTasks[0];
     const firstPlot = firstTask?.lotPlot || plotPlot || 'Lô A01';
 
-    let unitEnum = 'KOUN_MOM';
-    if (complexCode === 'SNOUL') unitEnum = 'KLH_SN';
-    else if (complexCode === 'NAM_LAO') unitEnum = 'KLH_NL';
-    else if (enterpriseCode?.includes('2') || farmCode?.includes('2')) unitEnum = 'KOUN_MOM';
-    else if (enterpriseCode?.includes('3') || farmCode?.includes('3')) unitEnum = 'NT3';
-
     // Chuẩn bị payload đồng bộ MySQL Database khớp với CreatePlanDto
     const dbPayload = {
       code: planCode,
       title: finalTitle,
       stage: selectedStageCode,
-      unit: unitEnum,
+      unit: complexCode,
       lotPlot: firstPlot,
       targetAreaHa: totalAreaHa > 0 ? totalAreaHa : 1,
       assignedVehiclesCount: totalVehiclesCount > 0 ? totalVehiclesCount : 1,
       startDate: new Date(`${startDateStr}T00:00:00.000Z`).toISOString(),
       endDate: new Date(`${endDateStr}T23:59:59.999Z`).toISOString(),
-      complexCode: complexCode || 'KOUN_MOM',
+      complexCode,
       complexName,
       enterpriseCode,
       enterpriseName,
@@ -1452,7 +1295,7 @@ export const CreateProductionPlanPage: React.FC = () => {
         {/* BẢNG SOẠN THẢO CÔNG VIỆC TUẦN */}
         <div className="rounded-xl border border-slate-200/90 overflow-hidden shadow-2xs">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <ResponsiveTable className="w-full text-left text-xs border-collapse">
               <thead className="bg-slate-50 border-b border-slate-200/90 text-slate-700 font-extrabold text-[11px]">
                 <tr>
                   <th className="p-3 w-10 text-center">#</th>
@@ -1629,10 +1472,10 @@ export const CreateProductionPlanPage: React.FC = () => {
                             <div className="space-y-1 min-w-[245px]">
                               <div className="flex items-center gap-1 bg-slate-50/90 p-1 rounded-xl border border-slate-200 shadow-2xs">
                                 <span className="text-[10px] font-extrabold text-slate-400 pl-1 shrink-0">Từ</span>
-                                <select
+                                <SelectText
                                   value={validFromDay}
                                   disabled={isViewMode}
-                                  onChange={(e) => handleUpdateScheduleDays(index, 'from', e.target.value, task.scheduledDays)}
+                                  onChange={value => handleUpdateScheduleDays(index, 'from', value, task.scheduledDays)}
                                   className={`w-full rounded-lg border border-slate-200 px-1 py-1 text-[11px] font-bold text-slate-800 focus:border-emerald-600 focus:outline-none ${
                                     isViewMode ? 'bg-slate-100 cursor-not-allowed' : 'bg-white cursor-pointer'
                                   }`}
@@ -1643,15 +1486,15 @@ export const CreateProductionPlanPage: React.FC = () => {
                                       {d} ({getDayDateShort(d, activeWeek)})
                                     </option>
                                   ))}
-                                </select>
+                                </SelectText>
 
                                 <span className="text-slate-400 font-black text-xs shrink-0 px-0.5">➔</span>
 
                                 <span className="text-[10px] font-extrabold text-slate-400 shrink-0">Đến</span>
-                                <select
+                                <SelectText
                                   value={validToDay}
                                   disabled={isViewMode}
-                                  onChange={(e) => handleUpdateScheduleDays(index, 'to', e.target.value, task.scheduledDays)}
+                                  onChange={value => handleUpdateScheduleDays(index, 'to', value, task.scheduledDays)}
                                   className={`w-full rounded-lg border border-slate-200 px-1 py-1 text-[11px] font-bold text-slate-800 focus:border-emerald-600 focus:outline-none ${
                                     isViewMode ? 'bg-slate-100 cursor-not-allowed' : 'bg-white cursor-pointer'
                                   }`}
@@ -1662,7 +1505,7 @@ export const CreateProductionPlanPage: React.FC = () => {
                                       {d} ({getDayDateShort(d, activeWeek)})
                                     </option>
                                   ))}
-                                </select>
+                                </SelectText>
                               </div>
 
                               {/* Badge hiển thị số ngày & ngày cụ thể gọn gàng */}
@@ -1715,7 +1558,7 @@ export const CreateProductionPlanPage: React.FC = () => {
                   );
                 }))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         </div>
       </section>

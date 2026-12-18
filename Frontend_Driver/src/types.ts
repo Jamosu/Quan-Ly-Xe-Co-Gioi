@@ -15,6 +15,7 @@ export interface Driver {
   id: number; code: string; username: string; fullName: string; phone?: string | null;
   role: 'DRIVER'; unit?: string | null; klhName?: string | null; assignedUnit?: string | null; avatarUrl?: string | null; currentShiftStatus?: string | null;
   assignedVehicleId?: number | null;
+  licenseClass?: string | null;
 }
 export interface LocalOrder {
   local_key: string; server_id: number; order_type: OrderType; code: string; title: string;

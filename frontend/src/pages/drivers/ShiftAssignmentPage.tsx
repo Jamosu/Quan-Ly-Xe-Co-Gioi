@@ -1,3 +1,4 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useState } from 'react';
 import { FilterBar } from '../../components/filters/FilterBar';
 import { DataTable, Column } from '../../components/data-display/DataTable';
@@ -199,29 +200,29 @@ export const ShiftAssignmentPage: React.FC = () => {
         <div className="space-y-3 text-xs">
           <div>
             <label className="font-bold text-slate-700 block mb-1">Chọn xe cơ giới:</label>
-            <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
+            <SelectText className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
               <option>XC-JD-024 (John Deere 140HP)</option>
               <option>XT-HW-102 (Howo 4 chân 15T)</option>
               <option>XC-KB-053 (Kubota M7040)</option>
               <option>XT-HN-079 (Hino 500 8T)</option>
-            </select>
+            </SelectText>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Tài xế chính (Ca 1):</label>
-              <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
+              <SelectText className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
                 <option>Nguyễn Văn Minh (NV-0824)</option>
                 <option>Trần Quốc Huy (NV-0831)</option>
                 <option>Lê Hoàng Nam (NV-0845)</option>
-              </select>
+              </SelectText>
             </div>
             <div>
               <label className="font-bold text-slate-700 block mb-1">Tài xế phụ (Ca 2):</label>
-              <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
+              <SelectText className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
                 <option>Keo Sarath (Phụ lái)</option>
                 <option>Võ Văn Thành (Ca chiều)</option>
                 <option>Đỗ Thanh Hải (Phụ)</option>
-              </select>
+              </SelectText>
             </div>
           </div>
         </div>

@@ -1,8 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Role, Unit } from '@prisma/client';
-import { IsBoolean, IsEnum, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsNotEmpty, IsOptional, IsString, Min, MinLength } from 'class-validator';
 
 export class CreateUserDto {
+  @ApiProperty() @IsInt() @Min(1) employeeRecordId: number;
   @ApiPropertyOptional({ example: 'TX-NT1-008', description: 'Mã nhân sự / Mã TX' })
   @IsOptional()
   @IsString()
@@ -13,16 +14,21 @@ export class CreateUserDto {
   @IsString()
   username: string;
 
-  @ApiProperty({ example: 'Thaco@1234$', description: 'Mật khẩu khởi tạo' })
+  @ApiProperty({ example: 'Thaco@123', default: 'Thaco@123', description: 'Mật khẩu khởi tạo' })
   @IsNotEmpty()
   @IsString()
   @MinLength(6)
-  password: string;
+  password: string = 'Thaco@123';
 
   @ApiProperty({ example: 'Lê Văn Hùng', description: 'Họ và tên' })
   @IsNotEmpty()
   @IsString()
   fullName: string;
+
+  @ApiPropertyOptional({ description: 'Chức danh lưu trong hồ sơ nhân sự, độc lập với quyền đăng nhập' })
+  @IsOptional()
+  @IsString()
+  position?: string;
 
   @ApiPropertyOptional({ example: '0977889900' })
   @IsOptional()

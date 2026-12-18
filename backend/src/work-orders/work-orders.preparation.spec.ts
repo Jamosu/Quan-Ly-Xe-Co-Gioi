@@ -1,4 +1,4 @@
-﻿import {
+import {
   DispatchStatus,
   Role,
   Unit,
@@ -46,6 +46,7 @@ describe('WorkOrdersService manual preparation', () => {
       }),
     };
     const prisma: any = {
+        fleetBorrowing: {findMany:jest.fn().mockResolvedValue([])}, fleetTransfer: {findMany:jest.fn().mockResolvedValue([])},
       driverManagementUnit: {
         findUnique: jest.fn().mockResolvedValue({ id: 1, code: 'XN_KM', name: 'XN KM', level: 'OWNER', status: 'ACTIVE', complexCode: 'KOUN_MOM' }),
         findMany: jest.fn().mockResolvedValue([{ id: 1 }]),
@@ -72,8 +73,8 @@ describe('WorkOrdersService manual preparation', () => {
         { id: 8, code: 'TX-KM-090', fullName: 'Nguyễn Văn B', licenseClass: 'HANG_C' },
       ]) },
       agriculturalImplement: { findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([{
-        id: 3, code: 'NC-03', name: 'Dàn cày', category: 'DAN_CAY', sourceGroup: null,
-        usageMode: 'ATTACHABLE', technicalCondition: 'GOOD', status: 'IN_DEPOT', currentVehicleId: null,
+        id: 3, code: 'NC-03', name: 'Dàn cày', managementUnitId: 1, category: 'DAN_CAY', sourceGroup: null,
+        usageMode: 'ATTACHABLE', technicalCondition: 'GOOD', status: 'CHO_PHAN_CONG', currentVehicleId: null,
         compatibleVehicleTypes: [{ vehicleTypeId: 2 }],
       }]) },
       dispatchOrder: { findMany: jest.fn().mockResolvedValue([]) },
@@ -116,7 +117,7 @@ describe('WorkOrdersService manual preparation', () => {
   });
 
   it('rejects a preparation context whose unit differs from the selected complex', async () => {
-    const service = new WorkOrdersService({ driverManagementUnit: {
+    const service = new WorkOrdersService({ fleetBorrowing:{findMany:jest.fn().mockResolvedValue([])}, fleetTransfer:{findMany:jest.fn().mockResolvedValue([])},driverManagementUnit: {
       findUnique: jest.fn().mockResolvedValue({ id: 1, level: 'OWNER', status: 'ACTIVE', complexCode: 'KOUN_MOM' }),
       findMany: jest.fn().mockResolvedValue([{ id: 1 }]),
     } } as never, { search: jest.fn() } as never);
@@ -138,6 +139,7 @@ describe('WorkOrdersService manual preparation', () => {
     ['admin', { id: 1, role: Role.SUPER_ADMIN, unit: Unit.TOAN_KLH, username: 'admin' }],
   ])('issues an open agricultural order for %s when the catalog enterprise differs from the resource team', async (_label, operationalActor) => {
     const tx: any = {
+        fleetBorrowing: {findMany:jest.fn().mockResolvedValue([])}, fleetTransfer: {findMany:jest.fn().mockResolvedValue([])},
       $queryRaw: jest.fn().mockResolvedValue([]),
       driverManagementUnit: { findMany: jest.fn().mockResolvedValue([{ id: 1 }]) },
       agriculturalImplement: { findUnique: jest.fn().mockResolvedValue(null) },
@@ -166,6 +168,7 @@ describe('WorkOrdersService manual preparation', () => {
       operationalAuditLog: { create: jest.fn().mockResolvedValue({}) },
     };
     const prisma: any = {
+        fleetBorrowing: {findMany:jest.fn().mockResolvedValue([])}, fleetTransfer: {findMany:jest.fn().mockResolvedValue([])},
       driverManagementUnit: { findUnique: jest.fn().mockResolvedValue({ id: 1, code: 'XN_KM', name: 'XN KM', level: 'OWNER', status: 'ACTIVE', complexCode: 'KOUN_MOM' }) },
       driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([{ id: 1, managementUnitId: 1, complexCode: 'KOUN_MOM', isManagerProjection: false }]) },
       catalogItem: {
@@ -213,6 +216,7 @@ describe('WorkOrdersService manual preparation', () => {
 
   it('rejects and rolls back when the selected vehicle belongs to another unit', async () => {
     const tx: any = {
+        fleetBorrowing: {findMany:jest.fn().mockResolvedValue([])}, fleetTransfer: {findMany:jest.fn().mockResolvedValue([])},
       $queryRaw: jest.fn().mockResolvedValue([]),
       driverManagementUnit: { findMany: jest.fn().mockResolvedValue([{ id: 1 }]) },
       agriculturalImplement: { findUnique: jest.fn().mockResolvedValue(null) },
@@ -229,6 +233,7 @@ describe('WorkOrdersService manual preparation', () => {
       dispatchOrder: { create: jest.fn() },
     };
     const prisma: any = {
+        fleetBorrowing: {findMany:jest.fn().mockResolvedValue([])}, fleetTransfer: {findMany:jest.fn().mockResolvedValue([])},
       driverManagementUnit: { findUnique: jest.fn().mockResolvedValue({ id: 1, code: 'XN_KM', name: 'XN KM', level: 'OWNER', status: 'ACTIVE', complexCode: 'KOUN_MOM' }) },
       driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([{ id: 1, managementUnitId: 1, complexCode: 'KOUN_MOM', isManagerProjection: false }]) },
       catalogItem: {
@@ -262,7 +267,7 @@ describe('WorkOrdersService manual preparation', () => {
       vehicleId: 9,
       action: WorkOrderPreparationAction.ISSUE,
     }, { id: 5, role: Role.FARM_MANAGER, unit: Unit.KOUN_MOM })).rejects.toMatchObject({
-      response: expect.objectContaining({ code: 'VEHICLE_SCOPE_MISMATCH' }),
+      response: expect.objectContaining({ code: 'BORROWING_RESOURCE_UNAVAILABLE' }),
     });
 
     expect(tx.dispatchOrder.create).not.toHaveBeenCalled();

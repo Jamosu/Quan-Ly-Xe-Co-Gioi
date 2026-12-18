@@ -1,0 +1,1 @@
+ALTER TABLE `employees` ADD COLUMN `isTeamLeader` BOOLEAN NOT NULL DEFAULT false;

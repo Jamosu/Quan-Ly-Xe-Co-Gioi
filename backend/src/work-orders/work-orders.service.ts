@@ -1,3 +1,11 @@
+import { assertBorrowingResourceUse, borrowingResourceScope, lockBorrowingAsset } from '../common/utils/fleet-borrowing';
+import { DispatchListDto } from './dto/dispatch-list.dto';
+import { BatchWorkOrderRowDto } from './dto/prepare-batch.dto';
+import { requireActiveComplex } from '../common/utils/active-complex';
+import { schedulingPolicyForUnit } from '../common/utils/scheduling-policy';
+import { isUnitDispatch } from '../common/utils/application-access';
+import { dailyReportSnapshot } from './daily-report-snapshot';
+import { backendDispatchScope } from '../common/utils/backend-application';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
 import { mkdir, readFile, writeFile } from 'fs/promises';
@@ -17,7 +25,6 @@ import {
   DriverShiftStatus,
   EquipmentUsageMode,
   EvidenceLocationStatus,
-  ImplementStatus,
   JourneyLegStatus,
   JourneyLegType,
   Prisma,
@@ -25,7 +32,6 @@ import {
   Role,
   RouteType,
   TransportStatus,
-  TechnicalCondition,
   VehicleStatus,
   WorkAcceptanceStatus,
   WorkAssignmentMode,
@@ -42,7 +48,7 @@ import {
   VehicleOperationalDomain,
 } from '@prisma/client';
 import { AvailabilityService } from '../availability/availability.service';
-import { OperationalActor, assertOperationalAccess, scopedUnit } from '../common/utils/operational-access';
+import { OperationalActor, assertOperationalAccess, scopedUnit, hasGlobalOperationalAccess } from '../common/utils/operational-access';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AssignWorkOrderDto,
@@ -73,7 +79,8 @@ import { isLiquidatedAssignedUnit, operationalVehicleWhere } from '../common/uti
 import { assertManagementUnitAccess, resourceManagementUnitIds, scopedManagementUnitIds } from '../common/utils/management-scope';
 
 const aggregateInclude = {
-  dispatchOrder: { include: { originLocation: true, destinationLocation: true, implement: true, productionOrder: { include: { plan: true, planItem: true } } } },
+  createdBy: { select: { id: true, fullName: true } },
+  dispatchOrder: { include: { originLocation: true, destinationLocation: true, vehicle: true, driver: { select: { id: true, code: true, fullName: true } }, implement: true, productionOrder: { include: { plan: true, planItem: true } } } },
   transportOrder: { include: { originLocation: true, destinationLocation: true, returnOriginLocation: true, returnDestinationLocation: true, trailer: true, items: true } },
   internalFeedTrip: { include: { material: true } },
   vehicleAssignments: { include: { vehicle: { include: { homeDepot: true } }, assignedBy: { select: { id: true, fullName: true } } }, orderBy: { createdAt: 'asc' } },
@@ -95,6 +102,13 @@ const aggregateInclude = {
 } satisfies Prisma.OperationalWorkOrderInclude;
 
 const managerListInclude = {
+  createdBy: { select: { id: true, fullName: true } },
+  managementUnit: { select: { id: true, name: true, code: true } },
+  dailyReports: { include: { submittedBy: { select: { id: true, fullName: true } } }, orderBy: { reportDate: 'asc' } },
+  dispatchOrder: { include: { vehicle: true, driver: { select: { id: true, code: true, fullName: true } }, implement: true } },
+  transportOrder: { select: { id: true, code: true, origin: true, destination: true, status: true, routeType: true } },
+  vehicleAssignments: { include: { vehicle: { select: { code: true, name: true, plate: true } } }, orderBy: { createdAt: 'asc' } },
+  driverAssignments: { include: { driver: { select: { user: { select: { code: true, fullName: true } } } } }, orderBy: { createdAt: 'asc' } },
   dailyDispatchOrders: {
     include: {
       dailyReport: { include: { submittedBy: { select: { id: true, fullName: true } } } },
@@ -169,10 +183,14 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async preparationContext(dto: PreparationContextDto, actor: OperationalActor) {
     this.assertDispatcher(actor);
     await assertManagementUnitAccess(this.prisma, actor, dto.managementUnitId);
+    if (isUnitDispatch(actor) && dto.category !== WorkOrderCategory.UNIT_DISPATCH) throw new ForbiddenException('Chọn luồng điều phối theo hạng mục.');
+    if (dto.category === WorkOrderCategory.UNIT_DISPATCH) await this.resolveDispatchUnit(dto, actor);
     const managementUnitIds = await resourceManagementUnitIds(this.prisma, dto.managementUnitId);
-    const unit = scopedUnit(actor, dto.unit) ?? dto.unit;
+    const borrowingVehicleScope = await borrowingResourceScope(this.prisma, 'VEHICLE', managementUnitIds, dto.startAt, dto.endAt);
+    const borrowingImplementScope = await borrowingResourceScope(this.prisma, 'IMPLEMENT', managementUnitIds, dto.startAt, dto.endAt);
+    const unit = dto.category === WorkOrderCategory.UNIT_DISPATCH ? dto.unit : scopedUnit(actor, dto.unit) ?? dto.unit;
     this.assertConcreteDispatchScope(unit, dto.complexCode);
-    const domain: Record<WorkOrderCategory, VehicleOperationalDomain> = {
+    const domain: Partial<Record<WorkOrderCategory, VehicleOperationalDomain>> = {
       [WorkOrderCategory.AGRICULTURE]: VehicleOperationalDomain.AGRICULTURE,
       [WorkOrderCategory.CONSTRUCTION]: VehicleOperationalDomain.CONSTRUCTION,
       [WorkOrderCategory.TRANSPORT]: VehicleOperationalDomain.TRANSPORT,
@@ -196,13 +214,11 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       ) {
         throw new ConflictException({ code: 'VEHICLE_NOT_OPERATIONAL', message: 'Xe đã tạm dừng, loại biên hoặc thanh lý không được phân công.' });
       }
-      if (!selectedVehicle.managementUnitId || !managementUnitIds.includes(selectedVehicle.managementUnitId)) {
-        throw new ConflictException({ code: 'VEHICLE_SCOPE_MISMATCH', message: 'Xe không thuộc khu vực quản lý đã chọn.' });
-      }
+      await assertBorrowingResourceUse(this.prisma, 'VEHICLE', selectedVehicle, managementUnitIds, dto.startAt, dto.endAt);
       if (selectedVehicle.unit !== unit || selectedVehicle.complexCode !== dto.complexCode) {
         throw new BadRequestException('Xe đã chọn không thuộc Khu liên hợp/đơn vị đang lập lệnh.');
       }
-      if (!selectedVehicle.vehicleType?.active || !selectedVehicle.vehicleType.isAssignable || selectedVehicle.vehicleType.operationalDomain !== domain[dto.category]) {
+      if (!selectedVehicle.vehicleType?.active || !selectedVehicle.vehicleType.isAssignable || (domain[dto.category] && selectedVehicle.vehicleType.operationalDomain !== domain[dto.category])) {
         throw new BadRequestException('Xe đã chọn không phù hợp nhóm công việc.');
       }
     }
@@ -216,11 +232,11 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       excludeWorkOrderId: dto.excludeWorkOrderId,
     }, actor);
     const driverIds = availability.drivers.map((item) => item.id);
-    const targetUnit = unit || (dto.complexCode ? (dto.complexCode as Unit) : undefined);
+    const targetUnit = unit || dto.complexCode;
     const [vehicles, drivers, implementsList, excludedWorkOrder] = await Promise.all([
       this.prisma.vehicle.findMany({
         where: {
-          managementUnitId: { in: managementUnitIds },
+          ...borrowingVehicleScope,
           ...operationalVehicleWhere,
           ...(targetUnit && targetUnit !== Unit.TOAN_KLH ? { unit: targetUnit, complexCode: dto.complexCode } : { complexCode: dto.complexCode }),
           // Chỉ trả xe đúng miền vận hành của loại lệnh đang phân công.
@@ -260,7 +276,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       }),
       this.prisma.agriculturalImplement.findMany({
         where: {
-          managementUnitId: { in: managementUnitIds },
+          ...borrowingImplementScope,
           ...(targetUnit && targetUnit !== Unit.TOAN_KLH ? { unit: targetUnit } : {}),
           usageMode: EquipmentUsageMode.ATTACHABLE,
           compatibleVehicleTypes: {
@@ -337,13 +353,14 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       const isRepair =
         vehicle.status === VehicleStatus.SUA_CHUA ||
         vehicle.status === VehicleStatus.BAO_DUONG ||
+        vehicle.status === VehicleStatus.DANG_XU_LY_XUONG ||
         /REPAIR|MAINTENANCE|BẢO DƯỠNG|SỬA CHỮA/i.test(reasons);
       if (!isRepair) return 1; // bận do đang lái / bận lệnh / đang thi công
       return 2; // sửa chữa / bảo dưỡng
     };
 
     const sortedVehicles = vehicles
-      .filter((vehicle) => vehicle.vehicleType?.operationalDomain === domain[dto.category] && !duplicateVehicleCodes.has(vehicle.code))
+      .filter((vehicle) => (!domain[dto.category] || vehicle.vehicleType?.operationalDomain === domain[dto.category]) && !duplicateVehicleCodes.has(vehicle.code))
       .map((vehicle) => {
         const resourceAvailability = vehicleAvailability.get(vehicle.id);
         const reasons = availabilityReasons(resourceAvailability);
@@ -360,6 +377,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
 
     const sortedDrivers = drivers
       .map((driver) => {
+        const { passwordHash, ...safeDriver } = driver;
         const assigned = driver.driverProfile?.vehicleAssignments ?? [];
         const profilePrimaries = assigned
           .filter((a: any) => a.type === 'PRIMARY' && a.vehicle)
@@ -381,7 +399,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
         });
 
         return {
-          ...driver,
+          ...safeDriver,
           availability: driverAvailability.get(driver.id),
           selection: selection(availabilityReasons(driverAvailability.get(driver.id))),
           primaryVehicles,
@@ -399,9 +417,9 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
     const implementsWithSelection = implementsList.map((item) => {
       const reasons: Array<{ code: string; message: string }> = [];
       if (item.usageMode !== EquipmentUsageMode.ATTACHABLE) reasons.push({ code: 'IMPLEMENT_NOT_ATTACHABLE', message: 'Thiết bị không thuộc nhóm phụ kiện gắn kèm.' });
-      if (item.technicalCondition !== TechnicalCondition.GOOD) reasons.push({ code: 'IMPLEMENT_NOT_SERVICEABLE', message: 'Thiết bị không đạt điều kiện kỹ thuật.' });
-      const attachedToSelectedVehicle = item.status === ImplementStatus.ATTACHED && item.currentVehicleId === selectedVehicle?.id;
-      if (!(item.status === ImplementStatus.IN_DEPOT && item.currentVehicleId === null) && !attachedToSelectedVehicle) {
+      if (item.status !== VehicleStatus.CHO_PHAN_CONG && item.status !== VehicleStatus.HOAT_DONG) reasons.push({ code: 'IMPLEMENT_NOT_SERVICEABLE', message: 'Thiết bị không đạt điều kiện kỹ thuật.' });
+      const attachedToSelectedVehicle = item.currentVehicleId != null && item.currentVehicleId === selectedVehicle?.id;
+      if (item.currentVehicleId != null && !attachedToSelectedVehicle) {
         reasons.push({ code: 'IMPLEMENT_NOT_AVAILABLE', message: 'Thiết bị đang gắn trên xe khác hoặc không ở trong kho.' });
       }
       if (busyImplementIds.has(item.id)) reasons.push({ code: 'IMPLEMENT_TIME_CONFLICT', message: 'Thiết bị đã được sử dụng trong một lệnh trùng thời gian.' });
@@ -425,7 +443,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async findAll(status: string | undefined, type: string | undefined, actor: OperationalActor) {
+  async findAll(status: string | undefined, type: string | undefined, actor: OperationalActor, filters: DispatchListDto = {}) {
     const where: Prisma.OperationalWorkOrderWhereInput = {};
     if (status && Object.values(WorkOrderStatus).includes(status as WorkOrderStatus)) where.status = status as WorkOrderStatus;
     if (type && Object.values(WorkOrderType).includes(type as WorkOrderType)) where.type = type as WorkOrderType;
@@ -451,14 +469,51 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       const managementUnitIds = await scopedManagementUnitIds(this.prisma, actor);
       if (managementUnitIds) where.managementUnitId = { in: managementUnitIds };
     }
+    if (filters.managementUnitId) {
+      await assertManagementUnitAccess(this.prisma, actor, filters.managementUnitId);
+      const requestedIds = await resourceManagementUnitIds(this.prisma, filters.managementUnitId);
+      const allowed = await scopedManagementUnitIds(this.prisma, actor);
+      where.managementUnitId = { in: allowed ? requestedIds.filter(id => allowed.includes(id)) : requestedIds };
+    }
+    if (filters.complexCode && filters.complexCode !== 'ALL') where.complexCode = filters.complexCode;
+    if (filters.jobGroupId) where.jobGroupId = filters.jobGroupId === 'UNMAPPED' ? null : filters.jobGroupId;
+    if (filters.search?.trim()) where.AND = [{ OR: [{ jobName: { contains: filters.search.trim() } }, { jobCode: { contains: filters.search.trim() } }, { dispatchOrder: { code: { contains: filters.search.trim() } } }] }];
+    const cells: Prisma.OperationalWorkOrderWhereInput[] = [];
+    if (filters.unitName?.trim()) cells.push({ managementUnit: { is: { OR: [{ name: { contains: filters.unitName.trim() } }, { code: { contains: filters.unitName.trim() } }] } } });
+    for (const [field, value] of [['code', filters.equipmentCode], ['name', filters.equipmentName]] as const) if (value?.trim()) cells.push({ OR: [{ vehicleAssignments: { some: { status: { in: ['ASSIGNED', 'ACCEPTED', 'COMPLETED'] }, vehicle: { [field]: { contains: value.trim() } } } } }, { dispatchOrder: { vehicle: { [field]: { contains: value.trim() } } } }, { categoryDetails: { path: `$.importedSheet.values.${field === 'code' ? 'equipmentCode' : 'equipmentName'}`, string_contains: value.trim() } }] });
+    if (filters.operatorName?.trim()) cells.push({ OR: [{ driverAssignments: { some: { status: { in: ['ASSIGNED', 'ACCEPTED', 'COMPLETED'] }, driver: { user: { fullName: { contains: filters.operatorName.trim() } } } } } }, { dispatchOrder: { driver: { fullName: { contains: filters.operatorName.trim() } } } }, { categoryDetails: { path: '$.importedSheet.values.operatorName', string_contains: filters.operatorName.trim() } }] });
+    if (filters.teamLeaderName?.trim()) cells.push({ categoryDetails: { path: '$.dispatchSheet.teamLeaderName', string_contains: filters.teamLeaderName.trim() } });
+    if (filters.workLocation?.trim()) cells.push({ workLocationText: { contains: filters.workLocation.trim() } });
+    if (filters.jobCode?.trim()) cells.push({ jobCode: { contains: filters.jobCode.trim() } });
+    if (filters.jobName?.trim()) cells.push({ jobName: { contains: filters.jobName.trim() } });
+    if (cells.length) where.AND = [...(Array.isArray(where.AND) ? where.AND : []), ...cells];
+    if (filters.from && filters.to && filters.from > filters.to) throw new BadRequestException('Từ ngày phải trước hoặc bằng đến ngày.');
+    const plannedWindow: Prisma.OperationalWorkOrderWhereInput = {};
+    if (filters.from) plannedWindow.plannedEndAt = { gt: new Date(`${filters.from}T00:00:00+07:00`) };
+    if (filters.to) plannedWindow.plannedStartAt = { lt: new Date(new Date(`${filters.to}T00:00:00+07:00`).getTime() + 86400000) };
+    if (filters.regionCode && filters.regionCode !== 'ALL') {
+      const units = await this.prisma.driverManagementUnit.findMany({ where: { OR: [{ vehicles: { some: { regionCode: filters.regionCode } } }, { children: { some: { vehicles: { some: { regionCode: filters.regionCode } } } } }] }, select: { id: true } });
+      const allowed = await scopedManagementUnitIds(this.prisma, actor);
+      const previous = where.managementUnitId as { in?: number[] } | undefined;
+      where.managementUnitId = { in: units.map(u => u.id).filter(id => (!allowed || allowed.includes(id)) && (!previous?.in || previous.in.includes(id))) };
+    }
+    const dispatchDates: Prisma.DispatchOrderWhereInput[] = [];
+    if (filters.from) dispatchDates.push({ OR: [{ scheduledEndAt: { gt: new Date(`${filters.from}T00:00:00+07:00`) } }, { scheduledEndAt: null, plannedEndTime: { gt: new Date(`${filters.from}T00:00:00+07:00`) } }] });
+    if (filters.to) dispatchDates.push({ OR: [{ scheduledStartAt: { lt: new Date(new Date(`${filters.to}T00:00:00+07:00`).getTime() + 86400000) } }, { scheduledStartAt: null, departureTime: { lt: new Date(new Date(`${filters.to}T00:00:00+07:00`).getTime() + 86400000) } }] });
+    if (dispatchDates.length) where.AND = [...(Array.isArray(where.AND) ? where.AND : []), { OR: [plannedWindow, { dailyDispatchOrders: { some: { AND: dispatchDates } } }] }];
+    const paged = filters.page !== undefined || filters.limit !== undefined;
+    const page = filters.page ?? 1, limit = filters.limit ?? 25;
+    const total = paged ? await this.prisma.operationalWorkOrder.count({ where }) : 0;
+    const reportDates = { ...(filters.from ? { gte: new Date(`${filters.from}T00:00:00Z`) } : {}), ...(filters.to ? { lte: new Date(`${filters.to}T00:00:00Z`) } : {}) };
     const items = await this.prisma.operationalWorkOrder.findMany({
+      ...(paged ? { skip: (page - 1) * limit, take: limit } : {}),
       where,
-      include: actor.role === Role.DRIVER ? aggregateInclude : managerListInclude,
+      include: actor.role === Role.DRIVER ? aggregateInclude : { ...managerListInclude, dailyReports: { ...managerListInclude.dailyReports, ...(filters.from || filters.to ? { where: { reportDate: reportDates } } : {}) }, dailyDispatchOrders: { ...managerListInclude.dailyDispatchOrders, ...(dispatchDates.length ? { where: { AND: dispatchDates } } : {}) } },
       orderBy: [{ plannedStartAt: 'asc' }, { id: 'asc' }],
     });
     const now = new Date();
     const enrichedItems = items.map((item) => ({ ...item, driverDelay: buildDriverDelayAlert(item, now) }));
-    return { items: enrichedItems, pagination: { total: items.length, page: 1, limit: items.length, totalPages: 1 } };
+    return { items: enrichedItems, pagination: { total: paged ? total : items.length, page, limit: paged ? limit : items.length, totalPages: paged ? Math.ceil(total / limit) : 1 } };
   }
 
   async findOne(id: number, actor: OperationalActor) {
@@ -511,12 +566,60 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
     return { order, driverActivity, workSession: session, openBreak, openPause, dailyProgress: order.dailyProgress, currentDispatch, allowedActions, version: order.version };
   }
 
-  async createManual(dto: PrepareWorkOrderDto, actor: OperationalActor) {
+  async createManualBatch(rows: BatchWorkOrderRowDto[], actor: OperationalActor) {
+    this.assertDispatcher(actor);
+    if (!isUnitDispatch(actor) || rows.some(row => row.category !== WorkOrderCategory.UNIT_DISPATCH)) throw new ForbiddenException('Bảng lập lệnh dành cho phần mềm Điều phối.');
+    const keys = rows.map(row => row.clientRequestId);
+    if (!rows.length || rows.length > 50 || keys.some(key => typeof key !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key))) throw new BadRequestException('Bảng cần 1–50 dòng và mã gửi UUID hợp lệ cho từng dòng.');
+    if (new Set(keys).size !== rows.length) throw new BadRequestException('Mỗi dòng phải có mã gửi riêng.');
+    const hashes = rows.map(row => createHash('sha256').update(JSON.stringify(row, (_key, value) => value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value)).digest('hex'));
+    const existing = async () => {
+      const orders = await this.prisma.operationalWorkOrder.findMany({ where: { clientRequestId: { in: keys } }, include: aggregateInclude });
+      if (!orders.length) return null;
+      if (orders.length !== rows.length) throw new ConflictException('Một phần mã gửi đã được sử dụng. Kiểm tra danh sách lệnh trước khi lập lại.');
+      const sorted = keys.map(key => orders.find(order => order.clientRequestId === key)!);
+      for (const [index, order] of sorted.entries()) {
+        if (order.createdById !== actor.id || (order.categoryDetails as Record<string, unknown>)?.clientRequestHash !== hashes[index]) throw new ConflictException('Mã gửi đã được dùng với nội dung khác.');
+        if (order.managementUnitId) await assertManagementUnitAccess(this.prisma, actor, order.managementUnitId);
+      }
+      return sorted;
+    };
+    const previous = await existing();
+    if (previous) return { items: previous };
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index];
+      if (row.action !== WorkOrderPreparationAction.ISSUE) continue;
+      if (rows.slice(0, index).some(other => other.action === WorkOrderPreparationAction.ISSUE && row.plannedStartAt < other.plannedEndAt && row.plannedEndAt > other.plannedStartAt && ((row.vehicleId && row.vehicleId === other.vehicleId) || (row.driverId && row.driverId === other.driverId) || (row.implementId && row.implementId === other.implementId)))) throw new ConflictException(`Dòng ${index + 1}: xe, người thực hiện hoặc thiết bị trùng lịch với dòng phía trên.`);
+    }
+    try {
+      const items = await this.prisma.$transaction(async tx => {
+        const result = [];
+        for (const [index, row] of rows.entries()) {
+          try { result.push(await this.createManual(row, actor, tx, hashes[index])); }
+          catch (error) {
+            if (error instanceof BadRequestException || error instanceof ConflictException || error instanceof ForbiddenException) throw new (error.constructor as typeof BadRequestException)(`Dòng ${index + 1}: ${error.message}`);
+            throw error;
+          }
+        }
+        return result;
+      }, { timeout: 120000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+      return { items };
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const retried = await existing();
+        if (retried) return { items: retried };
+      }
+      throw error;
+    }
+  }
+
+  async createManual(dto: PrepareWorkOrderDto, actor: OperationalActor, transaction?: Tx, requestHash?: string) {
     this.assertDispatcher(actor);
     const requestedBreakMinutes = dto.breakDurationMinutes ?? 0;
     const requestedWorkMinutes = dto.workDurationMinutes ?? Math.max(1, this.minutes(dto.plannedStartAt, dto.plannedEndAt) - requestedBreakMinutes);
     dto.plannedEndAt = calculateScheduledEnd(dto.plannedStartAt, requestedWorkMinutes, requestedBreakMinutes);
     await this.validatePreparation(dto, actor);
+    await this.captureDispatchSheet(dto);
 
     const issue = dto.action === WorkOrderPreparationAction.ISSUE;
     if (issue && !dto.vehicleId) throw new BadRequestException('Phát hành lệnh phải chọn xe thực hiện.');
@@ -524,7 +627,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Giao cứng phải chọn tài xế.');
     }
     const type = dto.category === WorkOrderCategory.TRANSPORT ? WorkOrderType.TRANSPORT : WorkOrderType.DISPATCH;
-    const prefix = dto.category === WorkOrderCategory.AGRICULTURE ? 'LDX-NN' : dto.category === WorkOrderCategory.CONSTRUCTION ? 'LDX-CT' : 'LVC-NB';
+    const prefix = dto.category === WorkOrderCategory.UNIT_DISPATCH ? 'LDX' : dto.category === WorkOrderCategory.AGRICULTURE ? 'LDX-NN' : dto.category === WorkOrderCategory.CONSTRUCTION ? 'LDX-CT' : 'LVC-NB';
     const code = `${prefix}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
     const workStatus = !issue
       ? WorkOrderStatus.DRAFT
@@ -532,8 +635,8 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
         ? WorkOrderStatus.OPEN_FOR_CLAIM
         : WorkOrderStatus.ASSIGNED;
 
-    return this.prisma.$transaction(async (tx) => {
-      const policy = await tx.schedulingPolicy?.findUnique?.({ where: { unit: dto.unit } });
+    const create = async (tx: Tx) => {
+      const policy = await schedulingPolicyForUnit(tx, dto.unit);
       const acceptGraceMinutes = policy?.acceptGraceMinutes ?? 15;
       const reportOpenBeforeMinutes = policy?.reportOpenBeforeMinutes ?? 60;
       const reportGraceMinutes = policy?.reportGraceMinutes ?? 15;
@@ -549,6 +652,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
         await this.availability.assertResourcesAvailable({
           startAt: dto.plannedStartAt,
           endAt: dto.plannedEndAt,
+          managementUnitId: dto.managementUnitId,
           unit: dto.unit,
           vehicleId: dto.vehicleId,
           driverId: dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId : undefined,
@@ -570,10 +674,10 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
             originLocationId: dto.originLocationId,
             destinationLocationId: dto.destinationLocationId ?? dto.workLocationId,
             sourceType: DispatchSourceType.MANUAL,
-            operationDomain: dto.category === WorkOrderCategory.CONSTRUCTION ? 'CONSTRUCTION' : 'AGRICULTURE',
+            operationDomain: dto.category === WorkOrderCategory.UNIT_DISPATCH ? null : dto.category === WorkOrderCategory.CONSTRUCTION ? 'CONSTRUCTION' : 'AGRICULTURE',
             implementId: dto.implementId,
-            vehicleId: issue ? dto.vehicleId : undefined,
-            driverId: issue && dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId : undefined,
+            vehicleId: issue || dto.category === WorkOrderCategory.UNIT_DISPATCH ? dto.vehicleId : undefined,
+            driverId: (issue || dto.category === WorkOrderCategory.UNIT_DISPATCH) && dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId : undefined,
             departureTime: dto.plannedStartAt,
             plannedEndTime: dto.plannedEndAt,
             scheduledStartAt: dto.plannedStartAt,
@@ -606,8 +710,8 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
             destination: dto.destination,
             originLocationId: dto.originLocationId,
             destinationLocationId: dto.destinationLocationId ?? dto.workLocationId,
-            vehicleId: issue ? dto.vehicleId : undefined,
-            driverId: issue && dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId : undefined,
+            vehicleId: issue || dto.category === WorkOrderCategory.UNIT_DISPATCH ? dto.vehicleId : undefined,
+            driverId: (issue || dto.category === WorkOrderCategory.UNIT_DISPATCH) && dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId : undefined,
             trailerId: dto.implementId,
             departureTime: dto.plannedStartAt,
             plannedEndTime: dto.plannedEndAt,
@@ -631,6 +735,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
 
       const workOrder = await tx.operationalWorkOrder.create({
         data: {
+          clientRequestId: requestHash ? dto.clientRequestId : undefined,
           managementUnitId: dto.managementUnitId,
           type,
           unit: dto.unit,
@@ -651,7 +756,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
           workLocationNotes: dto.workLocationNotes,
           workLat: dto.workLat,
           workLng: dto.workLng,
-          jobCode: dto.jobCode,
+          jobCode: dto.jobCode, jobGroupId: dto.jobGroupId, jobGroupName: dto.jobGroupName, catalogJobId: dto.category === WorkOrderCategory.UNIT_DISPATCH ? dto.catalogJobId ?? null : undefined,
           jobName: dto.jobName,
           jobDescription: dto.jobDescription,
           shift: dto.shift,
@@ -661,7 +766,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
           expectedCompletedAt: dto.expectedCompletedAt,
           requestedVehicleTypeId: dto.requestedVehicleTypeId,
           requestedVehicleCount: dto.requestedVehicleCount ?? 1,
-          categoryDetails: dto.categoryDetails as Prisma.InputJsonValue | undefined,
+          categoryDetails: requestHash ? { ...dto.categoryDetails, clientRequestHash: requestHash } as Prisma.InputJsonValue : dto.categoryDetails as Prisma.InputJsonValue | undefined,
           notes: dto.notes,
           dispatchOrderId,
           transportOrderId,
@@ -685,7 +790,8 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       await this.event(tx, workOrder.id, actor.id, issue ? 'CREATE_AND_ISSUE_MANUAL' : 'CREATE_MANUAL_DRAFT', undefined, workStatus, undefined, { code, category: dto.category, assignmentMode: dto.assignmentMode });
       await tx.operationalAuditLog.create({ data: { entityType: OperationalEntityType.WORK_ORDER, entityId: workOrder.id, actorId: actor.id, action: issue ? 'CREATE_AND_ISSUE_MANUAL' : 'CREATE_MANUAL_DRAFT', newValue: { code, category: dto.category, status: workStatus, sourceType: DispatchSourceType.MANUAL } } });
       return tx.operationalWorkOrder.findUniqueOrThrow({ where: { id: workOrder.id }, include: aggregateInclude });
-    });
+    };
+    return transaction ? create(transaction) : this.prisma.$transaction(create, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   async prepare(id: number, dto: PrepareWorkOrderDto, actor: OperationalActor) {
@@ -694,16 +800,18 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
     const requestedWorkMinutes = dto.workDurationMinutes ?? Math.max(1, this.minutes(dto.plannedStartAt, dto.plannedEndAt) - requestedBreakMinutes);
     dto.plannedEndAt = calculateScheduledEnd(dto.plannedStartAt, requestedWorkMinutes, requestedBreakMinutes);
     const current = await this.findOne(id, actor);
+    await this.captureDispatchSheet(dto, current);
     if (!new Set<WorkOrderStatus>([WorkOrderStatus.DRAFT, WorkOrderStatus.PENDING_APPROVAL, WorkOrderStatus.APPROVED, WorkOrderStatus.REJECTED, WorkOrderStatus.OPEN_FOR_CLAIM]).has(current.status)) {
       throw new BadRequestException(`Không thể thay đổi nội dung chuẩn bị từ trạng thái ${current.status}.`);
     }
+    if (current.category !== dto.category) throw new BadRequestException('Không chuyển loại dữ liệu của lệnh đã tồn tại.');
     await this.validatePreparation(dto, actor);
     const issue = dto.action === WorkOrderPreparationAction.ISSUE;
     if (issue && !dto.vehicleId) throw new BadRequestException('Phát hành lệnh phải chọn xe thực hiện.');
     if (issue && dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT && !dto.driverId) throw new BadRequestException('Giao cứng phải chọn tài xế.');
     const nextStatus = !issue ? current.status : dto.assignmentMode === WorkAssignmentMode.OPEN_ASSIGNMENT ? WorkOrderStatus.OPEN_FOR_CLAIM : WorkOrderStatus.ASSIGNED;
     return this.prisma.$transaction(async (tx) => {
-      const policy = await tx.schedulingPolicy.findUnique({ where: { unit: dto.unit } });
+      const policy = await schedulingPolicyForUnit(tx, dto.unit);
       const implementIds = this.selectedImplementIds(dto);
       if (dto.vehicleId) await this.lockResourceRows(tx, dto.vehicleId, dto.driverId, implementIds);
       if (dto.driverId) await this.ensureDriverProfile(tx, dto.driverId);
@@ -711,15 +819,15 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
         await this.validateSelectedResources(tx, { ...dto, implementId }, id);
       }
       if (issue && dto.vehicleId) {
-        await this.availability.assertResourcesAvailable({ startAt: dto.plannedStartAt, endAt: dto.plannedEndAt, unit: dto.unit, vehicleId: dto.vehicleId, driverId: dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId : undefined, excludeWorkOrderId: id }, actor);
+        await this.availability.assertResourcesAvailable({ startAt: dto.plannedStartAt, endAt: dto.plannedEndAt, managementUnitId: dto.managementUnitId, unit: dto.unit, vehicleId: dto.vehicleId, driverId: dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId : undefined, excludeWorkOrderId: id }, actor);
       }
       const legacyStatus = dto.assignmentMode === WorkAssignmentMode.OPEN_ASSIGNMENT ? 'APPROVED' : 'ASSIGNED';
       if (current.dispatchOrderId) {
-        await tx.dispatchOrder.update({ where: { id: current.dispatchOrderId }, data: { unit: dto.unit, purpose: dto.jobName, origin: dto.origin, destination: dto.destination, originLocationId: dto.originLocationId, destinationLocationId: dto.destinationLocationId ?? dto.workLocationId, operationDomain: dto.category === WorkOrderCategory.CONSTRUCTION ? 'CONSTRUCTION' : 'AGRICULTURE', implementId: dto.implementId, departureTime: dto.plannedStartAt, plannedEndTime: dto.plannedEndAt, scheduledStartAt: dto.plannedStartAt, scheduledEndAt: dto.plannedEndAt, workDurationMinutes: requestedWorkMinutes, breakDurationMinutes: requestedBreakMinutes, acceptGraceMinutes: policy?.acceptGraceMinutes ?? 15, reportOpenAt: new Date(dto.plannedEndAt.getTime() - (policy?.reportOpenBeforeMinutes ?? 60) * 60_000), reportDeadlineAt: new Date(dto.plannedEndAt.getTime() + (policy?.reportGraceMinutes ?? 15) * 60_000), notes: dto.notes, ...(issue ? { vehicleId: dto.vehicleId, driverId: dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId : null, status: legacyStatus as DispatchStatus, assignedById: actor.id, assignedAt: new Date() } : {}) } });
+        await tx.dispatchOrder.update({ where: { id: current.dispatchOrderId }, data: { unit: dto.unit, purpose: dto.jobName, origin: dto.origin, destination: dto.destination, originLocationId: dto.originLocationId, destinationLocationId: dto.destinationLocationId ?? dto.workLocationId, operationDomain: dto.category === WorkOrderCategory.UNIT_DISPATCH ? null : dto.category === WorkOrderCategory.CONSTRUCTION ? 'CONSTRUCTION' : 'AGRICULTURE', implementId: dto.implementId, departureTime: dto.plannedStartAt, plannedEndTime: dto.plannedEndAt, scheduledStartAt: dto.plannedStartAt, scheduledEndAt: dto.plannedEndAt, workDurationMinutes: requestedWorkMinutes, breakDurationMinutes: requestedBreakMinutes, acceptGraceMinutes: policy?.acceptGraceMinutes ?? 15, reportOpenAt: new Date(dto.plannedEndAt.getTime() - (policy?.reportOpenBeforeMinutes ?? 60) * 60_000), reportDeadlineAt: new Date(dto.plannedEndAt.getTime() + (policy?.reportGraceMinutes ?? 15) * 60_000), notes: dto.notes, ...(dto.category === WorkOrderCategory.UNIT_DISPATCH ? { vehicleId: dto.vehicleId ?? null, driverId: dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId ?? null : null } : {}), ...(issue ? { vehicleId: dto.vehicleId, driverId: dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId : null, status: legacyStatus as DispatchStatus, assignedById: actor.id, assignedAt: new Date() } : {}) } });
       }
       if (current.transportOrderId) {
         const details = dto.categoryDetails ?? {};
-        await tx.transportOrder.update({ where: { id: current.transportOrderId }, data: { unit: dto.unit, cargoType: typeof details.cargoType === 'string' ? details.cargoType : dto.jobName, tonnage: dto.targetQuantity ?? 0, origin: dto.origin, destination: dto.destination, originLocationId: dto.originLocationId, destinationLocationId: dto.destinationLocationId ?? dto.workLocationId, trailerId: dto.implementId, departureTime: dto.plannedStartAt, plannedEndTime: dto.plannedEndAt, distanceKm: typeof details.distanceKm === 'number' ? details.distanceKm : 0, notes: dto.notes, ...(issue ? { vehicleId: dto.vehicleId, driverId: dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId : null, status: legacyStatus as TransportStatus, assignedAt: new Date() } : {}) } });
+        await tx.transportOrder.update({ where: { id: current.transportOrderId }, data: { unit: dto.unit, cargoType: typeof details.cargoType === 'string' ? details.cargoType : dto.jobName, tonnage: dto.targetQuantity ?? 0, origin: dto.origin, destination: dto.destination, originLocationId: dto.originLocationId, destinationLocationId: dto.destinationLocationId ?? dto.workLocationId, trailerId: dto.implementId, departureTime: dto.plannedStartAt, plannedEndTime: dto.plannedEndAt, distanceKm: typeof details.distanceKm === 'number' ? details.distanceKm : 0, notes: dto.notes, ...(dto.category === WorkOrderCategory.UNIT_DISPATCH ? { vehicleId: dto.vehicleId ?? null, driverId: dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId ?? null : null } : {}), ...(issue ? { vehicleId: dto.vehicleId, driverId: dto.assignmentMode === WorkAssignmentMode.FIXED_ASSIGNMENT ? dto.driverId : null, status: legacyStatus as TransportStatus, assignedAt: new Date() } : {}) } });
       }
       if (issue) {
         await tx.workVehicleAssignment.updateMany({ where: { workOrderId: id, status: { in: [WorkAssignmentStatus.ASSIGNED, WorkAssignmentStatus.ACCEPTED] } }, data: { status: WorkAssignmentStatus.REASSIGNED, endAt: new Date(), reason: 'Cập nhật tại bước chuẩn bị lệnh' } });
@@ -730,13 +838,18 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
           await tx.driverKpiEvent.create({ data: { driverId: dto.driverId, workOrderId: id, type: DriverKpiEventType.ASSIGNED, payload: { source: current.sourceType } } });
         }
       }
-      await tx.operationalWorkOrder.update({ where: { id }, data: { managementUnitId: dto.managementUnitId, unit: dto.unit, category: dto.category, assignmentMode: dto.assignmentMode, status: nextStatus, plannedStartAt: dto.plannedStartAt, plannedEndAt: dto.plannedEndAt, expectedCompletedAt: dto.expectedCompletedAt, complexCode: dto.complexCode, complexName: dto.complexName, enterpriseCode: dto.enterpriseCode, enterpriseName: dto.enterpriseName, farmCode: dto.farmCode, farmName: dto.farmName, workLocationId: dto.workLocationId, workLocationText: dto.workLocationText, workLocationNotes: dto.workLocationNotes, workLat: dto.workLat, workLng: dto.workLng, jobCode: dto.jobCode, jobName: dto.jobName, jobDescription: dto.jobDescription, shift: dto.shift, priority: dto.priority ?? WorkPriority.NORMAL, targetQuantity: dto.targetQuantity ?? 0, targetUnit: dto.targetUnit, requestedVehicleTypeId: dto.requestedVehicleTypeId, requestedVehicleCount: 1, categoryDetails: dto.categoryDetails as Prisma.InputJsonValue | undefined, notes: dto.notes, ...(issue ? { approvedById: actor.id, approvedAt: new Date() } : {}), version: { increment: 1 } } });
+      await tx.operationalWorkOrder.update({ where: { id }, data: { managementUnitId: dto.managementUnitId, unit: dto.unit, category: dto.category, assignmentMode: dto.assignmentMode, status: nextStatus, plannedStartAt: dto.plannedStartAt, plannedEndAt: dto.plannedEndAt, expectedCompletedAt: dto.expectedCompletedAt, complexCode: dto.complexCode, complexName: dto.complexName, enterpriseCode: dto.enterpriseCode, enterpriseName: dto.enterpriseName, farmCode: dto.farmCode, farmName: dto.farmName, workLocationId: dto.workLocationId, workLocationText: dto.workLocationText, workLocationNotes: dto.workLocationNotes, workLat: dto.workLat, workLng: dto.workLng, jobCode: dto.jobCode, jobGroupId: dto.jobGroupId, jobGroupName: dto.jobGroupName, catalogJobId: dto.category === WorkOrderCategory.UNIT_DISPATCH ? dto.catalogJobId ?? null : undefined, jobName: dto.jobName, jobDescription: dto.jobDescription, shift: dto.shift, priority: dto.priority ?? WorkPriority.NORMAL, targetQuantity: dto.targetQuantity ?? 0, targetUnit: dto.targetUnit, requestedVehicleTypeId: dto.requestedVehicleTypeId, requestedVehicleCount: 1, categoryDetails: dto.category === WorkOrderCategory.UNIT_DISPATCH ? { ...dto.categoryDetails, ...((current.categoryDetails as Record<string, unknown>)?.clientRequestHash ? { clientRequestHash: (current.categoryDetails as Record<string, unknown>).clientRequestHash } : {}) } as Prisma.InputJsonValue : dto.categoryDetails as Prisma.InputJsonValue | undefined, notes: dto.notes, ...(issue ? { approvedById: actor.id, approvedAt: new Date() } : {}), version: { increment: 1 } } });
       await this.event(tx, id, actor.id, issue ? 'PREPARE_AND_ISSUE' : 'UPDATE_PREPARATION', current.status, nextStatus, undefined, { category: dto.category, assignmentMode: dto.assignmentMode, sourceType: current.sourceType });
       return tx.operationalWorkOrder.findUniqueOrThrow({ where: { id }, include: aggregateInclude });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   private async validatePreparation(dto: PrepareWorkOrderDto, actor: OperationalActor) {
+    if (isUnitDispatch(actor) && dto.category !== WorkOrderCategory.UNIT_DISPATCH) throw new ForbiddenException('Lệnh mới phải dùng nhóm hạng mục Điều phối.');
+    if (dto.category === WorkOrderCategory.UNIT_DISPATCH) {
+      await this.validateDispatchPreparation(dto, actor);
+      return;
+    }
     await assertManagementUnitAccess(this.prisma, actor, dto.managementUnitId);
     if (dto.plannedEndAt <= dto.plannedStartAt) throw new BadRequestException('Thời gian kết thúc phải sau thời gian bắt đầu.');
     scopedUnit(actor, dto.unit);
@@ -786,9 +899,9 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
 
   async transitionApproval(id: number, to: WorkOrderStatus, reason: string | undefined, actor: OperationalActor) {
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       this.assertManagementRole(actor, order.type);
-      assertOperationalAccess(actor, order.unit);
+      this.assertOrderComplex(actor, order.unit);
       if (!order.managementUnitId) {
         throw new ConflictException({ code: 'WORK_ORDER_SCOPE_UNRESOLVED', message: 'Lệnh cũ chưa được đối soát khu vực nên không thể phân công.' });
       }
@@ -830,15 +943,15 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Giao cứng phải chọn tài xế.');
     }
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       this.assertManagementRole(actor, order.type);
-      assertOperationalAccess(actor, order.unit);
+      this.assertOrderComplex(actor, order.unit);
       if (!order.managementUnitId) {
         throw new ConflictException({ code: 'WORK_ORDER_SCOPE_UNRESOLVED', message: 'Lệnh cũ chưa được đối soát khu vực nên không thể phân công.' });
       }
       await assertManagementUnitAccess(tx, actor, order.managementUnitId);
-      const managementUnitIds = await resourceManagementUnitIds(tx, order.managementUnitId);
       this.assertVersion(order.version, dto.expectedVersion);
+      const managementUnitIds = await resourceManagementUnitIds(tx, order.managementUnitId);
       const activeReassignment = new Set<WorkOrderStatus>([WorkOrderStatus.DRIVER_ACCEPTED, WorkOrderStatus.IN_PROGRESS]).has(order.status);
       if (activeReassignment && await tx.workExecutionSegment.findFirst({ where: { workOrderId: id, endedAt: null }, select: { id: true } })) {
         throw new BadRequestException('Lệnh còn phiên thực hiện đang mở; phải kết thúc hoặc bàn giao phiên trước khi điều chuyển.');
@@ -851,7 +964,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       await this.lockResourceRows(tx, dto.vehicleId, dto.driverId);
       if (dto.driverId) await this.ensureDriverProfile(tx, dto.driverId);
       const [scopedVehicle, scopedDriver] = await Promise.all([
-        tx.vehicle.findFirst({ where: { id: dto.vehicleId, managementUnitId: { in: managementUnitIds } }, select: { id: true } }),
+        tx.vehicle.findUnique({ where: { id: dto.vehicleId }, select: { id: true, managementUnitId: true } }),
         dto.driverId ? tx.driverManagementAssignment.findFirst({
           where: {
             driverId: dto.driverId,
@@ -867,9 +980,10 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
           select: { id: true },
         }) : null,
       ]);
-      if (!scopedVehicle) throw new ConflictException({ code: 'VEHICLE_SCOPE_MISMATCH', message: 'Xe không thuộc khu vực quản lý của lệnh.' });
+      if (!scopedVehicle) throw new ConflictException('Không tìm thấy xe.');
+      await assertBorrowingResourceUse(tx, 'VEHICLE', scopedVehicle, managementUnitIds, startAt, endAt);
       if (dto.driverId && !scopedDriver) throw new ConflictException({ code: 'DRIVER_SCOPE_MISMATCH', message: 'Tài xế không thuộc khu vực quản lý của lệnh.' });
-      await this.availability.assertResourcesAvailable({ startAt, endAt, unit: order.unit, vehicleId: dto.vehicleId, driverId: dto.driverId, excludeWorkOrderId: id }, actor);
+      await this.availability.assertResourcesAvailable({ startAt, endAt, managementUnitId: order.managementUnitId, unit: order.unit, vehicleId: dto.vehicleId, driverId: dto.driverId, excludeWorkOrderId: id }, actor);
 
       const previousDrivers = await tx.workDriverAssignment.findMany({ where: { workOrderId: id, status: { in: [WorkAssignmentStatus.ASSIGNED, WorkAssignmentStatus.ACCEPTED] } } });
       await tx.workVehicleAssignment.updateMany({ where: { workOrderId: id, status: { in: [WorkAssignmentStatus.ASSIGNED, WorkAssignmentStatus.ACCEPTED] } }, data: { status: WorkAssignmentStatus.REASSIGNED, endAt: new Date(), reason: dto.reason } });
@@ -885,7 +999,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       await this.syncLegacyAssignment(tx, order, dto.vehicleId, dto.driverId, nextStatus, startAt, endAt);
       await this.event(tx, id, actor.id, 'ASSIGN', order.status, nextStatus, dto.reason, { vehicleId: dto.vehicleId, driverId: dto.driverId, assignmentMode: dto.assignmentMode });
       return tx.operationalWorkOrder.findUnique({ where: { id }, include: aggregateInclude });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   async claimOptions(id: number, actor: OperationalActor) {
@@ -928,7 +1042,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async claim(id: number, dto: ClaimWorkOrderDto = {}, actor: OperationalActor) {
     if (actor.role !== Role.DRIVER) throw new ForbiddenException('Chỉ tài xế được nhận lệnh mở.');
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       if (order.assignmentMode !== WorkAssignmentMode.OPEN_ASSIGNMENT || order.status !== WorkOrderStatus.OPEN_FOR_CLAIM) {
         throw new ConflictException({ code: 'ORDER_ALREADY_CLAIMED', message: 'Lệnh không còn mở để nhận.' });
       }
@@ -959,13 +1073,13 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       if (!selectedVehicle || selectedVehicle.unit !== order.unit) {
         throw new ConflictException({ code: 'VEHICLE_NOT_CLAIMABLE', message: 'Xe đã chọn không tồn tại hoặc không thuộc đơn vị của lệnh.' });
       }
-      const requiredDomain: Record<WorkOrderCategory, VehicleOperationalDomain> = {
+      const requiredDomain: Partial<Record<WorkOrderCategory, VehicleOperationalDomain>> = {
         [WorkOrderCategory.AGRICULTURE]: VehicleOperationalDomain.AGRICULTURE,
         [WorkOrderCategory.CONSTRUCTION]: VehicleOperationalDomain.CONSTRUCTION,
         [WorkOrderCategory.TRANSPORT]: VehicleOperationalDomain.TRANSPORT,
         [WorkOrderCategory.RESCUE]: VehicleOperationalDomain.SUPPORT,
       };
-      if (!selectedVehicle.vehicleType?.isAssignable || selectedVehicle.vehicleType.operationalDomain !== requiredDomain[order.category]) {
+      if (!selectedVehicle.vehicleType?.isAssignable || (requiredDomain[order.category] && selectedVehicle.vehicleType.operationalDomain !== requiredDomain[order.category])) {
         throw new ConflictException({ code: 'VEHICLE_DOMAIN_MISMATCH', message: 'Xe đã chọn không phù hợp loại công việc của chuyến.' });
       }
       if (order.requestedVehicleTypeId && selectedVehicle.vehicleTypeId !== order.requestedVehicleTypeId) {
@@ -985,7 +1099,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       }
       await this.lockResourceRows(tx, selectedVehicleId, actor.id);
       await this.ensureDriverProfile(tx, actor.id);
-      await this.availability.assertResourcesAvailable({ startAt: order.plannedStartAt, endAt: order.plannedEndAt, unit: order.unit, category: order.category, vehicleId: selectedVehicleId, driverId: actor.id, excludeWorkOrderId: id }, actor);
+      await this.availability.assertResourcesAvailable({ startAt: order.plannedStartAt, endAt: order.plannedEndAt, managementUnitId: order.managementUnitId, unit: order.unit, category: order.category, vehicleId: selectedVehicleId, driverId: actor.id, excludeWorkOrderId: id }, actor);
       const existing = await tx.workDriverAssignment.findFirst({ where: { workOrderId: id, status: { in: [WorkAssignmentStatus.ASSIGNED, WorkAssignmentStatus.ACCEPTED] } } });
       if (existing) throw new ConflictException({ code: 'ORDER_ALREADY_CLAIMED', message: 'Một tài xế khác đã nhận lệnh.' });
       if (selectedVehicleId !== vehicleAssignment.vehicleId) {
@@ -1001,18 +1115,18 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       await this.syncLegacyAssignment(tx, order, selectedVehicleId, actor.id, WorkOrderStatus.ASSIGNED, order.plannedStartAt, order.plannedEndAt);
       await this.event(tx, id, actor.id, 'CLAIM', order.status, WorkOrderStatus.ASSIGNED, undefined, { vehicleId: selectedVehicleId, vehicleSource: selectedVehicleId === vehicleAssignment.vehicleId ? 'ORDER_RESERVED' : 'DRIVER_CURRENT' });
       return tx.operationalWorkOrder.findUnique({ where: { id }, include: aggregateInclude });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   async driverAccept(id: number, actor: OperationalActor, reason?: string) {
     const isManager = ([Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER] as Role[]).includes(actor.role);
     if (actor.role !== Role.DRIVER && !isManager) throw new ForbiddenException('Chỉ tài xế hoặc Quản lý/Điều độ được xác nhận nhận lệnh.');
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       const assignment = await this.activeDriverAssignment(tx, id);
       if (isManager) {
         this.assertProxyManagementRole(actor);
-        assertOperationalAccess(actor, order.unit);
+        this.assertOrderComplex(actor, order.unit);
       }
       if (!isManager && (!assignment || assignment.driverId !== actor.id)) throw new ForbiddenException('Lệnh không được giao cho tài xế hiện tại.');
       if (order.status !== WorkOrderStatus.ASSIGNED) throw new BadRequestException(`Không thể nhận lệnh từ trạng thái ${order.status}.`);
@@ -1059,7 +1173,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async cannotAccept(id: number, dto: WorkReasonDto, actor: OperationalActor) {
     if (actor.role !== Role.DRIVER) throw new ForbiddenException('Chỉ tài xế được báo không thể thực hiện.');
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       const assignment = await this.activeDriverAssignment(tx, id);
       if (!assignment || assignment.driverId !== actor.id) throw new ForbiddenException('Lệnh không được giao cho tài xế hiện tại.');
       await tx.workDriverAssignment.update({ where: { id: assignment.id }, data: { status: WorkAssignmentStatus.CANNOT_ACCEPT, endAt: new Date(), reportedAt: new Date(), reasonCode: dto.reasonCode, reason: dto.reason, evidenceUrl: dto.evidenceUrl } });
@@ -1089,7 +1203,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async startExecution(id: number, dto: StartExecutionDto, actor: OperationalActor) {
     if (actor.role !== Role.DRIVER) throw new ForbiddenException('Chỉ tài xế được bắt đầu thực hiện.');
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       if (!new Set<WorkOrderStatus>([WorkOrderStatus.DRIVER_ACCEPTED, WorkOrderStatus.IN_PROGRESS, WorkOrderStatus.REWORK_REQUIRED]).has(order.status)) throw new BadRequestException(`Không thể bắt đầu từ trạng thái ${order.status}.`);
       const driverAssignment = await this.activeDriverAssignment(tx, id);
       const vehicleAssignment = await this.activeVehicleAssignment(tx, id);
@@ -1119,7 +1233,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async startBreak(id: number, dto: StartBreakDto, actor: OperationalActor) {
     this.assertDriver(actor);
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       const session = await this.ownedOpenSession(tx, id, actor.id);
       if (session.status !== WorkSessionStatus.ACTIVE) throw new BadRequestException('Chỉ có thể bắt đầu nghỉ khi đang làm việc.');
       const now = new Date();
@@ -1134,7 +1248,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async endBreak(id: number, actor: OperationalActor) {
     this.assertDriver(actor);
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       const session = await this.ownedOpenSession(tx, id, actor.id);
       if (session.status !== WorkSessionStatus.ON_BREAK) throw new BadRequestException('Phiên làm việc không ở trạng thái nghỉ.');
       const workBreak = await tx.workBreakSession.findFirst({ where: { workSessionId: session.id, endedAt: null }, orderBy: { startedAt: 'desc' } });
@@ -1152,7 +1266,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async pauseWork(id: number, dto: PauseWorkDto, actor: OperationalActor) {
     this.assertDriver(actor);
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       const session = await this.ownedOpenSession(tx, id, actor.id);
       if (session.status !== WorkSessionStatus.ACTIVE) throw new BadRequestException('Chỉ có thể tạm dừng khi đang làm việc.');
       const pause = await tx.workPauseSession.create({ data: { workSessionId: session.id, reason: dto.reason, note: dto.note, startedAt: new Date() } });
@@ -1166,7 +1280,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async resumeWork(id: number, actor: OperationalActor) {
     this.assertDriver(actor);
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       const session = await this.ownedOpenSession(tx, id, actor.id);
       if (session.status !== WorkSessionStatus.PAUSED) throw new BadRequestException('Phiên làm việc không ở trạng thái tạm dừng.');
       const pause = await tx.workPauseSession.findFirst({ where: { workSessionId: session.id, endedAt: null }, orderBy: { startedAt: 'desc' } });
@@ -1189,7 +1303,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
     }
     const progressDate = this.dateOnly(dto.progressDate ?? new Date());
     return this.prisma.$transaction(async (tx) => {
-      const locked = await this.lockOrder(tx, id);
+      const locked = await this.lockOrder(tx, id, actor);
       if (!new Set<WorkOrderStatus>([WorkOrderStatus.IN_PROGRESS, WorkOrderStatus.REWORK_REQUIRED]).has(locked.status)) throw new BadRequestException('Chỉ cập nhật tiến độ cho công việc đang thực hiện.');
       const quantityToday = dto.quantityToday ?? 0;
       const progress = await tx.workDailyProgress.upsert({
@@ -1222,7 +1336,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async endWorkSession(id: number, dto: EndWorkSessionDto, actor: OperationalActor) {
     if (actor.role !== Role.DRIVER) throw new ForbiddenException('Chỉ tài xế đang thực hiện được kết thúc công việc.');
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       const segment = await tx.workExecutionSegment.findFirst({ where: { workOrderId: id, driverId: actor.id, status: { not: WorkSessionStatus.ENDED } }, orderBy: { startedAt: 'desc' } });
       if (!segment) throw new BadRequestException('Không có đoạn thực hiện đang mở của tài xế.');
       if (!segment.workDate || this.dateOnly(segment.workDate).getTime() !== this.dateOnly(new Date()).getTime()) {
@@ -1258,13 +1372,18 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
 
   private async writeDailyReport(id: number, dto: DailyReportDto, actor: OperationalActor, submit: boolean) {
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       const dispatch = await tx.dispatchOrder.findUnique({ where: { id: dto.dispatchOrderId }, include: { dailyReport: true } });
       if (!dispatch || dispatch.workOrderId !== id || !dispatch.driverId) throw new NotFoundException('Không tìm thấy lệnh ngày thuộc công việc này.');
       const isManager = actor.role !== Role.DRIVER;
+      if (dispatch.dailyReport?.status === DailyReportStatus.ACCEPTED) throw new ConflictException('Báo cáo đã nghiệm thu được khóa để giữ nguyên số liệu và lịch sử.');
+      this.assertVersion(order.version, dto.expectedVersion);
+      if (order.category === WorkOrderCategory.UNIT_DISPATCH && new Set<WorkOrderStatus>([WorkOrderStatus.DRAFT, WorkOrderStatus.CANCELLED, WorkOrderStatus.CLOSED]).has(order.status)) throw new BadRequestException('Chỉ nhập cuối ngày cho lệnh đã phát hành và chưa đóng hoặc hủy.');
+      if (dto.meterType === 'HOURS' && (dto.startOdoKm != null || dto.endOdoKm != null) || dto.meterType === 'KM' && (dto.startMachineHours != null || dto.endMachineHours != null)) throw new BadRequestException('Chỉ số đồng hồ không cùng đơn vị giờ/km đã chọn.');
+      if (order.category === WorkOrderCategory.UNIT_DISPATCH && (dto.quantityToday ?? 0) > 0 && !(dto.unit ?? order.targetUnit)?.trim()) throw new BadRequestException('Nhập ĐVT cho khối lượng thực tế.');
       if (isManager) {
         this.assertProxyManagementRole(actor);
-        assertOperationalAccess(actor, order.unit);
+        this.assertOrderComplex(actor, order.unit);
         if (!dto.managerReason?.trim()) throw new BadRequestException('Đội trưởng nhập hộ phải ghi rõ lý do.');
       } else if (dispatch.driverId !== actor.id) {
         throw new ForbiddenException('Tài xế không phụ trách lệnh ngày này.');
@@ -1278,8 +1397,8 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       if (!isManager && !reportableStatuses.has(dispatch.status)) {
         throw new BadRequestException('Chỉ được lập báo cáo ngày sau khi tài xế đã đến điểm làm việc.');
       }
-      if (dto.endOdoKm !== undefined && dto.startOdoKm !== undefined && dto.endOdoKm < dto.startOdoKm) throw new BadRequestException('ODO cuối ca không được nhỏ hơn ODO đầu ca.');
-      if (dto.endMachineHours !== undefined && dto.startMachineHours !== undefined && dto.endMachineHours < dto.startMachineHours) throw new BadRequestException('Giờ máy cuối ca không được nhỏ hơn giờ máy đầu ca.');
+      if (dto.endOdoKm != null && dto.startOdoKm != null && dto.endOdoKm < dto.startOdoKm) throw new BadRequestException('ODO cuối ca không được nhỏ hơn ODO đầu ca.');
+      if (dto.endMachineHours != null && dto.startMachineHours != null && dto.endMachineHours < dto.startMachineHours) throw new BadRequestException('Giờ máy cuối ca không được nhỏ hơn giờ máy đầu ca.');
       if (dispatch.dailyReport && new Set<DailyReportStatus>([DailyReportStatus.ACCEPTED, DailyReportStatus.SUBMITTED_BY_MANAGER]).has(dispatch.dailyReport.status) && actor.role === Role.DRIVER) {
         throw new BadRequestException('Báo cáo đã được khóa sau khi đội trưởng xử lý.');
       }
@@ -1307,6 +1426,11 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
             ? DailyReportStatus.LATE
             : reportTiming?.status ?? DailyReportStatus.SUBMITTED_ON_TIME;
       const data = {
+        meterType: dto.meterType,
+        actualHours: dto.actualHours,
+        idleHours: dto.idleHours,
+        fuelRate: dto.fuelRate,
+        receivedFuelLiters: dto.receivedFuelLiters,
         quantityToday: dto.quantityToday ?? 0,
         unit: dto.unit ?? order.targetUnit,
         startMachineHours: dto.startMachineHours,
@@ -1321,8 +1445,8 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
         reportStartedAt: dispatch.dailyReport?.reportStartedAt ?? now,
         reportSubmittedAt: submit ? now : dispatch.dailyReport?.reportSubmittedAt,
         reportDelayMinutes,
-        submittedByType: submit ? (isManager ? DailyReportSubmitterType.MANAGER : DailyReportSubmitterType.DRIVER) : dispatch.dailyReport?.submittedByType,
-        submittedByUserId: submit ? actor.id : dispatch.dailyReport?.submittedByUserId,
+        submittedByType: submit || order.category === WorkOrderCategory.UNIT_DISPATCH ? (isManager ? DailyReportSubmitterType.MANAGER : DailyReportSubmitterType.DRIVER) : dispatch.dailyReport?.submittedByType,
+        submittedByUserId: submit || order.category === WorkOrderCategory.UNIT_DISPATCH ? actor.id : dispatch.dailyReport?.submittedByUserId,
         managerReason: isManager ? dto.managerReason : dispatch.dailyReport?.managerReason,
         revisionReason: null,
       };
@@ -1331,10 +1455,11 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
         create: { ...data, dispatchOrderId: dispatch.id, workOrderId: id, originalDriverId: dispatch.driverId, reportDate: this.dateOnly(dispatch.scheduledStartAt ?? dispatch.departureTime ?? now) },
         update: data,
       });
+      if (order.category === WorkOrderCategory.UNIT_DISPATCH) await tx.operationalWorkOrder.update({ where: { id }, data: { version: { increment: 1 } } });
       if (submit) {
         await tx.driverKpiEvent.create({ data: { driverId: dispatch.driverId, workOrderId: id, type: DriverKpiEventType.DAILY_REPORT, decision: status === DailyReportStatus.SUBMITTED_ON_TIME || status === DailyReportStatus.SUBMITTED_BY_MANAGER ? KpiDecision.EXEMPT : KpiDecision.UNDECIDED, quantity: dto.quantityToday ?? 0, payload: { dispatchOrderId: dispatch.id, reportId: report.id, status, reportDelayMinutes, submittedByType: data.submittedByType } } });
       }
-      await this.event(tx, id, actor.id, submit ? (isManager ? 'DAILY_REPORT_SUBMIT_BY_MANAGER' : 'DAILY_REPORT_SUBMIT') : 'DAILY_REPORT_DRAFT', order.status, order.status, dto.managerReason ?? dto.note, { dispatchOrderId: dispatch.id, reportId: report.id, status });
+      await this.event(tx, id, actor.id, submit ? (isManager ? 'DAILY_REPORT_SUBMIT_BY_MANAGER' : 'DAILY_REPORT_SUBMIT') : 'DAILY_REPORT_DRAFT', order.status, order.status, dto.managerReason ?? dto.note, { dispatchOrderId: dispatch.id, reportId: report.id, status, reportSnapshot: dailyReportSnapshot(report), previousReportSnapshot: dispatch.dailyReport ? dailyReportSnapshot(dispatch.dailyReport) : null });
       return report;
     });
   }
@@ -1342,11 +1467,12 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async requestDailyReportRevision(id: number, dispatchOrderId: number, dto: DailyReportReviewDto, actor: OperationalActor) {
     if (!dto.reason?.trim()) throw new BadRequestException('Yêu cầu chỉnh sửa phải có lý do.');
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       this.assertManagementRole(actor, order.type);
-      assertOperationalAccess(actor, order.unit);
+      this.assertOrderComplex(actor, order.unit);
       const report = await tx.dailyReport.findUnique({ where: { dispatchOrderId } });
       if (!report || report.workOrderId !== id) throw new NotFoundException('Không tìm thấy báo cáo ngày.');
+      if (report.status === DailyReportStatus.ACCEPTED || order.status === WorkOrderStatus.CLOSED || order.status === WorkOrderStatus.CANCELLED) throw new ConflictException('Báo cáo đã nghiệm thu hoặc lệnh đã đóng được khóa để giữ nguyên lịch sử.');
       const updated = await tx.dailyReport.update({ where: { id: report.id }, data: { status: DailyReportStatus.REVISION_REQUESTED, revisionReason: dto.reason, reviewedAt: new Date() } });
       await this.createAlert(tx, { dedupeKey: `DAILY_REPORT_REVISION:${report.id}:${report.updatedAt.getTime()}`, alertType: 'DAILY_REPORT_REVISION', title: 'Báo cáo cần chỉnh sửa', message: dto.reason, unit: order.unit, driverId: report.originalDriverId, sourceId: String(report.id) });
       await this.event(tx, id, actor.id, 'DAILY_REPORT_REVISION_REQUESTED', order.status, order.status, dto.reason, { dispatchOrderId, reportId: report.id });
@@ -1356,10 +1482,10 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
 
   async acceptDailyReport(id: number, dispatchOrderId: number, dto: DailyReportReviewDto, actor: OperationalActor, proxyEntry = false) {
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       if (proxyEntry) this.assertProxyManagementRole(actor);
       else this.assertAcceptanceRole(actor, order.type);
-      assertOperationalAccess(actor, order.unit);
+      this.assertOrderComplex(actor, order.unit);
       const report = await tx.dailyReport.findUnique({ where: { dispatchOrderId } });
       if (!report || report.workOrderId !== id) throw new NotFoundException('Không tìm thấy báo cáo ngày.');
       if (!new Set<DailyReportStatus>([DailyReportStatus.SUBMITTED_ON_TIME, DailyReportStatus.LATE, DailyReportStatus.SUBMITTED_BY_MANAGER]).has(report.status)) throw new BadRequestException('Báo cáo chưa sẵn sàng để nghiệm thu.');
@@ -1413,7 +1539,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async continueNextDay(id: number, dto: ContinueNextDayDto, actor: OperationalActor) {
     const current = await this.findOne(id, actor);
     this.assertManagementRole(actor, current.type);
-    assertOperationalAccess(actor, current.unit);
+    this.assertOrderComplex(actor, current.unit);
     if (current.type !== WorkOrderType.DISPATCH) throw new BadRequestException('Tiếp tục ngày sau hiện chỉ áp dụng cho lệnh điều xe.');
     const previous = current.dailyDispatchOrders.find((item) => item.id === dto.previousDispatchOrderId);
     if (!previous) throw new NotFoundException('Không tìm thấy lệnh ngày trước.');
@@ -1430,7 +1556,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
     const workDurationMinutes = dto.workDurationMinutes ?? (previous.workDurationMinutes || 480);
     const breakDurationMinutes = dto.breakDurationMinutes ?? previous.breakDurationMinutes;
     const scheduledEndAt = calculateScheduledEnd(dto.scheduledStartAt, workDurationMinutes, breakDurationMinutes);
-    await this.availability.assertResourcesAvailable({ startAt: dto.scheduledStartAt, endAt: scheduledEndAt, unit: current.unit, category: current.category, vehicleId, driverId, excludeWorkOrderId: id }, actor);
+    await this.availability.assertResourcesAvailable({ startAt: dto.scheduledStartAt, endAt: scheduledEndAt, managementUnitId: current.managementUnitId, unit: current.unit, category: current.category, vehicleId, driverId, excludeWorkOrderId: id }, actor);
     return this.prisma.$transaction(async (tx) => {
       if (unresolvedBacklog) {
         const openSegment = await tx.workExecutionSegment.findFirst({ where: { workOrderId: id, endedAt: null }, select: { id: true } });
@@ -1439,7 +1565,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       await this.lockResourceRows(tx, vehicleId, driverId, dto.implementId ?? previous.implementId ?? undefined);
       const existing = await tx.dispatchOrder.findUnique({ where: { previousDispatchOrderId: previous.id } });
       if (existing) return tx.operationalWorkOrder.findUnique({ where: { id }, include: aggregateInclude });
-      const policy = await tx.schedulingPolicy.findUnique({ where: { unit: current.unit } });
+      const policy = await schedulingPolicyForUnit(tx, current.unit);
       const reportOpenAt = new Date(scheduledEndAt.getTime() - (policy?.reportOpenBeforeMinutes ?? 60) * 60_000);
       const reportDeadlineAt = new Date(scheduledEndAt.getTime() + (policy?.reportGraceMinutes ?? 15) * 60_000);
       const code = `${previous.code.split('-').slice(0, 2).join('-')}-${dto.scheduledStartAt.toISOString().slice(0, 10).replace(/-/g, '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
@@ -1460,7 +1586,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
 
   async scanDailyReportDeadlines(now = new Date()) {
     const dispatches = await this.prisma.dispatchOrder.findMany({
-      where: { workOrderId: { not: null }, driverId: { not: null }, reportOpenAt: { not: null }, reportDeadlineAt: { not: null }, status: { in: [DispatchStatus.WORKING, DispatchStatus.SHIFT_FINISHED, DispatchStatus.WAITING_REPORT, DispatchStatus.WAITING_REVIEW] } },
+      where: { AND: [backendDispatchScope()], workOrderId: { not: null }, driverId: { not: null }, reportOpenAt: { not: null }, reportDeadlineAt: { not: null }, status: { in: [DispatchStatus.WORKING, DispatchStatus.SHIFT_FINISHED, DispatchStatus.WAITING_REPORT, DispatchStatus.WAITING_REVIEW] } },
       include: { dailyReport: true, workTask: { select: { id: true, unit: true } } },
     });
     let missing = 0;
@@ -1485,9 +1611,9 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
 
   async handoverExecution(id: number, dto: HandoverExecutionDto, actor: OperationalActor) {
     await this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       this.assertManagementRole(actor, order.type);
-      assertOperationalAccess(actor, order.unit);
+      this.assertOrderComplex(actor, order.unit);
       const segment = await tx.workExecutionSegment.findFirst({ where: { workOrderId: id, endedAt: null }, orderBy: { startedAt: 'desc' } });
       if (!segment) throw new BadRequestException('Không có đoạn thực hiện đang mở để bàn giao.');
       const metrics = this.validateSegmentMetrics(segment, dto);
@@ -1508,7 +1634,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
 
   async submitAcceptance(id: number, actor: OperationalActor) {
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       const assignment = await this.activeDriverAssignment(tx, id);
       if (actor.role === Role.DRIVER && assignment?.driverId !== actor.id) throw new ForbiddenException('Tài xế không phụ trách công việc này.');
       if (order.status !== WorkOrderStatus.IN_PROGRESS) throw new BadRequestException(`Không thể gửi nghiệm thu từ trạng thái ${order.status}.`);
@@ -1517,7 +1643,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       const openBreak = await tx.workBreakSession.findFirst({ where: { workSession: { workOrderId: id }, endedAt: null } });
       const openPause = await tx.workPauseSession.findFirst({ where: { workSession: { workOrderId: id }, endedAt: null } });
       if (openBreak || openPause) throw new BadRequestException('Phải kết thúc mọi khoảng nghỉ hoặc tạm dừng trước khi gửi nghiệm thu.');
-      const policy = await tx.schedulingPolicy.findUnique({ where: { unit: order.unit } });
+      const policy = await schedulingPolicyForUnit(tx, order.unit);
       const requiredPhotos = policy?.completionPhotoCount ?? 1;
       const photoCount = await tx.workEvidence.count({ where: { workOrderId: id, type: WorkEvidenceType.COMPLETION_PHOTO } });
       if (photoCount < requiredPhotos) throw new BadRequestException({ code: 'COMPLETION_EVIDENCE_REQUIRED', requiredPhotos, currentPhotos: photoCount });
@@ -1531,9 +1657,9 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
 
   async reviewAcceptance(id: number, approve: boolean, reason: string | undefined, actor: OperationalActor) {
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       this.assertAcceptanceRole(actor, order.type);
-      assertOperationalAccess(actor, order.unit);
+      this.assertOrderComplex(actor, order.unit);
       if (order.status !== WorkOrderStatus.SUBMITTED_FOR_ACCEPTANCE) throw new BadRequestException('Công việc không ở trạng thái chờ nghiệm thu.');
       if (!approve && !reason) throw new BadRequestException('Từ chối nghiệm thu phải có lý do.');
       const acceptance = await tx.workAcceptance.findFirst({ where: { workOrderId: id, status: WorkAcceptanceStatus.PENDING }, orderBy: { createdAt: 'desc' } });
@@ -1555,9 +1681,9 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async cancel(id: number, reason: string | undefined, actor: OperationalActor) {
     if (!reason) throw new BadRequestException('Hủy công việc phải có lý do.');
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       this.assertManagementRole(actor, order.type);
-      assertOperationalAccess(actor, order.unit);
+      this.assertOrderComplex(actor, order.unit);
       if (new Set<WorkOrderStatus>([WorkOrderStatus.ACCEPTED, WorkOrderStatus.CLOSED, WorkOrderStatus.CANCELLED]).has(order.status)) throw new BadRequestException(`Không thể hủy từ trạng thái ${order.status}.`);
       await tx.workVehicleAssignment.updateMany({ where: { workOrderId: id, status: { in: [WorkAssignmentStatus.ASSIGNED, WorkAssignmentStatus.ACCEPTED] } }, data: { status: WorkAssignmentStatus.CANCELLED, endAt: new Date(), reason } });
       await tx.workDriverAssignment.updateMany({ where: { workOrderId: id, status: { in: [WorkAssignmentStatus.ASSIGNED, WorkAssignmentStatus.ACCEPTED] } }, data: { status: WorkAssignmentStatus.CANCELLED, endAt: new Date(), reason } });
@@ -1571,9 +1697,9 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
 
   async close(id: number, actor: OperationalActor) {
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       this.assertAcceptanceRole(actor, order.type);
-      assertOperationalAccess(actor, order.unit);
+      this.assertOrderComplex(actor, order.unit);
       if (order.status !== WorkOrderStatus.ACCEPTED) {
         throw new BadRequestException(`Chỉ có thể đóng công việc đã nghiệm thu, trạng thái hiện tại: ${order.status}.`);
       }
@@ -1645,11 +1771,11 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   async journeyAction(id: number, action: JourneyAction, dto: JourneyActionDto, actor: OperationalActor, proxyReason?: string) {
     let operationVehicleId: number | undefined;
     await this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, actor);
       const isProxy = actor.role !== Role.DRIVER;
       if (isProxy) {
         this.assertProxyManagementRole(actor);
-        assertOperationalAccess(actor, order.unit);
+        this.assertOrderComplex(actor, order.unit);
         if (!proxyReason?.trim()) throw new BadRequestException('Ghi nhận thay tài xế phải có lý do hoặc phương thức liên hệ.');
       }
       const driverAssignment = await this.activeDriverAssignment(tx, id);
@@ -1876,11 +2002,64 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
     await tx.vehicle.update({ where: { id: vehicleId }, data: { ...(dto.lat !== undefined && dto.lng !== undefined ? { currentLat: dto.lat, currentLng: dto.lng, lastGpsUpdate: now } : {}) } });
   }
 
-  private async lockOrder(tx: Tx, id: number) {
+  private async lockOrder(tx: Tx, id: number, actor: OperationalActor) {
     await tx.$queryRaw`SELECT id FROM operational_work_orders WHERE id = ${id} FOR UPDATE`;
     const order = await tx.operationalWorkOrder.findUnique({ where: { id } });
     if (!order) throw new NotFoundException(`Không tìm thấy công việc #${id}.`);
+    if (actor.role !== Role.DRIVER && !hasGlobalOperationalAccess(actor)) {
+      if (order.managementUnitId) await assertManagementUnitAccess(tx, actor, order.managementUnitId);
+      else if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Lệnh chưa có đơn vị quản lý hợp lệ.');
+    }
     return order;
+  }
+
+  private async resolveDispatchUnit(dto: { managementUnitId: number; unit: string; complexCode: string }, actor: OperationalActor) {
+    const unit = await assertManagementUnitAccess(this.prisma, actor, dto.managementUnitId);
+    dto.unit = await requireActiveComplex(this.prisma, unit.complexCode);
+    dto.complexCode = unit.complexCode;
+    return unit;
+  }
+
+  private async captureDispatchSheet(dto: PrepareWorkOrderDto, previous?: { managementUnitId?: number; categoryDetails?: Prisma.JsonValue }) {
+    if (dto.category !== WorkOrderCategory.UNIT_DISPATCH) return;
+    const oldSheet = (previous?.categoryDetails as Prisma.JsonObject)?.dispatchSheet as Prisma.JsonObject | undefined;
+    let teamLeaderName = previous?.managementUnitId === dto.managementUnitId ? oldSheet?.teamLeaderName : undefined;
+    if (teamLeaderName === undefined) {
+      const leader = await this.prisma.managementUnitManagerAssignment.findFirst({ where: { managementUnitId: dto.managementUnitId, effectiveFrom: { lte: dto.plannedStartAt }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: dto.plannedStartAt } }] }, select: { manager: { select: { fullName: true } } }, orderBy: [{ managerType: 'desc' }, { effectiveFrom: 'desc' }] });
+      teamLeaderName = leader?.manager.fullName ?? null;
+    }
+    dto.categoryDetails = { ...dto.categoryDetails, dispatchSheet: { ...(dto.sheet ?? oldSheet ?? {}), teamLeaderName } };
+  }
+
+  private async validateDispatchPreparation(dto: PrepareWorkOrderDto, actor: OperationalActor) {
+    if (!isUnitDispatch(actor)) throw new ForbiddenException('Tạo lệnh MCV tại phần mềm Điều phối.');
+    const unit = await this.resolveDispatchUnit(dto, actor);
+    const owner = unit.parentId ? await this.prisma.driverManagementUnit.findUnique({ where: { id: unit.parentId } }) : unit;
+    dto.enterpriseCode = owner?.code ?? unit.code;
+    dto.enterpriseName = owner?.name ?? unit.name;
+    dto.complexName = undefined;
+    dto.farmCode = undefined;
+    dto.farmName = undefined;
+    if (dto.plannedEndAt <= dto.plannedStartAt) throw new BadRequestException('Thời gian kết thúc phải sau thời gian bắt đầu.');
+    dto.jobName = dto.jobName.trim();
+    if (!dto.jobName || dto.jobName.length > 191) throw new BadRequestException('Công việc phải có tên và không quá 191 ký tự.');
+    if ((dto.targetQuantity ?? 0) > 0 && !dto.targetUnit?.trim()) throw new BadRequestException('Phải nhập ĐVT khi giao chỉ tiêu sản lượng.');
+    const group = dto.jobGroupId ? await this.prisma.catalogItem.findUnique({ where: { id: dto.jobGroupId } }) : null;
+    if (!group || group.type !== 'DISPATCH_JOB_GROUP' || group.status !== 'HOAT_DONG') throw new BadRequestException('Chọn nhóm hạng mục đang hoạt động.');
+    dto.jobGroupName = group.name;
+    dto.jobCode = undefined;
+    if (dto.catalogJobId) {
+      const job = await this.prisma.catalogItem.findUnique({ where: { id: dto.catalogJobId } });
+      if (!job || job.type !== 'DISPATCH_JOB_ITEM' || job.parentCode !== group.code || job.status !== 'HOAT_DONG') throw new BadRequestException('Công việc không thuộc nhóm hạng mục đã chọn hoặc đã ngưng sử dụng.');
+      const meta = job.metadataJson as Prisma.JsonObject | null;
+      if (meta?.usage && meta.usage !== 'WORK') throw new BadRequestException('Mã nghỉ/hỏng hoặc lỗi nhật trình chỉ dùng để ghi nhận báo cáo, không phát hành nhiệm vụ.');
+      dto.jobCode = job.code;
+    }
+    if (dto.requestedVehicleCount && dto.requestedVehicleCount !== 1) throw new BadRequestException('Mỗi lệnh chỉ điều phối một xe.');
+    if (dto.workLocationId) {
+      const location = await this.prisma.operationalLocation.findUnique({ where: { id: dto.workLocationId } });
+      if (!location?.active || location.complexCode !== dto.complexCode) throw new BadRequestException('Địa điểm không thuộc Khu liên hợp của đơn vị.');
+    }
   }
 
   private selectedImplementIds(dto: PrepareWorkOrderDto): number[] {
@@ -1899,7 +2078,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private assertConcreteDispatchScope(unit: Unit, complexCode: string) {
+  private assertConcreteDispatchScope(unit: string, complexCode: string) {
     if (unit === Unit.TOAN_KLH) {
       throw new BadRequestException('Phát lệnh phải chọn một Khu liên hợp cụ thể.');
     }
@@ -1909,7 +2088,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async validateSelectedResources(tx: Tx, dto: PrepareWorkOrderDto, excludeWorkOrderId?: number) {
-    const domain: Record<WorkOrderCategory, VehicleOperationalDomain> = {
+    const domain: Partial<Record<WorkOrderCategory, VehicleOperationalDomain>> = {
       [WorkOrderCategory.AGRICULTURE]: VehicleOperationalDomain.AGRICULTURE,
       [WorkOrderCategory.CONSTRUCTION]: VehicleOperationalDomain.CONSTRUCTION,
       [WorkOrderCategory.TRANSPORT]: VehicleOperationalDomain.TRANSPORT,
@@ -1950,13 +2129,11 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
       if (duplicateImplement) {
         throw new ConflictException({ code: 'VEHICLE_CLASSIFICATION_CONFLICT', message: 'Mã này thuộc danh mục thiết bị, không được phân công như xe.' });
       }
-      if (!vehicle.managementUnitId || !managementUnitIds.includes(vehicle.managementUnitId)) {
-        throw new ConflictException({ code: 'VEHICLE_SCOPE_MISMATCH', message: 'Xe không thuộc khu vực quản lý của lệnh.' });
-      }
+      await assertBorrowingResourceUse(tx, 'VEHICLE', vehicle, managementUnitIds, dto.plannedStartAt, dto.plannedEndAt);
       if (vehicle.unit !== dto.unit || vehicle.complexCode !== dto.complexCode) {
         throw new ConflictException({ code: 'VEHICLE_SCOPE_MISMATCH', message: 'Xe không thuộc Khu liên hợp/đơn vị của lệnh.' });
       }
-      if (!vehicle.vehicleType?.active || !vehicle.vehicleType.isAssignable || vehicle.vehicleType.operationalDomain !== domain[dto.category]) {
+      if (!vehicle.vehicleType?.active || !vehicle.vehicleType.isAssignable || (domain[dto.category] && vehicle.vehicleType.operationalDomain !== domain[dto.category])) {
         throw new ConflictException({ code: 'VEHICLE_CATEGORY_MISMATCH', message: 'Xe không phù hợp nhóm công việc của lệnh.' });
       }
       if (dto.requestedVehicleTypeId && vehicle.vehicleTypeId !== dto.requestedVehicleTypeId) {
@@ -1972,17 +2149,16 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
     if (dto.implementId && !implement) throw new BadRequestException('Thiết bị đính kèm đã chọn không tồn tại.');
     if (implement) {
       if (!vehicle) throw new BadRequestException('Phải chọn xe trước khi chọn thiết bị đính kèm.');
-      if (!implement.managementUnitId || !managementUnitIds.includes(implement.managementUnitId)) {
-        throw new ConflictException({ code: 'IMPLEMENT_SCOPE_MISMATCH', message: 'Thiết bị không thuộc khu vực quản lý của lệnh.' });
-      }
+      await lockBorrowingAsset(tx, 'IMPLEMENT', implement.id);
+      await assertBorrowingResourceUse(tx, 'IMPLEMENT', implement, managementUnitIds, dto.plannedStartAt, dto.plannedEndAt);
       if (implement.unit !== dto.unit || implement.usageMode !== EquipmentUsageMode.ATTACHABLE) {
         throw new ConflictException({ code: 'IMPLEMENT_SCOPE_MISMATCH', message: 'Thiết bị không thuộc đơn vị hoặc không phải thiết bị đính kèm.' });
       }
-      if (implement.technicalCondition !== TechnicalCondition.GOOD || implement.status === ImplementStatus.MAINTENANCE) {
+      if (implement.status !== VehicleStatus.CHO_PHAN_CONG && implement.status !== VehicleStatus.HOAT_DONG) {
         throw new ConflictException({ code: 'IMPLEMENT_NOT_SERVICEABLE', message: 'Thiết bị đang bảo trì, hư hỏng hoặc không đạt điều kiện kỹ thuật.' });
       }
-      const attachedToSelectedVehicle = implement.status === ImplementStatus.ATTACHED && implement.currentVehicleId === vehicle.id;
-      const availableInDepot = implement.status === ImplementStatus.IN_DEPOT && implement.currentVehicleId === null;
+      const attachedToSelectedVehicle = implement.currentVehicleId === vehicle.id;
+      const availableInDepot = implement.currentVehicleId === null;
       if (!attachedToSelectedVehicle && !availableInDepot) {
         throw new ConflictException({ code: 'IMPLEMENT_ATTACHED_ELSEWHERE', message: 'Thiết bị đang gắn trên xe khác hoặc trạng thái gắn không hợp lệ.' });
       }
@@ -2020,6 +2196,11 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
 
   private assertVersion(actual: number, expected?: number) {
     if (expected !== undefined && actual !== expected) throw new ConflictException({ code: 'ORDER_VERSION_CONFLICT', expectedVersion: expected, actualVersion: actual });
+  }
+
+  private assertOrderComplex(actor: OperationalActor, unit: string) {
+    // Unit-dispatch access is checked against management-unit scopes before this legacy complex check.
+    if (!isUnitDispatch(actor)) assertOperationalAccess(actor, unit);
   }
 
   private assertDispatcher(actor: OperationalActor) {
@@ -2125,7 +2306,7 @@ export class WorkOrdersService implements OnModuleInit, OnModuleDestroy {
     await tx.workOrderEvent.create({ data: { workOrderId, actorId, action, oldStatus, newStatus, reason, payload } });
   }
 
-  private createAlert(tx: Tx, input: { dedupeKey: string; alertType: string; title: string; message: string; unit: Unit; driverId: number; sourceId: string; metricValue?: number; thresholdValue?: number }) {
+  private createAlert(tx: Tx, input: { dedupeKey: string; alertType: string; title: string; message: string; unit: string; driverId: number; sourceId: string; metricValue?: number; thresholdValue?: number }) {
     return tx.alertEvent.upsert({
       where: { dedupeKey: input.dedupeKey },
       create: {

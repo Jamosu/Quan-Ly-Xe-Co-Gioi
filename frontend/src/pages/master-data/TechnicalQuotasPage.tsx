@@ -97,10 +97,10 @@ export const TechnicalQuotasPage: React.FC = () => {
       width: '70px',
       render: (row) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate="—"
+          createdUser="—"
+          updatedDate="—"
+          updatedUser="—"
           title={`Xem thông tin tạo/sửa của ${row.quotaName}`}
         />
       ),

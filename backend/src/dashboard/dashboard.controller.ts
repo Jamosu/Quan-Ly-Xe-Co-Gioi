@@ -5,13 +5,21 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { OperationalActor } from '../common/utils/operational-access';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { DashboardService } from './dashboard.service';
+import { FleetReportService } from './fleet-report.service';
+import { FleetReportDto } from './dto/fleet-report.dto';
 
 @ApiTags('Dashboard - Báo Cáo Hợp Nhất Ban Lãnh Đạo')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('dashboard')
 export class DashboardController {
-  constructor(private readonly dashboardService: DashboardService) {}
+  constructor(private readonly dashboardService: DashboardService, private readonly fleetReportService: FleetReportService) {}
+
+  @Get('fleet-report')
+  @ApiOperation({ summary: 'Tình trạng đội xe hiện tại và phát sinh theo ngày / tuần / tháng / năm' })
+  getFleetReport(@Query() filter: FleetReportDto, @CurrentUser() actor: OperationalActor) {
+    return this.fleetReportService.getReport(filter, actor);
+  }
 
   @Get('overview')
   @ApiOperation({

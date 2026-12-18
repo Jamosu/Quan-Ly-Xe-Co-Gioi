@@ -1,8 +1,10 @@
 {
   "extends": "./tsconfig.json",
+  "include": ["src/**/*.ts"],
   "exclude": [
     "node_modules",
     "dist",
+    "dist-dev",
     "driver",
     "test",
     "scripts",

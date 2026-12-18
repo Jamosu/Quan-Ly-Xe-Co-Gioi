@@ -1,3 +1,4 @@
+import { SelectText } from '../../components/common/SelectText';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -372,10 +373,10 @@ export const SosManagementPage: React.FC = () => {
       align: 'center',
       render: (row) => (
         <AuditUserPopover
-          createdDate={row.createdAt || '14-03-2026'}
-          createdUser="admin"
-          updatedDate={row.createdAt || '01-08-2026'}
-          updatedUser="admin"
+          createdDate={row.createdAt || '—'}
+          createdUser="—"
+          updatedDate={row.createdAt || '—'}
+          updatedUser="—"
           title={`Xem thông tin sự cố ${row.code || row.vehiclePlate}`}
         />
       ),
@@ -485,24 +486,24 @@ export const SosManagementPage: React.FC = () => {
           {/* Lọc theo trạng thái */}
           <div>
             <label className="text-[11px] font-bold text-slate-600 block mb-1">Trạng thái:</label>
-            <select
+            <SelectText
               value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value)}
+              onChange={value => setFilterStatus(value)}
               className="w-full h-9 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-800 bg-white focus:border-emerald-600 focus:outline-none cursor-pointer"
             >
               <option value="ALL">Tất cả trạng thái ({sosList.length})</option>
               <option value="PENDING">Chờ tiếp nhận ({sosList.filter((x) => x.status === 'PENDING').length})</option>
               <option value="DISPATCHED">Đang cứu hộ ({sosList.filter((x) => x.status === 'DISPATCHED').length})</option>
               <option value="RESOLVED">Đã giải cứu ({sosList.filter((x) => x.status === 'RESOLVED').length})</option>
-            </select>
+            </SelectText>
           </div>
 
           {/* Lọc theo loại sự cố */}
           <div>
             <label className="text-[11px] font-bold text-slate-600 block mb-1">Loại sự cố:</label>
-            <select
+            <SelectText
               value={filterType}
-              onChange={(e) => setFilterType(e.target.value)}
+              onChange={value => setFilterType(value)}
               className="w-full h-9 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-800 bg-white focus:border-emerald-600 focus:outline-none cursor-pointer"
             >
               <option value="ALL">Tất cả loại sự cố</option>
@@ -512,22 +513,22 @@ export const SosManagementPage: React.FC = () => {
               <option value="LAT_XE">Lật xe</option>
               <option value="TAI_NAN">Tai nạn va chạm</option>
               <option value="HET_DAU_DOT_XUAT">Hết dầu</option>
-            </select>
+            </SelectText>
           </div>
 
           {/* Lọc theo Khu liên hợp */}
           <div>
             <label className="text-[11px] font-bold text-slate-600 block mb-1">Khu liên hợp:</label>
-            <select
+            <SelectText
               value={filterComplex}
-              onChange={(e) => setFilterComplex(e.target.value)}
+              onChange={value => setFilterComplex(value)}
               className="w-full h-9 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-800 bg-white focus:border-emerald-600 focus:outline-none cursor-pointer"
             >
               <option value="ALL">Tất cả Khu liên hợp</option>
               <option value="Koun Mom">KLH Koun Mom (Campuchia)</option>
               <option value="Snoul">KLH Snoul (Campuchia)</option>
               <option value="Paksong">KLH Paksong (Lào)</option>
-            </select>
+            </SelectText>
           </div>
         </div>
       </div>
@@ -539,7 +540,6 @@ export const SosManagementPage: React.FC = () => {
         title="Danh Sách Tín Hiệu Cứu Hộ SOS"
         subtitle={`Hiển thị ${filteredRecords.length} sự cố cứu hộ được ghi nhận trong hệ thống`}
         isLoading={isLoading}
-        pageSize={10}
         onRowClick={(row) => setSelectedRecord(row)}
       />
 
@@ -562,7 +562,7 @@ export const SosManagementPage: React.FC = () => {
               </a>
 
               <div className="flex gap-2">
-                {selectedRecord.workshopRequestId && <Button variant="outline" size="sm" icon={<Wrench className="h-3.5 w-3.5" />} onClick={() => navigate(`/xuong-btsc/yeu-cau?tab=repair&view=kanban&requestId=${selectedRecord.workshopRequestId}`)}>Mở yêu cầu xưởng</Button>}
+                {selectedRecord.workshopRequestId && <Button variant="outline" size="sm" icon={<Wrench className="h-3.5 w-3.5" />} onClick={() => navigate(`/xuong-btsc/yeu-cau?tab=repair&requestId=${selectedRecord.workshopRequestId}`)}>Mở yêu cầu xưởng</Button>}
                 <Button variant="primary" size="sm" onClick={() => setSelectedRecord(null)}>Đóng</Button>
               </div>
             </div>

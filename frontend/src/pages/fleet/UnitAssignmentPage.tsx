@@ -1,44 +1,51 @@
+import { splitDocumentLinks } from '../../utils/documentLinks';
+import { useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
+import { AllocationSelection, AllocationWorkspace } from '../../components/fleet/AllocationWorkspace';
+import { FleetFileInput, fleetDriveLinkError } from '../../components/fleet/FleetFileInput';
+import { AllocationBaselineDialog } from '../../components/fleet/AllocationBaselineDialog';
+import { FleetSummaryCards, InspectionSummaryCards } from '../../components/fleet/FleetSummaryCards';
+import { FleetTransferHistory } from '../../components/fleet/FleetTransferHistory';
+import { fleetState, FleetFilterId, FleetSummaryRow, matchesFleetMetric, summarizeFleet, fleetOperatingLabels, isEquipmentAttached, isFleetInspectionVehicle } from '../../utils/fleetSummary';
 import React, { useState, useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import * as XLSX from 'xlsx';
+import { FleetTransfer, fleetTransfersApi, isAssetUnassigned, TRANSFER_STAGES } from '../../api/fleetTransfersApi';
+import { allocationState, isArchivedAllocationAsset, transferImportDate } from '../../utils/fleetAllocation';
+import { FLEET_ARCHIVED_LABEL } from '../../utils/fleetAssets';
+import { reportDate } from '../../utils/fleetReportExcel';
+import { Navigate, useLocation } from 'react-router-dom';
+import { BorrowingRequestModal } from '../../components/fleet/BorrowingRequestModal';
+import { BorrowingContext, fleetBorrowingsApi } from '../../api/fleetBorrowingsApi';
 import { DataTable, Column } from '../../components/data-display/DataTable';
 import { Button } from '../../components/common/Button';
+import { AdvanceExcelExport, ExcelExportButton } from '../../components/common/ExcelExportButton';
 import { Badge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
 import { apiClient, apiService } from '../../api/client';
-import { catalogsApi } from '../../api/catalogsApi';
+import { CatalogItem } from '../../data/catalogData';
+import { fleetGroups, MISSING_FLEET_GROUP } from '../../config/fleetCatalogs';
 import { useAppStore } from '../../store/useAppStore';
+import { canUseScreen, usePermissions } from '../../store/usePermissions';
 import { AuditUserPopover } from '../../components/common/AuditUserPopover';
 import { TableRowActions } from '../../components/common/TableRowActions';
 import {
   Plus,
-  Download,
+  Boxes,
   Building2,
   Tractor,
   Truck,
   ShieldCheck,
   ShieldAlert,
   CheckCircle2,
-  ArrowRight,
   ArrowRightLeft,
   X,
   Search,
   SlidersHorizontal,
-  RefreshCw,
-  FileSpreadsheet,
-  ExternalLink,
   Users,
-  Eye,
   History,
-  Calendar,
   MapPin,
-  RadioTower,
   Wrench,
   RotateCcw,
   Tag,
-  Upload,
-  Package,
-  PackageCheck,
-  Gauge,
 } from 'lucide-react';
 
 
@@ -46,10 +53,17 @@ import { SearchableSelect, SelectOption } from '../../components/common/Searchab
 import { driverManagementApi, DriverManagementUnit } from '../../api/driverManagementApi';
 import { buildManagementFilterManagers } from '../../hooks/useManagementFilterCatalog';
 import { OperationalLocation, schedulingApi } from '../../api/scheduling';
-import { parseOperationalImport, toIsoDate } from '../../utils/operationalExcelTemplates';
 import { normalizeMasterDataKey, uniqueMasterDataOptions } from '../../utils/masterDataNormalization';
+import './fleet-assets.css';
+
+const today = () => transferImportDate(new Date());
+const errorLabel = (error: any) => { const message = error?.response?.data?.message; return Array.isArray(message) ? message.join(' · ') : message || error?.message || 'Không thể lưu hồ sơ. Vui lòng thử lại.'; };
 
 interface UnitAssignmentRecord {
+  ownership?: string;
+  summaryRow?: FleetSummaryRow; allocationDateRaw?: string | null; currentRegion?: string;
+  vehicleTypeCode?: string; isUnassigned?: boolean; implement?: ImplementItemRecord;
+  previousLocation?: string; previousManager?: string; createdAt?: string; updatedAt?: string; auditUser?: string; pendingTransfer?: FleetTransfer;
   id: string;
   code?: string;
   vehicleCode: string;
@@ -70,10 +84,17 @@ interface UnitAssignmentRecord {
   assignedDate: string;
   purpose: string;
   transferHistory?: string;
-  status: 'active' | 'newly_assigned' | 'maintenance' | 'repair' | 'unassigned';
+  inspectionExpiry?: string | null;
+  inspectionDate?: string | null;
+  hasInspection?: boolean;
+  status: 'active' | 'newly_assigned' | 'maintenance' | 'repair' | 'workshop' | 'unassigned' | 'paused' | 'unknown';
 }
 
 interface ImplementItemRecord {
+  ownership?: string;
+  summaryRow?: FleetSummaryRow; assignedDate?: string;
+  isUnassigned?: boolean;
+  assetGroup?: string; oldUnitName?: string; oldLocation?: string; oldManager?: string; createdAt?: string; updatedAt?: string; auditUser?: string; pendingTransfer?: FleetTransfer;
   id: number;
   code: string;
   name: string;
@@ -90,21 +111,37 @@ interface ImplementItemRecord {
   attachedVehicleName?: string;
 }
 
-type CardFilter =
-  | 'ALL' | 'RUNNING' | 'WAITING' | 'MAINTENANCE' | 'REPAIR' | 'UNASSIGNED_UNIT'
-  // Row 2 — Thiết bị phụ trợ / Nông cụ đính kèm (Máy gắn: Dàn cày, Dàn bừa, Rơ-moóc...)
-  | 'EQUIP_ALL' | 'EQUIP_RUNNING' | 'EQUIP_WAITING' | 'EQUIP_MAINTENANCE' | 'EQUIP_REPAIR' | 'EQUIP_UNASSIGNED'
-  // Row 3 — Tài sản khác (hoạt động độc lập: xe máy, máy phát điện, xe nâng...)
-  | 'OTHER_ALL' | 'OTHER_ACTIVE' | 'OTHER_WAITING' | 'OTHER_MAINTENANCE' | 'OTHER_REPAIR' | 'OTHER_UNASSIGNED';
+type CardFilter = FleetFilterId;
 
-export const UnitAssignmentPage: React.FC = () => {
+const BackupAllocationPage: React.FC<{ onSelectAllocation: (selection: AllocationSelection) => void }> = ({ onSelectAllocation }) => {
+  useFleetStatusCatalog(state => state.names);
+  const currentUser = useAppStore(state => state.currentUser);
+  const canWrite = ['SUPER_ADMIN', 'FARM_MANAGER'].includes(currentUser?.role || '');
+  usePermissions();
+  const canInitialAllocate = (currentUser?.role === 'SUPER_ADMIN' || (!!usePermissions.getState().access?.groupId && canUseScreen('allocation','create'))) && currentUser?.application !== 'UNIT_DISPATCH';
+  const [handoverMode, setHandoverMode] = useState<'borrow' | 'initial' | 'transfer'>('borrow');
+  const initialAllocation = handoverMode === 'initial';
+  const isTransfer = handoverMode === 'transfer';
+  const [transferLinks, setTransferLinks] = useState('');
+  const [transfers, setTransfers] = useState<FleetTransfer[]>([]);
+  const [handoverPerson, setHandoverPerson] = useState('');
+  const [receiverPerson, setReceiverPerson] = useState('');
+  const [handoverError, setHandoverError] = useState('');
+  const [selectedVehicleId, setSelectedVehicleId] = useState('');
   const [selectedRecord, setSelectedRecord] = useState<UnitAssignmentRecord | null>(null);
+  const [operationAssets, setOperationAssets] = useState<UnitAssignmentRecord[] | null>(null);
   const [selectedImplement, setSelectedImplement] = useState<ImplementItemRecord | null>(null);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [showImplementHandoverModal, setShowImplementHandoverModal] = useState(false);
+  const [showUnifiedHandoverModal, setShowUnifiedHandoverModal] = useState(false);
+  const [selectedAssetKeys, setSelectedAssetKeys] = useState<string[]>([]);
+  const [showSelection, setShowSelection] = useState(false);
+  const [borrowingContext, setBorrowingContext] = useState<BorrowingContext | null>(null);
+  const [assetSearchTerm, setAssetSearchTerm] = useState('');
+  const [assetKindFilter, setAssetKindFilter] = useState<'ALL' | 'VEHICLE' | 'IMPLEMENT'>('ALL');
   const [selectedVehicleIdx, setSelectedVehicleIdx] = useState<number>(0);
   const [selectedImplementIdx, setSelectedImplementIdx] = useState<number>(0);
   const [cardFilter, setCardFilter] = useState<CardFilter>('ALL');
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const [resultPage, setResultPage] = useState(1);
   const [modalVehicleFilter, setModalVehicleFilter] = useState<'ALL' | 'UNASSIGNED' | 'WAITING'>('ALL');
   const [modalImplementFilter, setModalImplementFilter] = useState<'ALL' | 'UNASSIGNED' | 'WAITING'>('ALL');
   
@@ -117,62 +154,34 @@ export const UnitAssignmentPage: React.FC = () => {
   const [sharedFilterOptions, setSharedFilterOptions] = useState<{
     locations: string[];
     implementCategories: Array<{ code: string; count: number }>;
-    vehicleTypes: Array<{ code: string; name: string; vehicleCount: number }>;
+    vehicleTypes: Array<{ code: string; name: string; assetGroup?: string; vehicleCount: number }>;
   }>({ locations: [], implementCategories: [], vehicleTypes: [] });
-  const [transferDate, setTransferDate] = useState('2026-08-26');
+  const [transferDate, setTransferDate] = useState(today);
   const [transferPurpose, setTransferPurpose] = useState('');
 
   const [assignmentsList, setAssignmentsList] = useState<UnitAssignmentRecord[]>([]);
   const [implementsList, setImplementsList] = useState<ImplementItemRecord[]>([]);
-  const [stats, setStats] = useState({
-    total: 0,
-    assignedUnit: 0,
-    running: 0,
-    waiting: 0,
-    maintenance: 0,
-    repair: 0,
-    unassignedUnit: 0,
-    gpsAttached: 0,
-  });
+  const [groups, setGroups] = useState<CatalogItem[]>([]);
+  const [loadError, setLoadError] = useState('');
+  const request = useRef(0);
   const [loading, setLoading] = useState(true);
-  const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState('');
-  const importInputRef = useRef<HTMLInputElement | null>(null);
   const selectedKLH = useAppStore((state) => state.selectedKLH);
-
-  const [implementStats, setImplementStats] = React.useState({
-    total: 1026,
-    running: 1006,
-    waiting: 0,
-    maintenance: 19,
-    repair: 20,
-    unassigned: 0,
-  });
-
-  // Row 3 — Tài sản khác (isAssignable=false)
-  const [otherAssetStats, setOtherAssetStats] = React.useState({
-    total: 0,
-    active: 0,
-    waiting: 0,
-    maintenance: 0,
-    repair: 0,
-    unassigned: 0,
-  });
-  const [otherAssetsList, setOtherAssetsList] = React.useState<UnitAssignmentRecord[]>([]);
+  useEffect(() => { setSelectedAssetKeys([]); setOperationAssets(null); setShowSelection(false); }, [selectedKLH]);
 
   // Memoized options for Select-Text controls with clear category tags
   const vehicleOptions = React.useMemo<SelectOption[]>(() => {
-    let list = assignmentsList;
+    let list = handoverMode === 'borrow' ? assignmentsList : assignmentsList.filter(row => row.isUnassigned === initialAllocation);
     if (modalVehicleFilter === 'UNASSIGNED') {
-      list = assignmentsList.filter(
-        (item) => item.unitName === 'Chưa phân bổ' || item.unitName === 'Ban Cơ Giới KLH' || item.unitName.includes('Chưa')
+      list = list.filter(
+        (item) => item.isUnassigned
       );
     } else if (modalVehicleFilter === 'WAITING') {
-      list = assignmentsList.filter((item) => item.status === 'newly_assigned');
+      list = list.filter((item) => item.status === 'newly_assigned');
     }
 
     return list.slice(0, 300).map((item) => {
-      const isUnassigned = item.unitName === 'Chưa phân bổ' || item.unitName === 'Ban Cơ Giới KLH';
+      const isUnassigned = item.isUnassigned;
       const tag = isUnassigned
         ? '⚠️ [Chưa phân bổ]'
         : item.status === 'newly_assigned'
@@ -187,12 +196,12 @@ export const UnitAssignmentPage: React.FC = () => {
         subLabel: `Đơn vị hiện tại: ${item.unitName} | Nơi tập kết: ${item.oldLocation} | ${item.plateNumber || ''}`,
       };
     });
-  }, [assignmentsList, modalVehicleFilter]);
+  }, [assignmentsList, modalVehicleFilter, handoverMode, initialAllocation]);
 
   const implementOptions = React.useMemo<SelectOption[]>(() => {
     let list = implementsList;
     if (modalImplementFilter === 'UNASSIGNED') {
-      list = implementsList.filter((item) => item.status === 'IN_DEPOT');
+      list = implementsList.filter((item) => item.isUnassigned);
     } else if (modalImplementFilter === 'WAITING') {
       list = implementsList.filter((item) => item.status === 'IN_DEPOT');
     }
@@ -209,18 +218,11 @@ export const UnitAssignmentPage: React.FC = () => {
   }, [implementsList, modalImplementFilter]);
 
   const unitOptions = React.useMemo<SelectOption[]>(() => {
-    return [
-      {
-        value: 'Chưa phân bổ',
-        label: '⚠️ [Chưa phân bổ] — Thu hồi về Tổng kho / Ban Cơ Giới',
-        subLabel: 'Chuyển phương tiện về trạng thái Chưa phân bổ đơn vị',
-      },
-      ...managementTeams.map((team) => ({
-        value: team.code,
+    return managementTeams.map((team) => ({
+        value: String(team.id),
         label: team.name,
         subLabel: team.mainDepot?.name ? `Nơi tập kết: ${team.mainDepot.name}` : undefined,
-      })),
-    ];
+      }));
   }, [managementTeams]);
 
   const locationOptions = React.useMemo<SelectOption[]>(() => {
@@ -232,7 +234,7 @@ export const UnitAssignmentPage: React.FC = () => {
 
   const managerOptions = React.useMemo<SelectOption[]>(() => {
     return managementTeams.flatMap((team) => {
-      const manager = team.currentManager?.manager;
+      const manager = team.currentManager?.manager || (team.managerName ? { fullName: team.managerName, phone: team.managerPhone } : null);
       if (!manager) return [];
       const value = `${manager.fullName} (${manager.phone || ''})`;
       return {
@@ -247,12 +249,12 @@ export const UnitAssignmentPage: React.FC = () => {
   const handleSelectNewUnit = (unitName: string) => {
     setNewUnit(unitName);
     if (!unitName || unitName === 'Chưa phân bổ' || unitName.includes('Chưa phân bổ')) {
-      setNewLocation('Tổng kho KLH');
+      setNewLocation('');
       setNewManager('Chờ phân bổ đơn vị');
       return;
     }
     const matched = managementTeams.find(
-      (team) => team.code.toLowerCase() === unitName.toLowerCase() || team.name.toLowerCase() === unitName.toLowerCase()
+      (team) => String(team.id) === unitName || team.code.toLowerCase() === unitName.toLowerCase() || team.name.toLowerCase() === unitName.toLowerCase()
     );
     if (matched) {
       if (matched.mainDepot?.name) setNewLocation(matched.mainDepot.name);
@@ -260,7 +262,7 @@ export const UnitAssignmentPage: React.FC = () => {
         const manager = matched.currentManager.manager;
         setNewManager(`${manager.fullName} (${manager.phone || ''})`);
       } else {
-        setNewManager('');
+        setNewManager(matched.managerName ? `${matched.managerName} (${matched.managerPhone || ''})` : '');
       }
     }
   };
@@ -272,7 +274,7 @@ export const UnitAssignmentPage: React.FC = () => {
       (team) => team.mainDepot?.name.toLowerCase() === locationText.toLowerCase()
     );
     if (matched) {
-      setNewUnit(matched.code);
+      setNewUnit(String(matched.id));
       if (matched.currentManager?.manager) {
         const manager = matched.currentManager.manager;
         setNewManager(`${manager.fullName} (${manager.phone || ''})`);
@@ -289,434 +291,133 @@ export const UnitAssignmentPage: React.FC = () => {
           team.currentManager.manager.fullName.toLowerCase() === managerText.toLowerCase())
     );
     if (matched) {
-      setNewUnit(matched.code);
+      setNewUnit(String(matched.id));
       if (matched.mainDepot?.name) setNewLocation(matched.mainDepot.name);
     }
   };
 
   const [submittingHandover, setSubmittingHandover] = useState(false);
 
-  // Ký quyết định bàn giao xe cơ giới (Giao cho đơn vị mới hoặc Chuyển về Chưa phân bổ)
-  const handleVehicleHandover = async () => {
-    if (!currentSelectedVehicle) return;
-    try {
-      setSubmittingHandover(true);
-      const isUnassigning = !newUnit || newUnit === 'Chưa phân bổ' || newUnit.includes('Chưa phân bổ') || newUnit.includes('Chưa');
-      const unitVal = isUnassigning ? 'Chưa phân bổ' : newUnit;
-      const parsedManagerName = isUnassigning ? 'Chờ phân bổ đơn vị' : (newManager.replace(/\s*\([^)]*\)/, '').trim() || 'Chưa gán NS quản lý');
-      const parsedManagerPhone = isUnassigning ? '' : (newManager.match(/\(([^)]+)\)/)?.[1] || '');
-      const locationVal = isUnassigning ? 'Tổng kho KLH' : (newLocation || currentSelectedVehicle.oldLocation || 'Bãi xe Trung tâm');
-      const selectedTeam = managementTeams.find((team) => team.code === newUnit || team.name === newUnit);
-
-      const numericId = parseInt(currentSelectedVehicle.id.replace(/\D/g, ''), 10);
-      if (!isNaN(numericId)) {
-        await apiService.updateVehicle(numericId, {
-          assignedUnitCode: isUnassigning ? null : newUnit,
-          managementUnitId: isUnassigning ? null : selectedTeam?.id,
-          currentLocationName: locationVal,
-          managerName: parsedManagerName,
-          managerPhone: parsedManagerPhone,
-          notes: transferPurpose ? `${currentSelectedVehicle.purpose ? currentSelectedVehicle.purpose + ' | ' : ''}Bàn giao: ${transferPurpose}` : currentSelectedVehicle.purpose,
-          status: isUnassigning ? 'CHO_PHAN_CONG' : 'HOAT_DONG',
-        });
-      }
-
-      const now = new Date();
-      const hours = String(now.getHours()).padStart(2, '0');
-      const mins = String(now.getMinutes()).padStart(2, '0');
-      const tDate = new Date(transferDate);
-      const day = isNaN(tDate.getTime()) ? String(now.getDate()).padStart(2, '0') : String(tDate.getDate()).padStart(2, '0');
-      const month = isNaN(tDate.getTime()) ? String(now.getMonth() + 1).padStart(2, '0') : String(tDate.getMonth() + 1).padStart(2, '0');
-      const year = isNaN(tDate.getTime()) ? now.getFullYear() : tDate.getFullYear();
-      const fullDateTime = `${hours}:${mins} ${day}/${month}/${year}`;
-
-      setAssignmentsList((prev) =>
-        prev.map((item) => {
-          if (item.id === currentSelectedVehicle.id) {
-            return {
-              ...item,
-              oldUnitName: item.unitName,
-              oldLocation: locationVal,
-              unitName: unitVal,
-              driverName: parsedManagerName,
-              driverPhone: parsedManagerPhone,
-              purpose: transferPurpose || item.purpose,
-              status: isUnassigning ? ('unassigned' as const) : ('active' as const),
-              assignedDate: fullDateTime,
-            };
-          }
-          return item;
-        })
-      );
-
-      // Cập nhật lại số liệu thống kê
-      apiClient.get('/vehicles/statistics').then((statRes: any) => {
-        const statData = statRes?.data?.data || statRes?.data;
-        if (statData) {
-          setStats({
-            total: statData.totalVehicles || 0,
-            assignedUnit: statData.assignedUnit || 0,
-            running: statData.running || 0,
-            waiting: statData.waitingDispatch || 0,
-            maintenance: statData.maintenance || 0,
-            repair: statData.repair || 0,
-            unassignedUnit: statData.unassignedUnit || 0,
-            gpsAttached: statData.gpsAttached || 0,
-          });
-        }
-      }).catch(() => null);
-
-      setShowAddModal(false);
-    } catch (err) {
-      console.error('Vehicle handover error:', err);
-    } finally {
-      setSubmittingHandover(false);
+  const handleSaveUnifiedHandover = async () => {
+    if (!canInitialAllocate) { setHandoverError('Chỉ Admin Xe cơ giới được phân bổ ban đầu.'); return; }
+    if (selectedAssets.some(asset => asset.isUnassigned === isTransfer)) {
+      setHandoverError(isTransfer ? 'Chỉ điều chuyển tài sản đã phân bổ.' : 'Phân bổ ban đầu chỉ áp dụng tài sản chưa phân bổ.');
+      return;
     }
-  };
+    const fileError = isTransfer ? fleetDriveLinkError(splitDocumentLinks(transferLinks)) : '';
+    if (fileError) {
+      setHandoverError(fileError);
+      return;
+    }
+    if (selectedAssets.length === 0) { setHandoverError('Vui lòng chọn ít nhất một xe hoặc thiết bị để bàn giao.'); return; }
+    if (!newUnit) { setHandoverError('Vui lòng chọn đơn vị tiếp nhận trong danh mục.'); return; }
+    if (!receiverPerson.trim()) { setHandoverError('Vui lòng nhập người tiếp nhận.'); return; }
 
-  // Ký quyết định bàn giao Nông cụ / Thiết bị đính kèm
-  const handleImplementHandover = async () => {
-    const currentImp = implementsList[selectedImplementIdx];
-    if (!currentImp) return;
+    setSubmittingHandover(true); setHandoverError('');
     try {
-      setSubmittingHandover(true);
-      const isUnassigning = !newUnit || newUnit === 'Chưa phân bổ' || newUnit.includes('Chưa phân bổ') || newUnit.includes('Chưa');
-      const unitVal = isUnassigning ? 'Chưa phân bổ' : newUnit;
-      const parsedManagerName = isUnassigning ? 'Chờ phân bổ đơn vị' : (newManager.replace(/\s*\([^)]*\)/, '').trim() || 'Chưa gán NS quản lý');
-      const parsedManagerPhone = isUnassigning ? '' : (newManager.match(/\(([^)]+)\)/)?.[1] || '');
-      const locationVal = isUnassigning ? 'Bãi tập kết Tổng kho' : (newLocation || currentImp.gatheringLocation || 'Bãi tập kết');
+      const target = managementTeams.find((team) => String(team.id) === newUnit);
+      if (!target) throw new Error('Vui lòng chọn đơn vị tiếp nhận trong danh mục.');
 
-      if (currentImp.id) {
-        await apiClient.patch(`/implements/${currentImp.id}`, {
-          unit: isUnassigning ? 'KOUN_MOM' : 'KOUN_MOM',
-          assignedUnitCode: isUnassigning ? null : newUnit,
-          gatheringLocation: locationVal,
-          managerName: parsedManagerName,
-          managerPhone: parsedManagerPhone,
-        }).catch(() => null);
-      }
-
-      setImplementsList((prev) => {
-        const next = prev.map((item) => {
-          if (item.id === currentImp.id) {
-            return {
-              ...item,
-              unit: unitVal,
-              assignedUnitCode: isUnassigning ? null : newUnit,
-              gatheringLocation: locationVal,
-              managerName: parsedManagerName,
-              managerPhone: parsedManagerPhone,
-              status: isUnassigning ? ('UNASSIGNED' as const) : ('ATTACHED' as const),
-            };
-          }
-          return item;
-        });
-        const unassignedCount = next.filter((i) => i.status === 'UNASSIGNED').length;
-        const maintCount = next.filter((i) => i.status === 'MAINTENANCE').length;
-        const repairCount = next.filter((i) => i.status === 'REPAIR').length;
-        const runningCount = next.length - maintCount - repairCount - unassignedCount;
-        setImplementStats((s) => ({
-          ...s,
-          running: runningCount,
-          unassigned: unassignedCount,
-        }));
-        return next;
-      });
-
-      setShowImplementHandoverModal(false);
-    } catch (err) {
-      console.error('Implement handover error:', err);
+      const fields = {
+        documentUrls: isTransfer ? splitDocumentLinks(transferLinks) : undefined,
+        toUnitId: target.id,
+        requestedDate: transferImportDate(transferDate),
+        reason: transferPurpose.trim(),
+        handoverPerson: handoverPerson.trim(),
+        receiverPerson: receiverPerson.trim(),
+        destination: newLocation.trim(),
+        managerName: newManager.split('(')[0].trim(),
+        managerPhone: newManager.split('(')[1]?.replace(')', '').trim() || '',
+      };
+      const assets = selectedAssets.map(asset => ({
+        assetType: asset.implement ? 'IMPLEMENT' : 'VEHICLE',
+        assetId: asset.implement?.id ?? Number(asset.id.replace(/[^0-9]/g, '')),
+      }));
+      const records = isTransfer
+        ? await fleetTransfersApi.createBatch({ ...fields, assets })
+        : await Promise.all(assets.map(asset => fleetTransfersApi.create({ ...fields, ...asset })));
+      setShowUnifiedHandoverModal(false);
+      setImportMessage(records.some(r => r.kind === 'INITIAL_ALLOCATION') ? 'Đã gửi đề xuất phân bổ; chờ quyết định, biên bản và xác nhận nhận xe.' : 'Đã lưu đề nghị điều chuyển. Mở chi tiết tài sản để kiểm tra → bàn giao → tiếp nhận.');
+      await fetchAssignments();
+    } catch (error) {
+      setHandoverError(errorLabel(error));
     } finally {
       setSubmittingHandover(false);
     }
   };
 
   const fetchAssignments = React.useCallback(async () => {
-    setLoading(true);
-
-    const complexParam = selectedKLH !== 'ALL' ? selectedKLH : undefined;
-    const [teams, locations] = await Promise.all([
-      driverManagementApi.getUnits({ level: 'TEAM', status: 'ACTIVE', complexCode: complexParam }),
-      schedulingApi.locations({ type: 'DEPOT', active: true, complexCode: complexParam }),
-    ]).catch(() => [[], []] as [DriverManagementUnit[], OperationalLocation[]]);
-    setManagementTeams(teams);
-    setManagementLocations(locations);
-
-    Promise.all([
-      apiService.getVehicleFilterOptions({ complexCode: complexParam, isAssignable: true }),
-      apiService.getImplementFilterOptions({ unit: complexParam }),
-    ]).then(([vehicleOptions, implementOptions]) => setSharedFilterOptions({
-      locations: uniqueMasterDataOptions([...(vehicleOptions.locations || []), ...(implementOptions.locations || []), ...locations.map((location) => location.name)]),
-      implementCategories: implementOptions.categories || [],
-      vehicleTypes: vehicleOptions.vehicleTypes || [],
-    })).catch(() => null);
-
-    // 1. Fetch statistics for vehicles
-    apiClient
-      .get('/vehicles/statistics', { params: { complexCode: complexParam, isAssignable: true } })
-      .then((statRes) => {
-        const statData = statRes?.data?.data || statRes?.data;
-        if (statData) {
-          setStats({
-            total: statData.totalVehicles || 0,
-            assignedUnit: statData.assignedUnit || 0,
-            running: statData.running || 0,
-            waiting: statData.waitingDispatch || 0,
-            maintenance: statData.maintenance || 0,
-            repair: statData.repair || 0,
-            unassignedUnit: statData.unassignedUnit || 0,
-            gpsAttached: statData.gpsAttached || 0,
-          });
-        }
-      })
-      .catch(() => null);
-
-    // 1.1. Fetch statistics for Agricultural Implements (Row 2 — 1.026 thiết bị phụ trợ & nông cụ)
-    apiService
-      .getImplementStatistics()
-      .then((data) => {
-        if (data) {
-          const total = data.totalImplements || 1026;
-          const maint = data.condition?.wornOut ?? (data.maintenance || 19);
-          const rep = data.condition?.needRepair || 16;
-          const unassigned = data.unassignedUnit ?? 336;
-          const waiting = 0;
-          const running = total - maint - rep - waiting - unassigned;
-          setImplementStats({
-            total,
-            running,
-            waiting,
-            maintenance: maint,
-            repair: rep,
-            unassigned,
-          });
-        }
-      })
-      .catch(() => null);
-
-    // 1.2. Fetch all implements for table display
-    apiService
-      .getAllImplements()
-      .then((res) => {
-        const items = res?.items || [];
-        if (Array.isArray(items)) {
-          const CATEGORY_NAMES: Record<string, string> = {
-            DAN_CAY: 'Dàn cày nông nghiệp',
-            DAN_BUA: 'Dàn bừa làm đất',
-            DAN_XOI: 'Dàn xới đất',
-            DAN_RAI_PHAN: 'Dàn rải phân & vôi',
-            RO_MOOC: 'Rơ-moóc & Moóc kéo',
-            DAN_PHUN_THUOC: 'Dàn phun thuốc',
-          };
-          const mapped: ImplementItemRecord[] = items.map((it: any) => {
-            const isMaintenance = it.technicalCondition === 'WORN_OUT';
-            const isRepair = it.technicalCondition === 'NEED_REPAIR' || (it.status === 'MAINTENANCE' && it.technicalCondition !== 'WORN_OUT');
-            const isUnassigned = !it.assignedUnitCode || it.assignedUnitCode === 'Chưa phân bổ' || it.assignedUnitCode.trim() === '';
-            return {
-              id: it.id,
-              code: it.code,
-              name: it.name,
-              category: it.category,
-              categoryLabel: CATEGORY_NAMES[it.category] || it.category,
-              unit: isUnassigned ? 'Chưa phân bổ' : (it.assignedUnitCode || 'Chưa phân bổ'),
-              assignedUnitCode: it.assignedUnitCode || null,
-              gatheringLocation: it.gatheringLocation || null,
-              managerName: it.managementUnit?.managerAssignments?.[0]?.manager?.fullName || it.managerName || null,
-              managerPhone: it.managementUnit?.managerAssignments?.[0]?.manager?.phone || it.managerPhone || null,
-              status: isUnassigned
-                ? 'UNASSIGNED'
-                : isMaintenance
-                ? 'MAINTENANCE'
-                : isRepair
-                ? 'REPAIR'
-                : (it.status || 'IN_DEPOT'),
-              technicalCondition: it.technicalCondition,
-              attachedVehicleCode: it.currentVehicle ? it.currentVehicle.code : undefined,
-              attachedVehicleName: it.currentVehicle ? it.currentVehicle.name : undefined,
-            };
-          });
-          setImplementsList(mapped);
-
-          // Cập nhật lại implementStats từ danh sách thực để đảm bảo độ chính xác tuyệt đối
-          const unassignedCount = mapped.filter((i) => i.status === 'UNASSIGNED').length;
-          const maintCount = mapped.filter((i) => i.status === 'MAINTENANCE').length;
-          const repairCount = mapped.filter((i) => i.status === 'REPAIR').length;
-          const runningCount = mapped.length - maintCount - repairCount - unassignedCount;
-          setImplementStats((prev) => ({
-            ...prev,
-            total: mapped.length,
-            running: runningCount,
-            maintenance: maintCount,
-            repair: repairCount,
-            unassigned: unassignedCount,
-          }));
-        }
-      })
-      .catch(() => null);
-
-    // 2. Fetch vehicle list for table
+    const sequence = ++request.current;
+    setLoading(true); setLoadError('');
+    const complexCode = selectedKLH !== 'ALL' ? selectedKLH : undefined;
     try {
-      const res = await apiClient.get('/vehicles/assignments', {
-        params: { limit: 4000, complexCode: complexParam, isAssignable: true },
+      const catalog = await fleetBorrowingsApi.context(complexCode);
+      const [assets, records, teams, locations, vehicleOptions, implementOptions, groupResponse] = await Promise.all([
+        Promise.resolve(catalog.assets),
+        canInitialAllocate ? fleetTransfersApi.list({ complexCode }) : Promise.resolve([] as FleetTransfer[]),
+        Promise.resolve(catalog.units),
+        schedulingApi.locations({ type: 'DEPOT', active: true, complexCode }),
+        apiService.getVehicleFilterOptions({ complexCode }),
+        apiService.getImplementFilterOptions({ unit: complexCode }),
+        apiClient.get('/catalogs', { params: { type: 'VEHICLE_GROUP' } }),
+      ]);
+      if (sequence !== request.current) return;
+      setGroups(groupResponse.data?.data ?? groupResponse.data);
+      setBorrowingContext({ ...catalog, assets: assets.filter(asset => !isArchivedAllocationAsset(asset)) }); setTransfers(records); setManagementTeams(teams); setManagementLocations(locations);
+      setSharedFilterOptions({
+        locations: uniqueMasterDataOptions([...(vehicleOptions.locations || []), ...(implementOptions.locations || []), ...locations.map((location) => location.name)]),
+        implementCategories: implementOptions.categories || [], vehicleTypes: vehicleOptions.vehicleTypes || [],
       });
-      const items = res.data?.data?.items || res.data?.items || res.data || [];
-
-      if (Array.isArray(items) && items.length > 0) {
-        const mapped: UnitAssignmentRecord[] = items.map((v: any) => {
-          const isUnassigned = !v.assignedUnitCode || v.assignedUnitCode.trim() === '';
-          const matchedTeam = !isUnassigned
-            ? teams.find((team) =>
-                team.id === v.managementUnitId ||
-                team.code.toLowerCase() === (v.assignedUnitCode || v.unit || '').toLowerCase() ||
-                team.name.toLowerCase() === (v.assignedUnitCode || v.unit || '').toLowerCase()
-              )
-            : undefined;
-
-          const unitName = isUnassigned
-            ? 'Chưa phân bổ'
-            : matchedTeam?.name || v.assignedUnitCode || v.unit || 'Chưa phân bổ';
-
-          const managerName = matchedTeam?.currentManager?.manager?.fullName || v.managerName || '';
-          const managerPhone = matchedTeam?.currentManager?.manager?.phone || v.managerPhone || '';
-
-          const oldManagerName = managerName || (isUnassigned ? 'Tổng kho / Ban Cơ Giới' : 'Chưa gán quản lý');
-          const oldManagerPhone = managerPhone;
-
-          const driverName = isUnassigned
-            ? 'Chờ phân bổ đơn vị'
-            : (managerName || v.defaultDriver?.fullName || 'Chưa gán NS quản lý');
-          const driverPhone = isUnassigned ? '' : (managerPhone || v.defaultDriver?.phone || '');
-
-          let fullDateTime = '07:00 26/08/2026';
-          if (v.allocationDate || v.updatedAt || v.createdAt) {
-            const rawD = new Date(v.allocationDate || v.updatedAt || v.createdAt);
-            if (!isNaN(rawD.getTime())) {
-              let h = rawD.getHours();
-              let m = rawD.getMinutes();
-              if (h === 0 && m === 0) {
-                h = 7;
-                m = 0;
-              }
-              const hStr = String(h).padStart(2, '0');
-              const mStr = String(m).padStart(2, '0');
-              const d = String(rawD.getDate()).padStart(2, '0');
-              const mo = String(rawD.getMonth() + 1).padStart(2, '0');
-              const y = rawD.getFullYear();
-              fullDateTime = `${hStr}:${mStr} ${d}/${mo}/${y}`;
-            }
-          }
-
-          const vTypeName = v.vehicleType?.name || v.category || 'Xe / máy chuyên dùng';
-          return {
-            id: `ASG-${v.id}`,
-            code: v.code,
-            vehicleCode: v.code,
-            plateNumber: v.plate || '—',
-            vehicleType: vTypeName,
-            vehicleName: v.name,
-            assetGroup: v.assetGroup || v.vehicleType?.assetGroup || 'THIET_BI_PHU_TRO',
-            complexCode: v.complexCode,
-            regionCode: v.regionCode,
-            unitName: unitName,
-            oldUnitName: v.unit || 'Ban Cơ Giới KLH',
-            oldLocation: v.currentLocationName || matchedTeam?.mainDepot?.name || (isUnassigned ? 'Tổng kho KLH' : 'Chưa thiết lập bãi xe'),
-            oldManager: oldManagerName,
-            oldManagerPhone: oldManagerPhone,
-            driverName: driverName,
-            driverPhone: driverPhone,
-            driverCode: v.defaultDriver?.id ? `NS-${v.defaultDriver.id}` : '—',
-            assignedDate: fullDateTime,
-            purpose: v.notes || 'Vận hành theo kế hoạch nông trường',
-            transferHistory: v.transferHistory || '',
-            status: isUnassigned
-              ? ('unassigned' as const)
-              : v.status === 'HOAT_DONG'
-              ? ('active' as const)
-              : v.status === 'CHO_PHAN_CONG'
-              ? ('newly_assigned' as const)
-              : v.status === 'BAO_DUONG'
-              ? ('maintenance' as const)
-              : ('repair' as const),
-          };
-        });
-        setAssignmentsList(mapped);
-      } else {
-        setAssignmentsList([]);
-      }
-    } catch (err) {
-      setAssignmentsList([]);
-      useAppStore.getState().setHeaderAlert({
-        type: 'error',
-        message: 'Lỗi kết nối máy chủ khi tải dữ liệu bàn giao đơn vị.',
+      const mapped = assets.map((asset): UnitAssignmentRecord => {
+        const history = records.filter((record) => asset.assetType === 'VEHICLE' ? record.vehicleId === asset.id : record.implementId === asset.id);
+        const completed = history.find((record) => record.stage === 'COMPLETED');
+        const team = teams.find((item) => item.id === asset.managementUnitId || [item.code, item.name].some((value) => normalizeMasterDataKey(value) === normalizeMasterDataKey(asset.assignedUnitCode)));
+        const unassigned = isAssetUnassigned(asset);
+        const archived = isArchivedAllocationAsset(asset);
+        const state = archived ? 'PAUSED' : allocationState(asset);
+        const unit = (unassigned ? 'Chưa phân bổ' : asset.unitName || team?.name || asset.assignedUnitCode || 'Chưa cập nhật tên đơn vị').normalize('NFC').trim();
+        const manager = team?.currentManager?.manager?.fullName || asset.managerName || '';
+        const phone = team?.currentManager?.manager?.phone || asset.managerPhone || '';
+        const common = {
+          summaryRow: { assetType: asset.assetType, group: asset.group, state: archived ? 'paused' : fleetState(asset), operatingState: state, unassigned, hasGps: !!asset.gpsImei?.trim(), inspectionExpiryDate: asset.inspectionExpiry, liquidated: asset.liquidated } as FleetSummaryRow,
+          assignedDate: reportDate(asset.allocationDate || completed?.receivedAt),
+          allocationDateRaw: asset.allocationDate, currentRegion: team?.parent?.name || asset.regionCode,
+          assetGroup: asset.group, ownership: asset.ownership, isUnassigned: unassigned, createdAt: asset.createdAt, updatedAt: asset.updatedAt,
+          oldUnitName: completed?.fromUnitName || '—', previousLocation: completed?.sourceSnapshot?.location || '—', previousManager: completed?.sourceSnapshot?.managerName || '—',
+          auditUser: history[0]?.events?.slice(-1)[0]?.actorName || '—', pendingTransfer: history.find((record) => !['COMPLETED', 'RETURNED'].includes(record.stage)),
+        };
+        const implement: ImplementItemRecord | undefined = asset.assetType === 'IMPLEMENT' ? {
+          ...common, id: asset.id, code: asset.code, name: asset.name, category: asset.typeCode || '', categoryLabel: asset.typeName,
+          unit, assignedUnitCode: asset.assignedUnitCode, gatheringLocation: asset.location, oldLocation: common.previousLocation, oldManager: common.previousManager,
+          managerName: manager, managerPhone: phone, technicalCondition: asset.technicalCondition,
+          status: state === 'MAINTENANCE' ? 'MAINTENANCE' : state === 'REPAIR' ? 'REPAIR' : isEquipmentAttached(asset) ? 'ATTACHED' : 'IN_DEPOT',
+          attachedVehicleCode: asset.attachedVehicleCode, attachedVehicleName: asset.attachedVehicleName,
+        } : undefined;
+        return {
+          ...common, id: asset.key, code: asset.code, vehicleCode: asset.code, plateNumber: asset.plate || '—', vehicleName: asset.name,
+          vehicleType: asset.typeName, vehicleTypeCode: asset.typeCode, complexCode: asset.complexCode, regionCode: asset.regionCode,
+          unitName: unit, oldLocation: asset.location || team?.mainDepot?.name || '—', oldManager: manager || '—', oldManagerPhone: phone,
+          driverName: manager || 'Chưa gán NS quản lý', driverPhone: phone, driverCode: asset.driverCode || '—', assignedDate: common.assignedDate,
+          purpose: asset.notes || '', transferHistory: asset.legacyHistory || '', implement,
+          inspectionExpiry: asset.inspectionExpiry, inspectionDate: asset.inspectionDate, hasInspection: asset.hasInspection,
+          status: state === 'WORKSHOP' ? 'workshop' : state === 'MAINTENANCE' ? 'maintenance' : state === 'REPAIR' ? 'repair' : state === 'PAUSED' ? 'paused' : state === 'ACTIVE' ? 'active' : state === 'READY' ? 'newly_assigned' : 'unknown',
+        };
       });
-    } finally {
-      setLoading(false);
-    }
-
-    // 3. Fetch Row 3 — Tài sản khác (isAssignable=false)
-    apiClient
-      .get('/vehicles/statistics', { params: { complexCode: complexParam, isAssignable: false } })
-      .then((res: any) => {
-        const d = res?.data?.data || res?.data;
-        if (d) {
-          const total = Number(d.totalVehicles || 0);
-          const maintenance = Number(d.maintenance || 0);
-          const repair = Number(d.repair || 0);
-          const unassigned = Number(d.unassignedUnit || 0);
-          const active = total - maintenance - repair - unassigned;
-          setOtherAssetStats({ total, active: Math.max(0, active), waiting: 0, maintenance, repair, unassigned });
-        }
-      })
-      .catch(() => null);
-
-    apiClient
-      .get('/vehicles/assignments', { params: { limit: 4000, complexCode: complexParam, isAssignable: false } })
-      .then((res: any) => {
-        const items = res.data?.data?.items || res.data?.items || res.data || [];
-        if (Array.isArray(items) && items.length > 0) {
-          const mapped: UnitAssignmentRecord[] = items.map((v: any) => {
-            const isUnassigned = !v.assignedUnitCode || v.assignedUnitCode.trim() === '';
-            const unitName = isUnassigned ? 'Chưa phân bổ' : (v.assignedUnitCode || v.unit || 'Chưa phân bổ');
-            return {
-              id: `OTH-${v.id}`,
-              code: v.code,
-              vehicleCode: v.code,
-              plateNumber: '—',
-              vehicleType: v.vehicleType?.name || v.category || 'Tài sản khác',
-              vehicleName: v.name,
-              assetGroup: 'THIET_BI_PHU_TRO',
-              complexCode: v.complexCode,
-              regionCode: v.regionCode,
-              unitName,
-              oldUnitName: v.unit || 'Chưa phân bổ',
-              oldLocation: v.currentLocationName || 'Chưa thiết lập',
-              oldManager: v.managerName || '',
-              oldManagerPhone: v.managerPhone || '',
-              driverName: v.managerName || 'Chưa gán NS quản lý',
-              driverPhone: v.managerPhone || '',
-              driverCode: '—',
-              assignedDate: '—',
-              purpose: v.notes || '',
-              transferHistory: '',
-              status: isUnassigned
-                ? ('unassigned' as const)
-                : v.status === 'HOAT_DONG' ? ('active' as const)
-                : v.status === 'BAO_DUONG' ? ('maintenance' as const)
-                : ('repair' as const),
-            };
-          });
-          setOtherAssetsList(mapped);
-        } else {
-          setOtherAssetsList([]);
-        }
-      })
-      .catch(() => null);
-  }, [selectedKLH]);
-
+      setAssignmentsList(mapped.filter((row) => !row.implement));
+      setImplementsList(mapped.flatMap((row) => row.implement ? [row.implement] : []));
+    } catch (error) {
+      if (sequence !== request.current) return;
+      setBorrowingContext(null); setShowUnifiedHandoverModal(false); setAssignmentsList([]); setImplementsList([]); setTransfers([]); setGroups([]);
+      setLoadError(errorLabel(error));
+    } finally { if (sequence === request.current) setLoading(false); }
+  }, [selectedKLH, canInitialAllocate]);
 
   useEffect(() => {
     void fetchAssignments();
   }, [fetchAssignments]);
+
+  useEffect(() => { setSelectedRecord(previous => previous ? assignmentsList.find(row => row.id === previous.id) || previous : null); }, [assignmentsList]);
+  useEffect(() => { setSelectedImplement(previous => previous ? implementsList.find(row => row.id === previous.id) || previous : null); }, [implementsList]);
 
   // Lắng nghe sự kiện làm mới từ nút trên Header
   useEffect(() => {
@@ -727,64 +428,6 @@ export const UnitAssignmentPage: React.FC = () => {
     return () => window.removeEventListener('thaco_refresh_current_page', handlePageRefresh);
   }, [fetchAssignments]);
 
-  const handleImportExcel = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    setImporting(true);
-    setImportMessage('');
-    try {
-      const rows = await parseOperationalImport(file, 'ASSIGNMENT');
-      if (rows.length === 0) throw new Error('File không có dòng dữ liệu mới (dòng ví dụ được tự động bỏ qua).');
-      let imported = 0;
-      for (const row of rows) {
-        if (!row.assetType || !row.itemCode || !row.newUnitName || !row.newLocation || !row.newManager || !row.newManagerPhone || !row.assignedDate) {
-          throw new Error(`Dòng ${imported + 2} thiếu trường bắt buộc của phiếu phân bổ.`);
-        }
-        if (String(row.assetType).toUpperCase() === 'NONG_CU') {
-          const item = implementsList.find((entry) => entry.code === row.itemCode);
-          if (!item) throw new Error(`Không tìm thấy nông cụ ${row.itemCode}.`);
-          const rawUnit = String(row.newUnitName).toUpperCase();
-          const unit = ['KOUN_MOM', 'KOUN_MOM', 'KOUN_MOM', 'KOUN_MOM', 'KOUN_MOM', 'TOAN_KLH'].includes(rawUnit) ? rawUnit : 'KOUN_MOM';
-          await apiService.updateImplement(item.id, {
-            unit,
-            gatheringLocation: row.newLocation,
-            managerName: row.newManager,
-            managerPhone: String(row.newManagerPhone),
-            standardPurpose: [row.purpose, row.decisionNumber ? `Quyết định: ${row.decisionNumber}` : '', row.transferHistory].filter(Boolean).join(' · '),
-          });
-        } else {
-          const item = assignmentsList.find((entry) => entry.vehicleCode === row.itemCode || entry.code === row.itemCode);
-          if (!item) throw new Error(`Không tìm thấy phương tiện ${row.itemCode}.`);
-          const vehicleId = Number(item.id.replace(/\D/g, ''));
-          await apiService.updateVehicle(vehicleId, {
-            assignedUnitCode: row.newUnitName,
-            complexCode: row.complexCode,
-            regionCode: row.newRegion,
-            currentLocationName: row.newLocation,
-            managerName: row.newManager,
-            managerPhone: String(row.newManagerPhone),
-            allocationDate: toIsoDate(row.assignedDate),
-            status: 'HOAT_DONG',
-            transferHistory: [row.transferHistory, row.decisionNumber ? `Quyết định: ${row.decisionNumber}` : ''].filter(Boolean).join(' · '),
-            notes: row.purpose,
-          });
-        }
-        imported += 1;
-      }
-      setImportMessage(`Đã import thành công ${imported} phiếu phân bổ / điều chuyển.`);
-      await fetchAssignments();
-    } catch (error: any) {
-      setImportMessage(error?.response?.data?.message || error?.message || 'Import phân bổ / điều chuyển thất bại.');
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  useEffect(() => {
-    void fetchAssignments();
-  }, [fetchAssignments]);
-
   useEffect(() => {
     const handleKlhChanged = () => {
       void fetchAssignments();
@@ -792,22 +435,6 @@ export const UnitAssignmentPage: React.FC = () => {
     window.addEventListener('thaco_klh_changed', handleKlhChanged);
     return () => window.removeEventListener('thaco_klh_changed', handleKlhChanged);
   }, [fetchAssignments]);
-
-  const groupCounts = React.useMemo(() => {
-    const counts: Record<string, number> = {
-      MAY_CONG_TRINH: 0,
-      MAY_NONG_NGHIEP: 0,
-      THIET_BI_PHU_TRO: 0,
-      XE_VAN_TAI_BON: 0,
-    };
-    assignmentsList.forEach((item) => {
-      if (item.assetGroup && counts[item.assetGroup] !== undefined) {
-        counts[item.assetGroup] += 1;
-      }
-    });
-    return counts;
-  }, [assignmentsList]);
-
 
   const [searchTerm, setSearchTerm] = useState('');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
@@ -817,6 +444,47 @@ export const UnitAssignmentPage: React.FC = () => {
   const [selectedManagerFilter, setSelectedManagerFilter] = useState('ALL');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState('ALL');
   const [selectedGroupFilter, setSelectedGroupFilter] = useState('ALL');
+  const [ownershipFilter, setOwnershipFilter] = useState('ALL');
+  const FLEET_GROUP_META = fleetGroups(groups);
+  const FLEET_GROUP_ORDER = FLEET_GROUP_META.map(group => group.code);
+
+  const allRows = React.useMemo<UnitAssignmentRecord[]>(() => [
+    ...assignmentsList,
+    ...implementsList.map((item): UnitAssignmentRecord => ({
+      id: `IMPLEMENT:${item.id}`, code: item.code, vehicleCode: item.code, plateNumber: '—', vehicleName: item.name,
+      vehicleType: item.categoryLabel || item.category, vehicleTypeCode: item.category, assetGroup: item.assetGroup, ownership: item.ownership,
+      unitName: item.unit, oldUnitName: item.oldUnitName || '—', oldLocation: item.gatheringLocation || '—', previousLocation: item.oldLocation,
+      oldManager: item.managerName || '—', driverName: item.managerName || 'Chưa gán NS quản lý', driverPhone: item.managerPhone || '', driverCode: '—',
+      assignedDate: item.assignedDate || '—', summaryRow: item.summaryRow, purpose: '', status: item.summaryRow?.state === 'workshop' ? 'workshop' : item.summaryRow?.state === 'paused' ? 'paused' : item.summaryRow?.state === 'unknown' ? 'unknown' : item.status === 'MAINTENANCE' ? 'maintenance' : item.status === 'REPAIR' ? 'repair' : item.status === 'ATTACHED' ? 'active' : 'newly_assigned',
+      isUnassigned: item.isUnassigned, createdAt: item.createdAt, updatedAt: item.updatedAt, auditUser: item.auditUser, pendingTransfer: item.pendingTransfer, implement: item,
+    })),
+  ], [assignmentsList, implementsList]);
+  const groupName = (code?: string) => groups.find((item) => item.code === code)?.name || MISSING_FLEET_GROUP.label;
+  const ownershipRows = allRows.filter(row => ownershipFilter === 'ALL' || row.ownership === ownershipFilter);
+  const currentOwnershipRows = ownershipRows.filter(row => row.status !== 'paused');
+  const missingGroupRows = currentOwnershipRows.filter(row => !FLEET_GROUP_ORDER.includes(row.assetGroup || ''));
+  const groupRows = selectedGroupFilter === MISSING_FLEET_GROUP.value
+    ? missingGroupRows
+    : ownershipRows.filter(row => selectedGroupFilter === 'ALL' || row.assetGroup === selectedGroupFilter);
+  const showArchived = cardFilter === 'paused';
+  const matchesCard = (row: UnitAssignmentRecord, card: CardFilter) => !!row.summaryRow && matchesFleetMetric(row.summaryRow, card);
+  const selectCard = (next: CardFilter) => {
+    setResultPage(1);
+    if (next === 'paused') {
+      setSelectedStatusFilter('ALL');
+      setShowSelection(false);
+      setSelectedAssetKeys([]);
+    }
+    setCardFilter(next === cardFilter ? 'ALL' : next);
+  };
+  const showResults = () => {
+    window.requestAnimationFrame(() => resultsRef.current?.scrollIntoView?.({ block: 'start' }));
+  };
+  const selectSummaryCard = (next: CardFilter) => {
+    selectCard(next);
+    showResults();
+  };
+  const selectGroup = (code: string) => { setResultPage(1); setSelectedGroupFilter(code); setSelectedCategoryFilter('ALL'); setSelectedStatusFilter('ALL'); setCardFilter('ALL'); };
 
   // 1. Danh sách đơn vị sử dụng
   const unitFilterOptions = React.useMemo<SelectOption[]>(() => {
@@ -833,8 +501,7 @@ export const UnitAssignmentPage: React.FC = () => {
         counts.set(key, (counts.get(key) || 0) + 1);
       }
     });
-    const unassignedCount = assignmentsList.filter(a => !a.unitName || a.unitName === '—' || a.unitName === 'Chưa phân bổ' || a.status === 'unassigned').length
-      + implementsList.filter(i => !i.unit || i.unit === '—' || i.unit === 'Chưa phân bổ').length;
+    const unassignedCount = assignmentsList.filter(a => a.isUnassigned).length + implementsList.filter(i => i.isUnassigned).length;
 
     const list: SelectOption[] = [];
     if (unassignedCount > 0) {
@@ -901,45 +568,10 @@ export const UnitAssignmentPage: React.FC = () => {
     return list;
   }, [assignmentsList, implementsList, managementLocations, sharedFilterOptions.locations]);
 
-  // 3. Danh sách chủng loại xe & nông cụ chuẩn (22 loại xe + 6 loại nông cụ)
-  const categoryFilterOptions = React.useMemo<SelectOption[]>(() => {
-    const vehicleCats = new Set<string>(sharedFilterOptions.vehicleTypes.map((item) => item.name));
-    const implementCats = new Set<string>();
-    const vCounts = new Map<string, number>();
-    const iCounts = new Map<string, number>();
-
-    assignmentsList.forEach((a) => {
-      if (a.vehicleType && a.vehicleType !== '—') {
-        const cat = a.vehicleType.normalize('NFC').trim();
-        vehicleCats.add(cat);
-        vCounts.set(cat, (vCounts.get(cat) || 0) + 1);
-      }
-    });
-
-    implementsList.forEach((i) => {
-      const cat = (i.categoryLabel || i.name || '').normalize('NFC').trim();
-      if (cat && cat !== '—') {
-        implementCats.add(cat);
-        iCounts.set(cat, (iCounts.get(cat) || 0) + 1);
-      }
-    });
-
-    const vList = uniqueMasterDataOptions(Array.from(vehicleCats))
-      .map((cat) => ({
-        value: cat,
-        label: cat,
-        subLabel: `${vCounts.get(cat) || 0} xe`,
-      }));
-
-    const iList = uniqueMasterDataOptions(Array.from(implementCats))
-      .map((cat) => ({
-        value: cat,
-        label: cat,
-        subLabel: `${iCounts.get(cat) || 0} thiết bị`,
-      }));
-
-    return [...vList, ...iList];
-  }, [assignmentsList, implementsList, sharedFilterOptions.vehicleTypes]);
+  const categoryFilterOptions = React.useMemo<SelectOption[]>(() => [
+    ...sharedFilterOptions.vehicleTypes.filter((item) => selectedGroupFilter === 'ALL' || item.assetGroup === selectedGroupFilter || groupRows.some(row => !row.implement && row.vehicleTypeCode === item.code)).map((item) => ({ value: `VEHICLE:${item.code}`, label: item.name, subLabel: `${groupRows.filter((row) => !row.implement && row.vehicleTypeCode === item.code).length} hồ sơ` })),
+    ...sharedFilterOptions.implementCategories.map((item) => ({ value: `IMPLEMENT:${item.code}`, label: implementsList.find((row) => row.category === item.code)?.categoryLabel || item.code, subLabel: `${groupRows.filter((row) => row.implement && row.vehicleTypeCode === item.code).length} hồ sơ` })),
+  ].filter((option) => option.value.startsWith('VEHICLE:') || selectedGroupFilter === 'ALL' || groupRows.some((row) => `IMPLEMENT:${row.vehicleTypeCode}` === option.value)), [sharedFilterOptions, implementsList, allRows, selectedGroupFilter, ownershipFilter]);
 
   // 4. Danh sách NS quản lý cơ giới
   const managerFilterOptions = React.useMemo<SelectOption[]>(() => {
@@ -975,37 +607,19 @@ export const UnitAssignmentPage: React.FC = () => {
     ? ''
     : buildManagementFilterManagers(managementTeams).find((manager) => String(manager.id) === selectedManagerFilter)?.name || '';
 
-  // 5. Trạng thái bàn giao
-  const statusFilterOptions: SelectOption[] = React.useMemo(() => {
-    const activeCount = assignmentsList.filter(a => a.status === 'active').length + implementsList.filter(i => i.status === 'ATTACHED' || i.status === 'IN_DEPOT').length;
-    const newCount = assignmentsList.filter(a => a.status === 'newly_assigned').length;
-    const maintCount = assignmentsList.filter(a => a.status === 'maintenance').length + implementsList.filter(i => i.status === 'MAINTENANCE').length;
-    const repCount = assignmentsList.filter(a => a.status === 'repair').length + implementsList.filter(i => i.status === 'REPAIR').length;
-    const unassignedCount = assignmentsList.filter(a => a.status === 'unassigned').length + implementsList.filter(i => !i.unit || i.unit === 'Chưa phân bổ').length;
-    return [
-      { value: 'active', label: 'Đang sử dụng tại đơn vị', subLabel: `${activeCount} tài sản` },
-      { value: 'newly_assigned', label: 'Mới bàn giao / Sẵn sàng', subLabel: `${newCount} tài sản` },
-      { value: 'maintenance', label: 'Đang bảo dưỡng định kỳ', subLabel: `${maintCount} tài sản` },
-      { value: 'repair', label: 'Đang sửa chữa hư hỏng', subLabel: `${repCount} tài sản` },
-      { value: 'UNASSIGNED', label: '⚠️ Chưa phân bổ đơn vị', subLabel: `${unassignedCount} tài sản` },
-    ];
-  }, [assignmentsList, implementsList]);
-
-  // 6. Phân nhóm tài sản
-  const groupFilterOptions: SelectOption[] = React.useMemo(() => {
-    const counts: Record<string, number> = {};
-    assignmentsList.forEach(a => {
-      const g = (a as any).assetGroup || 'MAY_NONG_NGHIEP';
-      counts[g] = (counts[g] || 0) + 1;
-    });
-    const implCount = implementsList.length;
-    return [
-      { value: 'MAY_NONG_NGHIEP', label: 'Máy nông nghiệp', subLabel: `${counts['MAY_NONG_NGHIEP'] || 0} xe` },
-      { value: 'MAY_CONG_TRINH', label: 'Máy công trình', subLabel: `${counts['MAY_CONG_TRINH'] || 0} xe` },
-      { value: 'XE_VAN_TAI_BON', label: 'Xe vận tải & bồn', subLabel: `${counts['XE_VAN_TAI_BON'] || 0} xe` },
-      { value: 'THIET_BI_PHU_TRO', label: 'Thiết bị & Nông cụ', subLabel: `${implCount} bộ` },
-    ];
-  }, [assignmentsList, implementsList]);
+  const statusFilterOptions: SelectOption[] = [
+    { value: 'active', label: fleetOperatingLabels.ACTIVE },
+    { value: 'newly_assigned', label: fleetOperatingLabels.READY },
+    { value: 'maintenance', label: fleetOperatingLabels.MAINTENANCE },
+    { value: 'repair', label: fleetOperatingLabels.REPAIR },
+    { value: 'workshop', label: fleetOperatingLabels.WORKSHOP },
+    { value: 'paused', label: FLEET_ARCHIVED_LABEL },
+    { value: 'UNASSIGNED', label: 'Chưa phân bổ đơn vị' },
+  ];
+  const groupFilterOptions: SelectOption[] = [
+    ...FLEET_GROUP_ORDER.map(code => ({ value: code, label: groupName(code), subLabel: `${currentOwnershipRows.filter(row => row.assetGroup === code).length.toLocaleString('vi-VN')} hồ sơ` })),
+    { ...MISSING_FLEET_GROUP, subLabel: `${missingGroupRows.length.toLocaleString('vi-VN')} hồ sơ` },
+  ];
 
   const activeFilterCount = [
     selectedUnitFilter !== 'ALL',
@@ -1013,313 +627,160 @@ export const UnitAssignmentPage: React.FC = () => {
     selectedCategoryFilter !== 'ALL',
     selectedManagerFilter !== 'ALL',
     selectedStatusFilter !== 'ALL',
+    cardFilter !== 'ALL',
     selectedGroupFilter !== 'ALL',
+    ownershipFilter !== 'ALL',
   ].filter(Boolean).length;
 
   const resetFilters = () => {
+    setResultPage(1);
     setSelectedUnitFilter('ALL');
     setSelectedLocationFilter('ALL');
     setSelectedCategoryFilter('ALL');
     setSelectedManagerFilter('ALL');
     setSelectedStatusFilter('ALL');
     setSelectedGroupFilter('ALL');
-    setSearchTerm('');
+    setOwnershipFilter('ALL');
+    setSearchTerm(''); setCardFilter('ALL');
   };
 
-  const currentSelectedVehicle = assignmentsList[selectedVehicleIdx] || assignmentsList[0];
+  const currentSelectedVehicle = assignmentsList.find((item) => item.id === selectedVehicleId) || assignmentsList[selectedVehicleIdx] || assignmentsList[0];
+  useEffect(() => {
+    if (!showUnifiedHandoverModal) return;
+    setHandoverError(''); setTransferLinks(''); setNewUnit(''); setNewLocation(''); setNewManager(''); setReceiverPerson(''); setTransferPurpose(''); setTransferDate(today());
+    if (selectedAssetKeys.length === 1) {
+      const item = allRows.find(r => r.id === selectedAssetKeys[0]);
+      const name = item?.driverName || item?.oldManager;
+      setHandoverPerson(name && !/Chưa|Chờ/.test(name) ? name : '');
+    }
+  }, [showUnifiedHandoverModal, selectedAssetKeys, allRows]);
+  useEffect(() => { setReceiverPerson(newManager.replace(/\s*\([^)]*\)/, '').trim()); }, [newManager]);
 
-  // Filtered vehicles khi đang chọn thẻ Row 1 (Toàn bộ phương tiện)
-  const filteredAssignments = React.useMemo(() => {
-    return assignmentsList.filter((item) => {
-      // 1. KPI Card Filter
-      if (cardFilter === 'RUNNING') {
-        const isUn = item.unitName === 'Chưa phân bổ' || item.unitName.includes('Chưa') || item.status === 'unassigned';
-        if (isUn || item.status !== 'active') return false;
-      }
-      if (cardFilter === 'WAITING') {
-        const isUn = item.unitName === 'Chưa phân bổ' || item.unitName.includes('Chưa') || item.status === 'unassigned';
-        if (isUn || item.status !== 'newly_assigned') return false;
-      }
-      if (cardFilter === 'MAINTENANCE') {
-        if (item.status !== 'maintenance') return false;
-      }
-      if (cardFilter === 'REPAIR') {
-        if (item.status !== 'repair') return false;
-      }
-      if (cardFilter === 'UNASSIGNED_UNIT') {
-        const isUn = item.unitName === 'Chưa phân bổ' || item.unitName.includes('Chưa') || item.status === 'unassigned';
-        if (!isUn) return false;
-      }
+  const selectedAssets = React.useMemo(() => {
+    return selectedAssetKeys.map(key => allRows.find(r => r.id === key)).filter(Boolean) as UnitAssignmentRecord[];
+  }, [selectedAssetKeys, allRows]);
 
-      // 2. Search Term Filter
-      if (searchTerm.trim()) {
-        const term = searchTerm.toLowerCase();
-        const match =
-          item.vehicleCode.toLowerCase().includes(term) ||
-          (item.plateNumber && item.plateNumber.toLowerCase().includes(term)) ||
-          item.vehicleType.toLowerCase().includes(term) ||
-          item.unitName.toLowerCase().includes(term) ||
-          item.oldLocation.toLowerCase().includes(term) ||
-          item.driverName.toLowerCase().includes(term) ||
-          (item.driverPhone && item.driverPhone.toLowerCase().includes(term)) ||
-          item.purpose.toLowerCase().includes(term);
-        if (!match) return false;
-      }
+  const searchResults = React.useMemo(() => {
+    if (!assetSearchTerm.trim()) return [];
+    const term = normalizeMasterDataKey(assetSearchTerm);
+    return allRows.filter((row) => {
+      if (row.status === 'paused') return false;
+      if (assetKindFilter === 'VEHICLE' && row.implement) return false;
+      if (assetKindFilter === 'IMPLEMENT' && !row.implement) return false;
+      const targetString = normalizeMasterDataKey([
+        row.code,
+        row.vehicleCode,
+        row.vehicleName,
+        row.plateNumber,
+        row.vehicleType,
+        row.unitName,
+        row.oldLocation,
+      ].filter(Boolean).join(' '));
+      return targetString.includes(term);
+    }).slice(0, 30);
+  }, [allRows, assetSearchTerm, assetKindFilter]);
 
-      // 3. Unit Filter
-      if (selectedUnitFilter !== 'ALL') {
-        if (selectedUnitFilter === 'UNASSIGNED' || selectedUnitFilter === '__UNASSIGNED__') {
-          const isUn = !item.unitName || item.unitName === '—' || item.unitName === 'Chưa phân bổ' || item.unitName.includes('Chưa') || item.status === 'unassigned';
-          if (!isUn) return false;
-        } else if (normalizeMasterDataKey(item.unitName) !== normalizeMasterDataKey(selectedUnitFilter)) {
-          return false;
-        }
+  const toggleSelectAsset = (assetId: string) => {
+    setSelectedAssetKeys(prev => {
+      const exists = prev.includes(assetId);
+      if (exists) return prev.filter(id => id !== assetId);
+      const next = [...prev, assetId];
+      if (next.length === 1) {
+        const item = allRows.find(r => r.id === assetId);
+        const mgr = item?.driverName || item?.oldManager;
+        if (mgr && !/Chưa|Chờ/.test(mgr)) setHandoverPerson(mgr);
       }
-
-      // 4. Location Filter
-      if (selectedLocationFilter !== 'ALL') {
-        if (selectedLocationFilter === 'UNASSIGNED' || selectedLocationFilter === '__UNASSIGNED__') {
-          const isUn = !item.oldLocation || item.oldLocation === '—' || item.oldLocation.includes('Chưa');
-          if (!isUn) return false;
-        } else if (normalizeMasterDataKey(item.oldLocation) !== normalizeMasterDataKey(selectedLocationFilter)) {
-          return false;
-        }
-      }
-
-      // 5. Category Filter
-      if (selectedCategoryFilter !== 'ALL') {
-        const selNorm = selectedCategoryFilter.normalize('NFC').toLowerCase();
-        const vTypeNorm = item.vehicleType.normalize('NFC').toLowerCase();
-        const vNameNorm = (item.vehicleName || '').normalize('NFC').toLowerCase();
-        if (vTypeNorm !== selNorm && !vNameNorm.includes(selNorm)) {
-          return false;
-        }
-      }
-
-      // 6. Manager Filter
-      if (selectedManagerFilter !== 'ALL') {
-        if (selectedManagerFilter === 'UNASSIGNED' || selectedManagerFilter === '__UNASSIGNED__') {
-          const isUn = !item.driverName || item.driverName === '—' || item.driverName.includes('Chưa');
-          if (!isUn) return false;
-        } else if (!selectedManagerName || normalizeMasterDataKey(item.driverName) !== normalizeMasterDataKey(selectedManagerName)) {
-          return false;
-        }
-      }
-
-      // 7. Status Filter
-      if (selectedStatusFilter !== 'ALL') {
-        if (selectedStatusFilter === 'UNASSIGNED') {
-          const isUn = item.unitName === 'Chưa phân bổ' || item.unitName.includes('Chưa');
-          if (!isUn) return false;
-        } else if (item.status !== selectedStatusFilter) {
-          return false;
-        }
-      }
-
-      // 8. Group Filter
-      if (selectedGroupFilter !== 'ALL') {
-        if (item.assetGroup !== selectedGroupFilter) return false;
-      }
-
-      return true;
+      return next;
     });
-  }, [
-    assignmentsList,
-    cardFilter,
-    searchTerm,
-    selectedUnitFilter,
-    selectedLocationFilter,
-    selectedCategoryFilter,
-    selectedManagerFilter,
-    selectedManagerName,
-    selectedStatusFilter,
-    selectedGroupFilter,
-  ]);
-
-  // Filtered implements khi đang chọn thẻ Row 2 (Máy gắn / Nông cụ đính kèm)
-  const filteredImplements = React.useMemo(() => {
-    return implementsList.filter((item) => {
-      // 1. KPI Card Filter cho Nông cụ
-      if (cardFilter === 'EQUIP_RUNNING' && item.status !== 'ATTACHED') return false;
-      if (cardFilter === 'EQUIP_WAITING' && item.status !== 'IN_DEPOT') return false;
-      if (cardFilter === 'EQUIP_MAINTENANCE' && item.status !== 'MAINTENANCE') return false;
-      if (cardFilter === 'EQUIP_REPAIR' && item.status !== 'REPAIR') return false;
-      if (cardFilter === 'EQUIP_UNASSIGNED' && item.status !== 'UNASSIGNED') return false;
-
-      // 2. Search Term Filter
-      if (searchTerm.trim()) {
-        const term = searchTerm.toLowerCase();
-        const match =
-          item.code.toLowerCase().includes(term) ||
-          item.name.toLowerCase().includes(term) ||
-          (item.categoryLabel && item.categoryLabel.toLowerCase().includes(term)) ||
-          item.unit.toLowerCase().includes(term) ||
-          (item.gatheringLocation && item.gatheringLocation.toLowerCase().includes(term)) ||
-          (item.managerName && item.managerName.toLowerCase().includes(term)) ||
-          (item.attachedVehicleCode && item.attachedVehicleCode.toLowerCase().includes(term));
-        if (!match) return false;
-      }
-
-      // 3. Unit Filter
-      if (selectedUnitFilter !== 'ALL') {
-        if (selectedUnitFilter === 'UNASSIGNED' || selectedUnitFilter === '__UNASSIGNED__') {
-          const isUn = !item.unit || item.unit === '—' || item.unit === 'Chưa phân bổ' || item.unit.includes('Chưa');
-          if (!isUn) return false;
-        } else if (normalizeMasterDataKey(item.unit) !== normalizeMasterDataKey(selectedUnitFilter)) {
-          return false;
-        }
-      }
-
-      // 4. Location Filter
-      if (selectedLocationFilter !== 'ALL') {
-        if (selectedLocationFilter === 'UNASSIGNED' || selectedLocationFilter === '__UNASSIGNED__') {
-          const isUn = !item.gatheringLocation || item.gatheringLocation === '—' || item.gatheringLocation.includes('Chưa');
-          if (!isUn) return false;
-        } else if (item.gatheringLocation && normalizeMasterDataKey(item.gatheringLocation) !== normalizeMasterDataKey(selectedLocationFilter)) {
-          return false;
-        }
-      }
-
-      // 5. Category Filter
-      if (selectedCategoryFilter !== 'ALL') {
-        const selNorm = selectedCategoryFilter.normalize('NFC').toLowerCase();
-        const lblNorm = (item.categoryLabel || '').normalize('NFC').toLowerCase();
-        const nameNorm = item.name.normalize('NFC').toLowerCase();
-        if (lblNorm !== selNorm && !nameNorm.includes(selNorm)) {
-          return false;
-        }
-      }
-
-      // 6. Manager Filter
-      if (selectedManagerFilter !== 'ALL') {
-        if (selectedManagerFilter === 'UNASSIGNED' || selectedManagerFilter === '__UNASSIGNED__') {
-          const isUn = !item.managerName || item.managerName === '—' || item.managerName.includes('Chưa');
-          if (!isUn) return false;
-        } else if (!selectedManagerName || !item.managerName || normalizeMasterDataKey(item.managerName) !== normalizeMasterDataKey(selectedManagerName)) {
-          return false;
-        }
-      }
-
-      // 7. Status Filter
-      if (selectedStatusFilter !== 'ALL') {
-        if (selectedStatusFilter === 'active' && item.status !== 'ATTACHED') return false;
-        if (selectedStatusFilter === 'newly_assigned' && item.status !== 'IN_DEPOT') return false;
-        if (selectedStatusFilter === 'repair' && item.status !== 'MAINTENANCE') return false;
-      }
-
-      // 8. Group Filter
-      if (selectedGroupFilter !== 'ALL') {
-        if (selectedGroupFilter !== 'THIET_BI_PHU_TRO') return false;
-      }
-
-      return true;
-    });
-  }, [
-    implementsList,
-    cardFilter,
-    searchTerm,
-    selectedUnitFilter,
-    selectedLocationFilter,
-    selectedCategoryFilter,
-    selectedManagerFilter,
-    selectedManagerName,
-    selectedStatusFilter,
-    selectedGroupFilter,
-  ]);
-
-  // Filtered other assets (Row 3)
-  const filteredOtherAssets = React.useMemo(() => {
-    return otherAssetsList.filter((item) => {
-      if (cardFilter === 'OTHER_ACTIVE' && item.status !== 'active') return false;
-      if (cardFilter === 'OTHER_MAINTENANCE' && item.status !== 'maintenance') return false;
-      if (cardFilter === 'OTHER_REPAIR' && item.status !== 'repair') return false;
-      if (cardFilter === 'OTHER_UNASSIGNED' && item.status !== 'unassigned') return false;
-      if (searchTerm.trim()) {
-        const term = searchTerm.toLowerCase();
-        const match =
-          item.vehicleCode.toLowerCase().includes(term) ||
-          item.vehicleType.toLowerCase().includes(term) ||
-          (item.vehicleName && item.vehicleName.toLowerCase().includes(term)) ||
-          item.unitName.toLowerCase().includes(term) ||
-          item.driverName.toLowerCase().includes(term);
-        if (!match) return false;
-      }
-      if (selectedUnitFilter !== 'ALL') {
-        if (selectedUnitFilter === 'UNASSIGNED' || selectedUnitFilter === '__UNASSIGNED__') {
-          const isUn = !item.unitName || item.unitName === '—' || item.unitName === 'Chưa phân bổ' || item.unitName.includes('Chưa') || item.status === 'unassigned';
-          if (!isUn) return false;
-        } else if (normalizeMasterDataKey(item.unitName) !== normalizeMasterDataKey(selectedUnitFilter)) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [otherAssetsList, cardFilter, searchTerm, selectedUnitFilter]);
-
-  const isImplementMode = cardFilter.startsWith('EQUIP_');
-  const isOtherMode = cardFilter.startsWith('OTHER_');
-
-
-
-  const handleExportExcel = () => {
-    const headers = [
-      'STT',
-      'Mã xe',
-      'Biển số',
-      'Chủng loại',
-      'Đơn vị cũ',
-      'Nơi tập kết cũ',
-      'Đơn vị tiếp nhận mới',
-      'NS Quản lý cơ giới',
-      'SĐT Quản lý',
-      'Mã NS',
-      'Ngày bàn giao',
-      'Trạng thái',
-    ];
-    const rows = filteredAssignments.map((item, idx) => [
-      idx + 1,
-      `"${item.vehicleCode}"`,
-      `"${item.plateNumber || ''}"`,
-      `"${item.vehicleType}"`,
-      `"${item.oldUnitName}"`,
-      `"${item.oldLocation}"`,
-      `"${item.unitName}"`,
-      `"${item.driverName}"`,
-      `"${item.driverPhone || ''}"`,
-      `"${item.driverCode}"`,
-      `"${item.assignedDate}"`,
-      item.status === 'active'
-        ? 'Đang sử dụng'
-        : item.status === 'repair'
-        ? 'Đang BTSC'
-        : 'Mới bàn giao',
-    ]);
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Bang_Phan_Xe_MMTB_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
+  const removeSelectedAsset = (assetId: string) => {
+    setSelectedAssetKeys(prev => prev.filter(id => id !== assetId));
+  };
+
+  const searchKey = normalizeMasterDataKey(searchTerm);
+  const matchesScopeFilters = (row: UnitAssignmentRecord) => {
+    if (searchKey && !normalizeMasterDataKey([row.vehicleCode, row.plateNumber, row.vehicleName, row.vehicleType, row.unitName, row.oldLocation, row.driverName, row.driverPhone, row.purpose, row.implement?.attachedVehicleCode].join(' ')).includes(searchKey)) return false;
+    if (selectedUnitFilter === '__UNASSIGNED__' ? !row.isUnassigned : selectedUnitFilter !== 'ALL' && normalizeMasterDataKey(row.unitName) !== normalizeMasterDataKey(selectedUnitFilter)) return false;
+    if (selectedLocationFilter === '__UNASSIGNED__' ? row.oldLocation && row.oldLocation !== '—' : selectedLocationFilter !== 'ALL' && normalizeMasterDataKey(row.oldLocation) !== normalizeMasterDataKey(selectedLocationFilter)) return false;
+    if (selectedManagerFilter === '__UNASSIGNED__' ? row.driverName && !/Chưa|Chờ|^—$/.test(row.driverName) : selectedManagerFilter !== 'ALL' && normalizeMasterDataKey(row.driverName) !== normalizeMasterDataKey(selectedManagerName)) return false;
+    return true;
+  };
+  const scopedRows = groupRows.filter(row => matchesScopeFilters(row) &&
+    (selectedCategoryFilter === 'ALL' || `${row.implement ? 'IMPLEMENT' : 'VEHICLE'}:${row.vehicleTypeCode}` === selectedCategoryFilter));
+  const archivedRows = scopedRows.filter(row => row.status === 'paused');
+  const currentRows = scopedRows.filter(row => row.status !== 'paused' &&
+    (selectedStatusFilter === 'UNASSIGNED' ? row.isUnassigned : selectedStatusFilter === 'ALL' || row.status === selectedStatusFilter));
+  const summary = summarizeFleet(currentRows.flatMap(row => row.summaryRow ? [row.summaryRow] : []));
+  const filteredAssignments = (showArchived ? archivedRows : currentRows).filter(row => matchesCard(row, cardFilter));
+  const groupCounts = new Map<string | undefined, number>();
+  for (const row of currentOwnershipRows.filter(matchesScopeFilters)) {
+    groupCounts.set(row.assetGroup, (groupCounts.get(row.assetGroup) || 0) + 1);
+  }
+  const visibleCount = filteredAssignments.length.toLocaleString('vi-VN');
+  const statusLabel = (row: UnitAssignmentRecord) => ({ active: fleetOperatingLabels.ACTIVE, newly_assigned: fleetOperatingLabels.READY, maintenance: fleetOperatingLabels.MAINTENANCE, repair: fleetOperatingLabels.REPAIR, workshop: fleetOperatingLabels.WORKSHOP, paused: FLEET_ARCHIVED_LABEL, unassigned: 'Chưa phân bổ', unknown: 'Chưa xác định' }[row.status]);
+
+  const handleExportExcel = async (advance: AdvanceExcelExport) => {
+    const labels = ['STT', 'Mã xe / MMTB', 'Biển số', 'Nhóm Xe/MMTB', 'Chủng loại', 'Đơn vị cũ', 'Nơi tập kết cũ', 'Đơn vị hiện tại', 'NS Quản lý cơ giới', 'SĐT Quản lý', 'Mã NS', 'Ngày phân bổ', 'Thuộc', 'Trạng thái'];
+    const rows = filteredAssignments.map((item, index) => [index + 1, item.vehicleCode, item.plateNumber === '—' ? '' : item.plateNumber, groupName(item.assetGroup), item.vehicleType, item.oldUnitName, item.previousLocation, item.unitName, item.driverName, item.driverPhone, item.driverCode, item.assignedDate, item.ownership || '', `${statusLabel(item)}${item.isUnassigned && item.status !== 'paused' ? ' · Chưa phân bổ' : ''}`]);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([labels, ...rows]), 'Phan_xe');
+    await advance('download');
+    XLSX.writeFile(workbook, `Bang_Phan_Xe_MMTB_${today()}.xlsx`);
+  };
+  const receivingUnit = (name: string, pending?: FleetTransfer) => <div>{name === 'Chưa phân bổ' ? <span className="inline-flex items-center gap-1 font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200 text-xs whitespace-nowrap">⚠️ Chưa phân bổ</span> : <span className="font-bold text-slate-800 block whitespace-normal leading-tight">{name}</span>}{pending && <span className="mt-1 block text-[10px] text-amber-800">Đề nghị: {pending.toUnitName} · {TRANSFER_STAGES[pending.stage]} · Xử lý trong chi tiết</span>}</div>;
+  const transferTimeline = (type: 'VEHICLE' | 'IMPLEMENT', id: number) => {
+    const current = assignmentsList.find(row => row.id === `VEHICLE:${id}`);
+    return <FleetTransferHistory vehicleId={type === 'VEHICLE' ? id : undefined} implementId={type === 'IMPLEMENT' ? id : undefined} allocationDate={current?.allocationDateRaw} currentRegion={current?.currentRegion} currentUnit={type === 'VEHICLE' ? current?.unitName : selectedImplement?.unit} legacyHistory={current?.transferHistory} onChanged={() => void fetchAssignments()} />;
+  };
+
+  const selectedCatalogAssets = borrowingContext?.assets.filter(asset => selectedAssetKeys.includes(asset.key)) || [];
+  const selectionIssue = selectedAssetKeys.length > 100 ? 'Mỗi phiếu được chọn tối đa 100 xe/MMTB.'
+    : selectedAssets.length !== selectedAssetKeys.length ? 'Danh sách đã thay đổi. Bỏ chọn và chọn lại xe.'
+    : new Set(selectedAssets.map(row => !!row.isUnassigned)).size > 1 ? 'Chọn riêng xe chưa phân bổ và xe đã có đơn vị.'
+    : new Set(selectedCatalogAssets.map(asset => `${asset.complexCode}:${isAssetUnassigned(asset) ? '' : asset.managementUnitId || asset.assignedUnitCode || ''}`)).size > 1 ? 'Mỗi lô cần cùng đơn vị giao và khu liên hợp.' : '';
+  const openOperations = (rows: UnitAssignmentRecord[]) => {
+    if (!rows.length || rows.some(row => row.status === 'paused')) return;
+    if (rows.every(row => row.isUnassigned) && canInitialAllocate) {
+      onSelectAllocation({ kind: 'INITIAL_ALLOCATION', assetKeys: rows.map(row => row.id) });
+      return;
+    }
+    setOperationAssets(rows);
+  };
+  const keepVisibleSelection = React.useCallback((rows: UnitAssignmentRecord[]) => {
+    const visibleKeys = new Set(rows.map(row => row.id));
+    setSelectedAssetKeys(previous => {
+      const next = previous.filter(key => visibleKeys.has(key));
+      return next.length === previous.length ? previous : next;
+    });
+  }, []);
   const columns: Column<UnitAssignmentRecord>[] = [
     {
+      key: 'selection',
+      title: 'Chọn',
+      width: '64px', align: 'center',
+      render: row => <label className="inline-flex h-[44px] w-[44px] items-center justify-center" onClick={event => event.stopPropagation()}><input type="checkbox" aria-label={`Chọn ${row.vehicleCode}`} checked={selectedAssetKeys.includes(row.id)} disabled={!canWrite || loading} onChange={() => toggleSelectAsset(row.id)} /></label>,
+    },
+    {
       key: 'vehicleCode',
-      title: 'MÃ XE / BIỂN SỐ',
+      title: 'MÃ XE / MMTB',
       sortable: true,
       width: '115px',
       render: (row) => (
         <div>
           <strong className="text-primary font-bold block">{row.vehicleCode}</strong>
-          <span className="text-[10px] text-slate-500 block">{row.plateNumber || '—'}</span>
+          <span className="text-[10px] text-slate-500 block">{row.ownership || 'Chưa rõ sở hữu'}</span><span className="text-[10px] text-slate-500 block">{row.plateNumber || '—'}</span>
+          {row.inspectionExpiry && row.summaryRow && isFleetInspectionVehicle(row.summaryRow) && (
+            <span className="text-[10px] font-medium text-teal-700 block" title={`Hạn kiểm định: ${reportDate(row.inspectionExpiry)}`}>
+              KĐ: {reportDate(row.inspectionExpiry)}
+            </span>
+          )}
         </div>
       ),
     },
     {
       key: 'vehicleType',
-      title: 'CHỦNG LOẠI XE',
+      title: 'CHỦNG LOẠI',
       sortable: true,
       width: '190px',
       render: (row) => (
@@ -1336,31 +797,29 @@ export const UnitAssignmentPage: React.FC = () => {
       ),
     },
     {
+      key: 'assetGroup',
+      title: 'NHÓM XE/MMTB',
+      width: '160px',
+      render: (row) => <span className="text-xs font-semibold text-slate-700">{groupName(row.assetGroup)}</span>
+    },
+    {
       key: 'oldUnitName',
-      title: 'ĐƠN VỊ CŨ (GIAO)',
+      title: 'ĐƠN VỊ TRƯỚC (LỊCH SỬ)',
       sortable: true,
       width: '120px',
       render: (row) => (
         <div>
           <span className="font-medium text-slate-700 block whitespace-normal leading-tight">{row.oldUnitName}</span>
-          <span className="text-[10px] text-slate-400 block whitespace-normal">{row.oldLocation}</span>
+          <span className="text-[10px] text-slate-400 block whitespace-normal">{row.previousLocation || '—'}</span>
         </div>
       ),
     },
     {
       key: 'unitName',
-      title: 'ĐƠN VỊ TIẾP NHẬN (MỚI)',
+      title: 'ĐƠN VỊ CHỦ QUẢN',
       sortable: true,
       width: '125px',
-      render: (row) => (
-        row.unitName === 'Chưa phân bổ' ? (
-          <span className="inline-flex items-center gap-1 font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200 text-xs whitespace-nowrap">
-            ⚠️ Chưa phân bổ
-          </span>
-        ) : (
-          <span className="font-bold text-slate-800 block whitespace-normal leading-tight">{row.unitName}</span>
-        )
-      ),
+      render: (row) => receivingUnit(row.unitName, row.pendingTransfer),
     },
     {
       key: 'driverName',
@@ -1384,14 +843,11 @@ export const UnitAssignmentPage: React.FC = () => {
     },
     {
       key: 'assignedDate',
-      title: 'THỜI GIAN CẬP NHẬT',
+      title: 'NGÀY PHÂN BỔ',
       width: '110px',
       align: 'center',
       render: (row) => {
-        let text = row.assignedDate || '07:00 26/08/2026';
-        if (!text.includes(':')) {
-          text = `07:00 ${text}`;
-        }
+        let text = row.assignedDate || '—';
         const parts = text.split(' ');
         if (parts.length >= 2) {
           return (
@@ -1409,21 +865,7 @@ export const UnitAssignmentPage: React.FC = () => {
       title: 'TRẠNG THÁI',
       width: '100px',
       align: 'center',
-      render: (row) => {
-        const isUnassigned = row.unitName === 'Chưa phân bổ' || row.unitName.includes('Chưa') || row.status === 'unassigned';
-        if (isUnassigned) {
-          return <Badge variant="red">Chưa phân bổ</Badge>;
-        }
-        return row.status === 'newly_assigned' ? (
-          <Badge variant="amber">Sẵn sàng</Badge>
-        ) : row.status === 'maintenance' ? (
-          <Badge variant="amber">Đang bảo dưỡng</Badge>
-        ) : row.status === 'repair' ? (
-          <Badge variant="red">Đang sửa chữa</Badge>
-        ) : (
-          <Badge variant="green">Đang sử dụng</Badge>
-        );
-      },
+      render: (row) => <div className="space-y-1"><Badge variant={row.status === 'repair' ? 'red' : row.status === 'workshop' ? 'purple' : row.status === 'active' ? 'green' : row.status === 'paused' ? 'gray' : 'amber'}>{statusLabel(row)}</Badge>{row.isUnassigned && row.status !== 'paused' && <span className="block text-[10px] font-semibold text-rose-600">Chưa phân bổ</span>}</div>,
     },
     {
       key: 'user',
@@ -1432,10 +874,10 @@ export const UnitAssignmentPage: React.FC = () => {
       align: 'center',
       render: (row) => (
         <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
+          createdDate={row.createdAt || '—'}
+          createdUser={row.auditUser || '—'}
+          updatedDate={row.updatedAt || '—'}
+          updatedUser={row.auditUser || '—'}
           title={`Xem thông tin phân bổ xe ${row.vehicleCode}`}
         />
       ),
@@ -1445,746 +887,101 @@ export const UnitAssignmentPage: React.FC = () => {
       title: 'Tác vụ',
       width: '120px',
       align: 'center',
-      render: (row) => (
-        <div className="flex items-center justify-center gap-1">
-          <TableRowActions
-            onView={() => setSelectedRecord(row)}
-            onEdit={() => {
-              const foundIdx = assignmentsList.findIndex((a) => a.id === row.id);
-              if (foundIdx >= 0) setSelectedVehicleIdx(foundIdx);
-              setShowAddModal(true);
-            }}
-            viewTitle="Xem chi tiết phân bổ & lịch sử"
-            editTitle="Lập quyết định bàn giao"
-          />
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              const foundIdx = assignmentsList.findIndex((a) => a.id === row.id);
-              if (foundIdx >= 0) setSelectedVehicleIdx(foundIdx);
-              setShowAddModal(true);
-            }}
-            className="p-1 hover:bg-emerald-50 text-emerald-700 rounded transition-colors cursor-pointer"
-            title="Lập quyết định bàn giao phương tiện này"
-          >
-            <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-600" />
-          </button>
-        </div>
-      ),
-    },
-  ];
-
-  const implementColumns: Column<ImplementItemRecord>[] = [
-    {
-      key: 'code',
-      title: 'MÃ NÔNG CỤ / BIỂN SỐ',
-      sortable: true,
-      width: '115px',
-      render: (row) => (
-        <div>
-          <strong className="text-primary font-bold block">{row.code}</strong>
-          <span className="text-[10px] text-slate-400 block">—</span>
-        </div>
-      ),
-    },
-    {
-      key: 'name',
-      title: 'CHỦNG LOẠI NÔNG CỤ',
-      sortable: true,
-      width: '190px',
-      render: (row) => (
-        <div>
-          <span className="font-bold text-slate-900 block whitespace-normal leading-tight text-xs" title={row.categoryLabel || row.name}>
-            {row.categoryLabel || row.name}
-          </span>
-          {row.name && row.name !== row.categoryLabel && (
-            <span className="text-[10px] text-slate-500 block truncate max-w-[180px]" title={row.name}>
-              {row.name}
-            </span>
-          )}
-        </div>
-      ),
-    },
-    {
-      key: 'unit',
-      title: 'ĐƠN VỊ CŨ (GIAO)',
-      sortable: true,
-      width: '120px',
-      render: (_row) => (
-        <div>
-          <span className="font-medium text-slate-700 block whitespace-normal leading-tight">Ban Cơ Giới KLH</span>
-          <span className="text-[10px] text-slate-400 block whitespace-normal">Tổng kho KLH</span>
-        </div>
-      ),
-    },
-    {
-      key: 'gatheringLocation',
-      title: 'ĐƠN VỊ TIẾP NHẬN (MỚI)',
-      sortable: true,
-      width: '125px',
-      render: (row) => (
-        row.unit === 'Chưa phân bổ' ? (
-          <span className="inline-flex items-center gap-1 font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200 text-xs whitespace-nowrap">
-            ⚠️ Chưa phân bổ
-          </span>
-        ) : (
-          <span className="font-bold text-slate-800 block whitespace-normal leading-tight">{row.unit}</span>
-        )
-      ),
-    },
-    {
-      key: 'managerName',
-      title: 'NS QUẢN LÝ CƠ GIỚI',
-      sortable: true,
-      width: '135px',
-      render: (row) => (
-        <div>
-          <span className="font-bold text-slate-900 block whitespace-normal leading-tight">{row.managerName || 'Chưa bổ nhiệm'}</span>
-          <span className="text-[10px] font-mono text-slate-500 block" title={row.managerPhone ? `SĐT: ${row.managerPhone}` : 'Chưa có số điện thoại'}>
-            {row.managerPhone ? `📞 ${row.managerPhone}` : '—'}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: 'technicalCondition',
-      title: 'THỜI GIAN CẬP NHẬT',
-      width: '110px',
-      align: 'center',
-      render: (_row) => (
-        <div className="text-center font-mono whitespace-nowrap">
-          <span className="font-bold text-slate-800 text-xs block">08:15</span>
-          <span className="text-[10px] text-slate-500 font-medium block">26/08/2026</span>
-        </div>
-      ),
-    },
-    {
-      key: 'status',
-      title: 'TRẠNG THÁI',
-      width: '100px',
-      align: 'center',
       render: (row) => {
-        const isUnassigned = row.unit === 'Chưa phân bổ' || row.status === 'UNASSIGNED';
-        if (isUnassigned) {
-          return <Badge variant="red">Chưa phân bổ</Badge>;
-        }
-        return row.status === 'MAINTENANCE' ? (
-          <Badge variant="amber">Đang bảo dưỡng</Badge>
-        ) : row.status === 'REPAIR' ? (
-          <Badge variant="red">Đang sửa chữa</Badge>
-        ) : row.status === 'IN_DEPOT' ? (
-          <Badge variant="amber">Sẵn sàng</Badge>
-        ) : (
-          <Badge variant="green">Đang sử dụng</Badge>
-        );
+        return <div className="flex items-center justify-center gap-1">
+          <TableRowActions onView={() => row.implement ? setSelectedImplement(row.implement) : setSelectedRecord(row)} viewTitle="Xem chi tiết phân bổ & lịch sử" />
+          {row.status !== 'paused' && <button type="button" disabled={!canWrite || loading || (row.isUnassigned && !canInitialAllocate) || (showSelection && selectedAssetKeys.includes(row.id) && !!selectionIssue)} onClick={(event) => { event.stopPropagation(); openOperations(showSelection && selectedAssetKeys.includes(row.id) ? selectedAssets : [row]); }} className="rounded p-1 text-emerald-700 hover:bg-emerald-50 disabled:opacity-40" title={row.implement ? 'Chọn nghiệp vụ thiết bị này' : 'Chọn nghiệp vụ phương tiện này'}><ArrowRightLeft className="h-3.5 w-3.5" /></button>}
+        </div>;
       },
-    },
-    {
-      key: 'user',
-      title: 'User',
-      width: '70px',
-      align: 'center',
-      render: (row) => (
-        <AuditUserPopover
-          createdDate="14-03-2026"
-          createdUser="admin"
-          updatedDate="01-08-2026"
-          updatedUser="admin"
-          title={`Xem thông tin phân bổ nông cụ ${row.code}`}
-        />
-      ),
-    },
-    {
-      key: 'actions',
-      title: 'Tác vụ',
-      width: '120px',
-      align: 'center',
-      render: (row) => (
-        <div className="flex items-center justify-center gap-1">
-          <TableRowActions
-            onView={() => setSelectedImplement(row)}
-            onEdit={() => {
-              const foundIdx = implementsList.findIndex((a) => a.id === row.id);
-              if (foundIdx >= 0) setSelectedImplementIdx(foundIdx);
-              setShowImplementHandoverModal(true);
-            }}
-            viewTitle="Xem chi tiết phân bổ & lịch sử"
-            editTitle="Lập quyết định bàn giao"
-          />
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              const foundIdx = implementsList.findIndex((a) => a.id === row.id);
-              if (foundIdx >= 0) setSelectedImplementIdx(foundIdx);
-              setShowImplementHandoverModal(true);
-            }}
-            className="p-1 hover:bg-emerald-50 text-emerald-700 rounded transition-colors cursor-pointer"
-            title="Lập quyết định bàn giao nông cụ này"
-          >
-            <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-600" />
-          </button>
-        </div>
-      ),
     },
   ];
 
   return (
-    <div className="space-y-4">
-      {/* 6x2 DASHBOARD TILES — Tách biệt rõ ràng Bảo dưỡng và Sửa chữa */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+    <div className="space-y-3 sm:space-y-4">
+      {loadError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">Không thể tải hồ sơ phân bổ: {loadError}. Dùng nút Làm mới trên header để thử lại.</div>}
+      <section aria-label="Tổng quan phân bổ" className="fleet-assets-overview">
+        <section className="fleet-assets-panel">
+          <header className="fleet-assets-panel-heading">
+            <h2><Building2 aria-hidden="true" />Tình trạng phân bổ</h2>
+            {cardFilter !== 'ALL' && <button type="button" onClick={() => setCardFilter('ALL')} className="fleet-assets-clear"><X size={14} aria-hidden="true" /> Bỏ lọc thống kê</button>}
+          </header>
+          <FleetSummaryCards summary={summary} loading={loading} error={loadError} selected={cardFilter} onSelect={selectSummaryCard} groupKindFilter="ALL" archivedCount={archivedRows.length} allocationOverview splitOperating omitInspection ariaLabel="Thống kê phân bổ" />
+        </section>
 
-        {/* ═══ ROW 1 — Bộ lọc trạng thái vận hành Phương tiện (6 thẻ) ═══ */}
-
-        {/* Card 1: Tất cả phương tiện */}
-        <button
-          type="button"
-          onClick={() => setCardFilter('ALL')}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'ALL'
-              ? 'border-blue-500 bg-blue-50/40 ring-2 ring-blue-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-blue-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500">Tất cả phương tiện</span>
-            <div className="rounded-xl p-2 bg-blue-50 text-blue-600">
-              <Building2 className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-slate-900">
-            {stats.total.toLocaleString('vi-VN')} xe
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-slate-500 truncate">
-            {stats.assignedUnit.toLocaleString('vi-VN')} đã phân bổ • {stats.unassignedUnit.toLocaleString('vi-VN')} chưa gán
-          </div>
-        </button>
-
-        {/* Card 2: Đang bố trí vận hành */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'RUNNING' ? 'ALL' : 'RUNNING'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'RUNNING'
-              ? 'border-emerald-500 bg-emerald-50/40 ring-2 ring-emerald-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-emerald-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-emerald-700">Đang bố trí vận hành</span>
-            <div className="rounded-xl p-2 bg-emerald-50 text-emerald-600">
-              <Tractor className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-emerald-700">
-            {stats.running.toLocaleString('vi-VN')} xe
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-emerald-600 truncate">
-            Đang chạy việc tại Đơn vị
-          </div>
-        </button>
-
-        {/* Card 3: Sẵn sàng điều động */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'WAITING' ? 'ALL' : 'WAITING'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'WAITING'
-              ? 'border-amber-500 bg-amber-50/40 ring-2 ring-amber-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-amber-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-amber-700">Sẵn sàng điều động</span>
-            <div className="rounded-xl p-2 bg-amber-50 text-amber-600">
-              <Truck className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-amber-700">
-            {stats.waiting.toLocaleString('vi-VN')} xe
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-amber-600 truncate">
-            Mới bàn giao / Tại bãi xe XN
-          </div>
-        </button>
-
-        {/* Card 4: Đang bảo dưỡng (7 xe) */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'MAINTENANCE' ? 'ALL' : 'MAINTENANCE'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'MAINTENANCE'
-              ? 'border-amber-500 bg-amber-50/40 ring-2 ring-amber-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-amber-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-amber-700">Đang bảo dưỡng</span>
-            <div className="rounded-xl p-2 bg-amber-50 text-amber-600">
-              <Wrench className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-amber-700">
-            {stats.maintenance.toLocaleString('vi-VN')} xe
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-amber-600 truncate">
-            Bảo dưỡng định kỳ BDC
-          </div>
-        </button>
-
-        {/* Card 5: Đang sửa chữa (426 xe) */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'REPAIR' ? 'ALL' : 'REPAIR'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'REPAIR'
-              ? 'border-rose-500 bg-rose-50/40 ring-2 ring-rose-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-rose-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-rose-700">Đang sửa chữa (Hỏng)</span>
-            <div className="rounded-xl p-2 bg-rose-50 text-rose-600">
-              <Wrench className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-rose-700">
-            {stats.repair.toLocaleString('vi-VN')} xe
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-rose-600 truncate">
-            Tại xưởng BTSC & trạm cơ điện
-          </div>
-        </button>
-
-        {/* Card 6: Chưa phân bổ Đơn vị */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'UNASSIGNED_UNIT' ? 'ALL' : 'UNASSIGNED_UNIT'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'UNASSIGNED_UNIT'
-              ? 'border-orange-500 bg-orange-50/40 ring-2 ring-orange-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-orange-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-orange-700">Chưa phân bổ Đơn vị</span>
-            <div className="rounded-xl p-2 bg-orange-50 text-orange-600">
-              <ShieldAlert className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-orange-700">
-            {stats.unassignedUnit.toLocaleString('vi-VN')} xe
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-orange-600 truncate">
-            Chờ cấp phát Đơn vị sử dụng
-          </div>
-        </button>
-
-        {/* ═══ ROW 2 — Thiết bị phụ trợ / Nông cụ đính kèm (6 thẻ đồng bộ 100%) ═══ */}
-
-        {/* Card 7: Tất cả thiết bị & nông cụ */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'EQUIP_ALL' ? 'ALL' : 'EQUIP_ALL'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'EQUIP_ALL'
-              ? 'border-blue-500 bg-blue-50/40 ring-2 ring-blue-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-blue-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500">Tất cả thiết bị & nông cụ</span>
-            <div className="rounded-xl p-2 bg-blue-50 text-blue-600">
-              <Building2 className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-slate-900">
-            {implementStats.total.toLocaleString('vi-VN')} bộ
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-slate-500 truncate">
-            {implementStats.running.toLocaleString('vi-VN')} đã phân bổ • {implementStats.unassigned.toLocaleString('vi-VN')} chưa gán
-          </div>
-        </button>
-
-        {/* Card 8: Đang bố trí vận hành */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'EQUIP_RUNNING' ? 'ALL' : 'EQUIP_RUNNING'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'EQUIP_RUNNING'
-              ? 'border-emerald-500 bg-emerald-50/40 ring-2 ring-emerald-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-emerald-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-emerald-700">Đang bố trí vận hành</span>
-            <div className="rounded-xl p-2 bg-emerald-50 text-emerald-600">
-              <Tractor className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-emerald-700">
-            {implementStats.running.toLocaleString('vi-VN')} bộ
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-emerald-600 truncate">
-            Đang chạy việc tại Đơn vị
-          </div>
-        </button>
-
-        {/* Card 9: Sẵn sàng điều động */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'EQUIP_WAITING' ? 'ALL' : 'EQUIP_WAITING'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'EQUIP_WAITING'
-              ? 'border-amber-500 bg-amber-50/40 ring-2 ring-amber-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-amber-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-amber-700">Sẵn sàng điều động</span>
-            <div className="rounded-xl p-2 bg-amber-50 text-amber-600">
-              <Truck className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-amber-700">
-            {implementStats.waiting.toLocaleString('vi-VN')} bộ
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-amber-600 truncate">
-            Mới bàn giao / Tại bãi kho XN
-          </div>
-        </button>
-
-        {/* Card 10: Đang bảo dưỡng (19 bộ) */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'EQUIP_MAINTENANCE' ? 'ALL' : 'EQUIP_MAINTENANCE'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'EQUIP_MAINTENANCE'
-              ? 'border-amber-500 bg-amber-50/40 ring-2 ring-amber-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-amber-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-amber-700">Đang bảo dưỡng</span>
-            <div className="rounded-xl p-2 bg-amber-50 text-amber-600">
-              <Wrench className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-amber-700">
-            {implementStats.maintenance.toLocaleString('vi-VN')} bộ
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-amber-600 truncate">
-            Hao mòn chảo bừa, dao phay
-          </div>
-        </button>
-
-        {/* Card 11: Đang sửa chữa (20 bộ) */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'EQUIP_REPAIR' ? 'ALL' : 'EQUIP_REPAIR'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'EQUIP_REPAIR'
-              ? 'border-rose-500 bg-rose-50/40 ring-2 ring-rose-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-rose-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-rose-700">Đang sửa chữa (Hỏng)</span>
-            <div className="rounded-xl p-2 bg-rose-50 text-rose-600">
-              <Wrench className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-rose-700">
-            {implementStats.repair.toLocaleString('vi-VN')} bộ
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-rose-600 truncate">
-            Tại xưởng BTSC & trạm cơ điện
-          </div>
-        </button>
-
-        {/* Card 12: Chưa phân bổ Đơn vị */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'EQUIP_UNASSIGNED' ? 'ALL' : 'EQUIP_UNASSIGNED'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'EQUIP_UNASSIGNED'
-              ? 'border-orange-500 bg-orange-50/40 ring-2 ring-orange-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-orange-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-orange-700">Chưa phân bổ Đơn vị</span>
-            <div className="rounded-xl p-2 bg-orange-50 text-orange-600">
-              <ShieldAlert className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-orange-700">
-            {implementStats.unassigned.toLocaleString('vi-VN')} bộ
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-orange-600 truncate">
-            Chờ cấp phát Đơn vị sử dụng
-          </div>
-        </button>
-
-        {/* ═══ ROW 3 — Tài sản khác (hoạt động độc lập) ═══ */}
-
-        {/* Card 13: Tất cả tài sản khác */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'OTHER_ALL' ? 'ALL' : 'OTHER_ALL'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'OTHER_ALL'
-              ? 'border-violet-500 bg-violet-50/40 ring-2 ring-violet-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-violet-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500">Tài sản khác (máy, thiết bị)</span>
-            <div className="rounded-xl p-2 bg-violet-50 text-violet-600">
-              <Package className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-slate-900">
-            {otherAssetStats.total.toLocaleString('vi-VN')} ts
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-slate-500 truncate">
-            {otherAssetStats.unassigned.toLocaleString('vi-VN')} chưa gán • độc lập
-          </div>
-        </button>
-
-        {/* Card 14: Đang hoạt động */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'OTHER_ACTIVE' ? 'ALL' : 'OTHER_ACTIVE'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'OTHER_ACTIVE'
-              ? 'border-emerald-500 bg-emerald-50/40 ring-2 ring-emerald-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-emerald-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-emerald-700">Đang hoạt động</span>
-            <div className="rounded-xl p-2 bg-emerald-50 text-emerald-600">
-              <PackageCheck className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-emerald-700">
-            {otherAssetStats.active.toLocaleString('vi-VN')} ts
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-emerald-600 truncate">
-            Vận hành thường xuyên
-          </div>
-        </button>
-
-        {/* Card 15: Chờ phân công */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'OTHER_WAITING' ? 'ALL' : 'OTHER_WAITING'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'OTHER_WAITING'
-              ? 'border-amber-500 bg-amber-50/40 ring-2 ring-amber-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-amber-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-amber-700">Chờ phân công</span>
-            <div className="rounded-xl p-2 bg-amber-50 text-amber-600">
-              <Gauge className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-amber-700">
-            {otherAssetStats.waiting.toLocaleString('vi-VN')} ts
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-amber-600 truncate">
-            Sẵn sàng bàn giao
-          </div>
-        </button>
-
-        {/* Card 16: Đang bảo dưỡng */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'OTHER_MAINTENANCE' ? 'ALL' : 'OTHER_MAINTENANCE'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'OTHER_MAINTENANCE'
-              ? 'border-amber-500 bg-amber-50/40 ring-2 ring-amber-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-amber-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-amber-700">Đang bảo dưỡng</span>
-            <div className="rounded-xl p-2 bg-amber-50 text-amber-600">
-              <Wrench className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-amber-700">
-            {otherAssetStats.maintenance.toLocaleString('vi-VN')} ts
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-amber-600 truncate">
-            Bảo dưỡng định kỳ
-          </div>
-        </button>
-
-        {/* Card 17: Hư hỏng / Sửa chữạ */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'OTHER_REPAIR' ? 'ALL' : 'OTHER_REPAIR'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'OTHER_REPAIR'
-              ? 'border-rose-500 bg-rose-50/40 ring-2 ring-rose-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-rose-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-rose-700">Hư hỏng / SC</span>
-            <div className="rounded-xl p-2 bg-rose-50 text-rose-600">
-              <Wrench className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-rose-700">
-            {otherAssetStats.repair.toLocaleString('vi-VN')} ts
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-rose-600 truncate">
-            Tại xưởng BTSC
-          </div>
-        </button>
-
-        {/* Card 18: Chưa phân bổ Đơn vị */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((curr) => (curr === 'OTHER_UNASSIGNED' ? 'ALL' : 'OTHER_UNASSIGNED'))}
-          className={`relative overflow-hidden p-4 rounded-2xl border text-left transition-all hover:shadow-md cursor-pointer ${
-            cardFilter === 'OTHER_UNASSIGNED'
-              ? 'border-orange-500 bg-orange-50/40 ring-2 ring-orange-500/25 shadow-sm scale-[1.01]'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          }`}
-        >
-          <span className="absolute inset-x-0 bottom-0 h-1.5 bg-orange-500" />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-orange-700">Chưa phân bổ ĐV</span>
-            <div className="rounded-xl p-2 bg-orange-50 text-orange-600">
-              <ShieldAlert className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-orange-700">
-            {otherAssetStats.unassigned.toLocaleString('vi-VN')} ts
-          </div>
-          <div className="mt-1 text-[11px] font-semibold text-orange-600 truncate">
-            Chờ cấp phát Đơn vị
-          </div>
-        </button>
-
-      </div>
-
-      {/* 2. THANH TÌM KIẾM & CHỨC NĂNG VẬN HÀNH (GIỐNG HỒ SƠ XE) */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-        {/* ROW 1: HEADER ACTION BUTTONS */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2">
-            <span className="font-heading text-sm font-extrabold text-slate-800 uppercase tracking-wide">
-              {isImplementMode ? 'DANH SÁCH PHÂN BỔ THIẾT BỊ & NÔNG CỤ' : 'DANH SÁCH HỒ SƠ PHÂN BỔ XE & MÁY MÓC'}
-            </span>
-            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-              {isImplementMode ? filteredImplements.length.toLocaleString('vi-VN') : filteredAssignments.length.toLocaleString('vi-VN')}{' '}
-              {isImplementMode ? 'thiết bị & nông cụ' : 'phương tiện'}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <input ref={importInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImportExcel} />
+      <section className="fleet-assets-panel">
+        <header className="fleet-assets-panel-heading">
+          <h2><Boxes aria-hidden="true" />Nhóm danh mục Xe & MMTB</h2>
+          {selectedGroupFilter !== 'ALL' && (
             <button
               type="button"
-              onClick={() => {
-                if (isImplementMode) {
-                  setShowImplementHandoverModal(true);
-                } else {
-                  setShowAddModal(true);
-                }
-              }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-800 bg-emerald-800 px-3.5 text-xs font-black text-white shadow-xs transition-all hover:bg-emerald-900 hover:scale-[1.01] cursor-pointer"
+              onClick={() => selectGroup('ALL')}
+              className="fleet-assets-clear"
             >
-              <Plus className="h-4 w-4 stroke-[3]" />
-              {isImplementMode ? 'Lập bàn giao nông cụ mới' : 'Lập bàn giao xe mới'}
+              <X className="h-3 w-3" /> Xem tất cả nhóm
             </button>
-
+          )}
+        </header>
+        <div aria-label="Nhóm Xe/MMTB" className="mobile-summary-grid fleet-group-grid">
+          {FLEET_GROUP_META.map(({ code, icon: Icon, color, cardBorder, valueColor }) => {
+            const count = loading || loadError ? '—' : (groupCounts.get(code) ?? 0).toLocaleString('vi-VN');
+            const isSelected = selectedGroupFilter === code;
+            return (
             <button
+              key={code}
               type="button"
-              onClick={() => void catalogsApi.downloadTemplate('ASSIGNMENT')}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 transition-all hover:bg-emerald-100 cursor-pointer"
+              aria-label={`${groupName(code)} ${count} tài sản`}
+              aria-pressed={isSelected}
+              onClick={() => { selectGroup(isSelected ? 'ALL' : code); showResults(); }}
+              className={`fleet-summary-card fleet-assets-group-card rounded-xl border border-b-[3px] bg-white px-2.5 py-1.5 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm ${cardBorder} ${isSelected ? 'bg-emerald-50/40 ring-2 ring-emerald-600 shadow-sm' : ''}`}
             >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              Tải file mẫu
+              <div className="fleet-summary-main">
+                <div className="fleet-summary-head">
+                  <span className={`fleet-assets-group-icon ${color}`}><Icon size={14} aria-hidden="true" /></span>
+                  <span className="fleet-summary-label font-semibold text-slate-700">{groupName(code)}</span>
+                </div>
+                <p className={`fleet-summary-value font-extrabold tabular-nums tracking-tight ${valueColor}`}>{count}</p>
+              </div>
             </button>
-
-            <button
-              type="button"
-              onClick={() => importInputRef.current?.click()}
-              disabled={importing}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-800 transition-all hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              {importing ? 'Đang import...' : 'Import Excel'}
-            </button>
-
-            <Link
-              to="/danh-muc/loai-xe"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 transition-all hover:bg-slate-100"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
-              Danh mục 27 Quản lý CG
-              <ExternalLink className="h-3 w-3 text-slate-400" />
-            </Link>
-
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 transition-all hover:bg-slate-100 cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5 text-emerald-700" />
-              <span>Xuất Excel 12 Trường ({isImplementMode ? filteredImplements.length.toLocaleString('vi-VN') : filteredAssignments.length.toLocaleString('vi-VN')})</span>
-            </button>
-          </div>
+            );
+          })}
         </div>
+      </section>
+      <section aria-label="Hạn đăng kiểm / Kiểm định" className="fleet-assets-panel">
+        <header className="fleet-assets-panel-heading"><h2><ShieldCheck aria-hidden="true" />Hạn đăng kiểm / Kiểm định</h2></header>
+        <InspectionSummaryCards summary={summary} inspectionTotal={summary.inspection} loading={loading} error={loadError} selected={cardFilter === 'inspectionUnknown' ? 'unknown' : cardFilter} onSelect={key => selectSummaryCard((key === 'unknown' ? 'inspectionUnknown' : key) as CardFilter)} />
+      </section>
+      </section>
+      {!loading && missingGroupRows.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <span>{missingGroupRows.length.toLocaleString('vi-VN')} hồ sơ chưa có nhóm danh mục</span>
+          <button type="button" className="font-semibold underline underline-offset-2" onClick={() => {
+            selectGroup(MISSING_FLEET_GROUP.value);
+            setShowAdvancedFilters(true);
+          }}>Xem hồ sơ chưa có nhóm</button>
+        </div>
+      )}
 
-        {importMessage && (
-          <div className={`rounded-xl border px-3 py-2 text-xs font-semibold ${importMessage.startsWith('Đã import') ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
-            {importMessage}
-          </div>
-        )}
+      {/* 2. THANH TÌM KIẾM & BỘ LỌC */}
 
-        {/* ROW 2: SEARCH INPUT & ADVANCED FILTER TOGGLE */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center justify-between">
-          <div className="flex-1">
+      <section aria-label="Bộ lọc và thao tác phân bổ" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+        {/* ROW 1: SEARCH INPUT & ADVANCED FILTER TOGGLE — đặt đầu tiên để luôn hiển thị */}
+        <div className="mobile-search-row flex flex-wrap items-end justify-end gap-2">
+          <div className="min-w-0 flex-[1_1_9rem] sm:basis-52">
             <div className="relative">
               <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 id="vehicle-assignment-search"
+                aria-label="Tìm hồ sơ phân bổ"
                 type="search"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Nhập tên xe, máy móc thiết bị, biển số, mã tài sản..."
-                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-9 text-xs font-medium text-slate-900 outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/15"
+                className="h-11 w-full rounded-lg border border-slate-200 bg-slate-50 pl-10 pr-9 text-base font-medium text-slate-900 outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/15 sm:text-sm"
               />
               {searchTerm && (
                 <button
                   type="button"
+                  aria-label="Xóa tìm kiếm"
                   onClick={() => setSearchTerm('')}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
@@ -2194,20 +991,21 @@ export const UnitAssignmentPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="mobile-search-actions flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
-              className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition-all cursor-pointer ${
+              className={`advanced-filter-toggle inline-flex h-11 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition-all cursor-pointer ${
                 showAdvancedFilters || activeFilterCount > 0
                   ? 'border-primary bg-primary-50 text-primary ring-2 ring-primary/20'
                   : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
               }`}
+              aria-expanded={showAdvancedFilters}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               Bộ lọc nâng cao
               {activeFilterCount > 0 && (
-                <span className="rounded-full bg-primary px-1.5 py-0.2 text-[10px] text-white">
+                <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] text-white">
                   {activeFilterCount}
                 </span>
               )}
@@ -2227,9 +1025,13 @@ export const UnitAssignmentPage: React.FC = () => {
           </div>
         </div>
 
-        {/* BỘ LỌC NÂNG CAO (KHI MỞ RỘNG - NGAY NGẮN & ĐỒNG BỘ 100%) */}
+        {/* BỘ LỌC NÂNG CAO (KHI MỞ RỘNG) */}
         {showAdvancedFilters && (
-          <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div className="advanced-filter-grid gap-3 border-t border-slate-100 pt-3">
+            <div className="min-w-0">
+              <label className="mb-1 flex h-5 items-center text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Nguồn sở hữu</label>
+              <SearchableSelect ariaLabel="Nguồn sở hữu" value={ownershipFilter} onChange={value => setOwnershipFilter(value || 'ALL')} options={[{ value: 'KLH', label: 'Xe mua (KLH)' }, { value: 'THUÊ', label: 'Xe thuê' }]} emptyValue="ALL" placeholder="Tất cả nguồn sở hữu" emptyOptionLabel="Tất cả nguồn sở hữu" heightClass="h-9" />
+            </div>
             <div className="flex flex-col">
               <div className="h-5 mb-1 flex items-center">
                 <label className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 truncate" title={`Đơn vị tiếp nhận / Sử dụng (${managementTeams.length})`}>
@@ -2301,12 +1103,18 @@ export const UnitAssignmentPage: React.FC = () => {
             <div className="flex flex-col">
               <div className="h-5 mb-1 flex items-center">
                 <label className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 truncate">
-                  Trạng thái bàn giao
+                  Trạng thái
                 </label>
               </div>
               <SearchableSelect
-                value={selectedStatusFilter}
-                onChange={setSelectedStatusFilter}
+                value={showArchived ? 'paused' : selectedStatusFilter}
+                onChange={value => {
+                  if (value === 'paused') selectCard('paused');
+                  else {
+                    if (showArchived) setCardFilter('ALL');
+                    setSelectedStatusFilter(value);
+                  }
+                }}
                 options={statusFilterOptions}
                 placeholder="Tất cả trạng thái"
                 emptyOptionLabel="Tất cả trạng thái"
@@ -2318,65 +1126,83 @@ export const UnitAssignmentPage: React.FC = () => {
             <div className="flex flex-col">
               <div className="h-5 mb-1 flex items-center">
                 <label className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 truncate">
-                  Phân nhóm MMTB
+                  Nhóm Xe/MMTB
                 </label>
               </div>
               <SearchableSelect
+                ariaLabel="Nhóm Xe/MMTB"
                 value={selectedGroupFilter}
-                onChange={setSelectedGroupFilter}
+                onChange={selectGroup}
                 options={groupFilterOptions}
-                placeholder="Tất cả nhóm MMTB"
-                emptyOptionLabel="Tất cả nhóm MMTB"
+                placeholder="Tất cả nhóm"
+                emptyOptionLabel="Tất cả nhóm"
                 heightClass="h-9"
                 icon={<Tag className="h-4 w-4" />}
               />
             </div>
           </div>
         )}
+
+        {/* ROW 2: ACTION BUTTONS — đặt sau thanh lọc */}
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-100 pt-2">
+
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <button type="button" role="switch" aria-checked={showSelection} aria-label="Chọn nhiều xe" disabled={!canWrite || loading || showArchived} onClick={() => { setShowSelection(value => !value); setSelectedAssetKeys([]); }} className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium disabled:opacity-50">
+              <span aria-hidden="true" className={`flex h-6 w-11 items-center rounded-full p-0.5 transition-colors ${showSelection ? 'bg-emerald-700' : 'bg-slate-300'}`}><span className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${showSelection ? 'translate-x-5' : 'translate-x-0'}`} /></span>
+              Chọn nhiều xe
+            </button>
+            <Button
+              size="sm"
+              icon={<Plus className="h-4 w-4" />}
+              disabled={loading || !canWrite || showArchived || currentOwnershipRows.length === 0}
+              onClick={() => {
+                setSelectedAssetKeys([]);
+                setOperationAssets([]);
+              }}
+              aria-label="Lập phiếu"
+            >
+              Lập phiếu
+            </Button>
+            {currentUser?.role === 'SUPER_ADMIN' && <AllocationBaselineDialog complex={selectedKLH} />}
+
+            <ExcelExportButton
+              hasDownloadStep
+              variant="outline"
+              onExport={handleExportExcel}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 transition-all hover:bg-slate-100 cursor-pointer"
+            >
+              Xuất Excel ({visibleCount} hồ sơ)
+            </ExcelExportButton>
+          </div>
+        </div>
+
+        {importMessage && (
+          <div className={`rounded-xl border px-3 py-2 text-xs font-semibold ${(importMessage.startsWith('Đã import') || importMessage.startsWith('Đã lưu tiếp nhận') || importMessage.startsWith('Đã lưu đề nghị')) ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
+            {importMessage}
+          </div>
+        )}
+        {showSelection && selectedAssetKeys.length > 0 && <div className="flex flex-wrap items-center justify-end gap-3 rounded-xl bg-emerald-50 p-3 text-sm">
+          <span className="mr-auto">Đã chọn {selectedAssetKeys.length} xe/MMTB · Tối đa 100 xe mỗi phiếu</span>
+          <Button size="sm" disabled={!canWrite || loading || !!selectionIssue || (selectedAssets.every(row => row.isUnassigned) && !canInitialAllocate)} onClick={() => openOperations(selectedAssets)}>Lập phiếu cho xe đã chọn</Button>
+          <Button size="sm" variant="outline" onClick={() => setSelectedAssetKeys([])}>Bỏ chọn tất cả</Button>
+          {selectionIssue && <p role="alert" className="w-full text-rose-700">{selectionIssue}</p>}
+        </div>}
       </section>
 
-      {/* DataTable */}
-      {isImplementMode ? (
-        <DataTable
-          title="Danh Sách Phân Bổ Thiết Bị & Nông Cụ Theo Đơn Vị Nông Trường"
-          subtitle={`Hiển thị ${filteredImplements.length.toLocaleString('vi-VN')} thiết bị & nông cụ theo quyết định phân bổ và quản lý cơ giới`}
-          columns={implementColumns}
-          data={filteredImplements}
-          isLoading={loading}
-          showSearch={false}
-          showExport={false}
-          pageSize={20}
-          useGlobalFilters={false}
-          onRowClick={(row) => setSelectedImplement(row)}
-        />
-      ) : isOtherMode ? (
-        <DataTable
-          title="Danh Sách Phân Bổ Tài Sản Khác Theo Đơn Vị"
-          subtitle={`Hiển thị ${filteredOtherAssets.length.toLocaleString('vi-VN')} tài sản (máy phát điện, xe nâng, xe máy...) theo đơn vị quản lý`}
-          columns={columns}
-          data={filteredOtherAssets}
-          isLoading={loading}
-          showSearch={false}
-          showExport={false}
-          pageSize={20}
-          useGlobalFilters={false}
-          onRowClick={(row) => setSelectedRecord(row)}
-        />
-      ) : (
-        <DataTable
-          title="Danh Sách Phân Bổ Xe & MMTB Theo Đơn Vị Nông Trường"
-          subtitle={`Hiển thị ${filteredAssignments.length.toLocaleString('vi-VN')} phương tiện theo quyết định phân bổ và quản lý cơ giới`}
-          columns={columns}
-          data={filteredAssignments}
-          isLoading={loading}
-          showSearch={false}
-          showExport={false}
-          pageSize={20}
-          useGlobalFilters={false}
-          onRowClick={(row) => setSelectedRecord(row)}
-        />
-      )}
-
+      <div ref={resultsRef} aria-label="Kết quả lọc phân bổ" role="region" className="scroll-mt-44 md:scroll-mt-16">
+      <DataTable
+        controlledPage={resultPage}
+        onPageChange={setResultPage}
+        title={showArchived ? 'Hồ sơ Xe & MMTB đã loại biên' : 'Danh sách phân bổ Xe & MMTB theo đơn vị'}
+        subtitle={`${visibleCount} hồ sơ · ${selectedGroupFilter === 'ALL' ? 'Tất cả nhóm' : groupName(selectedGroupFilter)}`}
+        columns={showSelection ? columns : columns.filter(column => column.key !== 'selection')} primaryColumns={['vehicleCode', 'oldUnitName', 'unitName', 'driverName', 'assignedDate']} data={filteredAssignments} isLoading={loading}
+        renderColumnHeader={(column, rows) => column.key === 'selection' ? <label className="inline-flex min-h-[44px] w-[44px] flex-col items-center justify-center gap-1 whitespace-nowrap" title="Chọn các xe trên trang đang xem"><input type="checkbox" aria-label="Chọn tất cả trên trang" disabled={!canWrite || loading || !rows.length} checked={rows.length > 0 && rows.every(row => selectedAssetKeys.includes(row.id))} onChange={event => setSelectedAssetKeys(event.target.checked ? rows.map(row => row.id) : [])} /><span style={{ whiteSpace: 'nowrap' }}>Chọn</span></label> : column.title}
+        tableClassName={showSelection ? 'fleet-selection-table' : undefined}
+        onVisibleDataChange={showSelection ? keepVisibleSelection : undefined}
+        showSearch={false} showExport={false} useGlobalFilters={false} minWidth={1250}
+        onRowClick={(row) => row.implement ? setSelectedImplement(row.implement) : setSelectedRecord(row)}
+      />
+      </div>
 
       {/* Implement Detail Modal */}
       {selectedImplement && (
@@ -2387,22 +1213,24 @@ export const UnitAssignmentPage: React.FC = () => {
           subtitle={`${selectedImplement.name} • Chủng loại: ${selectedImplement.categoryLabel}`}
           size="lg"
           footer={
-            <div className="flex items-center justify-between w-full">
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
               <Button variant="outline" size="sm" onClick={() => setSelectedImplement(null)}>
                 Đóng
               </Button>
               <Button
                 variant="primary"
                 size="sm"
+                disabled={!canWrite || selectedImplement.summaryRow?.state === 'paused'}
                 icon={<ArrowRightLeft className="w-3.5 h-3.5" />}
                 onClick={() => {
-                  const foundIdx = implementsList.findIndex((a) => a.id === selectedImplement.id);
-                  if (foundIdx >= 0) setSelectedImplementIdx(foundIdx);
+                  setSelectedAssetKeys([`IMPLEMENT:${selectedImplement.id}`]);
+                  const mgr = selectedImplement.managerName;
+                  if (mgr && !/Chưa|Chờ/.test(mgr)) setHandoverPerson(mgr);
                   setSelectedImplement(null);
-                  setShowImplementHandoverModal(true);
+                  setHandoverMode('borrow'); setShowUnifiedHandoverModal(true);
                 }}
               >
-                Lập quyết định bàn giao nông cụ này
+                Lập phiếu mượn thiết bị này
               </Button>
             </div>
           }
@@ -2417,11 +1245,11 @@ export const UnitAssignmentPage: React.FC = () => {
                   <span>ĐƠN VỊ BÀN GIAO (CŨ)</span>
                 </div>
                 <div className="space-y-1.5">
-                  <div className="flex justify-between items-center"><span className="text-slate-500">Đơn vị giao:</span> <b className="text-slate-800">Ban Cơ Giới KLH</b></div>
-                  <div className="flex justify-between items-center"><span className="text-slate-500">Nơi tập kết cũ:</span> <span className="text-slate-700 font-medium">Tổng kho MMTB KLH</span></div>
+                  <div className="flex justify-between items-center"><span className="text-slate-500">Đơn vị giao:</span> <b className="text-slate-800">{selectedImplement.oldUnitName || '—'}</b></div>
+                  <div className="flex justify-between items-center"><span className="text-slate-500">Nơi tập kết cũ:</span> <span className="text-slate-700 font-medium">{selectedImplement.oldLocation || '—'}</span></div>
                   <div className="flex justify-between items-center">
                     <span className="text-slate-500">Phụ trách cũ:</span>
-                    <span className="text-slate-700 font-medium">Quản lý kho cơ giới</span>
+                    <span className="text-slate-700 font-medium">{selectedImplement.oldManager || '—'}</span>
                   </div>
                 </div>
               </div>
@@ -2431,7 +1259,7 @@ export const UnitAssignmentPage: React.FC = () => {
                 <div className="flex items-center justify-between border-b border-emerald-200/80 pb-1.5">
                   <div className="flex items-center gap-1.5 text-[11px] font-black uppercase text-emerald-800 tracking-wide">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>ĐƠN VỊ TIẾP NHẬN (HIỆN TẠI)</span>
+                    <span>ĐƠN VỊ CHỦ QUẢN (HIỆN TẠI)</span>
                   </div>
                   <Badge variant={selectedImplement.status === 'ATTACHED' ? 'green' : 'amber'}>
                     {selectedImplement.status === 'ATTACHED' ? 'Đang sử dụng' : 'Mới bàn giao'}
@@ -2448,7 +1276,7 @@ export const UnitAssignmentPage: React.FC = () => {
                       )}
                     </div>
                   </div>
-                  <div className="flex justify-between items-center"><span className="text-emerald-700">Nơi tập kết:</span> <span className="font-semibold text-slate-800">{selectedImplement.gatheringLocation || 'Bãi kho Nông trường'}</span></div>
+                  <div className="flex justify-between items-center"><span className="text-emerald-700">Nơi tập kết:</span> <span className="font-semibold text-slate-800">{selectedImplement.gatheringLocation || 'Chưa ghi nhận'}</span></div>
                 </div>
               </div>
             </div>
@@ -2465,197 +1293,14 @@ export const UnitAssignmentPage: React.FC = () => {
                 <span className="text-[11px] text-slate-400 font-semibold">Theo dõi vòng đời tài sản</span>
               </div>
 
-              {/* Timeline Items */}
               <div className="relative pl-6 space-y-4 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
-                <div className="relative">
-                  <span className="absolute -left-6 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-white ring-4 ring-emerald-100">
-                    <CheckCircle2 className="h-3 w-3" />
-                  </span>
-                  <div className="bg-emerald-50/50 p-2.5 rounded-lg border border-emerald-200/70">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-emerald-900 text-xs">
-                        Đang phân bổ tại: {selectedImplement.unit}
-                      </span>
-                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded font-mono">
-                        🕒 08:15 26/08/2026
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 mt-1">
-                      📍 Nơi tập kết: <strong className="text-slate-800">{selectedImplement.gatheringLocation || 'Bãi kho'}</strong> • Phụ trách: <strong className="text-slate-800">{selectedImplement.managerName}</strong>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="relative">
-                  <span className="absolute -left-6 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-slate-400 text-white ring-4 ring-slate-100">
-                    <Building2 className="h-3 w-3" />
-                  </span>
-                  <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-700 text-xs">
-                        Tiếp nhận máy gắn & Nhập danh mục Nông cụ KLH
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-mono">🕒 07:30 05/01/2025 • Tổng kho KLH</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Đăng ký hồ sơ tài sản nông cụ, gán mã định danh kỹ thuật <strong>{selectedImplement.code}</strong>.
-                    </p>
-                  </div>
-                </div>
+                {transferTimeline('IMPLEMENT', selectedImplement.id)}
               </div>
             </div>
           </div>
         </Modal>
       )}
 
-      {/* Implement Handover Modal */}
-      <Modal
-        isOpen={showImplementHandoverModal}
-        onClose={() => setShowImplementHandoverModal(false)}
-        title={
-          implementsList[selectedImplementIdx]
-            ? `Lập Biên Bản Bàn Giao: ${implementsList[selectedImplementIdx].code}`
-            : 'Lập Biên Bản Bàn Giao Nông Cụ / Máy Gắn'
-        }
-        subtitle={
-          implementsList[selectedImplementIdx]
-            ? `Mã nông cụ: ${implementsList[selectedImplementIdx].code} • ${implementsList[selectedImplementIdx].name} • Chủng loại: ${implementsList[selectedImplementIdx].categoryLabel}`
-            : 'Chỉ định đơn vị tiếp nhận và NS quản lý cơ giới phụ trách nông cụ'
-        }
-        size="lg"
-        footer={
-          <>
-            <Button variant="outline" size="sm" onClick={() => setShowImplementHandoverModal(false)} disabled={submittingHandover}>Hủy</Button>
-            <Button variant="primary" size="sm" onClick={handleImplementHandover} disabled={submittingHandover}>
-              {submittingHandover ? 'Đang lưu quyết định...' : 'Ký Quyết Định Bàn Giao'}
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4 text-xs">
-          {/* 1. MÃ NÔNG CỤ / BIỂN SỐ */}
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">
-              Mã nông cụ / Biển số:
-            </label>
-            {implementsList[selectedImplementIdx] && (
-              <div className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 flex items-center justify-between text-xs font-semibold text-slate-800 shadow-2xs">
-                <div className="flex items-center gap-2">
-                  <strong className="text-primary font-bold">{implementsList[selectedImplementIdx].code}</strong>
-                  <span className="text-slate-300">|</span>
-                  <span className="text-slate-600 font-mono font-medium">Biển số: —</span>
-                  <span className="text-slate-300">|</span>
-                  <span className="text-slate-700">{implementsList[selectedImplementIdx].name}</span>
-                </div>
-                <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                  {implementsList[selectedImplementIdx].unit || 'Tại bãi kho'}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* 2. KHỐI THÔNG TIN QUẢN LÝ CŨ (TỰ ĐỘNG TRÍCH XUẤT) */}
-          {implementsList[selectedImplementIdx] && (
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1.5 text-slate-700">
-              <div className="flex items-center justify-between pb-1 border-b border-slate-200">
-                <span className="text-[11px] font-black uppercase text-slate-500 tracking-wider">
-                  📌 THÔNG TIN QUẢN LÝ CŨ (ĐƠN VỊ VÀ BÃI TẬP KẾT HIỆN TẠI)
-                </span>
-                <span className="text-[10px] font-bold text-slate-500 bg-slate-200/80 px-2 py-0.5 rounded-md">Tự động trích xuất</span>
-              </div>
-              <div className="grid grid-cols-3 gap-2 pt-1">
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Đơn vị quản lý cũ:</span>
-                  <b className="text-slate-900">{implementsList[selectedImplementIdx].unit || 'Chưa phân bổ'}</b>
-                </div>
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Nơi tập kết cũ:</span>
-                  <b className="text-slate-900">{implementsList[selectedImplementIdx].gatheringLocation || 'Chưa thiết lập'}</b>
-                </div>
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Quản lý / Phụ trách cũ:</span>
-                  <b className="text-slate-900">{implementsList[selectedImplementIdx].managerName || 'Chưa bổ nhiệm'}</b>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 3. KHỐI ĐIỀU CHUYỂN BÀN GIAO MỚI */}
-          <div className="space-y-3 pt-1">
-            <span className="text-[11px] font-black uppercase text-emerald-700 tracking-wider block">
-              ✏️ THÔNG TIN BÀN GIAO & ĐIỀU CHUYỂN MỚI
-            </span>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">Đơn vị tiếp nhận mới:</label>
-                <SearchableSelect
-                  value={newUnit}
-                  onChange={handleSelectNewUnit}
-                  options={unitOptions}
-                  placeholder="Nhập hoặc tìm chọn đơn vị..."
-                  allowCustomInput={true}
-                  heightClass="h-9"
-                  bgClass="bg-white"
-                  emptyOptionLabel="-- Chọn đơn vị --"
-                  emptyValue=""
-                />
-              </div>
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">Nơi tập kết mới (Bãi xe mới):</label>
-                <SearchableSelect
-                  value={newLocation}
-                  onChange={handleSelectNewLocation}
-                  options={locationOptions}
-                  placeholder="Nhập hoặc tìm chọn bãi tập kết..."
-                  allowCustomInput={true}
-                  heightClass="h-9"
-                  bgClass="bg-white"
-                  emptyOptionLabel="-- Chọn nơi tập kết --"
-                  emptyValue=""
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">NS quản lí xe cơ giới:</label>
-                <SearchableSelect
-                  value={newManager}
-                  onChange={handleSelectNewManager}
-                  options={managerOptions}
-                  placeholder="Nhập hoặc tìm chọn NS quản lý..."
-                  allowCustomInput={true}
-                  heightClass="h-9"
-                  bgClass="bg-white"
-                  emptyOptionLabel="-- Chọn NS quản lý --"
-                  emptyValue=""
-                />
-              </div>
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">Ngày bàn giao hiệu lực:</label>
-                <input
-                  type="date"
-                  value={transferDate}
-                  onChange={(e) => setTransferDate(e.target.value)}
-                  className="w-full h-9 p-2 border border-slate-200 rounded-xl bg-white font-bold text-xs"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">Mục đích sử dụng & Lý do bàn giao:</label>
-              <input
-                type="text"
-                value={transferPurpose}
-                onChange={(e) => setTransferPurpose(e.target.value)}
-                placeholder="Ví dụ: Cày lật đất sâu 35cm đất trồng chuối Lô CN-A"
-                className="w-full p-2 border border-slate-200 rounded-xl bg-white"
-              />
-            </div>
-          </div>
-        </div>
-      </Modal>
       {selectedRecord && (
         <Modal
           isOpen={!!selectedRecord}
@@ -2664,22 +1309,24 @@ export const UnitAssignmentPage: React.FC = () => {
           subtitle={`${selectedRecord.vehicleType} • Biển số: ${selectedRecord.plateNumber || 'Chưa gắn biển'}`}
           size="lg"
           footer={
-            <div className="flex items-center justify-between w-full">
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
               <Button variant="outline" size="sm" onClick={() => setSelectedRecord(null)}>
                 Đóng
               </Button>
               <Button
                 variant="primary"
                 size="sm"
+                disabled={!canWrite || selectedRecord.status === 'paused'}
                 icon={<ArrowRightLeft className="w-3.5 h-3.5" />}
                 onClick={() => {
-                  const foundIdx = assignmentsList.findIndex((a) => a.id === selectedRecord.id);
-                  if (foundIdx >= 0) setSelectedVehicleIdx(foundIdx);
+                  setSelectedAssetKeys([selectedRecord.id]);
+                  const mgr = selectedRecord.driverName || selectedRecord.oldManager;
+                  if (mgr && !/Chưa|Chờ/.test(mgr)) setHandoverPerson(mgr);
                   setSelectedRecord(null);
-                  setShowAddModal(true);
+                  setHandoverMode('borrow'); setShowUnifiedHandoverModal(true);
                 }}
               >
-                Lập quyết định điều chuyển xe này
+                Lập phiếu mượn Xe/MMTB
               </Button>
             </div>
           }
@@ -2695,14 +1342,11 @@ export const UnitAssignmentPage: React.FC = () => {
                 </div>
                 <div className="space-y-1.5">
                   <div className="flex justify-between items-center"><span className="text-slate-500">Đơn vị:</span> <b className="text-slate-800">{selectedRecord.oldUnitName}</b></div>
-                  <div className="flex justify-between items-center"><span className="text-slate-500">Nơi tập kết cũ:</span> <span className="text-slate-700 font-medium">{selectedRecord.oldLocation}</span></div>
+                  <div className="flex justify-between items-center"><span className="text-slate-500">Nơi tập kết cũ:</span> <span className="text-slate-700 font-medium">{selectedRecord.previousLocation || '—'}</span></div>
                   <div className="flex justify-between items-center">
                     <span className="text-slate-500">Phụ trách cũ:</span>
                     <div className="text-right">
-                      <span className="text-slate-700 font-medium block">{selectedRecord.oldManager}</span>
-                      {selectedRecord.oldManagerPhone && (
-                        <span className="text-[10px] text-slate-500 font-mono block">📞 {selectedRecord.oldManagerPhone}</span>
-                      )}
+                      <span className="text-slate-700 font-medium block">{selectedRecord.previousManager || '—'}</span>
                     </div>
                   </div>
                 </div>
@@ -2713,10 +1357,10 @@ export const UnitAssignmentPage: React.FC = () => {
                 <div className="flex items-center justify-between border-b border-emerald-200/80 pb-1.5">
                   <div className="flex items-center gap-1.5 text-[11px] font-black uppercase text-emerald-800 tracking-wide">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>ĐƠN VỊ TIẾP NHẬN (HIỆN TẠI)</span>
+                    <span>ĐƠN VỊ CHỦ QUẢN (HIỆN TẠI)</span>
                   </div>
                   <Badge variant={selectedRecord.status === 'active' ? 'green' : 'amber'}>
-                    {selectedRecord.status === 'active' ? 'Đang hoạt động' : 'Mới bàn giao'}
+                    {statusLabel(selectedRecord)}
                   </Badge>
                 </div>
                 <div className="space-y-1.5">
@@ -2731,9 +1375,9 @@ export const UnitAssignmentPage: React.FC = () => {
                     </div>
                   </div>
                   <div className="flex justify-between items-center">
-                    <span className="text-emerald-700">Thời gian cập nhật:</span>
+                    <span className="text-emerald-700">Ngày phân bổ:</span>
                     <span className="font-bold text-slate-800 font-mono text-xs">
-                      🕒 {selectedRecord.assignedDate?.includes(':') ? selectedRecord.assignedDate : `07:00 ${selectedRecord.assignedDate || '26/08/2026'}`}
+                      🕒 {selectedRecord.assignedDate || '—'}
                     </span>
                   </div>
                 </div>
@@ -2752,125 +1396,203 @@ export const UnitAssignmentPage: React.FC = () => {
                 <span className="text-[11px] text-slate-400 font-semibold">Theo dõi vòng đời tài sản</span>
               </div>
 
-              {/* Timeline Items */}
               <div className="relative pl-6 space-y-4 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
-                {/* Stage 1 - Latest / Current */}
-                <div className="relative">
-                  <span className="absolute -left-6 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-white ring-4 ring-emerald-100">
-                    <CheckCircle2 className="h-3 w-3" />
-                  </span>
-                  <div className="bg-emerald-50/50 p-2.5 rounded-lg border border-emerald-200/70">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-emerald-900 text-xs">
-                        {selectedRecord.unitName === 'Chưa phân bổ'
-                          ? 'Chờ phân bổ đơn vị sản xuất'
-                          : `Đang bố trí vận hành tại: ${selectedRecord.unitName}`}
-                      </span>
-                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded font-mono">
-                        🕒 {selectedRecord.assignedDate?.includes(':') ? selectedRecord.assignedDate : `07:00 ${selectedRecord.assignedDate || '26/08/2026'}`}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 mt-1">
-                      📍 Nơi tập kết: <strong className="text-slate-800">{selectedRecord.oldLocation}</strong> • NS Quản lý: <strong className="text-slate-800">{selectedRecord.driverName}</strong>
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5 italic">
-                      Mục đích: {selectedRecord.purpose || 'Phục vụ công tác cơ giới hóa nông nghiệp'}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Stage 2 - Transfer decision */}
-                {selectedRecord.unitName !== 'Chưa phân bổ' && (
-                  <div className="relative">
-                    <span className="absolute -left-6 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-white ring-4 ring-blue-100">
-                      <ArrowRightLeft className="h-3 w-3" />
-                    </span>
-                    <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-800 text-xs">
-                          Biên bản bàn giao: {selectedRecord.oldUnitName} ➔ {selectedRecord.unitName}
-                        </span>
-                        <span className="text-[10px] text-slate-500 font-mono">🕒 08:30 15/01/2026 • QĐ-ĐC/{selectedRecord.vehicleCode}</span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 mt-1">
-                        Thực hiện điều chuyển tài sản cơ giới nội bộ theo phê duyệt của Ban Cơ Giới KLH.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Stage 3 - Initial intake */}
-                <div className="relative">
-                  <span className="absolute -left-6 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-slate-400 text-white ring-4 ring-slate-100">
-                    <Building2 className="h-3 w-3" />
-                  </span>
-                  <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-700 text-xs">
-                        Tiếp nhận phương tiện & Nhập danh mục MMTB KLH
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-mono">🕒 07:00 01/01/2025 • Tổng kho KLH</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Đăng ký hồ sơ tài sản cơ giới, gán mã định danh kỹ thuật <strong>{selectedRecord.vehicleCode}</strong>.
-                    </p>
-                  </div>
-                </div>
+                {transferTimeline('VEHICLE', Number(selectedRecord.id.replace(/\D/g, '')))}
               </div>
             </div>
           </div>
         </Modal>
       )}
 
-      {/* Add Modal */}
+      {/* Phiếu Lập Bàn Giao Thống Nhất */}
+      <Modal isOpen={operationAssets !== null} onClose={() => setOperationAssets(null)} title="Chọn nghiệp vụ Xe/MMTB" size="md" footer={null}>
+        {operationAssets && <div className="space-y-3">
+          {operationAssets.length > 0 && <><p className="text-sm font-semibold">{operationAssets.map(row => row.vehicleCode).join(", ")}</p>
+          <p className="text-sm text-slate-600">{operationAssets.length} xe/MMTB · Đơn vị hiện tại {operationAssets[0]?.unitName}</p></>}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Button disabled={!canInitialAllocate || !!operationAssets[0]?.isUnassigned} onClick={() => { onSelectAllocation({ kind: 'TRANSFER', assetKeys: operationAssets.map(row => row.id) }); setOperationAssets(null); }}>Điều chuyển</Button>
+            <Button disabled={!canInitialAllocate || !!operationAssets[0]?.isUnassigned} onClick={() => { onSelectAllocation({ kind: 'RECALL', assetKeys: operationAssets.map(row => row.id) }); setOperationAssets(null); }}>Thu hồi</Button>
+            <Button disabled={!canWrite || !canUseScreen('borrowing', 'create') || !!operationAssets[0]?.isUnassigned} onClick={() => { setSelectedAssetKeys(operationAssets.map(row => row.id)); setHandoverMode('borrow'); setShowUnifiedHandoverModal(true); setOperationAssets(null); }}>Mượn xe</Button>
+          </div>
+          <p className="text-xs text-slate-500">Chọn nghiệp vụ cần thực hiện. Thao tác cần quyền tương ứng.</p>
+        </div>}
+      </Modal>
+      <BorrowingRequestModal isOpen={showUnifiedHandoverModal && handoverMode === 'borrow'} context={borrowingContext} assetKeys={selectedAssetKeys} groups={groups} onClose={() => setShowUnifiedHandoverModal(false)} onCreated={fetchAssignments} />
       <Modal
-        isOpen={showAddModal}
-        onClose={() => setShowAddModal(false)}
+        isOpen={showUnifiedHandoverModal && handoverMode !== 'borrow' && canInitialAllocate}
+        onClose={() => setShowUnifiedHandoverModal(false)}
         title={
-          currentSelectedVehicle
-            ? `Lập Biên Bản Bàn Giao: ${currentSelectedVehicle.vehicleCode}`
-            : 'Lập Biên Bản Bàn Giao Xe Mới'
+          isTransfer ? 'Lập phiếu điều chuyển Xe/MMTB' : selectedAssets.length === 1
+            ? `Lập Biên Bản Bàn Giao: ${selectedAssets[0].code || selectedAssets[0].vehicleCode}`
+            : selectedAssets.length > 1
+            ? `Lập Biên Bản Bàn Giao (${selectedAssets.length} Xe & Thiết bị)`
+            : 'Lập Biên Bản Bàn Giao Xe & MMTB'
         }
         subtitle={
-          currentSelectedVehicle
-            ? `Mã xe: ${currentSelectedVehicle.vehicleCode} • ${currentSelectedVehicle.vehicleType} • Biển số: ${currentSelectedVehicle.plateNumber || '—'}`
-            : 'Chỉ định đơn vị tiếp nhận và NS quản lý xe cơ giới phụ trách phương tiện'
+          isTransfer ? 'Lập phiếu điều chuyển Xe/MMTB' : selectedAssets.length === 1
+            ? `Mã: ${selectedAssets[0].code} • ${selectedAssets[0].vehicleType} • Biển số: ${selectedAssets[0].plateNumber || '—'}`
+            : selectedAssets.length > 1
+            ? `Chỉ định đơn vị tiếp nhận và NS quản lý cho ${selectedAssets.length} tài sản được chọn`
+            : 'Tìm kiếm và chọn các xe, máy móc thiết bị, nông cụ cần bàn giao'
         }
         size="lg"
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setShowAddModal(false)} disabled={submittingHandover}>Hủy</Button>
-            <Button variant="primary" size="sm" onClick={handleVehicleHandover} disabled={submittingHandover}>
-              {submittingHandover ? 'Đang lưu quyết định...' : 'Ký Quyết Định Bàn Giao'}
+            <Button variant="outline" size="sm" onClick={() => setShowUnifiedHandoverModal(false)} disabled={submittingHandover || !canWrite}>Hủy</Button>
+            <Button variant="primary" size="sm" onClick={handleSaveUnifiedHandover} disabled={submittingHandover || !canWrite}>
+              {submittingHandover ? 'Đang lưu quyết định...' : 'Lưu hồ sơ giao nhận'}
             </Button>
           </>
         }
       >
         <div className="space-y-4 text-xs">
-          {/* 1. MÃ XE / BIỂN SỐ */}
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">
-              Mã xe / Biển số:
-            </label>
-            {currentSelectedVehicle && (
-              <div className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 flex items-center justify-between text-xs font-semibold text-slate-800 shadow-2xs">
-                <div className="flex items-center gap-2">
-                  <strong className="text-primary font-bold">{currentSelectedVehicle.vehicleCode}</strong>
-                  <span className="text-slate-300">|</span>
-                  <span className="text-slate-600 font-mono font-medium">Biển số: {currentSelectedVehicle.plateNumber || '—'}</span>
-                  <span className="text-slate-300">|</span>
-                  <span className="text-slate-700">{currentSelectedVehicle.vehicleType}</span>
-                </div>
-                <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                  {currentSelectedVehicle.unitName}
-                </span>
+          {/* 1. KHỐI TÌM KIẾM & CHỌN XE / THIẾT BỊ BÀN GIAO */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-black uppercase text-slate-700 tracking-wider flex items-center gap-1.5">
+                <Search className="h-3.5 w-3.5 text-primary" />
+                1. CHỌN XE & THIẾT BỊ BÀN GIAO ({selectedAssets.length} đã chọn)
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setAssetKindFilter('ALL')}
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${assetKindFilter === 'ALL' ? 'bg-primary text-white' : 'text-slate-600 bg-white border border-slate-200 hover:bg-slate-100'}`}
+                >
+                  Tất cả
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAssetKindFilter('VEHICLE')}
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${assetKindFilter === 'VEHICLE' ? 'bg-primary text-white' : 'text-slate-600 bg-white border border-slate-200 hover:bg-slate-100'}`}
+                >
+                  Xe / Máy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAssetKindFilter('IMPLEMENT')}
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${assetKindFilter === 'IMPLEMENT' ? 'bg-primary text-white' : 'text-slate-600 bg-white border border-slate-200 hover:bg-slate-100'}`}
+                >
+                  Nông cụ
+                </button>
               </div>
+            </div>
+
+            {/* Input search */}
+            <div className="relative">
+              <input
+                type="text"
+                value={assetSearchTerm}
+                onChange={(e) => setAssetSearchTerm(e.target.value)}
+                placeholder="Nhập mã xe (XE-...), nông cụ (NC-...), tên tài sản hoặc biển số để tìm..."
+                className="w-full h-9 pl-8 pr-8 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-3" />
+              {assetSearchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setAssetSearchTerm('')}
+                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Dropdown danh sách kết quả tìm kiếm */}
+            {assetSearchTerm.trim().length > 0 && (
+              <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white divide-y divide-slate-100 shadow-sm text-xs">
+                {searchResults.length === 0 ? (
+                  <p className="p-3 text-center text-slate-400">Không tìm thấy xe hoặc thiết bị nào phù hợp</p>
+                ) : (
+                  searchResults.map((asset) => {
+                    if (asset.isUnassigned !== initialAllocation) return null;
+                    const isSelected = selectedAssetKeys.includes(asset.id);
+                    return (
+                      <button
+                        key={asset.id}
+                        type="button"
+                        onClick={() => toggleSelectAsset(asset.id)}
+                        className={`w-full p-2 flex items-center justify-between text-left hover:bg-slate-50 transition-colors ${isSelected ? 'bg-emerald-50/80' : ''}`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            readOnly
+                            className="h-3.5 w-3.5 rounded text-primary focus:ring-primary pointer-events-none"
+                          />
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-primary font-mono">{asset.code}</span>
+                              <span className="text-slate-300">|</span>
+                              <span className="font-semibold text-slate-800">{asset.vehicleName}</span>
+                              {asset.plateNumber && asset.plateNumber !== '—' && (
+                                <span className="text-slate-500 font-mono text-[11px]">({asset.plateNumber})</span>
+                              )}
+                            </div>
+                            <p className="text-[10px] text-slate-500 mt-0.5">
+                              {asset.vehicleType} · Đơn vị hiện tại: <b className="text-slate-700">{asset.unitName}</b> · Bãi: {asset.oldLocation}
+                            </p>
+                          </div>
+                        </div>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${asset.implement ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>
+                          {asset.implement ? 'Nông cụ' : 'Xe/Máy'}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {/* Danh sách các tài sản đã chọn */}
+            {selectedAssets.length > 0 ? (
+              <div className="space-y-1.5 pt-1">
+                <span className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">
+                  Danh sách tài sản được chọn bàn giao ({selectedAssets.length}):
+                </span>
+                <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                  {selectedAssets.map((asset) => (
+                    <div
+                      key={asset.id}
+                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-2 text-xs hover:border-slate-300 transition-colors"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold shrink-0 ${asset.implement ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>
+                          {asset.implement ? 'Nông cụ' : 'Xe/Máy'}
+                        </span>
+                        <strong className="font-mono text-primary shrink-0">{asset.code}</strong>
+                        <span className="text-slate-300">|</span>
+                        <span className="text-slate-800 font-medium truncate">{asset.vehicleName}</span>
+                        {asset.plateNumber && asset.plateNumber !== '—' && (
+                          <span className="text-slate-500 font-mono text-[11px] shrink-0">[{asset.plateNumber}]</span>
+                        )}
+                        <span className="text-slate-300">|</span>
+                        <span className="text-slate-500 text-[11px] shrink-0">Đơn vị cũ: <b className="text-slate-700">{asset.unitName}</b></span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeSelectedAsset(asset.id)}
+                        className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors"
+                        title="Bỏ chọn tài sản này"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-amber-700 italic">
+                ⚠️ Chưa chọn xe hoặc thiết bị nào. Vui lòng nhập mã hoặc tên vào ô tìm kiếm bên trên để thêm vào phiếu.
+              </p>
             )}
           </div>
 
-          {/* 2. KHỐI THÔNG TIN QUẢN LÝ CŨ (TỰ ĐỘNG LẤY TỪ XE ĐƯỢC CHỌN) */}
-          {currentSelectedVehicle && (
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1.5 text-slate-700">
+          {/* 2. KHỐI THÔNG TIN QUẢN LÝ CŨ (NẾU CHỌN 1 TÀI SẢN DUY NHẤT) */}
+          {selectedAssets.length === 1 && (
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1.5 text-slate-700">
               <div className="flex items-center justify-between pb-1 border-b border-slate-200">
                 <span className="text-[11px] font-black uppercase text-slate-500 tracking-wider">
                   📌 THÔNG TIN QUẢN LÝ CŨ (ĐƠN VỊ VÀ BÃI TẬP KẾT HIỆN TẠI)
@@ -2880,15 +1602,15 @@ export const UnitAssignmentPage: React.FC = () => {
               <div className="grid grid-cols-3 gap-2 pt-1">
                 <div>
                   <span className="text-slate-500 block text-[11px]">Đơn vị quản lý cũ:</span>
-                  <b className="text-slate-900">{currentSelectedVehicle.oldUnitName}</b>
+                  <b className="text-slate-900">{selectedAssets[0].unitName || 'Chưa phân bổ'}</b>
                 </div>
                 <div>
                   <span className="text-slate-500 block text-[11px]">Nơi tập kết cũ:</span>
-                  <b className="text-slate-900">{currentSelectedVehicle.oldLocation}</b>
+                  <b className="text-slate-900">{selectedAssets[0].oldLocation || '—'}</b>
                 </div>
                 <div>
                   <span className="text-slate-500 block text-[11px]">Quản lý / Phụ trách cũ:</span>
-                  <b className="text-slate-900">{currentSelectedVehicle.oldManager}</b>
+                  <b className="text-slate-900">{selectedAssets[0].driverName || selectedAssets[0].oldManager || '—'}</b>
                 </div>
               </div>
             </div>
@@ -2902,13 +1624,13 @@ export const UnitAssignmentPage: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Đơn vị tiếp nhận mới:</label>
+                <label className="font-bold text-slate-700 block mb-1">Đơn vị tiếp nhận mới: *</label>
                 <SearchableSelect
                   value={newUnit}
                   onChange={handleSelectNewUnit}
                   options={unitOptions}
                   placeholder="Nhập hoặc tìm chọn đơn vị..."
-                  allowCustomInput={true}
+                  allowCustomInput={false}
                   heightClass="h-9"
                   bgClass="bg-white"
                   emptyOptionLabel="-- Chọn đơn vị --"
@@ -2957,6 +1679,14 @@ export const UnitAssignmentPage: React.FC = () => {
               </div>
             </div>
 
+            <div className="grid grid-cols-2 gap-3">
+              <label className="font-bold text-slate-700">Người bàn giao<input aria-label="Người bàn giao" value={handoverPerson} onChange={(event) => setHandoverPerson(event.target.value)} maxLength={191} className="mt-1 w-full h-9 p-2 border border-slate-200 rounded-xl bg-white font-normal text-xs" /></label>
+              <label className="font-bold text-slate-700">Người tiếp nhận *<input aria-label="Người tiếp nhận *" value={receiverPerson} onChange={(event) => setReceiverPerson(event.target.value)} maxLength={191} className="mt-1 w-full h-9 p-2 border border-slate-200 rounded-xl bg-white font-normal text-xs" /></label>
+            </div>
+            {isTransfer
+              ? <FleetFileInput links={transferLinks} onLinksChange={setTransferLinks} label="Biên bản điều chuyển" disabled={submittingHandover} />
+              : <p className="text-slate-500">Phân bổ ban đầu chỉ dành cho tài sản chưa có đơn vị.</p>}
+            {handoverError && <p role="alert" className="text-rose-700 font-semibold">{handoverError}</p>}
             <div>
               <label className="font-bold text-slate-700 block mb-1">Mục đích sử dụng & Lý do bàn giao:</label>
               <input
@@ -2964,7 +1694,7 @@ export const UnitAssignmentPage: React.FC = () => {
                 value={transferPurpose}
                 onChange={(e) => setTransferPurpose(e.target.value)}
                 placeholder="Ví dụ: Cày lật đất sâu 35cm đất trồng chuối Lô CN-A"
-                className="w-full p-2 border border-slate-200 rounded-xl bg-white"
+                className="w-full p-2 border border-slate-200 rounded-xl bg-white text-xs"
               />
             </div>
           </div>
@@ -2973,3 +1703,13 @@ export const UnitAssignmentPage: React.FC = () => {
     </div>
   );
 };
+
+export function UnitAssignmentPage() {
+ const [selection, setSelection] = useState<AllocationSelection | null>(null);
+ usePermissions(s => s.access);
+ const actor = useAppStore(s => s.currentUser);
+ const { search } = useLocation();
+ if (new URLSearchParams(search).has('transferId')) return <Navigate to={{ pathname: '/doi-xe/lich-su', search }} replace />;
+ const showRoster = actor?.role === 'SUPER_ADMIN' || canUseScreen('allocation', 'create');
+ return <div className="min-w-0"><AllocationWorkspace selection={selection} hideAssignmentIntro={showRoster} />{showRoster && <BackupAllocationPage onSelectAllocation={setSelection} />}</div>;
+}

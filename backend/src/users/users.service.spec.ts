@@ -6,7 +6,7 @@ describe('UsersService driver profile access', () => {
   const prisma = {
     user: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn(), count: jest.fn().mockResolvedValue(1) },
     employeeRecord: { findMany: jest.fn().mockResolvedValue([]) },
-    driverManagementUnit: { findMany: jest.fn().mockResolvedValue([{ id: 1 }]) },
+    driverManagementUnit: { findMany: jest.fn().mockResolvedValue([{ id: 1, parentId: null, complexCode: 'KOUN_MOM' }]) },
     driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([]) },
     managementUnitManagerAssignment: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(),

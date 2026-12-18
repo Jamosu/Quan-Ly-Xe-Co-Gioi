@@ -10,6 +10,20 @@ import { DriverManagementService } from './driver-management.service';
 const actor = { id: 1, role: Role.SUPER_ADMIN, unit: Unit.KOUN_MOM };
 
 describe('DriverManagementService', () => {
+  it('derives unit regions from scoped vehicle data and keeps the same raw region code separate across complexes', async () => {
+    const unit = { id: 20, complexCode: 'SNOUL', level: DriverManagementLevel.TEAM, name: 'Đơn vị cơ giới', parent: { id: 10, name: 'Ban cơ giới' }, managerAssignments: [], children: [], _count: { vehicles: 1, implements: 0, workOrders: 0, children: 0, ownerAssignments: 0, teamAssignments: 0 } };
+    const prisma: any = {
+      driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([{ complexCode: 'SNOUL', managementUnitId: 20, isManagerProjection: false }]) },
+      driverManagementUnit: { findMany: jest.fn().mockResolvedValue([unit]) },
+      catalogItem: { findMany: jest.fn().mockResolvedValue([{ code: 'AD', name: 'Andong Meas', parentCode: 'KOUN_MOM' }, { code: 'SN_AD', name: 'Khu vực A (Snoul)', parentCode: 'SNOUL', metadataJson: { vehicleRegionCode: 'AD' } }]) },
+      vehicle: { groupBy: jest.fn().mockImplementation(async query => query.by.includes('regionCode') ? [{ managementUnitId: 20, complexCode: 'SNOUL', regionCode: 'AD', _count: { id: 1 } }, { managementUnitId: 99, complexCode: 'SNOUL', regionCode: 'KLH', _count: { id: 9 } }] : []) },
+    };
+    const result = await new DriverManagementService(prisma).findUnits({}, { ...actor, role: Role.FARM_MANAGER });
+    expect(result[0].regions).toEqual([{ code: 'SN_AD', name: 'Khu vực A (Snoul)' }]);
+    expect(prisma.vehicle.groupBy).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ managementUnitId: { in: [20] }, OR: expect.arrayContaining([{ assignedUnitCode: null }, { NOT: expect.objectContaining({ assignedUnitCode: expect.anything() }) }]) }) }));
+    prisma.vehicle.groupBy.mockResolvedValue([]);
+    expect((await new DriverManagementService(prisma).findUnits({}, actor))[0].regions).toEqual([]);
+  });
   it('lets an admin load all active TEAM units for dispatch', async () => {
     const prisma: any = {
       driverManagementUnit: { findMany: jest.fn().mockResolvedValue([]) },
@@ -38,7 +52,7 @@ describe('DriverManagementService', () => {
         isManagerProjection: true,
       }]) },
       managementUnitManagerAssignment: { findMany: jest.fn().mockResolvedValue([{ managementUnitId: 20 }]) },
-      driverManagementUnit: { findMany: jest.fn().mockResolvedValue([]) },
+      driverManagementUnit: { findMany: jest.fn().mockImplementation(query => Promise.resolve(query.select ? [{ id: 20, parentId: null, complexCode: 'KOUN_MOM' }] : [])) },
       vehicle: { groupBy: jest.fn().mockResolvedValue([]) },
     };
 
@@ -52,38 +66,25 @@ describe('DriverManagementService', () => {
         complexCode: 'KOUN_MOM',
         level: DriverManagementLevel.TEAM,
         status: DriverManagementUnitStatus.ACTIVE,
-        OR: [{ complexCode: 'KOUN_MOM', OR: [{ id: 20 }, { parentId: 20 }] }],
+        id: { in: [20] },
       }),
     }));
   });
 
-  it('returns current manager and OWNER aggregates including child teams', async () => {
+  it('aggregates every descendant and reports the structural region independently of vehicle locations', async () => {
+    const counts = (vehicles, equipment, workOrders, teamAssignments, ownerAssignments = 0) => ({ vehicles, implements: equipment, workOrders, teamAssignments, ownerAssignments, children: 0 });
+    const hierarchy = [
+      { id: 10, parentId: null, complexCode: 'KOUN_MOM', code: 'XN-KM-DP', name: 'Khu vực DP', level: 'OWNER', _count: counts(1, 1, 1, 0, 1), managerAssignments: [{ id: 50, manager: { id: 7, fullName: 'Quản lý thật' } }], children: [] },
+      { id: 11, parentId: 10, complexCode: 'KOUN_MOM', code: 'XN-DP1', name: 'XN DP1', level: 'TEAM', _count: counts(3, 1, 2, 4) },
+      { id: 12, parentId: 11, complexCode: 'KOUN_MOM', code: 'DOI-DP1', name: 'Đội DP1', level: 'TEAM', _count: counts(2, 2, 3, 5) },
+    ];
     const prisma: any = {
-      driverManagementUnit: {
-        findMany: jest.fn().mockResolvedValue([{
-          id: 10,
-          level: DriverManagementLevel.OWNER,
-          managerAssignments: [{ id: 50, manager: { id: 7, fullName: 'Quản lý thật' } }],
-          children: [
-            { _count: { vehicles: 3, implements: 1, workOrders: 2, teamAssignments: 4 } },
-            { _count: { vehicles: 2, implements: 2, workOrders: 3, teamAssignments: 5 } },
-          ],
-          _count: { children: 2, vehicles: 1, implements: 1, workOrders: 1, ownerAssignments: 1, teamAssignments: 0 },
-        }]),
-      },
-      vehicle: { groupBy: jest.fn().mockResolvedValue([]) },
+      catalogItem: { findMany: jest.fn().mockResolvedValue([{ code: 'DP', name: 'Khu vực DP', parentCode: 'KOUN_MOM' }, { code: 'KLH', name: 'Văn phòng', parentCode: 'KOUN_MOM' }]) },
+      driverManagementUnit: { findMany: jest.fn().mockImplementation(query => Promise.resolve(query.include ? [hierarchy[0]] : hierarchy)) },
+      vehicle: { groupBy: jest.fn().mockImplementation(query => Promise.resolve(query.by.includes('regionCode') ? [{ managementUnitId: 12, complexCode: 'KOUN_MOM', regionCode: 'KLH' }] : [])) },
     };
-
-    const result = await new DriverManagementService(prisma).findUnits({}, actor);
-
-    expect(result[0]).toMatchObject({
-      currentManager: { id: 50 },
-      teamCount: 2,
-      vehicleCount: 6,
-      implementCount: 4,
-      workOrderCount: 6,
-      driverCount: 10,
-    });
+    const [result] = await new DriverManagementService(prisma).findUnits({}, actor);
+    expect(result).toMatchObject({ currentManager: { id: 50 }, teamCount: 2, vehicleCount: 6, implementCount: 4, workOrderCount: 6, driverCount: 10, managementRegion: { code: 'DP', name: 'Khu vực DP' }, regions: [{ code: 'KLH', name: 'Văn phòng' }] });
   });
 
   it('assigns a real FARM_MANAGER directly to a TEAM', async () => {

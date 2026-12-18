@@ -30,6 +30,8 @@ import {
 } from './dto/work-order-actions.dto';
 import { PrepareWorkOrderDto } from './dto/prepare-work-order.dto';
 import { PreparationContextDto } from './dto/preparation-context.dto';
+import { DispatchListDto } from './dto/dispatch-list.dto';
+import { PrepareBatchDto } from './dto/prepare-batch.dto';
 import { WorkOrdersService } from './work-orders.service';
 
 @ApiTags('Operational Work Orders - Vòng đời công việc')
@@ -38,6 +40,10 @@ import { WorkOrdersService } from './work-orders.service';
 @Controller('work-orders')
 export class WorkOrdersController {
   constructor(private readonly service: WorkOrdersService) {}
+
+  @Post('manual-batch')
+  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)
+  createBatch(@Body() dto: PrepareBatchDto, @CurrentUser() actor: OperationalActor) { return this.service.createManualBatch(dto.rows, actor); }
 
   @Post('manual')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)
@@ -58,7 +64,7 @@ export class WorkOrdersController {
   prepare(@Param('id', ParseIntPipe) id: number, @Body() dto: PrepareWorkOrderDto, @CurrentUser() actor: OperationalActor) { return this.service.prepare(id, dto, actor); }
 
   @Get()
-  findAll(@Query('status') status: string | undefined, @Query('type') type: string | undefined, @CurrentUser() actor: OperationalActor) { return this.service.findAll(status, type, actor); }
+  findAll(@Query('status') status: string | undefined, @Query('type') type: string | undefined, @CurrentUser() actor: OperationalActor, @Query() filters: DispatchListDto) { return this.service.findAll(status, type, actor, filters); }
 
   @Get('evidence/files/:filename')
   async evidenceFile(@Param('filename') filename: string, @Res({ passthrough: true }) response: Response) {

@@ -1,0 +1,35 @@
+import { INSPECTION_CLASSIFICATIONS } from '../../api/fieldInspectionsApi';
+import { EXPLANATION_STATES } from '../../api/exceptionExplanationsApi';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { fleetOperationsApi, OperationalReport } from '../../api/fleetOperationsApi';
+import { apiErrorMessage } from '../../api/apiError';
+import { DataTable } from '../../components/data-display/DataTable';
+import { canUsePath, usePermissions } from '../../store/usePermissions';
+import { useAppStore } from '../../store/useAppStore';
+import { reportNumber } from '../dashboard/OperationalDashboard';
+import { dayActivityLabels } from './DiaryControlsPage';
+import { complianceLabels } from './DiaryCompliancePage';
+import { VehicleGpsDay } from './VehicleGpsDay';
+
+export function VehicleDayDetails({ date, assetKey, unit }: { date: string; assetKey: string; unit: number }) {
+  const userId = useAppStore(s => s.currentUser?.id), access = usePermissions(s => s.access);
+  const [data, setData] = useState<OperationalReport | null>(null), [error, setError] = useState(''), [revision, setRevision] = useState(0), [loading, setLoading] = useState(false);
+  useEffect(() => { const refresh = () => setRevision(v => v + 1); window.addEventListener('thaco_refresh_current_page', refresh); return () => window.removeEventListener('thaco_refresh_current_page', refresh); }, []);
+  useEffect(() => { const controller = new AbortController(); setData(null); setError(''); setLoading(true); fleetOperationsApi.vehicleDay({ date, assetKey, managementUnitId: unit }, controller.signal).then(result => { if (!controller.signal.aborted) setData(result); }).catch(e => { if (!controller.signal.aborted) setError(apiErrorMessage(e)); }).finally(() => { if (!controller.signal.aborted) setLoading(false); }); return () => controller.abort(); }, [date, assetKey, unit, userId, access, revision]);
+  const day = data?.daily[0], allocation = data?.registry.find(row => row.assetKey === assetKey);
+  return <div className="space-y-4">
+    {loading && <p role="status">Đang tải hoạt động xe…</p>}{error && <p role="alert" className="text-red-700">{error}</p>}
+    {day && data && <>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[['Tình trạng', dayActivityLabels[day.activity]], ['Nhập liệu', complianceLabels[day.compliance]], ['Giờ làm việc', reportNumber(day.hours)], ['Nhiên liệu cấp (l)', reportNumber(day.receivedFuel)]].map(([label, value]) => <div key={label} className="rounded-xl border bg-white p-3"><p className="text-sm text-slate-600">{label}</p><b>{value}</b></div>)}</div>
+      <p className="rounded-xl bg-slate-50 p-3 text-sm">BBBG: {allocation?.allocationId ? `Phiếu #${allocation.allocationId}` : allocation?.allocationBasis || 'Chưa có căn cứ'}. Hạn D+3: {day.deadline ? new Date(day.deadline).toLocaleString('vi-VN', { timeZone: 'Asia/Bangkok' }) : '—'}. Số chính thức chỉ gồm nội dung đã duyệt.</p>
+      <DataTable title="Công việc đã duyệt trong ngày" data={day.reports} useGlobalFilters={false} showExport={false} primaryColumns={['operator', 'job', 'location', 'hours', 'output', 'fuel']} columns={[{ key: 'id', title: 'Nhật ký' }, { key: 'operator', title: 'Tài xế / vận hành', render: row => String(row.values.operatorName || '—') }, { key: 'job', title: 'Công việc', render: row => String(row.values.jobName || '—') }, { key: 'location', title: 'Nơi làm việc', render: row => String(row.values.workLocation || '—') }, { key: 'start', title: 'Đồng hồ đầu', render: row => row.values.meterStart == null ? '—' : String(row.values.meterStart) }, { key: 'end', title: 'Đồng hồ cuối', render: row => row.values.meterEnd == null ? '—' : String(row.values.meterEnd) }, { key: 'hours', title: 'Giờ', render: row => reportNumber(row.hours) }, { key: 'output', title: 'Khối lượng', render: row => `${reportNumber(Number(row.values.actualOutput || 0))} ${row.values.outputUnit || ''}` }, { key: 'fuel', title: 'Nhiên liệu cấp (l)', render: row => row.values.receivedFuel == null ? '—' : String(row.values.receivedFuel) }, { key: 'notes', title: 'Ghi chú', render: row => String(row.values.notes || '') }]} />
+      <DataTable title={`Lũy kế đợt đến ${date}`} data={data.batches} useGlobalFilters={false} showExport={false} primaryColumns={['title', 'quantity', 'progress', 'days', 'hours']} columns={[{ key: 'title', title: 'Đợt / hạng mục' }, { key: 'workLocation', title: 'Nơi làm việc' }, { key: 'quantity', title: 'Lũy kế đợt', render: row => `${reportNumber(row.quantity)} ${row.outputUnit}` }, { key: 'targetQuantity', title: 'Mục tiêu', render: row => `${reportNumber(row.targetQuantity)} ${row.outputUnit}` }, { key: 'progress', title: 'Hoàn thành', render: row => row.progress == null ? 'Chưa có mục tiêu' : `${reportNumber(row.progress)}%` }, { key: 'days', title: 'Ngày hoạt động' }, { key: 'hours', title: 'Giờ' }, { key: 'receivedFuel', title: 'Nhiên liệu cấp (l)' }, { key: 'assets', title: 'Xe tham gia' }]} />
+      <p className="text-sm text-slate-600">Lũy kế đợt gồm các xe cùng hạng mục và ĐVT, từ ngày bắt đầu đến ngày xem. Không cộng gộp khối lượng khác đơn vị tính.</p>
+      <DataTable title="Ngoại lệ liên quan" data={data.exceptions} useGlobalFilters={false} showExport={false} columns={[{ key: 'title', title: 'Ngoại lệ' }, { key: 'status', title: 'Trạng thái' }, { key: 'evidence', title: 'Căn cứ', render: row => row.evidence?.reason || '—' }, { key: 'explanation', title: 'Giải trình', render: row => row.explanation ? canUsePath('/giai-trinh-ngoai-le') ? <Link className="text-emerald-800 underline" to={`/giai-trinh-ngoai-le?id=${row.explanation.id}`}>{EXPLANATION_STATES[row.explanation.status] || row.explanation.status} · #{row.explanation.id}</Link> : EXPLANATION_STATES[row.explanation.status] || row.explanation.status : 'Chưa lập' }]} />
+      <DataTable title="Kiểm tra hiện trường" data={data.inspections} useGlobalFilters={false} showExport={false} columns={[{ key: 'id', title: 'Biên bản' }, { key: 'inspectedAt', title: 'Ngày kiểm tra', render: row => new Date(row.inspectedAt).toLocaleString('vi-VN') }, { key: 'classification', title: 'Phân loại', render: row => INSPECTION_CLASSIFICATIONS[row.classification] || row.classification }, { key: 'status', title: 'Khắc phục' }, { key: 'explanation', title: 'Giải trình', render: row => row.explanation ? EXPLANATION_STATES[row.explanation.status] || row.explanation.status : 'Chưa lập' }]} />
+      {assetKey.startsWith('VEHICLE:') && canUsePath('/bao-cao/hieu-qua-van-hanh?report=gps') && <VehicleGpsDay key={`${assetKey}:${date}`} vehicleId={Number(assetKey.split(':')[1])} date={date} />}
+      <div className="flex flex-wrap gap-4">{canUsePath('/dashboard') && <Link className="text-emerald-800 underline" to="/dashboard">Dashboard</Link>}{canUsePath('/bao-cao/hieu-qua-van-hanh?report=tuan-thu') && <Link className="text-emerald-800 underline" to={`/bao-cao/hieu-qua-van-hanh?report=tuan-thu&date=${date}&unit=${day.managementUnitId}`}>Tuân thủ ngày này</Link>}</div>
+    </>}
+  </div>;
+}

@@ -1,218 +1,110 @@
-import React, { useState } from 'react';
-import { FilterBar } from '../../components/filters/FilterBar';
-import { DataTable, Column } from '../../components/data-display/DataTable';
+import { ListToolbar } from '../../components/filters/ListToolbar';
+import { SelectText } from '../../components/common/SelectText';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { gpsApi, GpsFence, GpsPoint } from '../../api/gpsApi';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
-import { StatCard } from '../../components/data-display/StatCard';
-import { KPIGrid } from '../../components/data-display/KPIGrid';
-import {
-  Shield,
-  Plus,
-  Zap,
-  MapPin,
-  Building2,
-  AlertOctagon,
-  CheckCircle2,
-} from 'lucide-react';
-
-interface GeofenceItem {
-  id: string;
-  zoneCode: string;
-  zoneName: string;
-  subLocation: string;
-  zoneType: string;
-  areaHa: string;
-  alertRule: string;
-  speedLimit: string;
-  activeVehicles: string;
-  status: 'active' | 'strict_control' | 'sos_danger';
-  statusLabel: string;
-}
+import { AuditUserPopover } from '../../components/common/AuditUserPopover';
+import { TableRowActions } from '../../components/common/TableRowActions';
+import { DataTable } from '../../components/data-display/DataTable';
+import { FleetGpsMap, GpsMapMarker } from '../../components/maps/FleetGpsMap';
+import { useAppStore } from '../../store/useAppStore';
+import { validPoint } from '../../utils/gpsPresentation';
+import { writeExcelRows } from '../../utils/excelFile';
+import { GpsFenceSpeedModal } from '../../components/fleet/GpsFenceSpeedModal';
+import { fenceKindLabel, fenceShapeLabel, fenceSpeedLabel, fencePopupHtml } from '../../utils/gpsGeofences';
+import { useSearchParams } from 'react-router-dom';
 
 export const GeofencePage: React.FC = () => {
-  const [selectedZone, setSelectedZone] = useState<GeofenceItem | null>(null);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [geofenceList, setGeofenceList] = useState<GeofenceItem[]>([]);
-
-  const columns: Column<GeofenceItem>[] = [
-    {
-      key: 'zoneCode',
-      title: 'MÃ VÙNG',
-      sortable: true,
-      render: (row) => <strong className="text-primary font-mono font-bold text-xs">{row.zoneCode}</strong>,
-    },
-    {
-      key: 'zoneName',
-      title: 'TÊN VÙNG GEOFENCE',
-      sortable: true,
-      render: (row) => (
-        <div>
-          <span className="font-bold text-slate-900 block text-xs">{row.zoneName}</span>
-          <span className="text-[10px] text-slate-500">{row.subLocation}</span>
-        </div>
-      ),
-    },
-    { key: 'zoneType', title: 'LOẠI VÙNG', render: (row) => <Badge variant="blue">{row.zoneType}</Badge> },
-    { key: 'areaHa', title: 'DIỆN TÍCH (HA)', sortable: true, render: (row) => <strong className="text-slate-800 text-xs">{row.areaHa}</strong> },
-    { key: 'alertRule', title: 'QUY TẮC CẢNH BÁO', render: (row) => <span className="text-xs text-slate-700">{row.alertRule}</span> },
-    { key: 'speedLimit', title: 'GIỚI HẠN TỐC ĐỘ', render: (row) => <span className="font-bold text-rose-600 text-xs">{row.speedLimit}</span> },
-    { key: 'activeVehicles', title: 'XE TRONG VÙNG', render: (row) => <strong className="text-emerald-700 text-xs">{row.activeVehicles}</strong> },
-    {
-      key: 'status',
-      title: 'TRẠNG THÁI',
-      render: (row) => {
-        if (row.status === 'active') return <Badge variant="green">{row.statusLabel}</Badge>;
-        return <Badge variant="red" dot>{row.statusLabel}</Badge>;
-      },
-    },
-  ];
-
-  return (
-    <div className="space-y-4">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-heading">
-            Quản lý Vùng giám sát (Geofence)
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Thiết lập các ranh giới ảo theo lô/thửa, nông trường, xưởng packhouse và khu vực cấm ban đêm.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="md" icon={<Plus className="w-4 h-4" />} onClick={() => setShowAddModal(true)}>
-            Vẽ vùng Geofence mới
-          </Button>
-          <Button variant="primary" size="md" icon={<Zap className="w-4 h-4" />}>
-            Lưu quy tắc an toàn
-          </Button>
-        </div>
-      </div>
-
-      {/* Global FilterBar */}
-      <FilterBar
-        extraFilters={
-          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Trạng thái: Đang hiệu lực (24 vùng)</span>
-          </div>
-        }
-      />
-
-      {/* 4 Stats Cards matching Mockup */}
-      <KPIGrid cols={4}>
-        <StatCard
-          label="Tổng vùng thiết lập"
-          value={`${geofenceList.length} vùng`}
-          subValue="Đang hoạt động"
-          icon={<Shield className="w-5 h-5" />}
-          iconBgColor="bg-emerald-50"
-          iconColor="text-primary"
-        />
-        <StatCard
-          label="Vùng sản xuất nông trường"
-          value={`${geofenceList.filter((g) => g.zoneType.toLowerCase().includes('nông nghiệp') || g.zoneType.toLowerCase().includes('sản xuất')).length} vùng`}
-          subValue="Tốc độ theo định mức"
-          icon={<MapPin className="w-5 h-5" />}
-          iconBgColor="bg-sky-50"
-          iconColor="text-sky-600"
-        />
-        <StatCard
-          label="Vùng cơ sở & Packhouse"
-          value={`${geofenceList.filter((g) => g.zoneType.toLowerCase().includes('packhouse') || g.zoneType.toLowerCase().includes('xưởng')).length} vùng`}
-          subValue="Tốc độ giới hạn thấp"
-          icon={<Building2 className="w-5 h-5" />}
-          iconBgColor="bg-amber-50"
-          iconColor="text-amber-600"
-        />
-        <StatCard
-          label="Vùng cấm an toàn / SOS"
-          value={`${geofenceList.filter((g) => g.status === 'sos_danger').length} vùng`}
-          subValue="Cảnh báo khi lại gần"
-          icon={<AlertOctagon className="w-5 h-5" />}
-          iconBgColor="bg-rose-50"
-          iconColor="text-rose-600"
-        />
-      </KPIGrid>
-
-      {/* DataTable */}
-      <DataTable
-        title="Danh Sách Các Vùng Địa Lý Geofence Được Thiết Lập"
-        subtitle="Hệ thống tự động kích hoạt cảnh báo khi phát hiện xe vi phạm tốc độ hoặc rời vùng chỉ định"
-        columns={columns}
-        data={geofenceList}
-        onRowClick={(row) => setSelectedZone(row)}
-      />
-
-      {/* Detail Modal */}
-      {selectedZone && (
-        <Modal
-          isOpen={!!selectedZone}
-          onClose={() => setSelectedZone(null)}
-          title={`Vùng Giám Sát: ${selectedZone.zoneName}`}
-          subtitle={`Mã: ${selectedZone.zoneCode} | ${selectedZone.zoneType}`}
-          size="md"
-        >
-          <div className="space-y-3.5 text-xs text-slate-700">
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex justify-between"><span>Diện tích bao phủ:</span> <b>{selectedZone.areaHa}</b></div>
-              <div className="flex justify-between"><span>Giới hạn tốc độ:</span> <b className="text-rose-600 font-bold">{selectedZone.speedLimit}</b></div>
-              <div className="flex justify-between"><span>Quy tắc an toàn:</span> <span>{selectedZone.alertRule}</span></div>
-              <div className="flex justify-between"><span>Số xe đang hiện diện:</span> <strong className="text-primary">{selectedZone.activeVehicles}</strong></div>
-            </div>
-            <div className="flex justify-end pt-2">
-              <Button variant="primary" size="sm" onClick={() => setSelectedZone(null)}>
-                Đóng
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
-
-      {/* Add Modal */}
-      <Modal
-        isOpen={showAddModal}
-        onClose={() => setShowAddModal(false)}
-        title="Thiết Lập Vùng Giám Sát Geofence Mới"
-        subtitle="Vẽ vùng đa giác (Polygon) hoặc định ranh giới lô canh tác"
-        size="md"
-      >
-        <div className="space-y-3 text-xs">
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Tên vùng giám sát:</label>
-            <input type="text" placeholder="Ví dụ: Vùng Lô C4 - Xí Nghiệp Chuối 2" className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50 font-bold" />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">Loại vùng:</label>
-              <select className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50">
-                <option>Sản xuất nông nghiệp</option>
-                <option>Sơ chế & Trạm cân</option>
-                <option>Kỹ thuật & Dịch vụ</option>
-                <option>Kiểm soát an toàn PCCC</option>
-                <option>Vùng cấm an toàn bờ kè</option>
-              </select>
-            </div>
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">Tốc độ tối đa (km/h):</label>
-              <input type="number" defaultValue="30" className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50 font-bold font-mono" />
-            </div>
-          </div>
-
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Quy tắc cảnh báo kích hoạt:</label>
-            <input type="text" placeholder="Ví dụ: Cảnh báo khi xe cơ giới rời khỏi ranh giới quá 500m" className="w-full p-2 border border-slate-200 rounded-xl bg-slate-50" />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-3">
-            <Button variant="outline" size="sm" onClick={() => setShowAddModal(false)}>Hủy</Button>
-            <Button variant="primary" size="sm" onClick={() => setShowAddModal(false)}>Lưu Vùng Giám Sát</Button>
-          </div>
-        </div>
-      </Modal>
-    </div>
-  );
+  const [params] = useSearchParams();
+  const complexCode = useAppStore(state => state.selectedKLH), regionCode = useAppStore(state => state.selectedRegion);
+  const role = useAppStore(state => state.currentUser?.role), canManage = role === 'SUPER_ADMIN' || role === 'DISPATCHER';
+  const [fences, setFences] = useState<GpsFence[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [search, setSearch] = useState(''), [typeFilter, setTypeFilter] = useState('ALL'), [statusFilter, setStatusFilter] = useState('ALL');
+  const [selected, setSelected] = useState(params.get('fenceId') || ''), [drawing, setDrawing] = useState(false), [saving, setSaving] = useState(false), [deleting, setDeleting] = useState<GpsFence | null>(null);
+  const [speedFence, setSpeedFence] = useState<GpsFence | null>(null);
+  const [editing, setEditing] = useState<GpsFence | null>(null), [active, setActive] = useState(true);
+  const [focusRegion, setFocusRegion] = useState<{ id: string; request: number }>();
+  const [name, setName] = useState(''), [type, setType] = useState<'circle' | 'polygon' | 'polyline'>('polygon'), [points, setPoints] = useState<GpsPoint[]>([]), [radius, setRadius] = useState('');
+  const [color, setColor] = useState('#7c3aed');
+  const [hexInput, setHexInput] = useState('#7c3aed');
+  useEffect(() => setHexInput(color), [color]);
+  const [lat, setLat] = useState(''), [lng, setLng] = useState('');
+  const version = useRef(0), mapSection = useRef<HTMLDivElement>(null), formSection = useRef<HTMLFormElement>(null);
+  useEffect(() => { if (drawing) formSection.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); }, [drawing, editing?.id]);
+  const load = useCallback(async () => {
+    const request = ++version.current; setLoading(true);
+    try { const response = await gpsApi.fences(complexCode, regionCode); if (request === version.current) { setFences(response); setError(''); } }
+    catch (err: any) { if (request === version.current) { setFences([]); setError(err?.response?.data?.message || 'Không tải được vùng giám sát nội bộ.'); } }
+    finally { if (request === version.current) setLoading(false); }
+  }, [complexCode, regionCode]);
+  useEffect(() => { setFences([]); setSelected(params.get('fenceId') || ''); setDrawing(false); void load(); const refresh = () => { void load(); }; window.addEventListener('thaco_refresh_current_page', refresh); window.addEventListener('gps-geofences-updated', refresh); return () => { ++version.current; window.removeEventListener('thaco_refresh_current_page', refresh); window.removeEventListener('gps-geofences-updated', refresh); }; }, [load]);
+  const filtered = fences.filter(fence => (statusFilter === 'ALL' || (statusFilter === 'ACTIVE' ? fence.active !== false : fence.active === false)) && (typeFilter === 'ALL' || (typeFilter === 'ROAD' ? fence.type === 'polyline' : fence.type !== 'polyline')) && `${fence.name} ${fence.id}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const regions = drawing ? points.length ? [{ id: 'draft', type, color, label: name || 'Vùng đang vẽ', points, radius: type === 'circle' ? Number(radius) : null }] : [] : filtered.map(fence => ({ ...fence, label: `${fence.name}${fence.active === false ? ' (ngưng hoạt động)' : ''}`, popupHtml: fencePopupHtml(fence), radius: fence.type === 'circle' ? fence.radius : null }));
+  const viewFence = (fence: GpsFence) => { setSelected(fence.id); setFocusRegion({ id: fence.id, request: Date.now() }); mapSection.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  const editFence = (fence: GpsFence) => { setEditing(fence); setName(fence.name); setColor(fence.color || '#7c3aed'); setHexInput(fence.color || '#7c3aed'); setType(fence.type as typeof type); setPoints(fence.points.map(point => ({ ...point }))); setRadius(String(fence.radius ?? '')); setActive(fence.active !== false); setError(''); setNotice(''); setDrawing(true); };
+  const markers: GpsMapMarker[] = drawing ? points.map((point, index) => ({ ...point, id: -index - 1, label: `Điểm ${index + 1}`, color })) : [];
+  const addPoint = (point: GpsPoint) => { if (!validPoint(point)) { setError('Nhập tọa độ hợp lệ.'); return; } setError(''); setPoints(current => type === 'circle' ? [point] : current.length < 100 ? [...current, point] : current); };
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!/^#[0-9a-fA-F]{6}$/.test(hexInput)) { setError('Nhập mã màu HEX gồm # và 6 chữ số/ký tự A–F.'); return; }
+    if (!name.trim() || points.some(point => !validPoint(point)) || (type === 'circle' ? points.length !== 1 || !Number.isInteger(Number(radius)) || Number(radius) < 200 || Number(radius) > 5000 : points.length < (type === 'polyline' ? 2 : 3))) { setError('Nhập tên vùng. Vùng tròn cần tâm và bán kính 200–5.000 m; khu vực đa giác cần ít nhất 3 điểm, đường cần ít nhất 2 điểm.'); return; }
+    setSaving(true); setError(''); setNotice('');
+    try { const geometry = { name: name.trim(), type, points, radius: type === 'circle' ? Number(radius) : undefined, color, active }; const response = editing ? await gpsApi.updateFence(editing.id, { ...geometry, expectedUpdatedAt: editing.updatedAt! }) : await gpsApi.createFence({ ...geometry, vehicleIds: [], alerts: [] }); setDrawing(false); setEditing(null); setNotice(response.warning || `Đã lưu vùng ${name.trim()} trong hệ thống nội bộ.`); await load(); window.dispatchEvent(new Event('gps-geofences-updated')); }
+    catch (err: any) { setError(err?.response?.data?.message || 'Không lưu được vùng nội bộ. Kiểm tra danh sách trước khi thử lại.'); }
+    finally { setSaving(false); }
+  };
+  const toggleActive = async (fence: GpsFence) => {
+    setSaving(true); setError('');
+    try { await gpsApi.updateFence(fence.id, { name: fence.name, type: fence.type, points: fence.points, radius: fence.type === 'circle' ? fence.radius! : undefined, active: fence.active === false, expectedUpdatedAt: fence.updatedAt! }); setNotice(`Đã ${fence.active === false ? 'kích hoạt' : 'ngưng hoạt động'} vùng ${fence.name}.`); await load(); window.dispatchEvent(new Event('gps-geofences-updated')); }
+    catch (err: any) { setError(err?.response?.data?.message || 'Không cập nhật được trạng thái vùng.'); }
+    finally { setSaving(false); }
+  };
+  const remove = async () => {
+    if (!deleting) return; setSaving(true); setError('');
+    try { const response = await gpsApi.deleteFence(deleting.id); setDeleting(null); setSelected(''); setNotice(response.warning || 'Đã ngừng vùng giám sát nội bộ; lịch sử được giữ lại.'); await load(); }
+    catch (err: any) { setError(err?.response?.data?.message || 'Không xóa được vùng giám sát nội bộ.'); }
+    finally { setSaving(false); }
+  };
+  return <div className="space-y-4">
+    <h1 className="sr-only">Vùng giám sát · Geofence</h1>
+    {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}{notice && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{notice}</p>}
+    <ListToolbar
+      search={<label>Tìm vùng<input aria-label="Tìm vùng giám sát" value={search} onChange={event => { setSearch(event.target.value); setSelected(''); }} placeholder="Tên hoặc mã vùng" className="mt-1 h-9 w-full rounded border px-2" /></label>}
+      filters={<>
+        <label>Loại vùng<SelectText aria-label="Lọc loại vùng" value={typeFilter} onChange={value => { setTypeFilter(value); setSelected(''); }} className="mt-1 h-9 w-full rounded border px-2"><option value="ALL">Tất cả</option><option value="AREA">Khu vực</option><option value="ROAD">Đường</option></SelectText></label>
+        <label>Trạng thái<SelectText aria-label="Lọc trạng thái vùng" value={statusFilter} onChange={value => setStatusFilter(value)} className="mt-1 h-9 w-full rounded border px-2"><option value="ALL">Tất cả</option><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Ngưng hoạt động</option></SelectText></label>
+      </>}
+      actions={<>
+        {canManage && <Button icon={<Plus className="h-4 w-4" />} onClick={() => { setEditing(null); setColor('#7c3aed'); setHexInput('#7c3aed'); setActive(true); setDrawing(true); setPoints([]); setName(''); setRadius(''); setError(''); setNotice(''); }}>Vẽ vùng Geofence mới</Button>}
+      </>}
+    />
+    {drawing && <form ref={formSection} onSubmit={save} className="space-y-3 rounded-xl border border-violet-200 bg-white p-4">
+      <fieldset className="rounded-lg border p-3 text-xs"><legend className="px-1 font-semibold">Màu khu vực · tự chọn toàn bộ RGB</legend><div className="flex flex-wrap items-end gap-3"><label>Bảng màu<input aria-label="Màu khu vực" type="color" value={color} onChange={event => setColor(event.target.value)} className="mt-1 block h-9 w-16 cursor-pointer rounded border" /></label>{['R', 'G', 'B'].map((channel, index) => <label key={channel}>{channel}<input aria-label={`Màu ${channel}`} type="number" min={0} max={255} step={1} value={parseInt(color.slice(1 + index * 2, 3 + index * 2), 16)} onChange={event => { if (event.target.value === '') return; const value = Number(event.target.value); if (Number.isInteger(value) && value >= 0 && value <= 255) setColor(color.slice(0, 1 + index * 2) + value.toString(16).padStart(2, '0') + color.slice(3 + index * 2)); }} className="mt-1 block h-9 w-20 rounded border px-2" /></label>)}<label>HEX<input aria-label="Mã màu HEX" value={hexInput} required pattern="#[0-9a-fA-F]{6}" maxLength={7} onChange={event => { const value = event.target.value; setHexInput(value); if (/^#[0-9a-fA-F]{6}$/.test(value)) setColor(value.toLowerCase()); }} className="mt-1 block h-9 w-28 rounded border px-2 font-mono" /></label></div><p className="mt-2 text-slate-500">Chọn màu bất kỳ hoặc nhập R, G, B từ 0–255.</p></fieldset>
+      <b className="text-sm">{editing ? `Điều chỉnh hình vẽ · ${editing.name}` : 'Vẽ vùng mới'}</b>
+      <div className="grid gap-3 text-xs md:grid-cols-3"><label>Tên vùng<input aria-label="Tên vùng" required maxLength={80} value={name} onChange={event => setName(event.target.value)} className="mt-1 h-9 w-full rounded border px-2" /></label><label>Loại vùng<SelectText aria-label="Loại vùng cần vẽ" value={type === 'polyline' ? 'ROAD' : 'AREA'} onChange={value => { setType(value === 'ROAD' ? 'polyline' : 'polygon'); setPoints([]); }} className="mt-1 h-9 w-full rounded border px-2"><option value="AREA">Khu vực</option><option value="ROAD">Đường</option></SelectText></label>{type !== 'polyline' && <label>Hình dạng<SelectText aria-label="Hình dạng vùng" value={type} onChange={value => { setType(value as 'circle' | 'polygon'); setPoints([]); }} className="mt-1 h-9 w-full rounded border px-2"><option value="polygon">Đa giác</option><option value="circle">Hình tròn</option></SelectText></label>}{type === 'circle' && <label>Bán kính (m)<input aria-label="Bán kính vùng" type="number" min={200} max={5000} step={1} required value={radius} onChange={event => setRadius(event.target.value)} className="mt-1 h-9 w-full rounded border px-2" /></label>}</div>
+      <p className="text-xs text-violet-800">{type === 'circle' ? 'Bấm bản đồ để chọn tâm vùng.' : type === 'polyline' ? 'Bấm lần lượt các điểm để vẽ đường, không khép kín.' : 'Bấm lần lượt các đỉnh trên bản đồ để vẽ khu vực khép kín.'} Có thể nhập tọa độ bên dưới. Đã chọn {points.length} điểm.</p>
+      <div className="flex flex-wrap items-end gap-2 text-xs"><label>Vĩ độ<input aria-label="Vĩ độ đỉnh vùng" type="number" step="any" value={lat} onChange={event => setLat(event.target.value)} className="block h-9 w-32 rounded border px-2" /></label><label>Kinh độ<input aria-label="Kinh độ đỉnh vùng" type="number" step="any" value={lng} onChange={event => setLng(event.target.value)} className="block h-9 w-32 rounded border px-2" /></label><Button type="button" size="sm" variant="outline" disabled={!lat || !lng} onClick={() => addPoint({ lat: Number(lat), lng: Number(lng) })}>Thêm điểm</Button><Button type="button" size="sm" variant="outline" onClick={() => setPoints(points.slice(0, -1))} disabled={!points.length}>Bỏ điểm cuối</Button></div>
+      <div className="max-h-52 space-y-2 overflow-y-auto">{points.map((point, index) => <div key={index} className="flex flex-wrap items-center gap-2 text-xs"><span>Điểm {index + 1}</span><input aria-label={`Vĩ độ điểm ${index + 1}`} type="number" step="any" required min={-90} max={90} value={point.lat} onChange={event => setPoints(current => current.map((item, position) => position === index ? { ...item, lat: Number(event.target.value) } : item))} className="h-9 w-36 rounded border px-2" /><input aria-label={`Kinh độ điểm ${index + 1}`} type="number" step="any" required min={-180} max={180} value={point.lng} onChange={event => setPoints(current => current.map((item, position) => position === index ? { ...item, lng: Number(event.target.value) } : item))} className="h-9 w-36 rounded border px-2" /><Button type="button" variant="outline" size="sm" onClick={() => setPoints(current => current.filter((_, position) => position !== index))}>Bỏ điểm {index + 1}</Button></div>)}</div>
+      <div className="flex flex-wrap items-center gap-4 text-xs"><label className="flex items-center gap-2"><input type="checkbox" checked={active} onChange={event => setActive(event.target.checked)} />Hoạt động</label><Button type="button" variant="outline" size="sm" disabled={!points.length} onClick={() => setPoints([])}>Vẽ lại</Button></div>
+      <div className="flex flex-wrap gap-2"><Button type="submit" disabled={saving}>{saving ? 'Đang lưu…' : 'Lưu vùng'}</Button><Button type="button" variant="outline" disabled={saving} onClick={() => setDrawing(false)}>Hủy vẽ</Button></div>
+    </form>}
+    <div ref={mapSection} className="overflow-hidden rounded-xl border bg-white"><FleetGpsMap regions={regions} markers={markers} selectedRegionId={drawing ? 'draft' : selected} onRegionSelect={setSelected} focusRegion={focusRegion} fitKey={`${complexCode}:${search}:${typeFilter}:${statusFilter}`} onMapClick={drawing ? addPoint : undefined} /><p className="p-3 text-xs text-slate-500">{drawing ? 'Vùng nháp chỉ lưu vào hệ thống nội bộ khi bấm Lưu vùng.' : `${filtered.length} khu vực/đường phù hợp · chấm giữa và tên bên cạnh đánh dấu vùng đã lưu.`}</p></div>
+    <DataTable<GpsFence> showSearch={false} title="Vùng giám sát nội bộ" data={filtered} isLoading={loading} useGlobalFilters={false} primaryColumns={['name', 'type']} searchKeys={['name', 'id']} onExport={rows => writeExcelRows(rows.map(row => ({ 'Mã vùng': row.id, 'Tên vùng': row.name, 'Loại vùng': fenceKindLabel(row), 'Hình dạng': fenceShapeLabel(row), 'Bán kính m': row.radius, 'Tốc độ tối thiểu km/h': row.minSpeedKmH, 'Tốc độ tối đa km/h': row.maxSpeedKmH, 'Xe được gán': row.vehicles.map(vehicle => vehicle.plate || vehicle.code).join(', '), 'Quy tắc': row.alerts.join(', '), 'Tọa độ vĩ độ,kinh độ': row.points.map(point => `${point.lat},${point.lng}`).join(';'), 'Ghi chú': row.description, 'Màu': row.color || '#7c3aed', 'Trạng thái': row.active === false ? 'Ngưng hoạt động' : 'Hoạt động' })), 'vung-giam-sat-gps.xlsx')} onRowClick={viewFence} columns={[
+      { key: 'id', title: 'Mã vùng' }, { key: 'name', title: 'Tên vùng', sortable: true },
+      { key: 'type', title: 'Loại vùng', render: fenceKindLabel },
+      { key: 'shape', title: 'Hình dạng', render: fenceShapeLabel },
+      { key: 'vehicles', title: 'Xe được gán', render: fence => fence.vehicles.map(vehicle => vehicle.plate || vehicle.code).join(', ') || 'Chỉ hiển thị ranh giới' },
+      { key: 'alerts', title: 'Cảnh báo', render: fence => fence.alerts.map(alert => ({ in: 'Vào vùng', out: 'Ra vùng' }[alert] || alert)).join(', ') || 'Chưa cấu hình' },
+      { key: 'minSpeedKmH', title: 'Tốc độ theo vùng', render: fenceSpeedLabel },
+      { key: 'description', title: 'Ghi chú' },
+      { key: 'status', title: 'Trạng thái', render: fence => <div className="space-y-1"><Badge variant={fence.active === false ? 'gray' : 'green'}>{fence.active === false ? 'Ngưng hoạt động' : 'Hoạt động'}</Badge>{canManage && fence.canDelete && <button type="button" disabled={saving || drawing} onClick={event => { event.stopPropagation(); void toggleActive(fence); }} className="block text-xs font-semibold text-primary disabled:opacity-50">{fence.active === false ? 'Kích hoạt' : 'Ngưng hoạt động'}</button>}</div> },
+      { key: 'user', title: 'User', render: fence => <AuditUserPopover createdDate={fence.createdAt || '—'} createdUser={fence.createdUser || '—'} updatedDate={fence.updatedAt || '—'} updatedUser={fence.updatedUser || '—'} title={`Lịch sử cập nhật vùng nội bộ ${fence.name}`} /> },
+      { key: 'actions', title: 'Tác vụ', render: fence => <div className="space-y-1"><TableRowActions onView={() => viewFence(fence)} onEdit={canManage && fence.canDelete ? () => editFence(fence) : undefined} editTitle="Điều chỉnh hình vẽ" onDelete={canManage && fence.canDelete ? () => setDeleting(fence) : undefined} />{canManage && fence.canDelete && fence.vehicles.length > 0 && <button type="button" className="text-xs text-primary" onClick={event => { event.stopPropagation(); setSpeedFence(fence); }}>Giới hạn tốc độ</button>}</div> },
+    ]} />
+    {deleting && <Modal isOpen onClose={() => !saving && setDeleting(null)} title="Xóa vùng giám sát nội bộ" footer={<><Button variant="outline" disabled={saving} onClick={() => setDeleting(null)}>Hủy</Button><Button variant="danger" disabled={saving} onClick={remove}>Xác nhận xóa vùng</Button></>}><p className="text-sm">Xóa vùng <b>{deleting.name}</b> sẽ gỡ vùng khỏi bản đồ và giữ lịch sử. Chọn Ngưng hoạt động để tạm ẩn.</p>{error && <p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}</Modal>}
+    {speedFence && <GpsFenceSpeedModal key={speedFence.id} fence={speedFence} onClose={() => setSpeedFence(null)} onSaved={() => setSpeedFence(null)} />}
+  </div>;
 };

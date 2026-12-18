@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Download, History, XCircle } from 'lucide-react';
+import { CheckCircle2, History, XCircle } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { Badge } from '../../components/common/Badge';
 import { Button } from '../../components/common/Button';
@@ -44,16 +44,13 @@ export const AlertHistoryPage: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div><h1 className="font-heading text-2xl font-extrabold text-slate-900">Lịch sử xử lý cảnh báo</h1><p className="text-xs text-slate-500">Lưu người thao tác, thời điểm và lý do đóng/bỏ qua để phục vụ truy vết.</p></div>
-        <Button variant="outline" size="md" icon={<Download className="h-4 w-4" />}>Xuất nhật ký</Button>
-      </div>
+      <h1 className="sr-only">Lịch sử xử lý cảnh báo</h1>
       <KPIGrid cols={3}>
         <StatCard label="Tổng hồ sơ" value={items.length} subValue="Đã kết thúc" icon={<History className="h-5 w-5" />} iconBgColor="bg-blue-50" iconColor="text-blue-600" />
         <StatCard label="Đã xử lý" value={items.filter((x) => x.status === 'RESOLVED').length} subValue="Có kết luận" icon={<CheckCircle2 className="h-5 w-5" />} iconBgColor="bg-emerald-50" iconColor="text-emerald-600" />
         <StatCard label="Đã bỏ qua" value={items.filter((x) => x.status === 'DISMISSED').length} subValue="Có lý do" icon={<XCircle className="h-5 w-5" />} iconBgColor="bg-slate-100" iconColor="text-slate-600" />
       </KPIGrid>
-      <DataTable title="Nhật ký xử lý" subtitle="Dữ liệu thật từ AlertEvent" columns={columns} data={items} isLoading={loading} />
+      <DataTable title="Nhật ký xử lý" searchKeys={['title', 'message', 'category', 'status', 'handlingReason', 'createdAt']} columns={columns} data={items} isLoading={loading} />
     </div>
   );
 };

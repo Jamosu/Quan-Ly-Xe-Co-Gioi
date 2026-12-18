@@ -1,0 +1,1 @@
+ALTER TABLE `operational_locations` DROP INDEX `operational_locations_name_complexCode_key`, ADD UNIQUE INDEX `operational_locations_name_complex_enterprise_key` (`name`, `complexCode`, `enterpriseCode`);

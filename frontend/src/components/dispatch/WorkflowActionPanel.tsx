@@ -1,3 +1,4 @@
+import { isEquipmentServiceable } from '../../utils/fleetSummary';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarClock, CheckCircle2, ClipboardCheck, Clock, Timer, Tractor, Truck, UserCheck, Wrench, AlertTriangle, Plus, Trash2, Fuel, Info } from 'lucide-react';
@@ -122,99 +123,11 @@ export const getVehicleFuelQuotaRate = (
   kind?: string,
 ): number => {
   if (!v) return 0;
-  if (typeof v.fuelQuotaRate === 'number' && v.fuelQuotaRate > 0) return v.fuelQuotaRate;
-  if (typeof (v as any).fuelStandardRate === 'number' && (v as any).fuelStandardRate > 0) return (v as any).fuelStandardRate;
-  if (typeof v.vehicleType?.defaultFuelQuotaRate === 'number' && v.vehicleType.defaultFuelQuotaRate > 0) return v.vehicleType.defaultFuelQuotaRate;
+  if (typeof v.fuelQuotaRate === 'number' && v.fuelQuotaRate >= 0) return v.fuelQuotaRate;
+  if (typeof (v as any).fuelStandardRate === 'number' && (v as any).fuelStandardRate >= 0) return (v as any).fuelStandardRate;
+  if (typeof v.vehicleType?.defaultFuelQuotaRate === 'number' && v.vehicleType.defaultFuelQuotaRate >= 0) return v.vehicleType.defaultFuelQuotaRate;
 
-  const code = (v.code || '').toUpperCase();
-  const name = (v.name || '').toUpperCase();
-  if (code.includes('MĐA') || code.includes('MX') || name.includes('ĐÀO') || name.includes('XÚC')) return 14.5;
-  if (code.includes('MUI') || name.includes('ỦI')) return 18.0;
-  if (code.includes('MS') || name.includes('SAN')) return 15.0;
-  if (code.includes('ML') || name.includes('LU')) return 12.0;
-  if (code.includes('MK-90') || name.includes('90HP') || name.includes('95HP')) return 14.0;
-  if (code.includes('MK-75') || name.includes('75HP')) return 12.0;
-  if (code.includes('MK-50') || name.includes('50HP')) return 9.5;
-  if (kind === 'CONSTRUCTION' || kind === 'CONG_TRINH') return 14.5;
-  if (kind === 'TRANSPORT' || kind === 'VAN_CHUYEN') return 25.0;
-  return 10.0;
-};
-
-export const DEMO_FALLBACK_VEHICLES: Record<DemoOrderKind, DatabaseVehicle[]> = {
-  AGRICULTURE: [
-    { id: 92001, code: 'MK-75-01', plate: '70A-001.23', name: 'Máy kéo New Holland TT4.75 (75HP)', status: 'CHO_PHAN_CONG', category: 'MAY_KEO', fuelQuotaRate: 12.5, fuelQuotaUnit: 'L_PER_HOUR' },
-    { id: 92002, code: 'MK-90-02', plate: '70A-002.45', name: 'Máy kéo Kubota M9540 (95HP)', status: 'CHO_PHAN_CONG', category: 'MAY_KEO', fuelQuotaRate: 15.0, fuelQuotaUnit: 'L_PER_HOUR' },
-    { id: 92003, code: 'MK-50-05', plate: '70A-005.67', name: 'Máy kéo Kubota L5018 (50HP)', status: 'CHO_PHAN_CONG', category: 'MAY_KEO', fuelQuotaRate: 9.5, fuelQuotaUnit: 'L_PER_HOUR' },
-    { id: 92004, code: 'MK-50-08', plate: '70A-008.89', name: 'Máy kéo John Deere 5050D (50HP)', status: 'CHO_PHAN_CONG', category: 'MAY_KEO', fuelQuotaRate: 9.5, fuelQuotaUnit: 'L_PER_HOUR' },
-    { id: 92005, code: 'MK-50-12', plate: '70A-012.01', name: 'Máy kéo New Holland TT4.55 (55HP)', status: 'CHO_PHAN_CONG', category: 'MAY_KEO', fuelQuotaRate: 10.0, fuelQuotaUnit: 'L_PER_HOUR' },
-    { id: 92006, code: 'MK-BC-01', plate: '70A-033.11', name: 'Máy kéo bánh cao Kubota Boom 12m', status: 'CHO_PHAN_CONG', category: 'MAY_KEO', fuelQuotaRate: 11.0, fuelQuotaUnit: 'L_PER_HOUR' },
-  ],
-  CONSTRUCTION: [
-    { id: 92009, code: 'MS-02', plate: '70C-009.11', name: 'Máy san Komatsu GD511A (135HP)', status: 'CHO_PHAN_CONG', category: 'MAY_SAN', fuelQuotaRate: 15.0, fuelQuotaUnit: 'L_PER_HOUR' },
-    { id: 92010, code: 'MX-01', plate: '70C-010.22', name: 'Máy xúc đào Komatsu PC200-8 (Gầu 0.8m³)', status: 'CHO_PHAN_CONG', category: 'MAY_XUC', fuelQuotaRate: 18.0, fuelQuotaUnit: 'L_PER_HOUR' },
-    { id: 92011, code: 'MUI-04', plate: '70C-011.33', name: 'Máy ủi Caterpillar D6 (165HP)', status: 'CHO_PHAN_CONG', category: 'MAY_UI', fuelQuotaRate: 20.0, fuelQuotaUnit: 'L_PER_HOUR' },
-    { id: 92012, code: 'ML-05', plate: '70C-012.44', name: 'Máy lu rung Hamm 3411 (14T)', status: 'CHO_PHAN_CONG', category: 'MAY_LU', fuelQuotaRate: 12.0, fuelQuotaUnit: 'L_PER_HOUR' },
-  ],
-  TRANSPORT: [
-    { id: 92014, code: '92C-14689', plate: '92C-146.89', name: 'Đầu kéo Hyundai HD1000 (410HP)', status: 'CHO_PHAN_CONG', category: 'DAU_KEO', fuelQuotaRate: 38.0, fuelQuotaUnit: 'L_PER_HOUR' },
-    { id: 92015, code: 'XT-BEN-01', plate: '92C-088.32', name: 'Xe tải ben Howo 3 chân 371HP', status: 'CHO_PHAN_CONG', category: 'XE_TAI', fuelQuotaRate: 32.0, fuelQuotaUnit: 'L_PER_HOUR' },
-    { id: 92016, code: 'XTA-006', plate: '92C-155.82', name: 'Xe tải Thaco Auman C160 (9T)', status: 'CHO_PHAN_CONG', category: 'XE_TAI', fuelQuotaRate: 22.0, fuelQuotaUnit: 'L_PER_HOUR' },
-    { id: 92017, code: 'XB-02', plate: '92C-112.34', name: 'Xe bồn xitec chuyên dụng 2 ngăn (5 Khối)', status: 'CHO_PHAN_CONG', category: 'XE_BON', fuelQuotaRate: 24.0, fuelQuotaUnit: 'L_PER_HOUR' },
-  ],
-};
-
-export const DEMO_FALLBACK_DRIVERS: Record<DemoOrderKind, DatabaseDriver[]> = {
-  AGRICULTURE: [
-    { id: 93001, fullName: 'Nguyễn Văn Hùng', licenseClass: 'Máy kéo A4 / Thợ bậc 4', phone: '0981.234.567' },
-    { id: 93002, fullName: 'Trần Đình Trọng', licenseClass: 'Máy kéo A4', phone: '0982.345.678' },
-    { id: 93003, fullName: 'Lê Thanh Bình', licenseClass: 'Máy kéo A4 / Phun boom', phone: '0983.456.789' },
-    { id: 93004, fullName: 'Võ Minh Trí', licenseClass: 'Máy kéo A4', phone: '0984.567.890' },
-  ],
-  CONSTRUCTION: [
-    { id: 93009, fullName: 'Đỗ Văn Tuấn', licenseClass: 'Chứng chỉ máy san GD511A', phone: '0985.678.901' },
-    { id: 93010, fullName: 'Danh Sóc Phon', licenseClass: 'Chứng chỉ máy xúc PC200-8', phone: '0986.789.012' },
-    { id: 93011, fullName: 'Nguyễn Thành Long', licenseClass: 'Chứng chỉ máy ủi D6 Cat', phone: '0987.112.233' },
-    { id: 93012, fullName: 'Phạm Văn Thạch', licenseClass: 'Chứng chỉ máy lu rung Hamm', phone: '0988.334.455' },
-  ],
-  TRANSPORT: [
-    { id: 93014, fullName: 'Trần Văn Mạnh', licenseClass: 'Hạng FC (Đầu kéo Container)', phone: '0987.890.123' },
-    { id: 93015, fullName: 'Lê Hoàng Nam', licenseClass: 'Hạng C (Xe ben Howo)', phone: '0988.901.234' },
-    { id: 93016, fullName: 'Hoàng Quốc Việt', licenseClass: 'Hạng FC (Xe đầu kéo đường dài)', phone: '0989.012.345' },
-    { id: 93017, fullName: 'Phan Trọng Tín', licenseClass: 'Hạng C (Xe tải thùng mui bạt)', phone: '0980.123.456' },
-  ],
-};
-
-export const DEMO_EQUIPMENTS: Record<DemoOrderKind, Array<{ id: number | string; code: string; name: string }>> = {
-  AGRICULTURE: [
-    { id: 94001, code: 'NC-CAY-01', name: 'Dàn cày 4 chảo phá lâm Baldan' },
-    { id: 94002, code: 'NC-BUA-01', name: 'Dàn bừa đĩa 24 chảo TATU' },
-    { id: 94003, code: 'NC-XOI-01', name: 'Dàn xới đất phay Howard' },
-    { id: 94004, code: 'NC-LUONG-01', name: 'Dàn lên luống 2 tim' },
-    { id: 94005, code: 'NC-KHOAN-01', name: 'Dàn khoan hố tự hành' },
-    { id: 94006, code: 'NC-RAIPHAN-01', name: 'Dàn rải phân đĩa quay' },
-    { id: 94007, code: 'NC-PHUN-01', name: 'Dàn phun boom 12m áp lực cao' },
-    { id: 94008, code: 'NC-MOOC-01', name: 'Rơ-moóc đệm mút treo chuối' },
-    { id: 94009, code: 'NC-BAM-01', name: 'Dàn băm thân cây PTO' },
-    { id: 94010, code: 'TB-NONE', name: 'Không gắn nông cụ (Xe tự hành / Ca máy)' },
-  ],
-  CONSTRUCTION: [
-    { id: 95001, code: 'PK-GAU-01', name: 'Gầu xúc tiêu chuẩn 0.8m³ Komatsu' },
-    { id: 95002, code: 'PK-NGOAM-01', name: 'Gầu ngoạm gỗ / đá xoay thủy lực 360°' },
-    { id: 95003, code: 'PK-BUA-01', name: 'Búa đập đá thủy lực Furukawa F22' },
-    { id: 95004, code: 'PK-LUOI-01', name: 'Lưỡi san gạt thủy lực đa hướng 3.7m' },
-    { id: 95005, code: 'PK-RIPPER-01', name: 'Răng cày xới đất đá cứng (Ripper 3 răng)' },
-    { id: 95006, code: 'PK-LUCUU-01', name: 'Vỏ áo lu chân cừu bọc ngoài trống lu' },
-    { id: 95007, code: 'TB-NONE', name: 'Thiết bị tiêu chuẩn theo máy (Không phụ kiện rời)' },
-  ],
-  TRANSPORT: [
-    { id: 96001, code: '92R-00583', name: 'Sơ-mi Rơ-moóc xương 40ft chở Container (92R-005.83)' },
-    { id: 96002, code: '92R-01124', name: 'Sơ-mi Rơ-moóc sàn 40ft chở hàng bao / phân bón (92R-011.24)' },
-    { id: 96003, code: '92R-02845', name: 'Rơ-moóc ben 3 trục tự đổ 32 tấn (92R-028.45)' },
-    { id: 96004, code: 'THUNG-BAT', name: 'Thùng xe tải mui bạt tiêu chuẩn 9.5m' },
-    { id: 96005, code: 'CONT-COOL-40', name: 'Container lạnh 40ft Thermo King chuối tươi' },
-    { id: 96006, code: 'TEC-XITEC-05', name: 'Téc bồn 5000L nhiên liệu / nước sạch' },
-    { id: 96007, code: 'XE-LIEN-THUNG', name: 'Xe tải liền thùng (Không dùng rơ-moóc rời)' },
-  ],
+  return 0;
 };
 
 const DOMAIN_CONFIG: Record<
@@ -819,7 +732,7 @@ export const WorkflowActionPanel: React.FC<WorkflowActionPanelProps> = ({
         // 2. Kiểm tra phụ kiện đang trong lệnh khác chưa được nghiệm thu hoặc bảo dưỡng
         const conflict = getConflictingImplement(item.name, scheduleStart, scheduleDuration);
         const selectionReasons = item.selection?.reasons ?? [];
-        const unavailable = item.selection?.selectable === false || item.status === 'MAINTENANCE' || (item.technicalCondition && item.technicalCondition !== 'GOOD');
+        const unavailable = item.selection?.selectable === false || !isEquipmentServiceable(item);
         if (conflict || unavailable) {
           const reason = selectionReasons.map((item) => item.message).join('; ');
           return {
@@ -947,8 +860,7 @@ export const WorkflowActionPanel: React.FC<WorkflowActionPanelProps> = ({
       return Boolean(
         getConflictingImplement(value, scheduleStart, scheduleDuration) ||
         resource?.selection?.selectable === false ||
-        resource?.status === 'MAINTENANCE' ||
-        (resource?.technicalCondition && resource.technicalCondition !== 'GOOD'),
+        (resource && !isEquipmentServiceable(resource)),
       );
     });
   };

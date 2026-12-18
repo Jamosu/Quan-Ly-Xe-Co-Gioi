@@ -1,3 +1,4 @@
+import { complexCodePattern } from '../../common/utils/active-complex';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   WorkshopDocumentStatus,
@@ -8,7 +9,6 @@ import {
   WorkshopRequestSource,
   WorkshopRequestStatus,
   WorkshopRequestType,
-  Unit,
 } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
@@ -21,6 +21,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Matches,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -77,9 +78,9 @@ export class WorkshopCandidateFilterDto extends PaginationDto {
   @IsOptional() @IsEnum(WorkshopAssetType)
   assetType?: WorkshopAssetType;
 
-  @ApiPropertyOptional({ enum: Unit })
-  @IsOptional() @IsEnum(Unit)
-  unit?: Unit;
+  @ApiPropertyOptional({ description: 'Mã Khu liên hợp hiện hành' })
+  @IsOptional() @Matches(complexCodePattern)
+  unit?: string;
 }
 
 export class CreateWorkshopRequestDto {
@@ -174,6 +175,15 @@ export class CreateWorkshopRequestDto {
 }
 
 export class UpdateWorkshopRequestDto {
+  @ApiPropertyOptional({ description: 'Ngày giờ xử lý do nhân sự điều hành ghi nhận' })
+  @IsOptional() @Type(() => Date) @IsDate()
+  processedAt?: Date;
+
+  @ApiPropertyOptional() @IsOptional() @Type(() => Date) @IsDate()
+  inspectionDate?: Date;
+
+  @ApiPropertyOptional() @IsOptional() @Type(() => Date) @IsDate()
+  inspectionExpiryDate?: Date;
   @ApiPropertyOptional({ enum: WorkshopRequestStatus })
   @IsOptional() @IsEnum(WorkshopRequestStatus)
   status?: WorkshopRequestStatus;
@@ -251,6 +261,8 @@ export class UpdateWorkshopRequestDto {
 }
 
 export class UpdateWorkshopDocumentDto {
+  @ApiProperty({ description: 'Ngày giờ ghi nhận biểu mẫu' }) @Type(() => Date) @IsDate()
+  processedAt: Date;
   @ApiProperty({ enum: WorkshopDocumentStatus }) @IsEnum(WorkshopDocumentStatus)
   status: WorkshopDocumentStatus;
 

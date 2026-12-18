@@ -5,9 +5,22 @@ const manager = { id: 9, role: Role.FARM_MANAGER, unit: Unit.KOUN_MOM };
 const dispatcher = { id: 8, role: Role.DISPATCHER, unit: Unit.KOUN_MOM };
 const driver = { id: 5, role: Role.DRIVER, unit: Unit.KOUN_MOM, username: 'km.tx001' };
 const baseOrder = { id: 21, managementUnitId: 1, type: WorkOrderType.DISPATCH, unit: Unit.KOUN_MOM, category: WorkOrderCategory.AGRICULTURE, status: WorkOrderStatus.IN_PROGRESS, completedQuantity: 5, targetQuantity: 10, targetUnit: 'ha', dispatchOrderId: 31, plannedStartAt: new Date('2026-09-17T00:00:00Z'), plannedEndAt: new Date('2026-09-17T10:00:00Z') };
-const transactional = (tx: any, outside: Record<string, unknown> = {}) => ({ ...outside, $transaction: jest.fn((callback: any) => callback(tx)) });
+const transactional = (tx: any, outside: Record<string, unknown> = {}) => ({ ...outside, $transaction: jest.fn((callback: any) => callback({ driverManagementUnit: { findUnique: jest.fn().mockResolvedValue({ id: baseOrder.managementUnitId, status: 'ACTIVE', complexCode: 'KOUN_MOM' }) }, driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([{ managementUnitId: baseOrder.managementUnitId, complexCode: 'KOUN_MOM', isManagerProjection: false }]) }, ...tx })) });
 
 describe('daily dispatch manager flow', () => {
+  it('keeps an unfinished end meter blank when saving an end-day draft', async () => {
+    const tx: any = {
+      $queryRaw: jest.fn(),
+      operationalWorkOrder: { findUnique: jest.fn().mockResolvedValue({ ...baseOrder, category: WorkOrderCategory.UNIT_DISPATCH, version: 1 }), update: jest.fn() },
+      dispatchOrder: { findUnique: jest.fn().mockResolvedValue({ id: 31, workOrderId: 21, driverId: 5, dailyReport: null, status: DispatchStatus.WORKING }) },
+      dailyReport: { upsert: jest.fn().mockResolvedValue({ id: 71 }) }, workOrderEvent: { create: jest.fn() },
+    };
+    const service = new WorkOrdersService(transactional(tx) as never, {} as never);
+    await service.saveDailyReport(21, { dispatchOrderId: 31, expectedVersion: 1, meterType: 'HOURS', startMachineHours: 100, endMachineHours: null, quantityToday: 0, managerReason: 'Chưa kết thúc ca' }, dispatcher);
+    expect(tx.dailyReport.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: expect.objectContaining({ endMachineHours: null, quantityToday: 0 }) }));
+    expect(tx.operationalWorkOrder.update).toHaveBeenCalledWith({ where: { id: 21 }, data: { version: { increment: 1 } } });
+  });
+
   it('opens the driver report after arrival and requires quantity, description, and evidence', async () => {
     const dispatch = { id: 31, workOrderId: 21, driverId: driver.id, status: DispatchStatus.DRIVER_ACCEPTED, dailyReport: null, reportDeadlineAt: new Date(Date.now() + 60_000) };
     const tx: any = {

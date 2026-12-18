@@ -1,0 +1,192 @@
+.vehicle-diary-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+  color: #172333;
+}
+
+.vehicle-diary-report [data-layout="table"][data-view="all"] .vehicle-diary-grid {
+  table-layout: auto;
+}
+
+.vehicle-diary-grid time,
+.vehicle-diary-paper time,
+.vehicle-diary-grid thead tr:first-child > th:first-child,
+.vehicle-diary-paper thead tr:first-child > th:first-child {
+  white-space: nowrap;
+}
+
+.vehicle-diary-grid th,
+.vehicle-diary-grid td {
+  border: 1px solid #c7d1d8;
+  padding: 0.45rem 0.35rem;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.vehicle-diary-grid thead th {
+  background: #edf2f5;
+  font-weight: 700;
+}
+
+.vehicle-diary-grid thead th[scope="colgroup"] {
+  background: #e4ecef;
+}
+
+.vehicle-diary-grid .vehicle-diary-index th {
+  padding-block: 0.12rem;
+  background: #f6f8fa;
+  font-size: 0.65rem;
+}
+
+.vehicle-diary-grid tbody td.vehicle-diary-text {
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+.vehicle-diary-grid .vehicle-diary-workflow,
+.vehicle-diary-grid thead th.vehicle-diary-workflow {
+  background: #f7fafc;
+}
+
+.vehicle-diary-report [data-layout="stacked"] .vehicle-diary-grid td {
+  text-align: left;
+}
+
+.vehicle-diary-grid .vehicle-form-total td,
+.vehicle-diary-paper .vehicle-form-total td {
+  font-weight: 700;
+  background: #eef1f4;
+}
+
+.vehicle-diary-print {
+  display: none;
+}
+
+@media print {
+  @page vehicle-diary {
+    size: A4 landscape;
+    margin: 8mm;
+  }
+
+  body:has(.vehicle-diary-print) *:not(:has(.vehicle-diary-print)):not(.vehicle-diary-print, .vehicle-diary-print *) {
+    display: none !important;
+  }
+
+  html:has(.vehicle-diary-print),
+  body:has(.vehicle-diary-print),
+  body:has(.vehicle-diary-print) *:has(.vehicle-diary-print) {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+
+  .vehicle-diary-print {
+    display: block;
+    page: vehicle-diary;
+    color: #111;
+    font: 8pt Arial, sans-serif;
+  }
+
+  .vehicle-diary-paper {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+
+  .vehicle-diary-paper caption {
+    padding-bottom: 3mm;
+    text-align: left;
+  }
+
+  .vehicle-diary-paper caption p {
+    border: 0.4pt solid #333;
+    padding: 2.5mm 3mm;
+    margin: 0 0 2mm;
+    font-size: 12pt;
+    font-weight: 700;
+    text-align: center;
+  }
+
+  .vehicle-form-english {
+    display: block;
+    font-size: 0.83em;
+  }
+
+  .vehicle-form-number {
+    display: block;
+    text-align: right;
+    font-size: 7pt;
+  }
+
+  .vehicle-form-signatures {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 5mm;
+    break-inside: avoid;
+    font-weight: 700;
+  }
+
+  .vehicle-diary-paper tfoot {
+    display: table-row-group;
+  }
+
+  .vehicle-diary-paper dl,
+  .vehicle-diary-paper dd {
+    margin: 0;
+  }
+
+  .vehicle-diary-paper dl > div {
+    display: flex;
+    gap: 2mm;
+  }
+
+  .vehicle-diary-paper dt {
+    font-weight: 700;
+  }
+
+  .vehicle-diary-paper th,
+  .vehicle-diary-paper td {
+    border: 0.4pt solid #333;
+    padding: 1.1mm 0.8mm;
+    overflow-wrap: anywhere;
+    vertical-align: middle;
+    text-align: center;
+  }
+
+  .vehicle-diary-paper thead {
+    display: table-header-group;
+    break-inside: avoid;
+  }
+
+  .vehicle-diary-paper tr {
+    break-inside: avoid;
+  }
+
+  .vehicle-diary-paper th {
+    font-weight: 700;
+    background-color: #eef1f4;
+    print-color-adjust: exact;
+  }
+
+  .vehicle-diary-paper .vehicle-diary-index th {
+    padding-block: 0.45mm;
+    font-size: 7pt;
+  }
+
+  .vehicle-diary-paper td.vehicle-diary-text {
+    text-align: left;
+    white-space: pre-wrap;
+  }
+}
+

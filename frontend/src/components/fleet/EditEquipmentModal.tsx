@@ -1,651 +1,175 @@
-﻿import React, { useState, useEffect } from 'react';
+import { DiaryControlsPage } from '../../pages/reports/DiaryControlsPage';
+import { canUseScreen } from '../../store/usePermissions';
+import { reportToday } from '../../utils/dailyReportForm';
+import { CreationIdentity } from '../../utils/fleetCodeSuggestion';
+import { useFleetStatusCatalog } from '../../store/useFleetStatusCatalog';
+import { fleetOperatingLabels } from '../../utils/fleetSummary';
+import React, { useEffect, useRef, useState } from 'react';
+import { VehicleTypeMaster } from '../../types';
+import { CatalogItem } from '../../data/catalogData';
+import { fleetGroups } from '../../config/fleetCatalogs';
+import { Link } from 'react-router-dom';
+import { RefreshCw } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { apiService } from '../../api/client';
 import { ImplementItem } from '../../pages/fleet/EquipmentPage';
-import {
-  Tag,
-  Building2,
-  Gauge,
-  CheckCircle2,
-  AlertTriangle,
-  Loader2,
-  Save,
-  X,
-  Tractor,
-  Layers,
-  MapPin,
-  UserCheck,
-  Phone,
-  Wrench,
-  Package,
-  RefreshCw,
-} from 'lucide-react';
+import { useAppStore } from '../../store/useAppStore';
+import { FleetCatalogAttributes } from '../../config/fleetAttributeCatalogs';
+import { catalogOptions, FleetProfileCatalogFields, useFleetProfileCatalogs } from './FleetProfileCatalogFields';
+import { ASSET_CODE_LABEL, assetCodeConflict, assetCodeDisplay, equipmentAssetCodes, EQUIPMENT_ASSET_CODE_LABELS, receptionAgeError, receptionConditionValid, RECEPTION_CONDITION_LABEL } from '../../utils/fleetReception';
+import { RentalFields } from './RentalFields';
+import { RentalFields as RentalValues, rentalDay, newRentalError } from '../../utils/fleetRental';
 
-interface EditEquipmentModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  equipment: ImplementItem | null;
-  onSuccess: (updated: ImplementItem) => void;
-  isCreate?: boolean;
-}
+interface EditEquipmentModalProps { creationIdentity?: CreationIdentity; initialType?: VehicleTypeMaster; initialCategory?: CatalogItem; classification?: React.ReactNode; isOpen: boolean; onClose: () => void; equipment: ImplementItem | null; onSuccess: (updated: ImplementItem) => void; isCreate?: boolean; defaultOwnership?: string }
+const inputClass = 'mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600';
+const detailLabels = { brand: 'Hãng', model: 'Model', year: 'Năm SX', origin: 'Xuất xứ', purchaseCondition: 'Tình trạng mua', supplier: 'Nhà cung cấp', companyOwner: 'Pháp nhân sở hữu', notes: 'Ghi chú' };
+const emptyForm = { assetCode: '', code: '', name: '', category: '', unit: '', brand: '', model: '', year: '', origin: '', purchaseCondition: '', supplier: '', companyOwner: '', gatheringLocation: '', managerName: '', managerPhone: '', status: 'CHO_PHAN_CONG', usageMode: 'UNCLASSIFIED', notes: '' };
+const prop = (text: string, label: string) => text.split('·').map((part) => part.trim()).find((part) => part.startsWith(`${label}:`))?.slice(label.length + 1).trim() || '';
 
-type EditTab = 'identity' | 'location' | 'technical';
-
-const CATEGORY_OPTIONS = [
-  { value: 'DAN_CAY', label: 'Dàn cày nông nghiệp (3 chảo, 4 chảo, cày ngầm)' },
-  { value: 'DAN_BUA', label: 'Dàn bừa đĩa (7, 8, 24, 32 chảo)' },
-  { value: 'DAN_XOI', label: 'Dàn xới đất, phay đất, rạch luống' },
-  { value: 'DAN_RAI_PHAN', label: 'Dàn rải phân, bón phân, phun vôi' },
-  { value: 'RO_MOOC', label: 'Rơ-moóc thu hoạch, moóc ben, moóc kéo' },
-  { value: 'DAN_PHUN_THUOC', label: 'Dàn phun thuốc BVTV, khử khuẩn' },
-];
-
-const UNIT_OPTIONS = [
-  { value: 'CGLĐ DP', label: 'Cơ giới làm đất Daun Penh (CGLĐ DP)' },
-  { value: 'CGTC DP', label: 'Cơ giới thi công Daun Penh (CGTC DP)' },
-  { value: 'CGLĐ LP', label: 'Cơ giới làm đất Lumphat (CGLĐ LP)' },
-  { value: 'CGTC LP', label: 'Cơ giới thi công Lumphat (CGTC LP)' },
-  { value: 'CGTC AD', label: 'Cơ giới thi công Andong Meas (CGTC AD)' },
-  { value: 'XN Chuối DP1', label: 'Xí nghiệp Chuối DP1' },
-  { value: 'XN Chuối DP2', label: 'Xí nghiệp Chuối DP2' },
-  { value: 'XN Chuối DP3', label: 'Xí nghiệp Chuối DP3' },
-  { value: 'XN Chuối DP4', label: 'Xí nghiệp Chuối DP4' },
-  { value: 'XN Chuối LP1', label: 'Xí nghiệp Chuối LP1' },
-  { value: 'XN Chuối LP2', label: 'Xí nghiệp Chuối LP2' },
-  { value: 'XN Chuối LP3', label: 'Xí nghiệp Chuối LP3' },
-  { value: 'XN Bò AD', label: 'Xí nghiệp Chăn nuôi Bò AD' },
-  { value: 'TT BTSC', label: 'Trung tâm Bảo dưỡng Sửa chữa (TT BTSC)' },
-  { value: 'Ban Cơ Giới', label: 'Ban Cơ Giới KLH Koun Mom' },
-];
-
-export const EditEquipmentModal: React.FC<EditEquipmentModalProps> = ({
-  isOpen,
-  onClose,
-  equipment,
-  onSuccess,
-  isCreate = false,
-}) => {
-  const isCreateMode = isCreate || !equipment;
-  const [activeTab, setActiveTab] = useState<EditTab>('identity');
+export const EditEquipmentModal: React.FC<EditEquipmentModalProps> = ({ isOpen, onClose, equipment, onSuccess, isCreate = false, defaultOwnership = 'KLH', initialCategory, initialType, classification, creationIdentity }) => {
+  useFleetStatusCatalog(state => state.names);
+  const create = isCreate || !equipment;
+  const catalog = useFleetProfileCatalogs(isOpen);
+  const complex = useAppStore((state) => state.selectedKLH);
+  const [tab, setTab] = useState('identity');
+  const [form, setForm] = useState(emptyForm);
+  const [attributes, setAttributes] = useState<FleetCatalogAttributes>({});
+  const [assetGroup, setAssetGroup] = useState('');
+  const [typeId, setTypeId] = useState('');
+  const [types, setTypes] = useState<VehicleTypeMaster[]>([]);
+  useEffect(() => { if (isOpen) void apiService.getVehicleTypes().then(setTypes).catch(() => setError('Không tải được danh mục loại Xe/MMTB.')); }, [isOpen]);
+  const [rental, setRental] = useState<RentalValues>({});
   const [saving, setSaving] = useState(false);
-  const [generatingCode, setGeneratingCode] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-
-  // Helper trích xuất thông tin
-  const getProp = (text: string | null | undefined, prefix: string): string => {
-    if (!text) return '';
-    const match = text.match(new RegExp(`${prefix}:\\s*([^·]+)`));
-    return match ? match[1].trim() : '';
-  };
-
-  const [formData, setFormData] = useState({
-    code: '',
-    name: '',
-    category: 'DAN_CAY',
-    purchaseCondition: 'ĐQSD',
-    brand: '',
-    model: '',
-    year: '',
-    origin: '',
-    unit: 'CGLĐ DP',
-    gatheringLocation: '',
-    managerName: '',
-    managerPhone: '',
-    technicalCondition: 'GOOD',
-    status: 'IN_DEPOT',
-    notes: '',
-  });
-
-  const generateEquipmentCode = async (category: string) => {
-    const PREFIX_MAP: Record<string, string> = {
-      DAN_CAY: 'DCA',
-      DAN_BUA: 'DBU',
-      DAN_XOI: 'DXO',
-      DAN_RAI_PHAN: 'DRP',
-      RO_MOOC: 'RMK',
-      DAN_PHUN_THUOC: 'DPT',
-    };
-    const pfx = PREFIX_MAP[category] || 'NCG';
-    try {
-      setGeneratingCode(true);
-      const all = await apiService.getAllImplements();
-      const items = (all && all.items) || [];
-      let maxNum = 0;
-      for (const it of items) {
-        if (it.category === category || (it.code && it.code.includes(pfx))) {
-          const match = it.code.match(/(\d+)$/);
-          if (match) {
-            const n = parseInt(match[1], 10);
-            if (n > maxNum && n < 10000) maxNum = n;
-          }
-        }
-      }
-      const nextCode = `${pfx}-${String(maxNum + 1).padStart(3, '0')}`;
-      setFormData((prev) => ({ ...prev, code: nextCode }));
-    } catch {
-      setFormData((prev) => ({ ...prev, code: `${pfx}-001` }));
-    } finally {
-      setGeneratingCode(false);
-    }
-  };
-
+  const codeRequest = useRef(0);
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState('');
   useEffect(() => {
-    if (equipment) {
-      const p = equipment.standardPurpose || '';
-      setFormData({
-        code: equipment.code || '',
-        name: equipment.name || '',
-        category: equipment.category || 'DAN_CAY',
-        purchaseCondition: getProp(p, 'Tình trạng mua') || 'ĐQSD',
-        brand: getProp(p, 'Hãng') || '',
-        model: getProp(p, 'Model') || '',
-        year: getProp(p, 'Năm SX') || '',
-        origin: getProp(p, 'Xuất xứ') || 'Trung Quốc / Việt Nam',
-        unit: getProp(p, 'Đơn vị') || equipment.unit || 'CGLĐ DP',
-        gatheringLocation: equipment.gatheringLocation || getProp(p, 'Nơi tập kết') || 'Lô 85 DP4',
-        managerName: equipment.managerName || getProp(p, 'Quản lý') || 'Nguyễn Tấn Triều',
-        managerPhone: equipment.managerPhone || getProp(p, 'Zalo/SĐT') || '05974160290',
-        technicalCondition: equipment.technicalCondition || 'GOOD',
-        status: equipment.status || 'IN_DEPOT',
-        notes: getProp(p, 'Ghi chú') || '',
-      });
-      setErrorMessage(null);
-      setSuccessMessage(null);
-    } else if (isCreateMode) {
-      setFormData({
-        code: '',
-        name: '',
-        category: 'DAN_CAY',
-        purchaseCondition: 'MUA MỚI',
-        brand: 'KUBOTA',
-        model: '',
-        year: String(new Date().getFullYear()),
-        origin: 'Việt Nam',
-        unit: 'CGLĐ DP',
-        gatheringLocation: 'Lô 85 DP4',
-        managerName: 'Nguyễn Tấn Triều',
-        managerPhone: '05974160290',
-        technicalCondition: 'GOOD',
-        status: 'IN_DEPOT',
-        notes: '',
-      });
-      setErrorMessage(null);
-      setSuccessMessage(null);
-      void generateEquipmentCode('DAN_CAY');
-    }
-  }, [equipment, isCreateMode, isOpen]);
-
-  if (!isOpen) return null;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!formData.code.trim()) {
-      setErrorMessage('Vui lòng nhập Mã nông cụ / MMTB mới.');
-      setActiveTab('identity');
-      return;
-    }
-
-    if (!formData.name.trim()) {
-      setErrorMessage('Vui lòng nhập Tên thiết bị.');
-      setActiveTab('identity');
-      return;
-    }
-
-    setSaving(true);
-    setErrorMessage(null);
-    setSuccessMessage(null);
-
-    try {
-      // Xây dựng lại standardPurpose chuẩn
-      const purposeParts: string[] = [
-        `Đơn vị: ${formData.unit}`,
-        formData.brand ? `Hãng: ${formData.brand}` : '',
-        formData.model ? `Model: ${formData.model}` : '',
-        `Tình trạng mua: ${formData.purchaseCondition}`,
-        formData.year ? `Năm SX: ${formData.year}` : '',
-        formData.origin ? `Xuất xứ: ${formData.origin}` : '',
-        formData.gatheringLocation ? `Nơi tập kết: ${formData.gatheringLocation}` : '',
-        formData.managerName ? `Quản lý: ${formData.managerName}` : '',
-        formData.managerPhone ? `Zalo/SĐT: ${formData.managerPhone}` : '',
-        formData.notes ? `Ghi chú: ${formData.notes}` : '',
-      ].filter(Boolean);
-
-      const payload = {
-        code: formData.code.trim().toUpperCase(),
-        name: formData.name.trim(),
-        category: formData.category,
-        unit: 'KOUN_MOM' as any,
-        managerName: formData.managerName.trim() || undefined,
-        gatheringLocation: formData.gatheringLocation.trim() || undefined,
-        managerPhone: formData.managerPhone.trim() || undefined,
-        technicalCondition: formData.technicalCondition as any,
-        status: formData.status as any,
-        standardPurpose: purposeParts.join(' · '),
-      };
-
-      if (isCreateMode) {
-        const created = await apiService.createImplement(payload);
-        setSuccessMessage('Thêm mới nông cụ thành công!');
-        const newItem: ImplementItem = {
-          id: created.id || Date.now(),
-          code: payload.code,
-          name: payload.name,
-          category: payload.category as any,
-          unit: formData.unit,
-          managerName: payload.managerName,
-          gatheringLocation: payload.gatheringLocation,
-          managerPhone: payload.managerPhone,
-          technicalCondition: payload.technicalCondition,
-          status: payload.status,
-          standardPurpose: payload.standardPurpose,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        };
-        setTimeout(() => {
-          onSuccess(newItem);
-          onClose();
-        }, 700);
-      } else {
-        const res = await apiService.updateImplement(equipment!.id, payload);
-        setSuccessMessage('Cập nhật thông tin nông cụ thành công!');
-
-        const updatedItem: ImplementItem = {
-          ...equipment!,
-          ...payload,
-          name: formData.name,
-          category: formData.category as any,
-          managerName: formData.managerName,
-          gatheringLocation: formData.gatheringLocation,
-          managerPhone: formData.managerPhone,
-          technicalCondition: formData.technicalCondition as any,
-          status: formData.status as any,
-          standardPurpose: purposeParts.join(' · '),
-        };
-
-        setTimeout(() => {
-          onSuccess(updatedItem);
-          onClose();
-        }, 700);
-      }
-    } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || 'Lỗi khi lưu thông tin nông cụ.';
-      setErrorMessage(Array.isArray(msg) ? msg.join(', ') : msg);
-    } finally {
-      setSaving(false);
-    }
+    if (!isOpen) return;
+    const details = Object.fromEntries(Object.entries(detailLabels).map(([key, label]) => [key, prop(equipment?.standardPurpose || '', label)]));
+    details.purchaseCondition ||= prop(equipment?.standardPurpose || '', 'Tình trạng mua sắm') || prop(equipment?.standardPurpose || '', 'Tình trạng khi tiếp nhận');
+    setForm({ ...emptyForm, ...details, assetCode: assetCodeDisplay(equipmentAssetCodes(equipment?.standardPurpose || '')), code: equipment?.code || '', name: equipment?.name || '', category: equipment?.category || initialCategory?.code || '',
+      unit: equipment?.unit || (complex === 'ALL' ? '' : complex),
+      gatheringLocation: equipment?.gatheringLocation || '', managerName: equipment?.managerName || '', managerPhone: equipment?.managerPhone || '',
+      status: equipment?.status || 'CHO_PHAN_CONG', usageMode: equipment?.usageMode || 'UNCLASSIFIED' });
+    setAttributes(equipment ? equipment.catalogAttributes || {} : { ownership: defaultOwnership }); setError(''); setTab('identity');
+    setAssetGroup(equipment?.assetGroup || initialCategory?.metadataJson?.assetGroup || '');
+    setTypeId(String(equipment?.vehicleTypeId || initialType?.id || ''));
+    setRental({ rentalContractNumber: equipment?.rentalContractNumber || '', rentalContractor: equipment?.rentalContractor || '', rentalStartDate: rentalDay(equipment?.rentalStartDate), rentalEndDate: rentalDay(equipment?.rentalEndDate), rentalState: equipment?.rentalState });
+  }, [equipment, isOpen, complex, defaultOwnership]);
+  useEffect(() => {
+    if (!isOpen || !create || !initialCategory) return;
+    codeRequest.current++;
+    setGenerating(false);
+    setForm(previous => ({ ...previous, category: initialCategory.code, code: '' }));
+    setAssetGroup(initialCategory.metadataJson?.assetGroup || '');
+    setTypeId(String(initialType?.id || ''));
+  }, [isOpen, create, initialCategory, initialType]);
+  useEffect(() => {
+    if (!isOpen || !create || !creationIdentity) return;
+    codeRequest.current++;
+    setForm(previous => ({ ...previous, name: creationIdentity.name, code: creationIdentity.code }));
+  }, [isOpen, create, creationIdentity?.name, creationIdentity?.code, initialCategory?.code, initialType?.id]);
+  const set = (key: keyof typeof form, value: string) => setForm((prev) => ({ ...prev, [key]: value }));
+  const options = (type: string, value = '') => catalogOptions(catalog.items, type, value);
+  const namedOptions = (rows: Array<{ name: string; active: boolean }>, current: string) => {
+    const names = rows.filter((row) => row.active).map((row) => row.name);
+    if (current && !names.includes(current)) names.unshift(current);
+    return names.map((name) => ({ value: name, label: name }));
   };
-
-  return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title={isCreateMode ? 'Thêm mới thiết bị đính kèm & Nông cụ' : `Cập nhật thông tin nông cụ: ${equipment?.code} - ${equipment?.name}`}
-      size="lg"
-    >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Header summary banner */}
-        <div className="rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 p-3.5">
-          <div className="flex items-center justify-between">
-            <div>
-              <span className="font-mono text-sm font-black text-emerald-900">
-                {formData.code ? formData.code : isCreateMode ? 'TẠO MÃ MỚI' : equipment?.code}
-              </span>
-              <h4 className="text-xs font-bold text-slate-800">
-                {formData.name || (isCreateMode ? 'Khai báo thiết bị & nông cụ mới' : equipment?.name)}
-              </h4>
-            </div>
-            <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-              {isCreateMode ? 'Tạo mới MMTB' : '100% Dữ liệu thực tế'}
-            </span>
-          </div>
+  const generateCode = async () => {
+    if (!form.category) { setError('Chọn chủng loại trước khi tạo mã.'); return; }
+    const request = ++codeRequest.current;
+    setGenerating(true); setError('');
+    try {
+      const prefix = ({ DAN_CAY: 'DCA', DAN_BUA: 'DBU', DAN_XOI: 'DXO', DAN_RAI_PHAN: 'DRP', RO_MOOC: 'RMK', DAN_PHUN_THUOC: 'DPT' } as Record<string, string>)[form.category] || 'NCG';
+      const all = await apiService.getAllImplements();
+      const max = Math.max(0, ...all.items.filter((item: ImplementItem) => item.code.startsWith(`${prefix}-`)).map((item: ImplementItem) => Number(item.code.match(/(\d+)$/)?.[1] || 0)));
+      if (request === codeRequest.current) set('code', `${prefix}-${String(max + 1).padStart(3, '0')}`);
+    } catch { setError('Không tải được dữ liệu để đề xuất mã. Có thể nhập mã thủ công.'); }
+    finally { if (request === codeRequest.current) setGenerating(false); }
+  };
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (create && !catalog.items.some(item => item.type === 'COMPLEX' && item.status === 'HOAT_DONG' && item.code === form.unit)) {
+      setError('Chọn Khu liên hợp trong danh mục.');
+      return;
+    }
+    if (!form.code.trim() || !form.name.trim() || !form.category) { setError('Nhập mã, tên và chọn chủng loại thiết bị.'); setTab('identity'); return; }
+    if (create && attributes.ownership === 'THUÊ') { const message = newRentalError(rental); if (message) { setError(message); setTab('identity'); return; } }
+    const originalCondition = prop(equipment?.standardPurpose || '', 'Tình trạng mua') || prop(equipment?.standardPurpose || '', 'Tình trạng mua sắm') || prop(equipment?.standardPurpose || '', 'Tình trạng khi tiếp nhận');
+    const yearError = receptionAgeError(attributes, form.purchaseCondition, form.year, !!form.purchaseCondition && (create || form.purchaseCondition !== originalCondition));
+    if (yearError) { setError(yearError); setTab('identity'); return; }
+    setSaving(true); setError('');
+    try {
+      // Giữ các thông số/lịch sử cũ chưa có trường riêng khi cập nhật phần định danh.
+      const identifierChanged = !assetCodeConflict(equipmentAssetCodes(equipment?.standardPurpose || '')) && form.assetCode.trim() !== assetCodeDisplay(equipmentAssetCodes(equipment?.standardPurpose || ''));
+      const replaced = [...Object.values(detailLabels), 'Tình trạng mua sắm', 'Tình trạng khi tiếp nhận', 'Đơn vị', 'Nơi tập kết', 'Quản lý', 'Zalo/SĐT', ...(identifierChanged ? EQUIPMENT_ASSET_CODE_LABELS : [])];
+      const previous = (equipment?.standardPurpose || '').split('·').map((part) => part.trim()).filter((part) => part && !replaced.some((label) => part.startsWith(`${label}:`)));
+      const details = Object.entries(detailLabels).filter(([key]) => form[key as keyof typeof form].trim()).map(([key, label]) => `${label}: ${form[key as keyof typeof form].trim()}`);
+      if (identifierChanged && form.assetCode.trim()) details.push(`${ASSET_CODE_LABEL}: ${form.assetCode.trim()}`);
+      const payload = { ...(typeId ? { vehicleTypeId: Number(typeId) } : {}), code: form.code.trim().toUpperCase(), name: form.name.trim(), category: form.category as any,
+        ...(create ? { unit: form.unit as any } : {}),
+        status: form.status as any, usageMode: form.usageMode as any,
+        ...(!create ? { managerName: form.managerName.trim(), gatheringLocation: form.gatheringLocation.trim(), managerPhone: form.managerPhone.trim() } : {}),
+        standardPurpose: [...previous, ...details].join(' · '), catalogAttributes: create ? { ...attributes, ownership: defaultOwnership } : attributes, assetGroup: assetGroup || undefined,
+        ...(attributes.ownership === 'THUÊ' ? Object.fromEntries(Object.entries(rental).filter(([key, value]) => key === 'rentalContractNumber' || !!value)) : {}) };
+      const saved = create ? await apiService.createImplement(payload) : await apiService.updateImplement(equipment!.id, payload);
+      onSuccess(saved); onClose();
+    } catch (err: any) { const msg = err.response?.data?.message || 'Không lưu được hồ sơ MMTB.'; setError(Array.isArray(msg) ? msg.join(' · ') : msg); }
+    finally { setSaving(false); }
+  };
+  const select = (key: keyof typeof form, title: string, choices: Array<{ value: string; label: string }>) => <label className="text-xs font-semibold text-slate-600">{title}<SearchableSelect ariaLabel={title} value={key === 'purchaseCondition' && !receptionConditionValid(form[key]) ? '' : form[key]} onChange={(value) => { set(key, value); if (key === 'purchaseCondition' && value !== form[key]) setAttributes(previous => ({ ...previous, usedYearsAtReception: '' })); }} options={choices} emptyValue="" emptyOptionLabel="Chưa chọn" heightClass="h-9" /></label>;
+  return <Modal isOpen={isOpen} onClose={() => { if (!saving) onClose(); }} title={create ? 'Thêm Xe/MMTB' : `Cập nhật MMTB · ${equipment?.code}`} size="xl" hideFooter>
+    <form onSubmit={submit} className="space-y-4">
+      {classification && <fieldset disabled={saving}>{classification}</fieldset>}
+      {equipment?.catalogAttributes?.classificationReview && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Chờ đối chiếu phân loại: {equipment.catalogAttributes.classificationReview}</p>}
+      <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1">{[['identity', '1. Định danh & Mua sắm'], ['location', '2. Phân bổ & Nơi tập kết'], ['technical', '3. Tình trạng kỹ thuật']].filter(([key]) => !create || key !== 'location').map(([key, label], index) => <button key={key} type="button" onClick={() => setTab(key)} className={`rounded-lg px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${tab === key ? 'bg-white text-emerald-800 shadow-xs ring-1 ring-slate-200/70' : 'text-slate-600 hover:bg-white/60 hover:text-slate-900'}`}>{create ? `${index + 1}. ${label.slice(3)}` : label}</button>)}</div>
+      {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
+      {catalog.error && <p role="alert" className="text-xs text-rose-700">{catalog.error}</p>}
+      {tab === 'identity' && <>
+        {create && select('unit', 'Khu liên hợp', catalog.items.filter(item => item.type === 'COMPLEX' && item.status === 'HOAT_DONG').map(item => ({ value: item.code, label: item.name })))}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-xs font-semibold text-slate-600">Mã MMTB *<div className="flex gap-2"><input required disabled={!create} className={inputClass} value={form.code} onChange={(event) => set('code', event.target.value)} />{create && <button type="button" aria-label="Đề xuất mã MMTB" disabled={generating || (!!creationIdentity && !creationIdentity.code)} onClick={() => creationIdentity ? set('code', creationIdentity.code) : void generateCode()} className="p-2 text-emerald-700"><RefreshCw className={`h-4 w-4 ${generating ? 'animate-spin' : ''}`} /></button>}</div></label>
+          <label className="text-xs font-semibold text-slate-600">{ASSET_CODE_LABEL}<input aria-label={ASSET_CODE_LABEL} readOnly={assetCodeConflict(equipmentAssetCodes(equipment?.standardPurpose || ''))} className={inputClass} value={form.assetCode} onChange={event => set('assetCode', event.target.value)} /></label>
+          {!creationIdentity && <label className="text-xs font-semibold text-slate-600">Tên Xe/MMTB *<input required className={inputClass} value={form.name} onChange={(event) => set('name', event.target.value)} /></label>}
+          {creationIdentity && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-xs text-emerald-900 sm:col-span-2">{creationIdentity.reason}</p>}
+          {!classification && <label className="text-xs font-semibold text-slate-600">Nhóm Xe/MMTB<SearchableSelect ariaLabel="Nhóm Xe/MMTB" value={assetGroup} onChange={value => { setAssetGroup(value); setTypeId(''); }} emptyValue="" options={fleetGroups(catalog.items.filter(item => item.type === 'VEHICLE_GROUP' && (item.status === 'HOAT_DONG' || item.code === assetGroup))).map(item => ({ value: item.code, label: item.name }))} /></label>}
+          {(!create || !initialCategory) && <label className="text-xs font-semibold text-slate-600">Loại Xe/MMTB<SearchableSelect ariaLabel="Loại Xe/MMTB" value={typeId} options={types.filter(item => (item.active && item.assetGroup === assetGroup) || String(item.id) === typeId).map(item => ({ value: String(item.id), label: item.name }))} emptyValue="" emptyOptionLabel="Chờ đối chiếu loại" onChange={value => { const selected = types.find(item => String(item.id) === value); if (!selected) return; setTypeId(value); setAssetGroup(selected.assetGroup || ''); if (selected.implementCategory) set('category', selected.implementCategory); }} /></label>}
+          {select('brand', 'Hãng / Nhãn hiệu', namedOptions(catalog.manufacturers, form.brand))}
+          {select('model', 'Model', namedOptions(catalog.models.filter((model) => !form.brand || model.manufacturerName === form.brand), form.model))}
+          <label className="text-xs font-semibold text-slate-600">Năm sản xuất<input type="number" min="1900" max="2100" className={inputClass} value={form.year} onChange={(event) => set('year', event.target.value)} /></label>
+          {select('origin', 'Xuất xứ', options('VEHICLE_ORIGIN', form.origin))}
         </div>
+        <FleetProfileCatalogFields workItems={(types.find(type => String(type.id) === typeId) || (String(initialType?.id) === typeId ? initialType : undefined))?.allowedWorkItems} items={catalog.items} value={attributes} onChange={setAttributes} creating={create} purchaseCondition={form.purchaseCondition} manufactureYear={form.year} rentalStartDate={attributes.ownership === 'THUÊ' ? rental.rentalStartDate : undefined} reception={<>
+          {select('purchaseCondition', RECEPTION_CONDITION_LABEL, options('PURCHASE_CONDITION', form.purchaseCondition))}
+          {attributes.ownership !== 'THUÊ' && select('supplier', 'Nhà cung cấp mua sắm', options('SUPPLIER', form.supplier))}
+          {select('companyOwner', 'Pháp nhân sở hữu', options('COMPANY_OWNER', form.companyOwner))}
+        </>} />
 
-        {/* Tab Navigation */}
-        <div className="flex border-b border-slate-200">
-          {[
-            { key: 'identity', label: '1. Định danh & Mua sắm', icon: Tag },
-            { key: 'location', label: '2. Phân bổ & Bãi tập kết', icon: Building2 },
-            { key: 'technical', label: '3. Tình trạng kỹ thuật & Sửa chữa', icon: Wrench },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setActiveTab(tab.key as EditTab)}
-                className={`flex items-center gap-1.5 border-b-2 px-3.5 py-2 text-xs font-bold transition-all ${
-                  active
-                    ? 'border-primary text-primary bg-primary-50/50'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Tab Contents: Cố định min-height 320px */}
-        <div className="min-h-[320px] pt-1">
-          {/* TAB 1: ĐỊNH DANH & MUA SẮM */}
-          {activeTab === 'identity' && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    Mã nông cụ {isCreateMode ? <span className="text-rose-500">*</span> : '(Cố định):'}
-                  </label>
-                  {isCreateMode && (
-                    <button
-                      type="button"
-                      onClick={() => void generateEquipmentCode(formData.category)}
-                      className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 hover:text-emerald-800 hover:underline"
-                      title="Tự động tạo mã tiếp theo theo chủng loại nông cụ"
-                    >
-                      <RefreshCw className={`h-2.5 w-2.5 ${generatingCode ? 'animate-spin' : ''}`} />
-                      Tự sinh mã
-                    </button>
-                  )}
-                </div>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={formData.code}
-                    onChange={(e) => setFormData({ ...formData, code: e.target.value })}
-                    disabled={!isCreateMode}
-                    placeholder={isCreateMode ? 'VD: DCA-048...' : ''}
-                    className={`h-9 w-full rounded-xl border border-slate-200 px-3 text-xs font-mono font-bold text-slate-900 outline-none focus:border-primary focus:bg-white ${
-                      !isCreateMode ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : 'bg-slate-50 pr-20'
-                    }`}
-                    required
-                  />
-                  {isCreateMode && (
-                    <span className="absolute right-2 top-1/2 -translate-y-1/2 rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-800 pointer-events-none">
-                      Tự tăng dần
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Tên thiết bị & nông cụ: *</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  placeholder="Ví dụ: Thiết bị cày 3 chảo Kubota..."
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800 outline-none focus:border-primary focus:bg-white"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Chủng loại hệ thống: *</label>
-                <select
-                  value={formData.category}
-                  onChange={(e) => {
-                    const newCat = e.target.value;
-                    setFormData((prev) => ({ ...prev, category: newCat as any }));
-                    if (isCreateMode) {
-                      void generateEquipmentCode(newCat);
-                    }
-                  }}
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 outline-none focus:border-primary focus:bg-white"
-                >
-                  {CATEGORY_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Tình trạng mua:</label>
-                <select
-                  value={formData.purchaseCondition}
-                  onChange={(e) => setFormData({ ...formData, purchaseCondition: e.target.value })}
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 outline-none focus:border-primary focus:bg-white"
-                >
-                  <option value="MUA MỚI">Mua mới 100%</option>
-                  <option value="ĐQSD">Đã qua sử dụng (ĐQSD)</option>
-                  <option value="ĐIỀU CHUYỂN">Điều chuyển nội bộ</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Thương hiệu / Nhãn hiệu:</label>
-                <input
-                  type="text"
-                  value={formData.brand}
-                  onChange={(e) => setFormData({ ...formData, brand: e.target.value })}
-                  placeholder="KUBOTA, EVERDIGM, TRUNG QUỐC, THACO AGRI..."
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 outline-none focus:border-primary focus:bg-white"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Model:</label>
-                <input
-                  type="text"
-                  value={formData.model}
-                  onChange={(e) => setFormData({ ...formData, model: e.target.value })}
-                  placeholder="3 chảo, 4 chảo, 16m, EDT2000..."
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-mono font-medium text-slate-800 outline-none focus:border-primary focus:bg-white"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Năm sản xuất:</label>
-                <input
-                  type="text"
-                  value={formData.year}
-                  onChange={(e) => setFormData({ ...formData, year: e.target.value })}
-                  placeholder="2020, 2021, 2022..."
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-mono font-medium text-slate-800 outline-none focus:border-primary focus:bg-white"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Xuất xứ:</label>
-                <input
-                  type="text"
-                  value={formData.origin}
-                  onChange={(e) => setFormData({ ...formData, origin: e.target.value })}
-                  placeholder="Việt Nam, Trung Quốc, Nhật Bản, Hàn Quốc..."
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 outline-none focus:border-primary focus:bg-white"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: PHÂN BỔ & BÃI TẬP KẾT */}
-          {activeTab === 'location' && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Đơn vị quản lý sử dụng: *</label>
-                <select
-                  value={formData.unit}
-                  onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800 outline-none focus:border-primary focus:bg-white"
-                >
-                  {UNIT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-emerald-800 flex items-center gap-1">
-                  <MapPin className="h-3.5 w-3.5 text-emerald-600" />
-                  Địa chỉ (Nơi tập kết): *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formData.gatheringLocation}
-                  onChange={(e) => setFormData({ ...formData, gatheringLocation: e.target.value })}
-                  placeholder="Lô 85 DP4, LP3.5-LP3, Lô 21 DP1, Bãi xe Trung tâm..."
-                  className="h-9 w-full rounded-xl border border-emerald-300 bg-emerald-50/50 px-3 text-xs font-bold text-emerald-900 outline-none focus:border-emerald-500 focus:bg-white"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-blue-800 flex items-center gap-1">
-                  <UserCheck className="h-3.5 w-3.5 text-blue-600" />
-                  Nhân sự quản lý phụ trách: *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formData.managerName}
-                  onChange={(e) => setFormData({ ...formData, managerName: e.target.value })}
-                  placeholder="Nguyễn Tấn Triều, Phạm Ngọc Hải, Thái Cao Lưu..."
-                  className="h-9 w-full rounded-xl border border-blue-300 bg-blue-50/50 px-3 text-xs font-bold text-blue-900 outline-none focus:border-blue-500 focus:bg-white"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-blue-800 flex items-center gap-1">
-                  <Phone className="h-3.5 w-3.5 text-blue-600" />
-                  Số liên lạc (Zalo / SĐT):
-                </label>
-                <input
-                  type="text"
-                  value={formData.managerPhone}
-                  onChange={(e) => setFormData({ ...formData, managerPhone: e.target.value })}
-                  placeholder="05974160290, 0825456565, 0387783316..."
-                  className="h-9 w-full rounded-xl border border-blue-300 bg-blue-50/50 px-3 text-xs font-mono font-bold text-blue-900 outline-none focus:border-blue-500 focus:bg-white"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-bold text-slate-700">Ghi chú điều chuyển / Vị trí:</label>
-                <input
-                  type="text"
-                  value={formData.notes}
-                  onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                  placeholder="Ghi chú vị trí hoặc lịch sử chuyển bãi..."
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 outline-none focus:border-primary focus:bg-white"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: TÌNH TRẠNG KỸ THUẬT & SỬA CHỮA */}
-          {activeTab === 'technical' && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Tình trạng kỹ thuật: *</label>
-                <select
-                  value={formData.technicalCondition}
-                  onChange={(e) => {
-                    const tc = e.target.value;
-                    setFormData({
-                      ...formData,
-                      technicalCondition: tc,
-                      status: tc === 'NEED_REPAIR' ? 'MAINTENANCE' : formData.status === 'MAINTENANCE' ? 'IN_DEPOT' : formData.status,
-                    });
-                  }}
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800 outline-none focus:border-primary focus:bg-white"
-                >
-                  <option value="GOOD">Bình thường (Sẵn sàng hoạt động)</option>
-                  <option value="NEED_REPAIR">Hư hỏng (Cần đưa vào Xưởng BTSC sửa chữa)</option>
-                  <option value="WORN_OUT">Mòn chảo / Hao mòn cơ khí</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Trạng thái hệ thống: *</label>
-                <select
-                  value={formData.status}
-                  onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800 outline-none focus:border-primary focus:bg-white"
-                >
-                  <option value="IN_DEPOT">Sẵn sàng tại bãi đội (Chưa gắn xe)</option>
-                  <option value="ATTACHED">Đang gắn trên xe cơ giới</option>
-                  <option value="MAINTENANCE">Đang bảo dưỡng / Sửa chữa (BTSC)</option>
-                </select>
-              </div>
-
-              <div className="sm:col-span-2">
-                <div className={`p-3 rounded-xl border text-xs ${
-                  formData.technicalCondition === 'NEED_REPAIR' || formData.status === 'MAINTENANCE'
-                    ? 'border-rose-200 bg-rose-50 text-rose-800'
-                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                }`}>
-                  <div className="font-bold flex items-center gap-1.5 mb-1">
-                    {formData.technicalCondition === 'NEED_REPAIR' ? (
-                      <AlertTriangle className="h-4 w-4 text-rose-600" />
-                    ) : (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    )}
-                    <span>
-                      {formData.technicalCondition === 'NEED_REPAIR'
-                        ? 'Thiết bị đang được đánh dấu Hư hỏng / Chờ sửa chữa tại Xưởng BTSC'
-                        : 'Thiết bị trong tình trạng Bình thường, sẵn sàng điều động'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] opacity-90">
-                    Khi cập nhật tình trạng kỹ thuật sang "Hư hỏng", hệ thống sẽ chuyển nông cụ sang tab "Đang sửa chữa / Bảo dưỡng" và hiển thị trong danh sách theo dõi của Trung tâm BTSC.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Notifications */}
-        {errorMessage && (
-          <div className="p-2.5 rounded-lg text-xs font-bold bg-rose-100 text-rose-800 flex items-center gap-1.5">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span>{errorMessage}</span>
-          </div>
-        )}
-
-        {successMessage && (
-          <div className="p-2.5 rounded-lg text-xs font-bold bg-emerald-100 text-emerald-800 flex items-center gap-1.5">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>{successMessage}</span>
-          </div>
-        )}
-
-        {/* Footer Actions */}
-        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-          <Button variant="outline" size="sm" onClick={onClose} disabled={saving}>
-            <X className="h-3.5 w-3.5 mr-1" />
-            Hủy bỏ
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            disabled={saving}
-            className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
-          >
-            {saving ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                Đang lưu...
-              </>
-            ) : (
-              <>
-                <Save className="h-3.5 w-3.5 mr-1.5" />
-                {isCreateMode ? 'Thêm mới thiết bị' : 'Lưu thay đổi'}
-              </>
-            )}
-          </Button>
-        </div>
-      </form>
-    </Modal>
-  );
+        <label className="block text-sm font-semibold text-slate-600">Năng suất định mức<input aria-label="Năng suất định mức" maxLength={191} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 p-2 text-base sm:text-sm" placeholder="Ví dụ: 4 ha/8h hoặc 50 buồng/giờ" value={attributes.productivity || ''} onChange={e => setAttributes({ ...attributes, productivity: e.target.value })} /><span className="mt-1 block text-xs font-normal">Dùng cùng đơn vị khối lượng trong nhật ký để đối chiếu UC19.</span></label>
+        {attributes.ownership === 'THUÊ' && <RentalFields value={rental} onChange={setRental} required={create} requireContractNumber={create} />}
+      </>}
+      {!create && tab === 'location' && <div className="grid gap-3 sm:grid-cols-2">
+        {create ? select('unit', 'Khu liên hợp', catalog.items.filter((item) => item.type === 'COMPLEX' && item.status === 'HOAT_DONG').map((item) => ({ value: item.code, label: item.name }))) : <div className="text-xs text-slate-600">Khu liên hợp<p className="mt-2 font-bold">{catalog.items.find((item) => item.type === 'COMPLEX' && item.code === form.unit)?.name || form.unit}</p></div>}
+        <div className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">Đơn vị sử dụng: <strong>{equipment?.assignedUnitCode || 'Chưa phân bổ'}</strong><p className="mt-2">Hồ sơ mới được tiếp nhận và phân bổ sau khi tạo.</p><Link to="/doi-xe/phan-xe" onClick={onClose} className="mt-2 inline-block font-semibold underline">Phân bổ & Điều chuyển →</Link></div>
+        {(['gatheringLocation', 'managerName', 'managerPhone'] as const).map((key) => <label key={key} className="text-xs font-semibold text-slate-600">{{ gatheringLocation: 'Nơi tập kết', managerName: 'Người phụ trách tài sản', managerPhone: 'Số liên lạc' }[key]}<input className={inputClass} value={form[key]} onChange={(event) => set(key, event.target.value)} /></label>)}
+      </div>}
+      {tab === 'technical' && <div className="grid gap-3 sm:grid-cols-2">
+        {select('status', 'Trạng thái vận hành', [
+          { value: 'CHO_PHAN_CONG', label: fleetOperatingLabels.READY },
+          { value: 'BAO_DUONG', label: fleetOperatingLabels.MAINTENANCE },
+          { value: 'SUA_CHUA', label: fleetOperatingLabels.REPAIR },
+          ...(form.status === 'DANG_XU_LY_XUONG' ? [{ value: form.status, label: fleetOperatingLabels.WORKSHOP }] : []),
+          ...(form.status === 'HOAT_DONG' ? [{ value: form.status, label: fleetOperatingLabels.ACTIVE }] : []),
+          ...(form.status === 'TAM_DUNG' ? [{ value: form.status, label: fleetOperatingLabels.PAUSED }] : []),
+        ])}
+        {select('usageMode', 'Hình thức sử dụng', [{ value: 'ATTACHABLE', label: 'Thiết bị lắp kèm' }, { value: 'STANDALONE', label: 'Thiết bị hoạt động độc lập' }, { value: 'UNCLASSIFIED', label: 'Chưa xác định' }])}
+        <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Ghi chú<textarea rows={3} className={inputClass} value={form.notes} onChange={(event) => set('notes', event.target.value)} /></label>
+      </div>}
+      {!create && tab === 'technical' && equipment?.managementUnitId && canUseScreen('meterChanges', 'view') && <DiaryControlsPage embeddedMode="meters" preset={{ reportDate: reportToday(), managementUnitId: String(equipment.managementUnitId), assetKey: `IMPLEMENT:${equipment.id}`, expectedUpdatedAt: equipment.updatedAt }} onSaved={() => { onSuccess(equipment); onClose(); }} />}
+      <div className="flex justify-end gap-2 border-t border-slate-200/80 pt-4"><Button type="button" variant="outline" disabled={saving} onClick={onClose}>Đóng</Button><Button type="submit" disabled={saving}>{saving ? 'Đang lưu…' : create ? 'Tạo hồ sơ MMTB' : 'Lưu thông tin'}</Button></div>
+    </form>
+  </Modal>;
 };
-export default EditEquipmentModal;

@@ -8,11 +8,11 @@ export class RegisterDto {
   @IsString()
   username: string;
 
-  @ApiProperty({ example: 'Thaco@1234$', description: 'Mật khẩu' })
+  @ApiProperty({ example: 'Thaco@123', default: 'Thaco@123', description: 'Mật khẩu' })
   @IsNotEmpty({ message: 'Mật khẩu không được để trống' })
   @IsString()
   @MinLength(6, { message: 'Mật khẩu phải có ít nhất 6 ký tự' })
-  password: string;
+  password: string = 'Thaco@123';
 
   @ApiProperty({ example: 'Trần Đình Trọng', description: 'Họ và tên' })
   @IsNotEmpty({ message: 'Họ và tên không được để trống' })

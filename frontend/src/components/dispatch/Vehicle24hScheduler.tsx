@@ -1,3 +1,4 @@
+import { SelectText } from '../common/SelectText';
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -330,13 +331,13 @@ export const Vehicle24hScheduler: React.FC<Vehicle24hSchedulerProps> = ({
               <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Tìm mã lệnh, xe hoặc tài xế" className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-9 pr-3 text-xs outline-none focus:border-emerald-600 focus:bg-white" />
             </div>
-            <select value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 outline-none focus:border-emerald-600">
+            <SelectText value={filterStatus} onChange={value => setFilterStatus(value)} className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 outline-none focus:border-emerald-600">
               <option value="ALL">Tất cả tiến độ</option>
               <option value="WAITING">Chưa nhận lệnh</option>
               <option value="LATE">Quá 15 phút chưa nhận</option>
               <option value="RUNNING">Đang thực hiện</option>
               <option value="DONE">Đã nghiệm thu</option>
-            </select>
+            </SelectText>
             <button type="button" aria-pressed={nightShiftOnly} onClick={() => setNightShiftOnly((value) => !value)} className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold ${nightShiftOnly ? 'border-indigo-950 bg-indigo-950 text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}><Moon className="h-3.5 w-3.5" /> Ca đêm</button>
             {(searchTerm || filterStatus !== 'ALL' || nightShiftOnly) && <button type="button" onClick={resetFilters} className="text-xs font-bold text-emerald-700 hover:underline">Xóa lọc</button>}
 

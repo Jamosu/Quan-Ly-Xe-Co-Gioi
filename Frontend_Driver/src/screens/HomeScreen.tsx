@@ -113,9 +113,9 @@ export function HomeScreen({ navigation }: NativeStackScreenProps<TasksStackPara
   // Time-aware greeting
   const hour = new Date().getHours();
   const greetingPrefix = hour < 12 ? 'Chào buổi sáng' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
-  const driverName = session?.user.fullName || 'Anh Nguyễn Văn Minh';
-  const driverCode = session?.user.code || 'NV0234';
-  const klhName = 'KLH KOUN MOM';
+  const driverName = session?.user.fullName || 'Tài xế';
+  const driverCode = session?.user.code;
+  const klhName = session?.user.klhName || session?.user.unit;
 
   // Driver presence status
   let statusColor = colors.brand;
@@ -190,7 +190,7 @@ export function HomeScreen({ navigation }: NativeStackScreenProps<TasksStackPara
                 <View style={{ flex: 1, paddingRight: 10 }}>
                   <Text style={styles.greetingText}>{greetingPrefix},</Text>
                   <Text style={styles.driverNameText} numberOfLines={1}>{driverName}</Text>
-                  <Text style={styles.unitSubtext}>{driverCode} • {klhName}</Text>
+                  <Text style={styles.unitSubtext}>{[driverCode, klhName].filter(Boolean).join(' • ')}</Text>
                 </View>
 
                 {/* Right: Driver Avatar & Status Badge */}

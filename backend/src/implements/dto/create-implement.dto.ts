@@ -1,9 +1,21 @@
+import { complexCodePattern } from '../../common/utils/active-complex';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { EquipmentUsageMode, ImplementCategory, ImplementStatus, TechnicalCondition, Unit } from '@prisma/client';
+import { EquipmentUsageMode, ImplementCategory, VehicleStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsArray, IsEnum, IsInt, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { Matches, IsArray, IsEnum, IsInt, IsNotEmpty, IsOptional, IsString, IsObject, ValidateNested } from 'class-validator';
+import { FleetCatalogAttributesDto } from '../../common/dto/fleet-catalog-attributes.dto';
+import { RentalFieldsDto } from '../../common/dto/rental.dto';
 
-export class CreateImplementDto {
+export class CreateImplementDto extends RentalFieldsDto {
+  @ApiPropertyOptional({ description: 'Loại Xe/MMTB trong danh mục chung' })
+  @IsOptional() @Type(() => Number) @IsInt()
+  vehicleTypeId?: number;
+  @ApiPropertyOptional({ description: 'Mã nhóm tài sản trong VEHICLE_GROUP' })
+  @IsOptional() @IsString()
+  assetGroup?: string;
+  @ApiPropertyOptional({ type: FleetCatalogAttributesDto })
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => FleetCatalogAttributesDto)
+  catalogAttributes?: FleetCatalogAttributesDto;
   @ApiProperty({ example: 'TB-DC-04', description: 'Mã nông cụ' })
   @IsNotEmpty()
   @IsString()
@@ -18,20 +30,15 @@ export class CreateImplementDto {
   @IsEnum(ImplementCategory)
   category: ImplementCategory;
 
-  @ApiPropertyOptional({ enum: Unit, default: Unit.KOUN_MOM })
+  @ApiPropertyOptional({ description: 'Mã Khu liên hợp hiện hành' })
   @IsOptional()
-  @IsEnum(Unit)
-  unit?: Unit;
+  @Matches(complexCodePattern)
+  unit?: string;
 
-  @ApiPropertyOptional({ enum: ImplementStatus, default: ImplementStatus.IN_DEPOT })
+  @ApiPropertyOptional({ enum: VehicleStatus, default: VehicleStatus.CHO_PHAN_CONG })
   @IsOptional()
-  @IsEnum(ImplementStatus)
-  status?: ImplementStatus;
-
-  @ApiPropertyOptional({ enum: TechnicalCondition, default: TechnicalCondition.GOOD })
-  @IsOptional()
-  @IsEnum(TechnicalCondition)
-  technicalCondition?: TechnicalCondition;
+  @IsEnum(VehicleStatus)
+  status?: VehicleStatus;
 
   @ApiPropertyOptional({ example: 'Cày lật đất tầng sâu 30-35cm trước khi lên luống chuối' })
   @IsOptional()

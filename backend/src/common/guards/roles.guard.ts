@@ -3,6 +3,8 @@ import { Reflector } from '@nestjs/core';
 import { Role } from '@prisma/client';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { ROLES_KEY } from '../decorators/roles.decorator';
+import { entryPermission } from '../../permissions/entry-scope';
+import { permitsFleetProfileDelete } from '../../permissions/permission-catalog';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -16,6 +18,12 @@ export class RolesGuard implements CanActivate {
 
     if (isPublic) {
       return true;
+    }
+
+    const request = context.switchToHttp().getRequest();
+    const cancelReportExport = /^\/api\/dashboard\/dispatch-report\/exports\/[^/?]+(?:\?.*)?$/.test(request.originalUrl || request.url || '');
+    if (request.method === 'DELETE' && !cancelReportExport && !permitsFleetProfileDelete(request.user, request.originalUrl || request.url || '', request.method) && (request.user?.role !== Role.SUPER_ADMIN || String(request.user.code || '').startsWith('QLTH-'))) {
+      throw new ForbiddenException('Chỉ Admin được xóa dữ liệu. Nhân sự quản lý được ngưng hoạt động và thay thế nhân sự.');
     }
 
     const requiredRoles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [
@@ -39,6 +47,9 @@ export class RolesGuard implements CanActivate {
     }
 
     const hasRole = requiredRoles.includes(user.role);
+    const route=String(request.originalUrl||request.url||'').split('?')[0];
+    if(route==='/api/vehicles/assignments' && request.method==='GET' && entryPermission(user,'allocation','view'))return true;
+    if (route==='/api/fleet-transfers' && ['POST','GET'].includes(request.method) && entryPermission(user,'allocation',request.method==='GET'?'view':'create')) return true;
     if (!hasRole) {
       throw new ForbiddenException(
         `Vai trò ${user.role} không đủ quyền hạn. Yêu cầu: [${requiredRoles.join(', ')}]`,

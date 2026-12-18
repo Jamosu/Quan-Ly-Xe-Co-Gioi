@@ -1,4 +1,4 @@
-﻿import { MaintenanceStatus, Role, Unit, VehicleStatus } from '@prisma/client';
+import { MaintenanceStatus, Role, Unit, VehicleStatus } from '@prisma/client';
 import { AvailabilityService } from './availability.service';
 import { DriverEmploymentStatus, DriverLicenseClass, DriverShiftStatus, WorkOrderCategory } from '@prisma/client';
 
@@ -7,8 +7,10 @@ describe('AvailabilityService', () => {
   const end = new Date('2026-09-15T09:00:00.000Z');
 
   const createPrisma = (maintenanceStart: Date, maintenanceEnd: Date) => ({
+    fleetTransfer: { findMany: jest.fn().mockResolvedValue([]) },
+    fleetBorrowing: { findMany: jest.fn().mockResolvedValue([]) },
     schedulingPolicy: { findUnique: jest.fn().mockResolvedValue({ vehicleBufferMinutes: 15, driverBufferMinutes: 0, timezone: 'Asia/Phnom_Penh' }) },
-    vehicle: { findMany: jest.fn().mockResolvedValue([{ id: 1, code: 'XE-01', name: 'Xe 01', unit: Unit.KOUN_MOM, status: VehicleStatus.CHO_PHAN_CONG, vehicleType: null }]) },
+    vehicle: { findMany: jest.fn().mockResolvedValue([{ id: 1, code: 'XE-01', name: 'Xe 01', managementUnitId: 1, unit: Unit.KOUN_MOM, status: VehicleStatus.CHO_PHAN_CONG, vehicleType: null }]) },
     user: { findMany: jest.fn().mockResolvedValue([]) },
     workVehicleAssignment: { findMany: jest.fn().mockResolvedValue([]) },
     workDriverAssignment: { findMany: jest.fn().mockResolvedValue([]) },
@@ -43,8 +45,8 @@ describe('AvailabilityService', () => {
   it('loads conflicts in one batch instead of querying once per resource', async () => {
     const prisma = createPrisma(new Date('2026-09-15T10:00:00.000Z'), new Date('2026-09-15T11:00:00.000Z'));
     prisma.vehicle.findMany.mockResolvedValue([
-      { id: 1, code: 'XE-01', name: 'Xe 01', unit: Unit.KOUN_MOM, status: VehicleStatus.CHO_PHAN_CONG, vehicleType: null },
-      { id: 2, code: 'XE-02', name: 'Xe 02', unit: Unit.KOUN_MOM, status: VehicleStatus.CHO_PHAN_CONG, vehicleType: null },
+      { id: 1, code: 'XE-01', name: 'Xe 01', managementUnitId: 1, unit: Unit.KOUN_MOM, status: VehicleStatus.CHO_PHAN_CONG, vehicleType: null },
+      { id: 2, code: 'XE-02', name: 'Xe 02', managementUnitId: 1, unit: Unit.KOUN_MOM, status: VehicleStatus.CHO_PHAN_CONG, vehicleType: null },
     ]);
     prisma.workshopRequest.findMany.mockReset().mockResolvedValue([]);
 

@@ -1,0 +1,13 @@
+-- Extend shared catalogs without changing asset records or operational enums.
+ALTER TABLE `catalogs` MODIFY `type` ENUM('COMPLEX','REGION','DEPARTMENT','ENTERPRISE','FARM','TEAM','PLOT','LAND_PARCEL','VEHICLE_CATEGORY','JOB_TYPE','POSITION','JOB_ITEM','ORDER_TYPE','ROUTE','CONSTRUCTION_SITE','SPARE_PART','TECHNICAL_QUOTA','CG_MANAGER','VEHICLE_ORIGIN','PURCHASE_CONDITION','SUPPLIER','COMPANY_OWNER','VEHICLE_GROUP','ASSET_STATUS','INSPECTION_TYPE') NOT NULL;
+
+INSERT INTO `catalogs` (`id`,`code`,`name`,`type`,`description`,`status`,`createdUser`,`createdDate`,`updatedUser`,`updatedDate`,`createdAt`,`updatedAt`) VALUES
+('FLEET-GROUP-MAY_CONG_TRINH','MAY_CONG_TRINH','Máy công trình & ĐTXD','VEHICLE_GROUP','Máy đào; Máy ủi; Xe lu; Máy san; Búa đục','HOAT_DONG','system','2026-10-06','system','2026-10-06',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)),
+('FLEET-GROUP-MAY_NONG_NGHIEP','MAY_NONG_NGHIEP','Máy nông nghiệp & Làm đất','VEHICLE_GROUP','Máy cày; Máy kéo; Máy thu hoạch; Giàn cày / bừa; Máy cắt / phát cỏ','HOAT_DONG','system','2026-10-06','system','2026-10-06',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)),
+('FLEET-GROUP-XE_VAN_TAI_CONG_VU','XE_VAN_TAI_CONG_VU','Phương tiện vận tải & Chuyên dùng','VEHICLE_GROUP','Xe tải; Xe ben; Đầu kéo; Xe nâng / xe cẩu; Xe bồn / cấp dầu','HOAT_DONG','system','2026-10-06','system','2026-10-06',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)),
+('FLEET-GROUP-THIET_BI_PHU_TRO','THIET_BI_PHU_TRO','Nông cụ, Rơ-moóc & Cơ điện nước','VEHICLE_GROUP','Rơ-moóc; Thiết bị phun / rải; Máy phát điện; Máy bơm; Thiết bị điện nước','HOAT_DONG','system','2026-10-06','system','2026-10-06',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)),
+('FLEET-STATUS-HOAT_DONG','HOAT_DONG','Hoạt động','ASSET_STATUS','Trạng thái hiện có của hồ sơ xe.','HOAT_DONG','system','2026-10-06','system','2026-10-06',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)),
+('FLEET-STATUS-TAM_DUNG','TAM_DUNG','Tạm dừng','ASSET_STATUS','Trạng thái hiện có của hồ sơ xe.','HOAT_DONG','system','2026-10-06','system','2026-10-06',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)),
+('FLEET-STATUS-BAO_DUONG','BAO_DUONG','Bảo dưỡng','ASSET_STATUS','Trạng thái hiện có của hồ sơ xe.','HOAT_DONG','system','2026-10-06','system','2026-10-06',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)),
+('FLEET-STATUS-SUA_CHUA','SUA_CHUA','Sửa chữa','ASSET_STATUS','Trạng thái hiện có của hồ sơ xe.','HOAT_DONG','system','2026-10-06','system','2026-10-06',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)),
+('FLEET-STATUS-CHO_PHAN_CONG','CHO_PHAN_CONG','Chờ phân công','ASSET_STATUS','Trạng thái hiện có; chưa quy đổi thành trạng thái chờ phân bổ.','HOAT_DONG','system','2026-10-06','system','2026-10-06',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3));

@@ -22,6 +22,8 @@ import { hasGlobalOperationalAccess, OperationalActor } from '../common/utils/op
 import { scopedManagementUnitIds } from '../common/utils/management-scope';
 import { getDriverComplianceStatus, resolveDriverComplianceFields } from './driver-compliance';
 import { AlertsService } from '../alerts/alerts.service';
+import { accountEmployee, accountEmployeeFields } from '../common/utils/account-employee';
+import { employeeIsDriver } from '../common/utils/unit-personnel';
 
 @Injectable()
 export class UsersService {
@@ -65,6 +67,7 @@ export class UsersService {
   }
 
   async create(dto: CreateUserDto) {
+    if (!dto.employeeRecordId) throw new BadRequestException('Chọn nhân viên từ danh mục trước khi tạo tài khoản.');
     const existing = await this.prisma.user.findUnique({
       where: { username: dto.username },
     });
@@ -76,30 +79,45 @@ export class UsersService {
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(dto.password, salt);
 
-    return this.prisma.user.create({
-      data: {
-        code: dto.code || `NV-${Date.now().toString().slice(-6)}`,
-        username: dto.username,
-        passwordHash,
-        fullName: dto.fullName,
-        phone: dto.phone,
-        role: dto.role,
-        unit: dto.unit,
-        avatarUrl: dto.avatarUrl,
-        isActive: dto.isActive ?? true,
-      },
-      select: {
-        id: true,
-        code: true,
-        username: true,
-        fullName: true,
-        phone: true,
-        role: true,
-        unit: true,
-        avatarUrl: true,
-        isActive: true,
-        createdAt: true,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      const employee = await accountEmployee(tx, dto.employeeRecordId);
+      if (dto.role === Role.DRIVER && (!employeeIsDriver(employee.position) || dto.unit !== employee.complex)) throw new BadRequestException('Tài khoản tài xế phải liên kết nhân viên tài xế và đúng KLH của hồ sơ.');
+      if (!['TOAN_KLH', employee.complex].includes(dto.unit))
+        throw new BadRequestException('KLH tài khoản phải phù hợp hồ sơ nhân viên.');
+      if (await tx.user.findFirst({ where: { employeeRecordId: employee.id, application: 'FLEET' }, select: { id: true } }))
+        throw new ConflictException('Nhân viên đã có tài khoản Fleet.');
+      const user = await tx.user.create({
+        data: {
+          code: dto.code || `NV-${Date.now().toString().slice(-6)}`,
+          username: dto.username,
+          passwordHash,
+          fullName: employee.fullName,
+          phone: employee.phone,
+          employeeRecordId: employee.id,
+          role: dto.role,
+          unit: dto.unit,
+          avatarUrl: dto.avatarUrl,
+          isActive: dto.isActive ?? true,
+        },
+        select: {
+          id: true,
+          code: true,
+          username: true,
+          fullName: true,
+          phone: true,
+          role: true,
+          unit: true,
+          avatarUrl: true,
+          isActive: true,
+          createdAt: true,
+          employeeRecord: { select: accountEmployeeFields },
+        },
+      });
+      return user;
+    }).catch(error => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+        throw new ConflictException('Nhân viên hoặc tên đăng nhập đã có tài khoản.');
+      throw error;
     });
   }
 
@@ -123,7 +141,7 @@ export class UsersService {
 
   async findAll(role?: Role, unit?: Unit, search?: string, actor?: OperationalActor) {
     if (actor?.role === Role.FARM_MANAGER && role && role !== Role.DRIVER) return [];
-    const where: any = {};
+    const where: any = { application: 'FLEET' };
 
     if (role) {
       where.role = role;
@@ -160,6 +178,7 @@ export class UsersService {
         avatarUrl: true,
         isActive: true,
         createdAt: true,
+        employeeRecord: { select: accountEmployeeFields },
         _count: {
           select: {
             drivenVehicles: true,
@@ -185,42 +204,6 @@ export class UsersService {
 
   async findDrivers(unit?: Unit, actor?: OperationalActor) {
     return this.findAll(Role.DRIVER, unit, undefined, actor);
-  }
-
-  resolveDriverComplexCode(driver: any): 'KOUN_MOM' | 'SNOUL' | 'NAM_LAO' {
-    // 1. Theo đơn vị chủ quản quản lý trực tiếp
-    const mgmtComp = (driver.managementUnit?.complexCode || driver.managementAssignment?.managementUnit?.complexCode || '').toUpperCase();
-    if (mgmtComp) {
-      if (mgmtComp.includes('KOUN') || mgmtComp === 'KM' || mgmtComp === 'KOUN_MOM') return 'KOUN_MOM';
-      if (mgmtComp.includes('SNOUL') || mgmtComp === 'SN') return 'SNOUL';
-      if (mgmtComp.includes('LAO') || mgmtComp === 'NL' || mgmtComp === 'NAM_LAO') return 'NAM_LAO';
-    }
-
-    // 2. Theo tiền tố mã tài xế
-    const code = (driver.code || '').toUpperCase();
-    if (code.startsWith('NL-') || code.startsWith('TX-NL') || code.includes('-NL-') || code.startsWith('NL_')) return 'NAM_LAO';
-    if (code.startsWith('SN-') || code.startsWith('TX-SN') || code.includes('-SN-') || code.startsWith('SN_')) return 'SNOUL';
-    if (code.startsWith('KM-') || code.startsWith('TX-KM') || code.includes('-KM-') || code.startsWith('KM_')) return 'KOUN_MOM';
-
-    // 3. Theo username
-    const username = (driver.username || '').toLowerCase();
-    if (username.startsWith('nl_') || username.includes('namlao')) return 'NAM_LAO';
-    if (username.startsWith('sn_') || username.includes('snoul')) return 'SNOUL';
-    if (username.startsWith('km_') || username.includes('kounmom')) return 'KOUN_MOM';
-
-    // 4. Theo businessUnit trong hồ sơ nhân sự
-    const bu = (driver.employee?.businessUnit || '').toUpperCase();
-    if (bu.includes('LAO') || bu.includes('ATTAPEU')) return 'NAM_LAO';
-    if (bu.includes('SNOUL')) return 'SNOUL';
-    if (bu.includes('KOUN') || bu.includes('LUMPHAT') || bu.includes('IA PUCH')) return 'KOUN_MOM';
-
-    // 5. Theo employee.complex
-    const empComp = (driver.employee?.complex || '').toUpperCase();
-    if (empComp.includes('LAO') || empComp === 'NL' || empComp === 'NAM_LAO') return 'NAM_LAO';
-    if (empComp.includes('SNOUL') || empComp === 'SN') return 'SNOUL';
-    if (empComp.includes('KOUN') || empComp === 'KM' || empComp === 'KOUN_MOM') return 'KOUN_MOM';
-
-    return 'KOUN_MOM';
   }
 
   async findDriverProfiles(filter: DriverProfileFilterDto, actor: OperationalActor) {
@@ -280,13 +263,13 @@ export class UsersService {
             },
           },
           assignedVehicle: {
-            select: { id: true, code: true, plate: true, name: true, category: true, status: true, managementUnitId: true },
+            select: { id: true, code: true, plate: true, name: true, category: true, status: true, managementUnitId: true, complexCode: true },
           },
           drivenVehicles: {
-            select: { id: true, code: true, plate: true, name: true, category: true, status: true, managementUnitId: true },
+            select: { id: true, code: true, plate: true, name: true, category: true, status: true, managementUnitId: true, complexCode: true },
           },
           secondaryVehicles: {
-            select: { id: true, code: true, plate: true, name: true, category: true, status: true, managementUnitId: true },
+            select: { id: true, code: true, plate: true, name: true, category: true, status: true, managementUnitId: true, complexCode: true },
           },
         },
         orderBy: { fullName: 'asc' },
@@ -395,11 +378,8 @@ export class UsersService {
           secondaryVehicles: secondaryAssignments.map((a) => a.vehicle),
           licenses,
           complianceStatus: getDriverComplianceStatus(compliance),
-          complex: managementAssignment?.managementUnit.complexCode || activeAssignments[0]?.vehicle.complexCode || this.resolveDriverComplexCode({
-            ...driver,
-            managementUnit: managementAssignment?.managementUnit,
-            employee,
-          }),
+          complex: managementAssignment?.managementUnit.complexCode || activeAssignments[0]?.vehicle.complexCode
+            || defaultVehicle?.complexCode || (driver.unit !== Unit.TOAN_KLH ? driver.unit : null),
         };
       })
       .filter((item) => {
@@ -411,15 +391,7 @@ export class UsersService {
         }
         if (filter.complex || filter.complexCode) {
           const reqComp = (filter.complex || filter.complexCode || '').trim().toUpperCase();
-          if (reqComp !== 'ALL') {
-            const itemComp = item.complex || this.resolveDriverComplexCode(item);
-            const isMatch =
-              itemComp === reqComp ||
-              (reqComp === 'KOUN_MOM' && itemComp === 'KOUN_MOM') ||
-              (reqComp === 'SNOUL' && itemComp === 'SNOUL') ||
-              (reqComp === 'NAM_LAO' && itemComp === 'NAM_LAO');
-            if (!isMatch) return false;
-          }
+          if (reqComp !== 'ALL' && item.complex?.trim().toUpperCase() !== reqComp) return false;
         }
         if (filter.unit && item.unit !== filter.unit) return false;
         if (filter.managementUnitId && item.managementAssignment?.managementUnitId !== filter.managementUnitId) return false;
@@ -1148,6 +1120,9 @@ export class UsersService {
   }
 
   async update(id: number, dto: UpdateUserDto) {
+    const realmUser = await this.prisma.user.findUnique({ where: { id }, select: { application: true, role: true } });
+    if (realmUser?.application === 'UNIT_DISPATCH') throw new ForbiddenException('Quản trị tài khoản này tại phần mềm Điều phối.');
+    if (dto.role === Role.DRIVER || realmUser?.role === Role.DRIVER && Object.keys(dto).some(key => !['password', 'isActive'].includes(key))) throw new ForbiddenException('Tài khoản tài xế chỉ được đổi mật khẩu hoặc trạng thái; không chuyển vai trò hay hồ sơ đã liên kết.');
     const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) {
       throw new NotFoundException(`Không tìm thấy người dùng #${id}`);
@@ -1189,6 +1164,9 @@ export class UsersService {
   }
 
   async remove(id: number) {
+    const realmUser = await this.prisma.user.findUnique({ where: { id }, select: { application: true, role: true } });
+    if (realmUser?.application === 'UNIT_DISPATCH') throw new ForbiddenException('Quản trị tài khoản này tại phần mềm Điều phối.');
+    if (realmUser?.role === Role.DRIVER) throw new ForbiddenException('Tài xế được quản lý tại phần mềm Điều xe.');
     const user = await this.findOne(id);
     if (user.username === 'admin') {
       throw new BadRequestException('Không thể vô hiệu hóa hoặc xóa tài khoản Quản trị viên hệ thống (Admin).');

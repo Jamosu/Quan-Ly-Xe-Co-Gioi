@@ -1,3 +1,5 @@
+import { SelectText } from '../../components/common/SelectText';
+import { ResponsiveTable } from '../../components/data-display/ResponsiveTable';
 import React, { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
@@ -1078,10 +1080,10 @@ export const InternalTransportPage: React.FC = () => {
       align: 'center',
       render: (row) => (
         <AuditUserPopover
-          createdDate={row.executionDate || row.departureTime || '14-03-2026'}
-          createdUser="admin"
-          updatedDate={row.completedAt || row.executionDate || '14-03-2026'}
-          updatedUser="admin"
+          createdDate={row.executionDate || row.departureTime || '—'}
+          createdUser="—"
+          updatedDate={row.completedAt || row.executionDate || '—'}
+          updatedUser="—"
           title={`Lệnh vận chuyển: ${row.code}`}
         />
       ),
@@ -1324,10 +1326,10 @@ export const InternalTransportPage: React.FC = () => {
       align: 'center',
       render: (row) => (
         <AuditUserPopover
-          createdDate={row.executionDate || row.departureTime || '14-03-2026'}
-          createdUser="admin"
-          updatedDate={row.completedAt || row.executionDate || '14-03-2026'}
-          updatedUser="admin"
+          createdDate={row.executionDate || row.departureTime || '—'}
+          createdUser="—"
+          updatedDate={row.completedAt || row.executionDate || '—'}
+          updatedUser="—"
           title={`Biên bản giao hàng: ${row.code}`}
         />
       ),
@@ -1544,7 +1546,45 @@ export const InternalTransportPage: React.FC = () => {
 
       {/* 4. KPI Summary Cards 8 nhóm chuẩn hóa 4x2 */}
       <KPIGrid cols={4}>
-        {/* Hàng 1: Toàn bộ | Lệnh trễ phân công | Đôn đốc | Kế hoạch tuần tới */}
+        {/* Hàng 1: Chờ duyệt phân công | Đã phân công | Đang vận hành | Nghiệm thu */}
+        <StatCard
+          label="Chờ duyệt chuyến & gán xe/tài"
+          value={statusCounts.CHUA_PHAN_CONG}
+          icon={<Clock className="h-5 w-5 text-amber-600" />}
+          pillText="Chờ duyệt phân công"
+          pillVariant="warning"
+          onClick={() => setStatusFilter(statusFilter === 'CHUA_PHAN_CONG' ? 'ALL' : 'CHUA_PHAN_CONG')}
+          className={statusFilter === 'CHUA_PHAN_CONG' ? 'ring-2 ring-amber-500/30 border-amber-500' : ''}
+        />
+        <StatCard
+          label="Đã điều xe & phân công lái xe"
+          value={statusCounts.DA_GIAO_VIEC}
+          icon={<Send className="h-5 w-5 text-indigo-600" />}
+          pillText="Đã phân công"
+          pillVariant="neutral"
+          onClick={() => setStatusFilter(statusFilter === 'DA_GIAO_VIEC' ? 'ALL' : 'DA_GIAO_VIEC')}
+          className={statusFilter === 'DA_GIAO_VIEC' ? 'ring-2 ring-indigo-500/30 border-indigo-500' : ''}
+        />
+        <StatCard
+          label="Xe đang vận chuyển trên lộ trình"
+          value={statusCounts.DANG_LAM_VIEC}
+          icon={<Activity className="h-5 w-5 text-emerald-600" />}
+          pillText="Đang vận hành"
+          pillVariant="success"
+          onClick={() => setStatusFilter(statusFilter === 'DANG_LAM_VIEC' ? 'ALL' : 'DANG_LAM_VIEC')}
+          className={statusFilter === 'DANG_LAM_VIEC' ? 'ring-2 ring-emerald-500/30 border-emerald-500' : ''}
+        />
+        <StatCard
+          label="Đã giao hàng & nghiệm thu"
+          value={statusCounts.COMPLETED}
+          icon={<CheckCircle2 className="h-5 w-5 text-teal-600" />}
+          pillText="Nghiệm thu"
+          pillVariant="success"
+          onClick={() => setStatusFilter(statusFilter === 'COMPLETED' ? 'ALL' : 'COMPLETED')}
+          className={statusFilter === 'COMPLETED' ? 'ring-2 ring-teal-500/30 border-teal-500' : ''}
+        />
+
+        {/* Hàng 2: Toàn bộ | Lệnh trễ phân công | Đôn đốc | Kế hoạch tuần tới */}
         <StatCard
           label={selectedDate === 'ALL' ? 'Tổng chuyến vận tải' : `Tổng chuyến (${selectedDate})`}
           value={statusCounts.ALL}
@@ -1591,44 +1631,6 @@ export const InternalTransportPage: React.FC = () => {
           }}
           className={statusFilter === 'FUTURE_UNASSIGNED' ? 'ring-2 ring-purple-500/30 border-purple-500' : ''}
         />
-
-        {/* Hàng 2: Chờ duyệt phân công | Đã phân công | Đang vận hành | Nghiệm thu */}
-        <StatCard
-          label="Chờ duyệt chuyến & gán xe/tài"
-          value={statusCounts.CHUA_PHAN_CONG}
-          icon={<Clock className="h-5 w-5 text-amber-600" />}
-          pillText="Chờ duyệt phân công"
-          pillVariant="warning"
-          onClick={() => setStatusFilter(statusFilter === 'CHUA_PHAN_CONG' ? 'ALL' : 'CHUA_PHAN_CONG')}
-          className={statusFilter === 'CHUA_PHAN_CONG' ? 'ring-2 ring-amber-500/30 border-amber-500' : ''}
-        />
-        <StatCard
-          label="Đã điều xe & phân công lái xe"
-          value={statusCounts.DA_GIAO_VIEC}
-          icon={<Send className="h-5 w-5 text-indigo-600" />}
-          pillText="Đã phân công"
-          pillVariant="neutral"
-          onClick={() => setStatusFilter(statusFilter === 'DA_GIAO_VIEC' ? 'ALL' : 'DA_GIAO_VIEC')}
-          className={statusFilter === 'DA_GIAO_VIEC' ? 'ring-2 ring-indigo-500/30 border-indigo-500' : ''}
-        />
-        <StatCard
-          label="Xe đang vận chuyển trên lộ trình"
-          value={statusCounts.DANG_LAM_VIEC}
-          icon={<Activity className="h-5 w-5 text-emerald-600" />}
-          pillText="Đang vận hành"
-          pillVariant="success"
-          onClick={() => setStatusFilter(statusFilter === 'DANG_LAM_VIEC' ? 'ALL' : 'DANG_LAM_VIEC')}
-          className={statusFilter === 'DANG_LAM_VIEC' ? 'ring-2 ring-emerald-500/30 border-emerald-500' : ''}
-        />
-        <StatCard
-          label="Đã giao hàng & nghiệm thu"
-          value={statusCounts.COMPLETED}
-          icon={<CheckCircle2 className="h-5 w-5 text-teal-600" />}
-          pillText="Nghiệm thu"
-          pillVariant="success"
-          onClick={() => setStatusFilter(statusFilter === 'COMPLETED' ? 'ALL' : 'COMPLETED')}
-          className={statusFilter === 'COMPLETED' ? 'ring-2 ring-teal-500/30 border-teal-500' : ''}
-        />
       </KPIGrid>
 
       {/* Filter Bar theo chuẩn Enterprise (Hình 2: Grid trường có tiêu đề + Hàng nút thao tác) */}
@@ -1667,9 +1669,9 @@ export const InternalTransportPage: React.FC = () => {
               Loại hàng vận chuyển
             </label>
             <div className="relative">
-              <select
+              <SelectText
                 value={selectedCargo}
-                onChange={(e) => setSelectedCargo(e.target.value)}
+                onChange={value => setSelectedCargo(value)}
                 className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 px-3 text-xs font-semibold text-slate-800 focus:bg-white focus:border-primary focus:outline-none transition-colors cursor-pointer truncate shadow-2xs"
               >
                 <option value="ALL">Tất cả loại hàng ({availableCargoTypes.length})</option>
@@ -1678,7 +1680,7 @@ export const InternalTransportPage: React.FC = () => {
                     {c}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -1688,9 +1690,9 @@ export const InternalTransportPage: React.FC = () => {
               Phương tiện / Xe chở hàng
             </label>
             <div className="relative">
-              <select
+              <SelectText
                 value={selectedVehicle}
-                onChange={(e) => setSelectedVehicle(e.target.value)}
+                onChange={value => setSelectedVehicle(value)}
                 className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 px-3 text-xs font-semibold text-slate-800 focus:bg-white focus:border-primary focus:outline-none transition-colors cursor-pointer truncate shadow-2xs"
               >
                 <option value="ALL">Tất cả xe ({availableVehicles.length})</option>
@@ -1699,7 +1701,7 @@ export const InternalTransportPage: React.FC = () => {
                     {v.label}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -1709,9 +1711,9 @@ export const InternalTransportPage: React.FC = () => {
               Tài xế / Lái xe
             </label>
             <div className="relative">
-              <select
+              <SelectText
                 value={selectedDriver}
-                onChange={(e) => setSelectedDriver(e.target.value)}
+                onChange={value => setSelectedDriver(value)}
                 className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 px-3 text-xs font-semibold text-slate-800 focus:bg-white focus:border-primary focus:outline-none transition-colors cursor-pointer truncate shadow-2xs"
               >
                 <option value="ALL">Tất cả tài xế ({availableDrivers.length})</option>
@@ -1720,7 +1722,7 @@ export const InternalTransportPage: React.FC = () => {
                     {d}
                   </option>
                 ))}
-              </select>
+              </SelectText>
             </div>
           </div>
 
@@ -1730,10 +1732,10 @@ export const InternalTransportPage: React.FC = () => {
               Tuần kế hoạch (từ → đến)
             </label>
             <div className="flex items-center gap-1">
-              <select
+              <SelectText
                 value={weekFrom}
-                onChange={(e) => {
-                  const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
+                onChange={value => {
+                  const val = value === 'ALL' ? 'ALL' : Number(value);
                   if (val === 'ALL') {
                     setWeekFrom('ALL');
                     setWeekTo('ALL');
@@ -1753,12 +1755,12 @@ export const InternalTransportPage: React.FC = () => {
                     {w.label}
                   </option>
                 ))}
-              </select>
+              </SelectText>
               <span className="text-slate-400 text-xs font-bold shrink-0">→</span>
-              <select
+              <SelectText
                 value={weekTo}
-                onChange={(e) => {
-                  const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
+                onChange={value => {
+                  const val = value === 'ALL' ? 'ALL' : Number(value);
                   if (val === 'ALL') {
                     setWeekFrom('ALL');
                     setWeekTo('ALL');
@@ -1780,7 +1782,7 @@ export const InternalTransportPage: React.FC = () => {
                       {w.label}
                     </option>
                   ))}
-              </select>
+              </SelectText>
             </div>
           </div>
         </div>
@@ -1906,9 +1908,9 @@ export const InternalTransportPage: React.FC = () => {
         {(view === 'table' || view === 'scheduler') && (
           <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-1.5 shadow-xs">
             <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Lọc trạng thái:</span>
-            <select
+            <SelectText
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={value => setStatusFilter(value)}
               className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-900 focus:border-primary focus:outline-none cursor-pointer"
             >
               <option value="ALL">Toàn bộ trạng thái ({statusCounts.ALL})</option>
@@ -1919,7 +1921,7 @@ export const InternalTransportPage: React.FC = () => {
               <option value="DA_GIAO_VIEC">Đã phân công ({statusCounts.DA_GIAO_VIEC})</option>
               <option value="DANG_LAM_VIEC">Đang vận hành ({statusCounts.DANG_LAM_VIEC})</option>
               <option value="COMPLETED">Nghiệm thu ({statusCounts.COMPLETED})</option>
-            </select>
+            </SelectText>
           </div>
         )}
       </div>
@@ -2112,7 +2114,7 @@ export const InternalTransportPage: React.FC = () => {
               </h4>
 
               <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full text-left text-xs">
+                <ResponsiveTable className="w-full text-left text-xs">
                   <thead className="bg-slate-100 border-b border-slate-200 text-slate-700 font-bold">
                     <tr>
                       <th className="p-2.5 w-12 text-center">STT</th>
@@ -2158,7 +2160,7 @@ export const InternalTransportPage: React.FC = () => {
                       </tr>
                     )}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
             </div>
 
@@ -2264,7 +2266,7 @@ export const InternalTransportPage: React.FC = () => {
 
               <label>
                 <span className="mb-1 block font-bold text-slate-700">Khung giờ xuất phát</span>
-                <select
+                <SelectText
                   name="timeSlot"
                   defaultValue="07:00"
                   className="w-full rounded-xl border border-slate-200 bg-white p-2 text-xs font-bold text-blue-800 focus:border-primary focus:outline-none"
@@ -2274,7 +2276,7 @@ export const InternalTransportPage: React.FC = () => {
                       Khung giờ: {slot}
                     </option>
                   ))}
-                </select>
+                </SelectText>
               </label>
 
               <fieldset className="sm:col-span-2">
@@ -2295,7 +2297,7 @@ export const InternalTransportPage: React.FC = () => {
 
               <label>
                 <span className="mb-1 block font-bold text-slate-700">Trạng thái hàng hóa</span>
-                <select
+                <SelectText
                   name="cargoHandlingStatus"
                   defaultValue="Đã lên hàng"
                   className="w-full rounded-xl border border-slate-200 bg-white p-2 text-xs font-semibold focus:border-primary focus:outline-none"
@@ -2305,7 +2307,7 @@ export const InternalTransportPage: React.FC = () => {
                   <option value="Chờ bốc xếp">Chờ bốc xếp</option>
                   <option value="Đang dỡ hàng">Đang dỡ hàng</option>
                   <option value="Đã hạ cont">Đã hạ cont</option>
-                </select>
+                </SelectText>
               </label>
 
               <label className="sm:col-span-2">
