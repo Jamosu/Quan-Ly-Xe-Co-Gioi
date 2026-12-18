@@ -1,0 +1,13 @@
+# Ignore rules for frontend/Dockerfile (build context = repository root).
+# Allowlist: send only the frontend app and the shared backend source.
+*
+!frontend/
+!backend/src/
+
+frontend/node_modules
+frontend/dist
+frontend/coverage
+frontend/.env
+frontend/.env.*
+**/*.log
+backend/src/**/*.spec.ts

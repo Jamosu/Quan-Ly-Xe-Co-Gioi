@@ -1,4 +1,4 @@
-# THACO AGRI Fleet - production deployment: MySQL 8 + backend API + frontend web.
+# THACO AGRI Fleet - production deployment: MariaDB 10.11 + backend API + frontend web.
 #
 # Setup on the server (see .env.example for the root .env):
 #   cp .env.example .env          # fill MYSQL_* and ports
@@ -13,8 +13,13 @@
 name: qlxcg
 
 services:
+  # MariaDB 10.11 matches the team's working database (dump server 10.11.16).
+  # MySQL 8 rejects several migrations (CHECK constraints on FK-cascade columns).
+  # lower-case-table-names=1: that database ran on Windows, so dumps carry
+  # lower-cased names (e.g. fleetpermissiongroup) while Prisma expects
+  # FleetPermissionGroup; must be set before the first start of the volume.
   mysql:
-    image: mysql:8.0
+    image: mariadb:10.11
     environment:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-thaco_agri_qlxcg}
       MYSQL_USER: ${MYSQL_USER:-qlxcg}
@@ -25,10 +30,11 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --max-allowed-packet=256M
+      - --lower-case-table-names=1
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -58,7 +64,9 @@ services:
 
   frontend:
     build:
-      context: ./frontend
+      # Repo root: the frontend imports shared code from backend/src
+      context: .
+      dockerfile: frontend/Dockerfile
       args:
         VITE_API_URL: /api
     image: qlxcg-frontend:latest
