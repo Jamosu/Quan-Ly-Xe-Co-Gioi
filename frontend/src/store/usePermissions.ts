@@ -4,7 +4,7 @@ import { apiClient } from "../api/client";
 import { useAppStore } from "./useAppStore";
 import { operationalReportCodes } from "../../../backend/src/fleet-operations/operational-report-codes";
 import { canPauseFleetAsset, isFleetAdmin, isFleetKmzAdmin, receivesDailyWorkNotices } from "../../../backend/src/permissions/permission-catalog";
-import { GPS_KMZ_UPLOAD, ADMIN_GPS_MENUS, isGpsKmzUploadGroup, isMechanicalRoleDelegator, MECHANICAL_PERSONNEL_ROLES, REPAIR_STAFF_GROUP, REPAIR_STAFF_ACTIONS, REPAIR_TRACKING_PATH, PermissionAction, allowsVehicleRequestAction, usesFixedUnitScope } from "../../../backend/src/permissions/permission-catalog";
+import { IT_GROUP, IT_GROUP_ACTIONS, GPS_KMZ_UPLOAD, ADMIN_GPS_MENUS, isGpsKmzUploadGroup, isMechanicalRoleDelegator, MECHANICAL_PERSONNEL_ROLES, REPAIR_STAFF_GROUP, REPAIR_STAFF_ACTIONS, REPAIR_TRACKING_PATH, PermissionAction, allowsVehicleRequestAction, usesFixedUnitScope } from "../../../backend/src/permissions/permission-catalog";
 
 export const MECHANICAL_PERSONNEL_PATH = '/danh-muc/co-cau-don-vi?tab=managers';
 export const WORK_BATCH_ACCESS = {
@@ -92,6 +92,7 @@ export function canUseScreen(screen: string, action = "view") {
   if (userId !== String(useAppStore.getState().currentUser?.id) || !access)
     return !useAppStore.getState().currentUser?.permissionGroupId;
   if (!access.groupId) return current?.application !== 'FLEET';
+  if (access.groupCode === IT_GROUP && !IT_GROUP_ACTIONS[screen]?.includes(action as PermissionAction)) return false;
   if (screen === 'vehicleRequests' && !allowsVehicleRequestAction(access.groupCode, action)) return false;
   if (access.groupCode === REPAIR_STAFF_GROUP && !REPAIR_STAFF_ACTIONS[screen]?.includes(action as PermissionAction)) return false;
   if (['A04','A05'].includes(access.groupCode || '') && ['fleet', 'rental'].includes(screen) && !['view','status'].includes(action)) return false;

@@ -8,7 +8,7 @@
 
 ## A06 và dữ liệu Phân xe
 
-A06 được xem dữ liệu phân bổ, thông báo giao nhận, lịch sử và nhu cầu theo quyền menu và phạm vi KLH đã cấp. Phân xe dùng danh mục loại xe và nơi tập kết thuộc KLH được cấp. Các thao tác ghi vẫn chịu giới hạn của API dành cho A06.
+A06 được xem dữ liệu phân bổ, thông báo giao nhận, lịch sử và nhu cầu theo quyền menu và phạm vi KLH đã cấp. Phân xe dùng danh mục loại xe và nơi tập kết thuộc KLH được cấp. Với A06 thông thường, giao diện đối chiếu quyền đã lưu với IT_GROUP_ACTIONS để loại thao tác bị API chặn, kể cả khi dữ liệu cũ còn quyền ghi. Không sửa quyền đã lưu hay thay đổi quyền Admin.
 
 ## 19/12/2026 — Chọn quyền theo menu và ẩn hai mục GPS
 

@@ -48,6 +48,18 @@ it('requires an explicit UC21 grant and does not inherit legacy ungrouped access
   usePermissions.setState({ access: { ...usePermissions.getState().access!, groupId: null, permissions: null } });
   expect(canUsePath('/giai-trinh-ngoai-le')).toBe(false);
 });
+it('restricts A06 legacy grants to the same reads as the API', () => {
+  setup();
+  usePermissions.setState({ access: { ...usePermissions.getState().access!, groupCode: 'A06', permissions: {
+    allocation: ['view', 'create', 'approve'], fleet: ['view', 'edit'], meterChanges: ['view'],
+  } } });
+  expect(canUseScreen('allocation')).toBe(true);
+  expect(canUseScreen('allocation', 'create')).toBe(false);
+  expect(canUseScreen('allocation', 'approve')).toBe(false);
+  expect(canUseScreen('fleet', 'edit')).toBe(false);
+  expect(canUseScreen('meterChanges')).toBe(false);
+  expect(canUseScreen('rental')).toBe(false);
+});
 it('keeps A04 fleet and rental profiles read-only even with a legacy edit grant', () => {
   setup();
   usePermissions.setState({ access: { ...usePermissions.getState().access!, groupCode: 'A04', permissions: { fleet: ['view', 'edit'], rental: ['view', 'edit'] } } });
