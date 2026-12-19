@@ -3,7 +3,7 @@ import { adminAccounts } from './adminAccounts';
 import { SelectText } from '../../components/common/SelectText';
 import { ManagementUnitTree } from '../../components/permissions/ManagementUnitTree';
 import { ComplexScopePicker } from '../../components/permissions/ComplexScopePicker';
-import { canAssignFleetGroup, IT_GROUP, REPAIR_STAFF_GROUP, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
+import { canDeleteFleetAccount, canAssignFleetGroup, IT_GROUP, REPAIR_STAFF_GROUP, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Clock3, KeyRound, Plus, Power, Users } from 'lucide-react';
@@ -167,6 +167,15 @@ export function UsersManagementPage() {
     } catch (err: any) { setModalError(String(err?.response?.data?.message || 'Không tạo được tài khoản.')); }
     finally { setSaving(false); }
   };
+  const canRemove = (row: Account) => canDeleteFleetAccount(current) && String(current?.id) !== String(row.id)
+    && row.role !== 'SUPER_ADMIN' && row.username !== 'admin' && !row.code?.startsWith('QLTH-') && !isPendingSsoRequest(row);
+  const removeAccount = async (row: Account) => {
+    if (saving || !canRemove(row) || !window.confirm(`Xóa tài khoản ${row.fullName} (${row.username})?\nTài khoản sẽ bị khóa và ẩn khỏi danh sách. Hồ sơ nhân viên và lịch sử nghiệp vụ vẫn được giữ lại.`)) return;
+    setSaving(true); setError('');
+    try { await apiClient.delete('/users/' + row.id); await load(); }
+    catch { setError('Không thể xóa tài khoản. Hãy tải lại danh sách và kiểm tra quyền.'); }
+    finally { setSaving(false); }
+  };
   const toggle = async (row: Account) => {
     if (!allowed('status') || !window.confirm(`${row.isActive ? 'Ngưng hoạt động' : 'Kích hoạt lại'} tài khoản ${row.username}?`)) return;
     setSaving(true); setError('');
@@ -191,7 +200,8 @@ export function UsersManagementPage() {
     { key: 'group', title: 'Nhóm quyền', render: groupLabel },
     { key: 'status', title: 'Trạng thái', align: 'center', width: '125px', render: row => <span className={`rounded-full px-3 py-1 text-xs font-semibold ${row.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{row.isActive ? 'Hoạt động' : 'Ngưng hoạt động'}</span> },
     { key: 'user', title: 'User', align: 'center', width: '70px', render: row => <AuditUserPopover createdDate={row.createdAt || 'Chưa ghi nhận'} createdUser="Chưa ghi nhận" updatedDate="Chưa ghi nhận" updatedUser="Chưa ghi nhận" title={`Thông tin tài khoản ${row.username}`} /> },
-    { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: row => <div className="flex justify-center gap-2"><TableRowActions onView={() => open(row)} viewTitle="Xem tài khoản" onEdit={canAssign && row.role !== 'DRIVER' && row.role !== 'SUPER_ADMIN' && (!!row.permissionGroup || row.role === 'FARM_MANAGER') ? () => openScope(row) : undefined} editTitle="Cập nhật nhóm quyền và phạm vi đơn vị" />{!isCatalogAdmin(row) && allowed('status') && <button type="button" disabled={saving} title={row.isActive ? 'Ngưng hoạt động tài khoản' : 'Kích hoạt tài khoản'} onClick={event => { event.stopPropagation(); void toggle(row); }} className="text-amber-600"><Power size={16} /></button>}</div> },
+    { key: 'actions', title: 'Tác vụ', align: 'center', width: '140px', render: row => <div className="flex justify-center gap-2"><TableRowActions
+        onDelete={canRemove(row) ? () => void removeAccount(row) : undefined} deleteTitle="Xóa tài khoản" disabledDelete={saving} onView={() => open(row)} viewTitle="Xem tài khoản" onEdit={canAssign && row.role !== 'DRIVER' && row.role !== 'SUPER_ADMIN' && (!!row.permissionGroup || row.role === 'FARM_MANAGER') ? () => openScope(row) : undefined} editTitle="Cập nhật nhóm quyền và phạm vi đơn vị" />{!isCatalogAdmin(row) && allowed('status') && <button type="button" disabled={saving} title={row.isActive ? 'Ngưng hoạt động tài khoản' : 'Kích hoạt tài khoản'} onClick={event => { event.stopPropagation(); void toggle(row); }} className="text-amber-600"><Power size={16} /></button>}</div> },
   ];
   const input = 'mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm';
   const pending = items.filter(isPendingSsoRequest);
@@ -253,7 +263,7 @@ export function UsersManagementPage() {
         : !error && <div role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
           {loading ? 'Đang tải yêu cầu…' : 'Không có yêu cầu cấp tài khoản nào đang chờ duyệt.'}
         </div>
-    ) : <DataTable columns={columns} data={scopedItems} rowFilter={matchesGroup} isLoading={loading} showExport={false} useGlobalFilters={false} minWidth={0} onRowClick={open} searchPlaceholder="Tìm tài khoản, họ tên, email, mã nhân viên..." catalogFields={[
+    ) : <DataTable columns={columns} data={scopedItems} rowFilter={matchesGroup} isLoading={loading} showExport={false} useGlobalFilters={false} minWidth={0} rowClassName={() => 'select-text'} searchPlaceholder="Tìm tài khoản, họ tên, email, mã nhân viên..." catalogFields={[
       { key: 'username', label: 'Tên đăng nhập', text: true }, { key: 'fullName', label: 'Họ và tên', text: true },
       { key: 'employeeCode', label: 'Mã nhân viên', text: true }, { key: 'email', label: 'Email', text: true },
       { key: 'group', label: 'Nhóm quyền', value: groupLabel },

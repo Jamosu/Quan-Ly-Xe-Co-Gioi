@@ -2,8 +2,13 @@ export const ARCHIVED_SAMPLE_EMPLOYEE_STATUS = 'LUU_TRU_MAU';
 export const ARCHIVED_SAMPLE_UNIT_PREFIX = '[LƯU TRỮ MẪU] ';
 export const ARCHIVED_SAMPLE_ACCOUNT_PREFIX = '[LƯU TRỮ TÀI KHOẢN MẪU]';
 
+export const DELETED_ACCOUNT_PREFIX = '[ĐÃ XÓA TÀI KHOẢN]';
 export const visibleAccount = { OR: [
-  { isActive: true }, { notes: null }, { NOT: { notes: { startsWith: ARCHIVED_SAMPLE_ACCOUNT_PREFIX } } },
+  { notes: null },
+  { AND: [
+    { NOT: { notes: { startsWith: DELETED_ACCOUNT_PREFIX } } },
+    { OR: [{ isActive: true }, { NOT: { notes: { startsWith: ARCHIVED_SAMPLE_ACCOUNT_PREFIX } } }] },
+  ] },
 ] };
 
 export function hasExplicitSampleLabel(value?: string | null): boolean {

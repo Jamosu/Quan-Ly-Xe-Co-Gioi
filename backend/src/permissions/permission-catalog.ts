@@ -66,6 +66,9 @@ export const adminOnlyGrant = (key: string, action: string) =>
   || key === 'menuAdminUsers' && ['create', 'assign'].includes(action)
   || key === 'menuCatalogUnits' && action === 'assign';
 
+export const canDeleteFleetAccount = (actor?: { application?: string; role?: string; username?: string; code?: string } | null) =>
+  isFleetAdmin(actor) && actor?.username === 'admin';
+
 export const isFleetKmzAdmin = isFleetAdmin;
 
 export function canPauseFleetAsset(actor: Parameters<typeof isFleetAdmin>[0], groupCode?: string) {

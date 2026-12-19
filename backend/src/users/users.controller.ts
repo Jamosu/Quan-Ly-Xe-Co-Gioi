@@ -129,8 +129,8 @@ export class UsersController {
   @CatalogWrite('delete')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.SUPER_ADMIN)
-  @ApiOperation({ summary: 'Vô hiệu hóa tài khoản' })
-  async remove(@Param('id', ParseIntPipe) id: number) {
-    return this.usersService.remove(id);
+  @ApiOperation({ summary: 'Xóa mềm tài khoản Fleet' })
+  async remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: OperationalActor & { username: string; code: string }) {
+    return this.usersService.remove(id, actor);
   }
 }

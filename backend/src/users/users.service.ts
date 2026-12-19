@@ -25,7 +25,9 @@ import { AlertsService } from '../alerts/alerts.service';
 import { REPAIR_STAFF_GROUP } from '../permissions/permission-catalog';
 import { accountEmployee, accountEmployeeFields } from '../common/utils/account-employee';
 import { employeeIsDriver } from '../common/utils/unit-personnel';
-import { ARCHIVED_SAMPLE_ACCOUNT_PREFIX, visibleAccount } from '../common/utils/organization-sample-archive';
+import { canDeleteFleetAccount } from '../permissions/permission-catalog';
+import { isPendingSsoRequest } from '../permissions/sso-access-request';
+import { ARCHIVED_SAMPLE_ACCOUNT_PREFIX, DELETED_ACCOUNT_PREFIX, visibleAccount } from '../common/utils/organization-sample-archive';
 
 @Injectable()
 export class UsersService {
@@ -1135,6 +1137,7 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException(`Không tìm thấy người dùng #${id}`);
     }
+    if (user.notes?.startsWith(DELETED_ACCOUNT_PREFIX)) throw new NotFoundException('Tài khoản đã bị xóa.');
     if (dto.isActive === true && user.notes?.startsWith(ARCHIVED_SAMPLE_ACCOUNT_PREFIX)) {
       throw new ConflictException('Tài khoản mẫu đã lưu trữ. Hãy cấp tài khoản theo hồ sơ nhân viên.');
     }
@@ -1158,7 +1161,7 @@ export class UsersService {
     }
 
     return this.prisma.user.update({
-      where: { id },
+      where: { id, AND: [visibleAccount] },
       data,
       select: {
         id: true,
@@ -1174,17 +1177,28 @@ export class UsersService {
     });
   }
 
-  async remove(id: number) {
-    const realmUser = await this.prisma.user.findUnique({ where: { id }, select: { application: true, role: true } });
-    if (realmUser?.application === 'UNIT_DISPATCH') throw new ForbiddenException('Quản trị tài khoản này tại phần mềm Điều phối.');
-    if (realmUser?.role === Role.DRIVER) throw new ForbiddenException('Tài xế được quản lý tại phần mềm Điều xe.');
-    const user = await this.findOne(id);
-    if (user.username === 'admin') {
-      throw new BadRequestException('Không thể vô hiệu hóa hoặc xóa tài khoản Quản trị viên hệ thống (Admin).');
-    }
-    return this.prisma.user.update({
-      where: { id },
-      data: { isActive: false },
+  async remove(id: number, actor: OperationalActor & { username: string; code: string }) {
+    if (!canDeleteFleetAccount(actor) || actor.id === id)
+      throw new ForbiddenException('Chỉ tài khoản admin được xóa tài khoản khác.');
+    return this.prisma.$transaction(async tx => {
+      const target = await tx.user.findFirst({
+        where: { id, application: 'FLEET', AND: [visibleAccount] },
+        select: { username: true, role: true, code: true, notes: true, updatedAt: true, isActive: true, permissionGroupId: true },
+      });
+      if (!target) throw new NotFoundException('Không tìm thấy tài khoản.');
+      if (target.role === Role.SUPER_ADMIN || target.username === 'admin' || target.code.startsWith('QLTH-') || isPendingSsoRequest(target))
+        throw new ForbiddenException('Không thể xóa tài khoản quản trị hoặc yêu cầu chờ duyệt.');
+      const result = await tx.user.update({
+        where: { id, updatedAt: target.updatedAt },
+        data: { isActive: false, permissionGroupId: null, notes: DELETED_ACCOUNT_PREFIX + (target.notes || '') },
+        select: { id: true, isActive: true },
+      });
+      await tx.operationalAuditLog.create({ data: {
+        actorId: actor.id, entityId: id, entityType: 'HTTP_REQUEST', action: 'ACCOUNT_DELETE',
+        oldValue: { username: target.username, isActive: target.isActive, permissionGroupId: target.permissionGroupId },
+        newValue: { isActive: false, permissionGroupId: null },
+      } });
+      return result;
     });
   }
 }

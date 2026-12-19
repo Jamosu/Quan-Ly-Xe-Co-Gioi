@@ -28,7 +28,7 @@ import { accountEmployee, accountEmployeeFields } from '../common/utils/account-
 import { DRIVER_GROUP, DRIVER_GROUP_ACTIONS, REPAIR_STAFF_GROUP, REPAIR_STAFF_ACTIONS } from './permission-catalog';
 import { assertPlannerUnit, employeeIsDriver } from '../common/utils/unit-personnel';
 import { headerViewScope } from '../common/utils/header-view-scope';
-import { visibleAccount } from '../common/utils/organization-sample-archive';
+import { DELETED_ACCOUNT_PREFIX, visibleAccount } from '../common/utils/organization-sample-archive';
 import { loadUnitRegionScope } from './unit-region-scope';
 import { isPendingSsoRequest, SSO_REJECTED_PREFIX, SSO_WORKSPACE_PREFIX, ssoRequestAlertKey } from './sso-access-request';
 import { isMechanicalRoleDelegator, MECHANICAL_PERSONNEL_ROLES, withMechanicalRolePermission, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, withGpsKmzPermission, withWorkLocationPermissions } from './permission-catalog';
@@ -284,6 +284,7 @@ export class PermissionGroupsService {
     ]);
     if (
       !user ||
+      user.notes?.startsWith(DELETED_ACCOUNT_PREFIX) ||
       user.application !== "FLEET" ||
       ![Role.FARM_MANAGER,Role.WORKSHOP_MANAGER,Role.DRIVER].includes(user.role as 'FARM_MANAGER'|'WORKSHOP_MANAGER'|'DRIVER')
     )

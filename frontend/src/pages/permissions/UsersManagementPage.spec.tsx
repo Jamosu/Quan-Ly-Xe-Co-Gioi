@@ -4,7 +4,7 @@ import { UsersManagementPage } from './UsersManagementPage';
 import { useAppStore } from '../../store/useAppStore';
 import { apiClient } from '../../api/client';
 import { chooseSelect, openSelect } from '../../test/selectText';
-vi.mock('../../api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 
 const planner = { id: 284, empCode: 'NV-284', fullName: 'Đặng Thành Đạt', complex: 'KOUN_MOM', email: 'plan@fleet.test', enterprise: 'Xí nghiệp Chuối DP1', team: 'Cơ giới DP1', businessUnit: '', softwareRole: 'A05', status: 'Đang làm việc' };
 const driver = { ...planner, id: 285, empCode: 'TX-285', fullName: 'Tài xế thử', email: 'driver@fleet.test', enterprise: '', team: '', businessUnit: 'Đơn vị tài xế', softwareRole: 'EMPLOYEE', isFleetDriver: true };
@@ -121,6 +121,32 @@ describe('Account creation permissions and real data', () => {
     vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups/accounts' ? accounts : url === '/permission-groups' ? groups : url === '/driver-management/units' ? units : [] } }));
     useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
   };
+  it('leaves account text selectable and opens details only from the eye button', async () => {
+    setupAccounts();
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    const name = await screen.findByText('a03.test');
+    fireEvent.click(name);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(within(name.closest('tr')!).getByTitle('Xem tài khoản'));
+    expect(screen.getByRole('dialog')).toBeVisible();
+  });
+  it.each(['admin', 'another-admin'])('restricts the confirmed delete action for %s', async username => {
+    setupAccounts();
+    useAppStore.setState({ currentUser: { id: 1, username, application: 'FLEET', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    const row = within((await screen.findByText('a03.test')).closest('tr')!);
+    if (username !== 'admin') {
+      expect(row.queryByTitle('Xóa tài khoản')).toBeNull();
+      return;
+    }
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      fireEvent.click(row.getByTitle('Xóa tài khoản'));
+      expect(apiClient.delete).not.toHaveBeenCalled();
+      fireEvent.click(row.getByTitle('Xóa tài khoản'));
+      await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith('/users/71'));
+    } finally { confirm.mockRestore(); }
+  });
   it('shows configured group tabs including empty groups and combines unit and email filters', async () => {
     setupAccounts(); render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
     await screen.findByText('a04.test');

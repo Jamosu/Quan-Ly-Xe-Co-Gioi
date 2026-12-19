@@ -2,6 +2,28 @@
 import { Role, Unit } from '@prisma/client';
 import { UsersService } from './users.service';
 
+describe('Fleet account deletion', () => {
+  const admin = { id: 1, username: 'admin', code: 'ADMIN-001', role: Role.SUPER_ADMIN, application: 'FLEET' as const, unit: 'TOAN_KLH' };
+  const target = { username: 'test', code: 'INPUT-2', role: Role.FARM_MANAGER, updatedAt: new Date(), notes: 'note', isActive: true };
+  const tx = { user: { findFirst: jest.fn(), update: jest.fn() }, operationalAuditLog: { create: jest.fn() } };
+  const service = new UsersService({ $transaction: (fn: (db: typeof tx) => unknown) => fn(tx) } as any, {} as any);
+  beforeEach(() => { jest.clearAllMocks(); tx.user.findFirst.mockResolvedValue(target); });
+  it('denies other admins, A06, foreign applications and self deletion', async () => {
+    for (const actor of [{ ...admin, username: 'other' }, { ...admin, role: Role.FARM_MANAGER },
+      { ...admin, application: 'UNIT_DISPATCH' as const }, { ...admin, id: 2 }])
+      await expect(service.remove(2, actor)).rejects.toThrow(ForbiddenException);
+    expect(tx.user.update).not.toHaveBeenCalled();
+  });
+  it('archives only the Fleet login and records the actor', async () => {
+    await service.remove(2, admin);
+    expect(tx.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: { isActive: false, permissionGroupId: null, notes: '[ĐÃ XÓA TÀI KHOẢN]note' },
+      select: { id: true, isActive: true },
+    }));
+    expect(tx.operationalAuditLog.create.mock.calls[0][0].data).toMatchObject({ actorId: 1, entityId: 2, action: 'ACCOUNT_DELETE' });
+  });
+});
+
 describe('UsersService driver profile access', () => {
   const prisma = {
     user: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn(), count: jest.fn().mockResolvedValue(1) },

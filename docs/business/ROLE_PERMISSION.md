@@ -14,6 +14,10 @@
 - Cấu hình GPS chỉ mở tab Cảnh báo và gọi GET /alerts/rules khi có gpsRuleCatalog.view.
 - Khi chưa cấu hình Tracksolid, lịch sử GPS trả providerUnavailable và các điểm đã lưu trong phạm vi xe, thiết bị và thời gian được phép. Vẫn áp dụng chính sách lưu trữ của từng máy chủ.
 
+## Xóa tài khoản Fleet
+
+Chỉ tài khoản đăng nhập admin của Fleet có vai trò SUPER_ADMIN được xóa mềm tài khoản nhân sự. Không xóa chính mình, tài khoản quản trị, yêu cầu chờ duyệt hoặc tài khoản Điều phối. Xóa khóa đăng nhập, bỏ nhóm và ẩn tài khoản khỏi danh sách, giữ hồ sơ nhân viên và lịch sử. Tên đăng nhập vẫn được giữ. Ngưng hoạt động dùng cho trường hợp cần kích hoạt lại. Bấm biểu tượng mắt để xem chi tiết, có thể chọn và sao chép nội dung dòng.
+
 ## Cấp quyền tài khoản
 
 Chỉ Admin Fleet toàn hệ thống được tạo tài khoản kèm quyền, xử lý yêu cầu Workspace, thay đổi nhóm quyền, cấp quyền cá nhân hoặc thay đổi phạm vi KLH và khu vực. A06 và các nhóm khác vẫn được xem theo phạm vi và quyền hiện có. Quyền cấp lại từng lưu trong nhóm hoặc quyền cá nhân không còn hiệu lực. Phân vai nhân viên trong danh mục không thay đổi nhóm quyền đăng nhập.
