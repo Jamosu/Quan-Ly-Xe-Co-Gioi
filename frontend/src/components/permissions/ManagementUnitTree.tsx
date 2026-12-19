@@ -9,12 +9,13 @@ type Props = {
   onChange: (ids: number[]) => void;
   selectableIds?: number[];
   multiple?: boolean;
+  allowWholeComplex?: boolean;
   disabled?: boolean;
   ariaLabel: string;
 };
 const key = (text: string) => text.normalize('NFC').toLocaleLowerCase('vi-VN');
 
-export function ManagementUnitTree({ units, value, onChange, selectableIds, multiple = true, disabled, ariaLabel }: Props) {
+export function ManagementUnitTree({ units, value, onChange, selectableIds, multiple = true, allowWholeComplex, disabled, ariaLabel }: Props) {
   const names = new Map(useScopeCatalog('COMPLEX')?.map(row => [row.code, row.name]));
   const [search, setSearch] = useState('');
   const [closedComplexes, setClosedComplexes] = useState(new Set<string>());
@@ -64,10 +65,21 @@ export function ManagementUnitTree({ units, value, onChange, selectableIds, mult
   return <div role="group" aria-label={ariaLabel} className="space-y-2">
     <input type="search" aria-label={`Tìm ${ariaLabel.toLowerCase()}`} placeholder="Tìm khu vực, đơn vị, mã cơ giới..." value={search} onChange={event => setSearch(event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
     <div className="max-h-64 space-y-3 overflow-auto rounded-xl border border-slate-200 bg-white p-2">
-      {[...new Set(units.map(unit => unit.complexCode))].map(complex => <div key={complex}>
-        <button type="button" aria-expanded={!!term || !closedComplexes.has(complex)} className="mb-1 flex w-full items-center gap-2 rounded-lg bg-emerald-50 px-2 py-2 text-left text-sm font-bold text-emerald-900" onClick={() => setClosedComplexes(previous => { const next = new Set(previous); if (next.has(complex)) next.delete(complex); else next.add(complex); return next; })}>{!term && closedComplexes.has(complex) ? <ChevronRight size={16} /> : <ChevronDown size={16} />}<Building2 size={17} />{names.get(complex) || complex}</button>
-        {(!!term || !closedComplexes.has(complex)) && <ul>{units.filter(unit => unit.complexCode === complex && displayParent(unit) == null).map(unit => renderUnit(unit))}</ul>}
-      </div>)}
+      {[...new Set(units.map(unit => unit.complexCode))].map(complex => {
+        // The API grants the whole complex when it has no explicit unit IDs.
+        const otherIds = value.filter(id => byId.get(id)?.complexCode !== complex);
+        const whole = otherIds.length === value.length;
+        return <div key={complex}>
+          <div className="mb-1 flex items-center gap-1 rounded-lg bg-emerald-50 p-1">
+            <button type="button" aria-expanded={!!term || !closedComplexes.has(complex)} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-2 text-left text-sm font-bold text-emerald-900" onClick={() => setClosedComplexes(previous => { const next = new Set(previous); if (next.has(complex)) next.delete(complex); else next.add(complex); return next; })}>{!term && closedComplexes.has(complex) ? <ChevronRight size={16} /> : <ChevronDown size={16} />}<Building2 size={17} />{names.get(complex) || complex}</button>
+            {allowWholeComplex && multiple && <button type="button" disabled={disabled}
+              aria-label={`Toàn KLH ${names.get(complex) || complex}`} aria-pressed={whole}
+              className="shrink-0 rounded-lg border border-emerald-700 bg-white px-2 py-2 text-xs font-semibold text-emerald-800 aria-pressed:bg-emerald-700 aria-pressed:text-white"
+              onClick={() => onChange(otherIds)}>{whole && '✓ '}Toàn KLH</button>}
+          </div>
+          {(!!term || !closedComplexes.has(complex)) && <ul>{units.filter(unit => unit.complexCode === complex && displayParent(unit) == null).map(unit => renderUnit(unit))}</ul>}
+        </div>;
+      })}
       {!matches.length && <p className="p-2 text-sm text-slate-500">Không có phạm vi phù hợp.</p>}
     </div>
     <p className="text-xs text-slate-500">Chọn khu vực sẽ gồm các Đơn vị/Xí nghiệp thuộc khu vực đó.</p>

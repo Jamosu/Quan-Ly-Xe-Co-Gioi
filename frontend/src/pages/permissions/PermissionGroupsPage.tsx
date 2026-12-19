@@ -449,7 +449,8 @@ export function PermissionGroupsPage() {
   const plannerCreate = groups.find(group => group.id === accountForm?.groupId)?.code === 'A05';
   const regionalCreate = groups.find(group => group.id === accountForm?.groupId)?.code === 'A04' && scopeLevel === 'REGION';
   const accountEmployee = selectedAccountEmployee?.id === accountForm?.employeeRecordId ? selectedAccountEmployee : null;
-  const createEnterpriseId = itCreate || repairCreate || regionalCreate || accountForm?.role === 'WORKSHOP_MANAGER' ? '' : accountForm?.enterpriseId ??
+  const showEnterprise = accountForm?.role !== 'WORKSHOP_MANAGER' && (createGroupCode === 'DRIVER' || usesFixedUnitScope(createGroupCode) && !regionalCreate);
+  const createEnterpriseId = !showEnterprise ? '' : accountForm?.enterpriseId ??
     (accountEmployee?.complex && accountForm?.complexes.includes(accountEmployee.complex) ? accountEmployeeEnterpriseId(accountEmployee, enterprises) : '');
   const fixedAssignedScope = usesFixedUnitScope(assignedGroupCode);
   const assignedComplex = enterprises.find(row => row.id === assignedEnterprise)?.complexCode;
@@ -1035,6 +1036,7 @@ export function PermissionGroupsPage() {
                 value={accountForm.groupId}
                 onChange={value => setAccountForm({
                     ...accountForm,
+                    enterpriseId: undefined,
                     groupId: Number(value),
                     complexes: groups.find(group => group.id === Number(value))?.code === REPAIR_STAFF_GROUP
                       ? (accountEmployee?.complex ? [accountEmployee.complex] : []) : accountForm.complexes,
@@ -1057,7 +1059,7 @@ export function PermissionGroupsPage() {
             </label>
             {itCreate ? <ComplexScopePicker options={complexes.map(([code, name]) => ({ code, name }))} value={accountForm.complexes} onChange={values => setAccountForm({ ...accountForm, complexes: values })} /> : <>
             {groups.find(group => group.id === accountForm.groupId)?.code === 'A04' && <label className="block text-sm">Cấp quản lý *<SelectText aria-label="Cấp quản lý tài khoản" className={input} value={scopeLevel} onChange={value => { setScopeLevel(value as 'UNIT' | 'REGION'); setAccountForm({ ...accountForm, enterpriseId: '', managementUnitIds: [] }); }}><option value="UNIT">Đơn vị / Xí nghiệp</option><option value="REGION">Toàn khu vực và các đơn vị trực thuộc</option></SelectText></label>}
-            {!regionalCreate && !repairCreate && <label className="block text-sm">Xí nghiệp của tài khoản (nếu có)<SelectText aria-label="Xí nghiệp tạo tài khoản" className={input} disabled={accountForm.role === 'WORKSHOP_MANAGER'} value={createEnterpriseId} onChange={value => setAccountForm({ ...accountForm, enterpriseId: value })}><option value="">Không gán xí nghiệp</option>{enterprises.filter(row => accountForm.complexes.includes(row.complexCode)).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</SelectText><span className="text-xs text-slate-500">Kế hoạch mới sử dụng đơn vị cơ giới được cấp.</span></label>}
+            {showEnterprise && <label className="block text-sm">Xí nghiệp của tài khoản (nếu có)<SelectText aria-label="Xí nghiệp tạo tài khoản" className={input} disabled={accountForm.role === 'WORKSHOP_MANAGER'} value={createEnterpriseId} onChange={value => setAccountForm({ ...accountForm, enterpriseId: value })}><option value="">Không gán xí nghiệp</option>{enterprises.filter(row => accountForm.complexes.includes(row.complexCode)).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</SelectText><span className="text-xs text-slate-500">Kế hoạch mới sử dụng đơn vị cơ giới được cấp.</span></label>}
             <fieldset>
               <legend className="text-sm font-semibold">KLH được cấp</legend>
               <div className="mt-2 flex gap-4">
@@ -1092,7 +1094,7 @@ export function PermissionGroupsPage() {
               <legend className="text-sm font-semibold">
                 {groups.find(group => group.id === accountForm.groupId)?.code === 'A05' ? 'Đơn vị cơ giới * (bắt buộc)' : createEnterpriseId ? 'Đơn vị cơ giới / Phạm vi xe được cấp' : 'Giới hạn đơn vị (bỏ trống để cấp toàn KLH đã chọn)'}
               </legend>
-              <ManagementUnitTree ariaLabel="Phạm vi xe tạo tài khoản" units={units.filter(unit => accountForm.complexes.includes(unit.complexCode))} selectableIds={units.filter(unit => groups.find(group => group.id === accountForm.groupId)?.code === 'A04' ? isRegionalManagementUnit(unit) === (scopeLevel === 'REGION') : groups.find(group => group.id === accountForm.groupId)?.code !== 'A05' || !isRegionalManagementUnit(unit)).map(unit => unit.id)} multiple={groups.find(group => group.id === accountForm.groupId)?.code !== 'A05'} disabled={accountForm.role === 'WORKSHOP_MANAGER'} value={accountForm.managementUnitIds} onChange={ids => setAccountForm({ ...accountForm, managementUnitIds: ids })} />
+              <ManagementUnitTree ariaLabel="Phạm vi xe tạo tài khoản" allowWholeComplex={!!createGroupCode && !usesFixedUnitScope(createGroupCode) && accountForm.role !== 'WORKSHOP_MANAGER'} units={units.filter(unit => accountForm.complexes.includes(unit.complexCode))} selectableIds={units.filter(unit => groups.find(group => group.id === accountForm.groupId)?.code === 'A04' ? isRegionalManagementUnit(unit) === (scopeLevel === 'REGION') : groups.find(group => group.id === accountForm.groupId)?.code !== 'A05' || !isRegionalManagementUnit(unit)).map(unit => unit.id)} multiple={groups.find(group => group.id === accountForm.groupId)?.code !== 'A05'} disabled={accountForm.role === 'WORKSHOP_MANAGER'} value={accountForm.managementUnitIds} onChange={ids => setAccountForm({ ...accountForm, managementUnitIds: ids })} />
             </fieldset>}
             </>}
             {modalError && (

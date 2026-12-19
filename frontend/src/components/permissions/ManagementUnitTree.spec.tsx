@@ -2,6 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { ManagementUnitTree } from './ManagementUnitTree';
 import { DriverManagementUnit } from '../../api/driverManagementApi';
+vi.mock('../../hooks/useScopeCatalog', () => ({ useScopeCatalog: () => [{ code: 'KOUN_MOM', name: 'Koun Mom' }] }));
+
 const units = [
   { id: 1, code: 'AREA', name: 'Khu vực DP', level: 'OWNER', complexCode: 'KOUN_MOM', managementRegion: { code: 'DP', name: 'DP' } },
   { id: 2, code: 'XN1', name: 'XN Chuối DP1'.normalize('NFD'), level: 'TEAM', complexCode: 'KOUN_MOM', parentId: 1 },
@@ -39,4 +41,13 @@ it('searches normalized names, keeps ancestors visible and enforces one explicit
   fireEvent.click(screen.getByRole('checkbox', { name: 'Cấp quyền XN2' }));
   expect(screen.getByRole('status')).toHaveTextContent('4');
   expect(screen.getByRole('checkbox', { name: 'Cấp quyền XN1' })).not.toBeChecked();
+});
+
+it('removes restrictions only for the chosen complex, even during search', () => {
+  const onChange = vi.fn();
+  const other = { ...units[0], id: 5, complexCode: 'SNOUL', code: 'SN' };
+  render(<ManagementUnitTree ariaLabel="Phạm vi" units={[...units, other]} allowWholeComplex value={[2, 4, 5]} onChange={onChange} />);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'XN1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Toàn KLH Koun Mom' }));
+  expect(onChange).toHaveBeenCalledWith([5]);
 });

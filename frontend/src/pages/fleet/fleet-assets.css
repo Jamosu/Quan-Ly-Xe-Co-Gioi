@@ -19,6 +19,8 @@
 }
 
 .fleet-assets-panel-heading {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -62,6 +64,22 @@
 
 .fleet-assets-overview-toggle {
   margin-inline-start: auto;
+}
+
+/* Extend the native toggle across the heading, keeping filter actions independent. */
+.fleet-assets-overview-toggle::after {
+  content: "";
+  position: absolute;
+  inset: -4px -10px;
+  cursor: pointer;
+}
+
+.fleet-assets-overview-toggle[aria-expanded="false"]::after {
+  bottom: -12px;
+}
+
+.fleet-assets-panel-heading .fleet-assets-clear {
+  z-index: 1;
 }
 
 .fleet-assets-overview-toggle:hover,
