@@ -74,7 +74,7 @@ export class FleetPermissionGuard implements CanActivate {
     if (group.code === IT_GROUP) {
       if (req.user.role !== 'FARM_MANAGER') throw new ForbiddenException('Vai trò A06 không hợp lệ.');
       const codes = await adminComplexes(this.db, req.user);
-      if (req.body?.complexCode && !codes?.includes(req.body.complexCode))
+      if ([req.body?.complexCode, req.body?.unit].some(code => code && !codes?.includes(code)))
         throw new ForbiddenException('Ngoài KLH được giao.');
     }
     const admin = administrationRequest(path, req.method, req.body || {});
@@ -159,6 +159,9 @@ export class FleetPermissionGuard implements CanActivate {
         || /^\/gps(\/|$)/.test(path) && (read || req.method === 'POST' && /^\/gps\/overlays\/?$/.test(path))
         || /^\/operational-locations(\/|$)/.test(path) && canView('menuCatalogUnits')
         || path.startsWith('/catalogs/unit-drivers/')
+        || read && path === '/unit-dispatch/sheet-import/report'
+        || /^\/dashboard\/dispatch-report\/exports(?:\/|$)/.test(path)
+        || read && path === '/catalogs/work' && canView('menuCatalogJobs')
         || path === '/fleet-drive/file' && req.body?.kind === 'excel'
         || read && canView('catalogs') && (path === '/catalogs' || path.startsWith('/driver-management/unit-directory'));
       if (!operational && !(read ? scopedRead || reference || profileReference : write))

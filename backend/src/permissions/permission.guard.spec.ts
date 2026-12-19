@@ -18,8 +18,10 @@ describe("Custom permission groups", () => {
   });
   it('requires explicit KLH even for A06 administration and grants no global settings', async () => {
     const grants = effectivePermissions({ id: 18, code: 'A06', permissions: {} });
-    for (const path of ['/permission-groups/accounts', '/permission-groups', '/audit'])
+    for (const path of ['/permission-groups/accounts', '/permission-groups', '/audit', '/catalogs/work', '/unit-dispatch/sheet-import/report'])
       await expect(itCheck(path, {}, 'GET', grants)).resolves.toBe(true);
+    await expect(itCheck('/catalogs/employees', {}, 'POST', grants)).resolves.toBe(true);
+    await expect(itCheck('/catalogs/employees/hrm/apply', {}, 'POST', grants)).rejects.toThrow(ForbiddenException);
     await expect(itCheck('/permission-groups/3', {}, 'DELETE', grants)).rejects.toThrow(ForbiddenException);
     await expect(itCheck('/audit/3/restore', {}, 'POST', grants)).rejects.toThrow(ForbiddenException);
     db.driverManagementAccessScope.findMany.mockResolvedValueOnce([]);

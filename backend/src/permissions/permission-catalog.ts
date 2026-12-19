@@ -134,7 +134,7 @@ const scopedAdminLimits: PermissionMap = {
   menuAdminGroups: ['view', 'export', 'assign', 'individual'],
   menuAdminAudit: ['view', 'export'],
   catalogs: ['view'], menuCatalogUnits: ['view', 'assign'],
-  employeeHrmSync: [], [MECHANICAL_PERSONNEL_ROLES]: [],
+  employeeHrmSync: ['view', 'create', 'edit', 'delete', 'export'], [MECHANICAL_PERSONNEL_ROLES]: [],
   gpsPollingAdministration: [], gpsIconAdministration: ['view'], gpsMapAdministration: ['view'],
   kmzAdministration: ['view'], gpsRuleCatalog: ['view'], driverDailyReports: [],
 };
@@ -280,7 +280,7 @@ export const PERMISSION_SCREENS: readonly PermissionScreenDefinition[] = [
   { key: 'fieldInspections', group: 'Công việc hằng ngày', name: 'Kiểm tra hiện trường', paths: ['^/kiem-tra-hien-truong(/|$)'], actions: ['view', 'create', 'edit', 'approve', 'import'],
     actionLabels: { create: 'Lập biên bản kiểm tra', edit: 'Sửa biên bản đang mở', approve: 'Đánh giá và đóng biên bản', import: 'Nhập Excel biên bản (cần quyền Tạo)' } },
   { key: 'exceptionExplanations', group: 'Công việc hằng ngày', name: 'Giải trình ngoại lệ', paths: ['^/giai-trinh-ngoai-le(/|$)'], actions: ['view', 'create', 'edit', 'approve'], actionLabels: { view: 'Xem giải trình và căn cứ trong phiếu của đơn vị (A04)', create: 'Lập yêu cầu giải trình', edit: 'Lưu nháp / Gửi / Bổ sung', approve: 'Yêu cầu bổ sung / Xác nhận và đóng sổ, hoàn thành biên bản liên kết (A03) / Xử lý ngoại lệ' } },
-  { key: GPS_KMZ_UPLOAD, group: 'GPS & Giám sát', name: 'Vùng giám sát · Lớp phủ KMZ (Admin, A01, A02, A03)', paths: ['^/gps/geofence(/|$)'], actions: ['view', 'create'], actionLabels: { create: 'Thêm tệp KMZ trong phạm vi KLH' } },
+  { key: GPS_KMZ_UPLOAD, group: 'GPS & Giám sát', name: 'Vùng giám sát · Lớp phủ KMZ (Admin, A01, A02, A03, A06)', paths: ['^/gps/geofence(/|$)'], actions: ['view', 'create'], actionLabels: { create: 'Thêm tệp KMZ trong phạm vi KLH' } },
   { key: 'workLocationProposals', group: 'Danh mục', name: 'Đề xuất vị trí làm việc', paths: ['^/danh-muc/de-xuat-vi-tri(/|$)'], actions: ['view', 'create', 'edit', 'approve'], actionLabels: { create: 'Đề xuất vị trí mới', edit: 'Sửa và gửi lại đề xuất bị từ chối', approve: 'Chỉnh thông tin khi duyệt / từ chối vị trí theo phạm vi được cấp' } },
   { key: 'unitDepots', parent: 'menuCatalogUnits', group: 'Danh mục', name: 'Nơi tập kết theo đơn vị', paths: ['^/danh-muc/co-cau-don-vi\\?tab=areas$'], actions: ['view', 'create', 'edit', 'delete'] },
   { key: 'unitDrivers', parent: 'menuCatalogUnits', group: 'Danh mục', name: 'Tài xế theo đơn vị', paths: ['^/danh-muc/co-cau-don-vi[?]tab=drivers$'], actions: ['view', 'create', 'edit', 'delete'], operationNote: 'Thêm từ nhân viên hoặc tạo hồ sơ. Sửa gồm gán Đội trưởng. Xóa chỉ gỡ khỏi danh sách tài xế.' },
@@ -340,7 +340,7 @@ export const PERMISSION_SCREENS: readonly PermissionScreenDefinition[] = [
     actions: borrowingActions,
     actionLabels: {
       create: 'Lập phiếu, xin gia hạn và bổ sung hồ sơ mượn',
-      approve: 'Duyệt hồ sơ mượn (A02, A03 theo phạm vi)',
+      approve: 'Duyệt hồ sơ mượn (A02, A03, A06 theo phạm vi)',
       confirm: 'Đồng ý cho mượn (A04 bên cho mượn), xác nhận giao, nhận và trả xe',
     },
   },

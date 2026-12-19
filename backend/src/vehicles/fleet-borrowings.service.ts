@@ -88,7 +88,7 @@ export class FleetBorrowingsService {
     if (row.stage === 'PENDING_LENDER' && owns('LENDER')) actions.push('reject');
     if (row.stage === 'PENDING_CG') {
       if (!returned && owns('CG')) {
-        if (actor.role === Role.SUPER_ADMIN || actor.permissionGroup?.code === 'A02') actions.push('propose_adjustment');
+        if (actor.role === Role.SUPER_ADMIN || actor.permissionGroup?.code === 'A02' || actor.permissionGroup?.code === IT_GROUP) actions.push('propose_adjustment');
         if (longReview) actions.push('return_documents');
         if (!awaitingAdjustment || proposal.lender && proposal.borrower) actions.push('cg_approve');
       }

@@ -14,7 +14,7 @@ const worksiteUnitSelect = {
   id: true, code: true, name: true, complexCode: true, level: true, unitType: true,
   status: true, parentId: true, enterpriseCatalogId: true, regionCatalogId: true,
 } satisfies Prisma.DriverManagementUnitSelect;
-const unitEditor = (actor: OperationalActor) => actor.role !== Role.SUPER_ADMIN && ['A02','A03','A04'].includes(actor.permissionGroup?.code || '');
+const unitEditor = (actor: OperationalActor) => actor.role !== Role.SUPER_ADMIN && ['A02','A03','A04',IT_GROUP].includes(actor.permissionGroup?.code || '');
 const isScopedWorksiteHead = (actor: OperationalActor) => actor.role !== Role.SUPER_ADMIN && actor.permissionGroup?.code === TCG_UNIT_GROUP;
 
 async function worksiteRegions(db: Prisma.TransactionClient, complexes: string[]) {
@@ -142,8 +142,8 @@ export class OperationalLocationsService {
       return this.prisma.operationalLocation.findMany({ where: { type: 'WORKSITE', ...scope, complexCode: query.complexCode, enterpriseCode: query.enterpriseCode, farmCode: query.farmCode, active: query.active,
         ...(query.search ? { AND: [{ OR: [{ code: { contains: query.search } }, { name: { contains: query.search } }, { address: { contains: query.search } }] }] } : {}) }, orderBy: { name: 'asc' } });
     }
-    const depotScope = unitEditor(actor) && (!query.type || query.type === 'DEPOT') ? await this.depotScope(actor) : undefined;
-    const itDepots = actor.permissionGroup?.code === IT_GROUP && query.type === 'DEPOT'
+    const depotScope = actor.permissionGroup?.code !== IT_GROUP && unitEditor(actor) && (!query.type || query.type === 'DEPOT') ? await this.depotScope(actor) : undefined;
+    const itDepots = actor.permissionGroup?.code === IT_GROUP
       ? await entryComplexes(this.prisma, actor) : undefined;
     const unit = itDepots || depotScope || actor?.role === Role.SUPER_ADMIN ? query.unit : scopedUnit(actor, query.unit);
     const worksiteScope = !query.type ? await this.visibleWorksites(actor) : undefined;
