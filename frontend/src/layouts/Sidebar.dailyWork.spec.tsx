@@ -2,6 +2,7 @@ import { act, within, cleanup, fireEvent, render, screen } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import { PERMISSION_SCREENS } from '../../../backend/src/permissions/permission-catalog';
 import { Sidebar } from './Sidebar';
+import { fleetNavigation } from '../config/fleetNavigation';
 import { guideTopics } from './guideTopics';
 import { visibleTask } from './guide/task';
 import { useAppStore } from '../store/useAppStore';
@@ -14,6 +15,16 @@ function grant(permissions: Record<string, string[]>) {
   usePermissions.setState({ userId: '17', access: { groupId: 4, groupCode: 'A04', isActive: true, permissions, screens, actions: {} } });
 }
 afterEach(() => { cleanup(); useAppStore.setState(previousApp); usePermissions.setState(previousPermissions); });
+
+it('keeps the two admin-only GPS pages out of the Fleet Admin sidebar', () => {
+  grant({});
+  useAppStore.setState({ currentUser: { ...useAppStore.getState().currentUser!, application: 'FLEET', role: 'SUPER_ADMIN' } });
+  render(<MemoryRouter initialEntries={['/gps/realtime']}><Sidebar /></MemoryRouter>);
+  expect(screen.getByRole('link', { name: 'Bản đồ Xe/MMTB' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Vùng giám sát' })).toBeVisible();
+  expect(screen.queryByText('Cảnh báo tốc độ & Vùng')).toBeNull();
+  expect(screen.queryByText('Nhật ký mất kết nối')).toBeNull();
+});
 
 it('groups the vehicle diary and fuel report immediately before vehicle history', () => {
   grant({ fleet: ['view'], reports: ['view'], vehicleActivityReport: ['view'], vehicleFuelReport: ['view'], menuFleetHistory: ['view'] });
@@ -174,7 +185,13 @@ it('updates guide links, steps and illustrations with the same live grants as th
       usePermissions.setState({ userId: '17', access: { groupId: null, isActive: true, permissions: null, screens, actions: {} } });
     });
     const sections = document.querySelectorAll('dialog.fleet-guide section[data-path]');
-    expect(sections.length).toBeGreaterThanOrEqual(41);
+    const guidePaths = Array.from(sections, section => section.getAttribute('data-path'));
+    const menuPaths = fleetNavigation(() => true).flatMap(group =>
+      group.path ? [group.path] : (group.children ?? []).map(item => item.path));
+    expect(guidePaths).toEqual(menuPaths);
+    expect(guidePaths).not.toContain('/gps/speed-alert');
+    expect(guidePaths).not.toContain('/gps/offline-logs');
+    expect(document.querySelector('dialog.fleet-guide section[data-path="/canh-bao/lich-su"]')).toBeNull();
     for (const section of sections) {
       expect(section.querySelector('button[aria-haspopup="dialog"]'), section.getAttribute('data-path')!).not.toBeNull();
     }

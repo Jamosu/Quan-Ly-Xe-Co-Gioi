@@ -1,6 +1,7 @@
 import { limitGroup } from '../../../../backend/src/permissions/group-policy';
 import type { PermissionMap as FleetGrants } from '../../../../backend/src/permissions/permission-catalog';
-import { permissionMenu } from './permissionMenu';
+import { OUTSIDE_WEB_MENU, permissionMenu } from './permissionMenu';
+import { adminAccounts } from './adminAccounts';
 import { useScopeCatalog } from '../../hooks/useScopeCatalog';
 import { AccountEmployee, AccountEmployeeSelect, accountEmployeeEnterpriseId } from '../../components/permissions/AccountEmployeeSelect';
 import { SelectText } from '../../components/common/SelectText';
@@ -8,11 +9,12 @@ import { ManagementUnitTree } from '../../components/permissions/ManagementUnitT
 import { ComplexScopePicker } from '../../components/permissions/ComplexScopePicker';
 import { canAssignFleetGroup, showsDailyWorkMenu, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, isMechanicalRoleDelegator, isWorkLocationLead, IT_GROUP, REPAIR_STAFF_GROUP, MECHANICAL_PERSONNEL_ROLES, allowsVehicleRequestAction, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
 import { useEffect, useState } from "react";
-import { Plus, Power, UserPlus } from "lucide-react";
+import { CheckCheck, ChevronDown, Plus, Power, Search, ShieldCheck, Undo2, UserPlus, Users } from "lucide-react";
 import { apiClient } from "../../api/client";
 import { useAppStore } from "../../store/useAppStore";
 import { canUseScreen, usePermissions } from "../../store/usePermissions";
 import { isCatalogAdmin } from "../../config/fleetCatalogs";
+import { SOFTWARE_ROLE_OPTIONS } from "../../config/employeeActors";
 import { Button } from "../../components/common/Button";
 import { Modal } from "../../components/common/Modal";
 import { DataTable, Column } from "../../components/data-display/DataTable";
@@ -57,6 +59,7 @@ interface Account {
     managementUnitId: number | null;
   }[];
 }
+const personnelCodes = new Set(SOFTWARE_ROLE_OPTIONS.map(role => role.code).filter(code => code !== 'EMPLOYEE'));
 const blank = {
   code: "",
   name: "",
@@ -88,6 +91,7 @@ export function PermissionGroupsPage() {
   const [assignedComplexes, setAssignedComplexes] = useState<string[]>([]);
   const [scopeLevel, setScopeLevel] = useState<'UNIT' | 'REGION'>('UNIT');
   const [tab, setTab] = useState<"groups" | "accounts">("groups");
+  const [showAllGroups, setShowAllGroups] = useState(false);
   const [status, setStatus] = useState("ALL"),
     [fromDate, setFromDate] = useState(""),
     [toDate, setToDate] = useState("");
@@ -98,6 +102,7 @@ export function PermissionGroupsPage() {
     [form, setForm] = useState(blank);
   const [module, setModule] = useState("ALL");
   const [permissionSearch, setPermissionSearch] = useState('');
+  const [beforeSelectAll, setBeforeSelectAll] = useState<typeof blank.permissions | null>(null);
   const [selectedAccountEmployee, setSelectedAccountEmployee] = useState<AccountEmployee | null>(null);
   const [accountForm, setAccountForm] = useState<{
     enterpriseId?: string;
@@ -116,14 +121,23 @@ export function PermissionGroupsPage() {
     setLoading(true);
     setError("");
     try {
-      const [g, a, u, enterprises] = await Promise.all([
+      const [g, a, u, enterprises, managers] = await Promise.all([
         apiClient.get("/permission-groups"),
         apiClient.get("/permission-groups/accounts"),
         driverManagementApi.getUnits({ status: "ACTIVE" }),
         apiClient.get("/permission-groups/enterprises"),
+        admin ? apiClient.get('/users', { params: { role: 'SUPER_ADMIN' } }) : null,
       ]);
-      setGroups(g.data.data);
-      setAccounts(a.data.data);
+      const groups: Group[] = g.data.data;
+      const accounts: Account[] = a.data.data;
+      const admins = adminAccounts(managers?.data.data || [], groups);
+      setGroups(groups.map(group => {
+        if (group.code !== IT_GROUP || !admins.length) return group;
+        const ids = new Set(accounts.filter(account => account.permissionGroupId === group.id).map(account => account.id));
+        admins.forEach(account => ids.add(account.id));
+        return { ...group, _count: { users: ids.size } };
+      }));
+      setAccounts([...admins, ...accounts]);
       setUnits(u);
       setEnterprises(enterprises.data.data);
     } catch (e) {
@@ -142,6 +156,7 @@ export function PermissionGroupsPage() {
       window.removeEventListener("thaco_refresh_current_page", refresh);
   }, []);
   const open = (group?: Group, readOnly = false) => {
+    setBeforeSelectAll(null);
     setEdit({ id: group?.id, readOnly });
     setForm(
       group
@@ -168,6 +183,7 @@ export function PermissionGroupsPage() {
     try {
       const response = await apiClient.get('/permission-groups/accounts/' + account.id + '/permissions');
       const { code, permissions, inherited, revision, groupId } = response.data.data;
+      setBeforeSelectAll(null);
       setForm({ ...blank, code, name: account.fullName, permissions });
       setEdit({ personal: { id: account.id, groupId, revision, inherited } });
       setModule('ALL');
@@ -201,6 +217,7 @@ export function PermissionGroupsPage() {
         await apiClient.patch('/permission-groups/accounts/' + id + '/permissions', { permissions, revision, groupId });
       } else if (edit.id) await apiClient.patch(`/permission-groups/${edit.id}`, form);
       else await apiClient.post("/permission-groups", form);
+      if (!edit.personal && !personnelCodes.has(form.code)) setShowAllGroups(true);
       setEdit(null);
       await load();
     } catch (e) {
@@ -235,26 +252,32 @@ export function PermissionGroupsPage() {
       setBusy(false);
     }
   };
-  const toggle = (key: string, action: string, checked: boolean) =>
+  const toggle = (targets: { key: string; actions: string[] }[], checked: boolean, selectAll = false) => {
+    setBeforeSelectAll(selectAll ? form.permissions : null);
     setForm((f) => {
-      const next = new Set(f.permissions[key] || []);
-      if (checked) {
-        next.add("view");
-        next.add(action);
-      } else if (action === "view") next.clear();
-      else next.delete(action);
-      const permissions = { ...f.permissions, [key]: [...next] };
-      let parent = access?.screens.find(screen => screen.key === key)?.parent;
-      while (checked && parent) {
-        permissions[parent] = [...new Set([...(permissions[parent] || []), 'view'])];
-        parent = access?.screens.find(screen => screen.key === parent)?.parent;
-      }
-      if (!checked && action === 'view') for (const screen of access?.screens || []) {
-        if (screen.parent === key || screen.parent && access?.screens.find(s => s.key === screen.parent)?.parent === key)
-          permissions[screen.key] = [];
+      const permissions = { ...f.permissions };
+      for (const { key, actions } of targets) {
+        const current = permissions[key] || [];
+        if (checked) {
+          permissions[key] = [...new Set([...current, 'view', ...actions])];
+          let parent = screenByKey.get(key)?.parent;
+          while (parent) {
+            permissions[parent] = [...new Set([...(permissions[parent] || []), 'view'])];
+            parent = screenByKey.get(parent)?.parent;
+          }
+        } else if (actions.includes('view')) {
+          permissions[key] = [];
+          for (const screen of screens) {
+            if (screen.parent === key || screen.parent && screenByKey.get(screen.parent)?.parent === key)
+              permissions[screen.key] = [];
+          }
+        } else {
+          permissions[key] = current.filter(action => !actions.includes(action));
+        }
       }
       return { ...f, permissions };
     });
+  };
   const columns: Column<Group>[] = [
     {
       key: "code",
@@ -351,7 +374,7 @@ export function PermissionGroupsPage() {
     {
       key: "scope",
       title: "Phạm vi",
-      render: (r) => (
+      render: (r) => r.role === 'SUPER_ADMIN' ? 'Toàn hệ thống' : (
         <span className="text-xs">
           {r.enterprise?.name && <span className="block font-semibold">Xí nghiệp: {r.enterprise.name}</span>}
           <span className="block text-slate-500">Cơ giới / phạm vi xe:</span>
@@ -391,7 +414,7 @@ export function PermissionGroupsPage() {
     {
       key: "actions",
       title: "Tác vụ",
-      render: (r) => (
+      render: (r) => r.role === 'SUPER_ADMIN' ? null : (
         <div className="flex flex-wrap justify-center gap-1">
         {allowed('individual') && <Button size="sm" variant="outline" disabled={busy || !r.permissionGroupId}
           onClick={() => void openPersonal(r)}>Quyền cá nhân</Button>}
@@ -413,6 +436,9 @@ export function PermissionGroupsPage() {
     },
   ];
   if (!canView) return <p role="alert">Bạn chưa được cấp quyền xem nhóm quyền.</p>;
+  const personnelGroups = groups.filter(group => personnelCodes.has(group.code));
+  const otherCount = groups.length - personnelGroups.length;
+  const listedGroups = showAllGroups || !personnelGroups.length ? groups : personnelGroups;
   const scopedActions = access?.scopedGroupActions?.[form.code];
   const assignedGroupCode = groups.find(group => group.id === groupId)?.code;
   const itAssign = assignedGroupCode === IT_GROUP;
@@ -428,7 +454,8 @@ export function PermissionGroupsPage() {
   const fixedAssignedScope = usesFixedUnitScope(assignedGroupCode);
   const assignedComplex = enterprises.find(row => row.id === assignedEnterprise)?.complexCode;
   const currentAssignedGroupCode = groups.find(group => group.id === assign?.permissionGroupId)?.code;
-  const screens = permissionMenu(access?.screens || []).flatMap(screen => {
+  const screens = permissionMenu(edit ? access?.screens || [] : []).flatMap(screen => {
+    if (screen.viewAnyOf) return [screen];
     if (edit?.personal) {
       const grants = limitGroup(form.code, { [screen.key]: screen.actions } as FleetGrants, edit.personal.inherited as FleetGrants);
       return [{ ...screen, actions: screen.actions.filter(action => (grants[screen.key] as string[]).includes(action)) }];
@@ -451,17 +478,60 @@ export function PermissionGroupsPage() {
   const permissionTerm = permissionSearch.trim().toLocaleLowerCase('vi-VN');
   const visibleScreens = screens.filter(screen => (module === 'ALL' || screen.group === module)
     && (!permissionTerm || [
-      screen.name, screen.group, screen.operationNote, screen.adminOnly ? 'Chỉ Admin hệ thống' : undefined,
+      screen.menuLabel, screen.name, screen.searchName, screen.group, screen.operationNote, screen.adminOnly ? 'Chỉ Admin hệ thống' : undefined,
       ...screen.actions.flatMap(action => [access?.actions[action], screen.actionLabels?.[action]]),
     ].some(label => label?.toLocaleLowerCase('vi-VN').includes(permissionTerm))));
+  const isChecked = (key: string, action: string) =>
+    !!(form.permissions[key]?.includes(action) || edit?.personal?.inherited[key]?.includes(action));
+  const canSelect = (key: string, action: string) => {
+    if (admin) return true;
+    if (!canUseScreen(key, action)) return false;
+    if (isChecked(key, action)) return true;
+    // A delegated editor cannot grant a locked parent through a child menu.
+    let parent = screenByKey.get(key)?.parent;
+    while (parent) {
+      if (!isChecked(parent, 'view') &&
+          (!screenByKey.get(parent)?.actions.includes('view') || !canUseScreen(parent))) return false;
+      parent = screenByKey.get(parent)?.parent;
+    }
+    return true;
+  };
+  const selection = visibleScreens.map(screen => {
+    const actions = screen.actions.filter(action => access?.actions[action]);
+    return {
+      ...screen, actions,
+      selected: actions.filter(action => isChecked(screen.key, action)).length,
+    };
+  });
+  const countPermissions = (rows: typeof selection) => ({
+    selected: rows.reduce((total, row) => total + row.selected, 0),
+    total: rows.reduce((total, row) => total + row.actions.length, 0),
+  });
+  const counts = countPermissions(selection);
+  const canBulkSelect = !!edit && !edit.readOnly && !edit.personal;
+  const selectMenuButton = (rows: typeof selection, label: string) => {
+    if (!canBulkSelect || rows[0]?.group === OUTSIDE_WEB_MENU) return null;
+    const pending = rows.map(({ key, actions }) => ({
+      key, actions: actions.filter(action => !isChecked(key, action) && canSelect(key, action)),
+    })).filter(row => row.actions.length);
+    return <Button type="button" size="sm" variant="outline"
+      className="shrink-0 rounded-lg border-emerald-200 px-2 text-emerald-800 hover:bg-emerald-50"
+      aria-label={'Chọn tất cả quyền trong ' + label} disabled={busy || !pending.length}
+      icon={<CheckCheck size={15} />} onClick={() => toggle(pending, true, true)}>
+      Chọn tất cả
+    </Button>;
+  };
+  const filtered = module !== 'ALL' || !!permissionTerm;
   return (
     <div className="space-y-5">
       <h1 className="sr-only">Nhóm quyền & Nhân sự nhập liệu</h1>
-      <div role="tablist" className="flex w-fit flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xs">
+      <div role="tablist" className="grid w-full grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-1 sm:w-fit">
         <Button
           role="tab"
           aria-selected={tab === "groups"}
-          variant={tab === "groups" ? "primary" : "outline"}
+          icon={<ShieldCheck size={16} className="hidden sm:block" />}
+          variant={tab === "groups" ? "primary" : "ghost"}
+          className="h-auto min-h-10 px-2 text-xs sm:px-4 sm:text-sm"
           onClick={() => setTab("groups")}
         >
           Danh mục nhóm quyền
@@ -469,7 +539,9 @@ export function PermissionGroupsPage() {
         <Button
           role="tab"
           aria-selected={tab === "accounts"}
-          variant={tab === "accounts" ? "primary" : "outline"}
+          icon={<Users size={16} className="hidden sm:block" />}
+          variant={tab === "accounts" ? "primary" : "ghost"}
+          className="h-auto min-h-10 px-2 text-xs sm:px-4 sm:text-sm"
           onClick={() => setTab("accounts")}
         >
           Tài khoản & Nhóm quyền
@@ -515,7 +587,14 @@ export function PermissionGroupsPage() {
             />
           </label>
         </>}
-        actions={<div className="flex gap-2">
+        actions={<div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+          {personnelGroups.length > 0 && otherCount > 0 && (
+            <label className="mr-auto flex min-h-9 cursor-pointer items-center gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={showAllGroups}
+                onChange={event => setShowAllGroups(event.target.checked)} />
+              Hiện cả {otherCount} nhóm khác
+            </label>
+          )}
           {canCreateAccount && <Button
             variant="outline"
             icon={<UserPlus size={16} />}
@@ -539,7 +618,7 @@ export function PermissionGroupsPage() {
         filterCount={Number(status !== 'ALL') + Number(!!fromDate) + Number(!!toDate)} onResetFilters={() => { setStatus('ALL'); setFromDate(''); setToDate(''); }}
 
           columns={columns}
-          data={groups.filter(
+          data={listedGroups.filter(
             (g) =>
               (status === "ALL" || g.isActive === (status === "ACTIVE")) &&
               (!fromDate ||
@@ -623,11 +702,11 @@ export function PermissionGroupsPage() {
             <Button type="submit" form="permission-group-form" disabled={busy}>{edit.personal ? 'Lưu quyền cá nhân' : 'Lưu nhóm quyền'}</Button>
           </> : undefined}
         >
-          <form id="permission-group-form" onSubmit={save} className="space-y-4">
-            <fieldset disabled={busy || edit.readOnly} className="space-y-4">
+          <form id="permission-group-form" onSubmit={save} className="space-y-3">
+            <fieldset disabled={busy || edit.readOnly} className="min-w-0 space-y-3">
               {edit.personal ? <p className="text-sm text-slate-600">Nhóm {form.code}. Các ô đã chọn từ nhóm được khóa. Chọn thêm quyền riêng cho tài khoản này.</p> : <>
-              <div className="grid gap-4 md:grid-cols-3">
-                <label className="text-sm">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 md:grid-cols-[20%_1fr_auto]">
+                <label className="text-xs font-semibold text-slate-700">
                   Mã nhóm
                   <input
                     aria-label="Mã nhóm"
@@ -641,7 +720,7 @@ export function PermissionGroupsPage() {
                     }
                   />
                 </label>
-                <label className="text-sm">
+                <label className="col-span-2 row-start-2 text-xs font-semibold text-slate-700 md:col-span-1 md:row-auto">
                   Tên nhóm quyền
                   <input
                     aria-label="Tên nhóm quyền"
@@ -652,9 +731,10 @@ export function PermissionGroupsPage() {
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
                   />
                 </label>
-                <label className="flex items-center gap-2 text-sm">
+                <label className="flex min-h-10 items-center gap-2 px-2 text-sm font-medium">
                   <input
                     type="checkbox"
+                    className="h-4 w-4 accent-emerald-700"
                     disabled={!!edit.id && !allowed('status')}
                     checked={form.isActive}
                     onChange={(e) =>
@@ -664,10 +744,11 @@ export function PermissionGroupsPage() {
                   Hoạt động
                 </label>
               </div>
-              <label className="block text-sm">
+              <label className="block text-xs font-semibold text-slate-700">
                 Diễn giải
                 <textarea
-                  className={input}
+                  rows={1}
+                  className={input + ' block font-normal'}
                   maxLength={2000}
                   value={form.description}
                   onChange={(e) =>
@@ -676,80 +757,122 @@ export function PermissionGroupsPage() {
                 />
               </label>
               </>}
-              <div className="sticky top-0 z-10 grid gap-3 border-b border-slate-200 bg-white py-3 sm:grid-cols-2">
-              <label className="block text-sm font-medium">
-                Lọc phân hệ
-                <SelectText
-                  className={input}
-                  value={module}
-                  onChange={value => setModule(value)}
-                >
+            </fieldset>
+            <div className="sticky top-0 z-20 space-y-2 border-y border-slate-200 bg-white py-2.5">
+              <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                <SelectText aria-label="Lọc phân hệ" className={input} value={module}
+                  onChange={value => { setModule(value); setBeforeSelectAll(null); }}>
                   <option value="ALL">Tất cả phân hệ</option>
-                  {[...new Set(screens.map((s) => s.group))].map((g) => (
-                    <option key={g}>{g}</option>
-                  ))}
+                  {[...new Set(screens.map(s => s.group))].map(group => <option key={group}>{group}</option>)}
                 </SelectText>
-              </label>
-              <label className="block text-sm font-medium">
-                Tìm menu hoặc thao tác
-                <input aria-label="Tìm menu hoặc thao tác" className={input} value={permissionSearch}
-                  onChange={event => setPermissionSearch(event.target.value)} />
-              </label>
+                <label className="relative flex items-center">
+                  <Search size={16} aria-hidden className="pointer-events-none absolute left-3 text-slate-400" />
+                  <input aria-label="Tìm menu hoặc thao tác" placeholder="Tìm menu hoặc thao tác"
+                    className={input + ' pl-9'} value={permissionSearch}
+                    onChange={event => { setPermissionSearch(event.target.value); setBeforeSelectAll(null); }} />
+                </label>
               </div>
-              <p className="text-xs text-slate-600">Bật thao tác sẽ tự bật quyền Xem cần thiết. Tắt Xem sẽ bỏ các thao tác và menu con. Phạm vi dữ liệu và điều kiện nghiệp vụ vẫn áp dụng khi sử dụng.</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div aria-live="polite" className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600">
+                  <span className="font-semibold tabular-nums text-emerald-800">{counts.selected}/{counts.total} quyền đã chọn</span>
+                  <span>{filtered ? 'Trong kết quả lọc' : 'Tất cả phân hệ'}</span>
+                </div>
+                {canBulkSelect && beforeSelectAll && (
+                  <Button type="button" size="sm" variant="outline" disabled={busy} icon={<Undo2 size={16} />}
+                    onClick={() => {
+                      setForm({ ...form, permissions: beforeSelectAll });
+                      setBeforeSelectAll(null);
+                    }}>
+                    Hoàn tác
+                  </Button>
+                )}
+              </div>
+            </div>
+            <fieldset disabled={busy || edit.readOnly} className="min-w-0 space-y-3">
+              <p className="text-xs leading-relaxed text-slate-500">
+                {canBulkSelect && 'Chọn tất cả chỉ áp dụng cho các quyền đang hiển thị trong phân hệ hoặc menu tương ứng. '}
+                Chọn thao tác sẽ bật quyền Xem cần thiết. Bỏ Xem sẽ bỏ các thao tác và menu con.
+              </p>
               <div className="space-y-2">
                 {!visibleScreens.length && <p role="status" className="text-sm text-slate-600">Không tìm thấy menu hoặc thao tác phù hợp.</p>}
-                {[...new Set(visibleScreens.map(screen => screen.group))].map(group => {
-                  const groupScreens = visibleScreens.filter(screen => screen.group === group);
+                {[...new Set(selection.map(screen => screen.group))].map(group => {
+                  const groupScreens = selection.filter(screen => screen.group === group);
+                  const menuKeys = [...new Set(groupScreens.map(screen => screen.menuKey))];
                   const selectable = groupScreens.filter(screen => screen.actions.includes('view'));
-                  const selected = selectable.filter(screen => form.permissions[screen.key]?.includes('view') || edit.personal?.inherited[screen.key]?.includes('view')).length;
-                  return <details key={group} open={group === 'Dashboard' || group === screenByKey.get('workplace')?.group || module === group || !!permissionTerm || visibleScreens.length <= 3} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                    <summary className="cursor-pointer py-1 text-sm font-semibold">
-                      {group} {selectable.length > 0 && <span className="ml-2 font-normal text-slate-600">{selected}/{selectable.length} quyền Xem đã bật</span>}
-                    </summary>
-                    {group === 'Công việc hằng ngày' && !showsDailyWorkMenu(form.code) && (
-                      <p className="my-2 text-sm text-slate-600">A01 không thấy mục này trên thanh bên và không nhận thông báo công việc hằng ngày. Quyền xem báo cáo và truy cập trực tiếp vẫn áp dụng.</p>
-                    )}
-                    {!edit.personal && selectable.length > 1 && <details className="mt-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
-                      <summary className="cursor-pointer text-sm font-medium">Chọn theo thao tác trong phân hệ</summary>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {actionEntries.map(([action, label]) => {
-                          const eligible = groupScreens.filter(screen => screen.actions.includes(action) && (admin || canUseScreen(screen.key, action)));
-                          return eligible.length > 0 && <label key={action} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs">
-                            <input type="checkbox" aria-label={group + ': Chọn tất cả ' + label}
-                              checked={eligible.every(screen => form.permissions[screen.key]?.includes(action))}
-                              onChange={event => eligible.forEach(screen => toggle(screen.key, action, event.target.checked))} />
-                            {label}
-                          </label>;
-                        })}
-                      </div>
-                    </details>}
-                    <div className="mt-2 divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white">
-                      {groupScreens.map(screen => <fieldset key={screen.key} className="grid min-w-0 gap-3 p-3 md:grid-cols-[32%_1fr]">
-                        <div className="space-y-1">
-                        <h3 className="break-words text-sm font-semibold">{screen.name}</h3>
-
-                        {!screen.adminOnly && screen.parent && <p className="text-xs text-slate-600">Kèm quyền Xem của {screenByKey.get(screen.parent)?.name || 'phân hệ'}</p>}
-                        {screen.operationNote && <p className="text-xs text-slate-600">{screen.operationNote}</p>}
-                        </div>
-                        {screen.actions.length > 0 && <div className="flex flex-wrap content-start gap-2">
-                          {actionEntries.filter(([action]) => screen.actions.includes(action)).map(([action, label]) => {
-                            const inherited = !!edit.personal?.inherited[screen.key]?.includes(action);
-                            const checked = inherited || !!form.permissions[screen.key]?.includes(action);
-                            const text = screen.actionLabels?.[action] || label;
-                            return <label key={action} className={'relative flex min-h-10 max-w-full cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-xs ' + (checked ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-700')}>
-                              <input type="checkbox" className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed" aria-label={screen.name + ': ' + (screen.actionLabels?.[action] || label)}
-                                disabled={inherited || !admin && !canUseScreen(screen.key, action)} checked={checked} onChange={event => toggle(screen.key, action, event.target.checked)} />
-                              <span aria-hidden="true" className={'relative mt-0.5 h-4 w-7 shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-700 peer-focus-visible:ring-offset-2 peer-disabled:opacity-60 ' + (checked ? 'bg-emerald-700' : 'bg-slate-400')}>
-                                <span className={'absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform ' + (checked ? 'translate-x-3' : '')} />
-                              </span>
-                              <span className="min-w-0 break-words">{text}{inherited && ' (từ nhóm)'}</span>
+                  const { selected, total } = countPermissions(groupScreens);
+                  const singleChild = menuKeys.length === 1 && groupScreens[0].menuLabel !== group;
+                  const sectionButton = singleChild ? null : selectMenuButton(groupScreens, group);
+                  return <div key={group} className="relative">
+                    <details open={group === 'Dashboard' || group === screenByKey.get('workplace')?.group || filtered || selection.length <= 3} className="group/section rounded-xl border border-slate-200 open:border-emerald-200">
+                      <summary className={'flex min-h-12 cursor-pointer list-none flex-wrap items-center gap-x-3 rounded-xl bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100 group-open/section:rounded-b-none group-open/section:bg-emerald-50 [&::-webkit-details-marker]:hidden ' + (sectionButton ? 'pr-32' : '')}>
+                        <span className="mr-auto">{group}</span>
+                        {total > 0 && <>
+                          <span aria-hidden className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-slate-200 sm:block">
+                            <span className="block h-full rounded-full bg-emerald-600" style={{ width: (100 * selected / total) + '%' }} />
+                          </span>
+                          <span className="shrink-0 text-xs font-medium tabular-nums text-slate-600">{selected}/{total} quyền</span>
+                        </>}
+                        <ChevronDown size={16} className="shrink-0 text-slate-500 transition-transform group-open/section:rotate-180" />
+                      </summary>
+                      {group === 'Công việc hằng ngày' && !showsDailyWorkMenu(form.code) && (
+                        <p className="m-3 text-sm text-slate-600">A01 không thấy mục này trên thanh bên và không nhận thông báo công việc hằng ngày. Quyền xem báo cáo và truy cập trực tiếp vẫn áp dụng.</p>
+                      )}
+                      {group === OUTSIDE_WEB_MENU && <p className="m-3 text-xs text-slate-600">Các quyền này dùng cho ứng dụng tài xế, API hoặc chức năng đang ẩn trên web.</p>}
+                      {canBulkSelect && group !== OUTSIDE_WEB_MENU && menuKeys.length > 1 && selectable.length > 1 && <details className="px-3 py-2 text-emerald-800">
+                        <summary className="cursor-pointer text-sm font-medium">Chọn theo thao tác trong phân hệ</summary>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {actionEntries.map(([action, label]) => {
+                            const eligible = groupScreens.filter(screen => screen.actions.includes(action) && canSelect(screen.key, action));
+                            return eligible.length > 0 && <label key={action} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs">
+                              <input type="checkbox" aria-label={group + ': Chọn tất cả ' + label}
+                                checked={eligible.every(screen => form.permissions[screen.key]?.includes(action))}
+                                onChange={event => toggle(eligible.map(({ key }) => ({ key, actions: [action] })), event.target.checked)} />
+                              {label}
                             </label>;
                           })}
-                        </div>}
-                      </fieldset>)}
-                    </div>
-                  </details>;
+                        </div>
+                      </details>}
+                      <div className="divide-y divide-slate-200 border-t border-slate-200">
+                        {menuKeys.map(key => {
+                          const rows = groupScreens.filter(screen => screen.menuKey === key);
+                          const label = rows[0].menuLabel;
+                          const sharedViews = rows[0].viewAnyOf;
+                          return <section key={key} aria-label={label} className="grid min-w-0 gap-3 p-3 md:grid-cols-[30%_minmax(0,1fr)]">
+                            <div className="flex flex-wrap items-start justify-between gap-2 md:flex-col md:justify-start">
+                              <h3 className="min-w-0 break-words text-sm font-semibold">{label}</h3>
+                              {label !== group && (rows.length > 1 || rows[0].actions.length > 1) && selectMenuButton(rows, label)}
+                            </div>
+                            <div className="min-w-0 space-y-3">
+                              {sharedViews ? <p className="text-sm text-slate-600">
+                                <strong>{sharedViews.some(source => isChecked(source, 'view')) ? 'Có quyền Xem' : 'Chưa có quyền Xem'}</strong>
+                                {' · Dùng chung quyền Xem của ' + sharedViews.map(source => screenByKey.get(source)?.menuLabel).filter(Boolean).join(' hoặc ')}
+                              </p> : rows.map(screen => <fieldset key={screen.key} className="min-w-0 space-y-1.5">
+                                {screen.key !== key && <legend className="text-xs font-semibold text-slate-700">{screen.name}</legend>}
+                                {!screen.adminOnly && screen.parent && <p className="text-xs text-slate-600">Kèm quyền Xem của {screenByKey.get(screen.parent)?.name || 'phân hệ'}</p>}
+                                {screen.operationNote && <p className="text-xs text-slate-600">{screen.operationNote}</p>}
+                                {screen.actions.length > 0 && <div className="flex flex-wrap content-start gap-2">
+                                  {actionEntries.filter(([action]) => screen.actions.includes(action)).map(([action, label]) => {
+                                    const inherited = !!edit.personal?.inherited[screen.key]?.includes(action);
+                                    const checked = isChecked(screen.key, action);
+                                    const text = screen.actionLabels?.[action] || label;
+                                    return <label key={action} className={'relative flex min-h-10 max-w-full cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-xs ' + (checked ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-700')}>
+                                      <input type="checkbox" className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed" aria-label={screen.name + ': ' + (screen.actionLabels?.[action] || label)}
+                                        disabled={inherited || !canSelect(screen.key, action)} checked={checked} onChange={event => toggle([{ key: screen.key, actions: [action] }], event.target.checked)} />
+                                      <span aria-hidden="true" className={'relative mt-0.5 h-4 w-7 shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-700 peer-focus-visible:ring-offset-2 peer-disabled:opacity-60 ' + (checked ? 'bg-emerald-700' : 'bg-slate-400')}>
+                                        <span className={'absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform ' + (checked ? 'translate-x-3' : '')} />
+                                      </span>
+                                      <span className="min-w-0 break-words">{text}{inherited && ' (từ nhóm)'}</span>
+                                    </label>;
+                                  })}
+                                </div>}
+                              </fieldset>)}
+                            </div>
+                          </section>;
+                        })}
+                      </div>
+                    </details>
+                    {sectionButton && <div className="absolute right-2 top-2">{sectionButton}</div>}
+                  </div>;
                 })}
               </div>
 

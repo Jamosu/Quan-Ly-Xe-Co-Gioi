@@ -49,7 +49,7 @@ export const gps: Topics = {
     task('Tải đường đi KML và bảng điểm Excel', ['Chọn xe và khoảng thời gian, rồi chờ hành trình tự tải.', 'Khi có điểm, bấm **Xuất KML** để tải đường đi của cả khoảng đã tra. Ô tìm điểm không cắt ngắn tệp KML.', 'Để lấy dữ liệu từng điểm, lọc bảng rồi bấm xuất tại **Các điểm trong hành trình**. Mở **hanh-trinh-gps.xlsx** để xem giờ, tọa độ và tốc độ.'], 'Nếu KML bị khóa, kiểm tra số mẫu đã tải.')
   ],
   '/gps/realtime': [
-    task('Đọc 5 trạng thái Tracksolid', ['Chọn Đang di chuyển, Dừng bật ACC, Dừng xe, Mất kết nối hoặc Chưa kích hoạt để lọc xe.', 'Bấm **Tổng số thiết bị** để trở về các xe đã ghép.'], 'Xe mất kết nối quá 7 ngày đã nằm trong tổng mất kết nối. Xe chưa ghép không nằm trong tổng thiết bị.'),
+    task('Đọc 5 trạng thái Tracksolid', ['Chọn Đang di chuyển, Dừng bật ACC, Dừng xe, Mất kết nối hoặc Chưa kích hoạt để lọc xe.', 'Đối chiếu danh sách xe với trạng thái vừa chọn.', 'Bấm **Tổng số thiết bị** để trở về các xe đã ghép.'], 'Xe mất kết nối quá 7 ngày đã nằm trong tổng mất kết nối. Xe chưa ghép không nằm trong tổng thiết bị.'),
     task('Định vị xe và đọc dữ liệu mới nhất', ['Gõ biển số, mã MMTB, đơn vị hoặc IMEI ở **Tìm xe GPS**.', 'Lọc đơn vị, loại xe và trạng thái. Trên điện thoại chọn **Danh sách**, bấm xe rồi mở **Bản đồ**.', 'Đọc giờ cập nhật, vận tốc, địa chỉ, tài xế và công việc hôm nay trên thẻ xe. Kéo thẻ nếu che điểm định vị.', 'Chọn **Mở vị trí trên Google Maps** nếu cần xem tọa độ trên bản đồ ngoài.'], 'Với xe mất tín hiệu, đây là vị trí ghi nhận gần nhất.'),
     task('Tra lại đường đi của xe đang chọn', ['Chọn xe trên bản đồ để hiện thẻ thông tin.', 'Bấm **Xem hành trình** và kiểm tra đúng biển số.', 'Chọn thời gian, đợi hành trình tải xong rồi bấm **Phát hành trình**.'], 'Khi cần đối chiếu một điểm, bấm vào dòng thời gian trong bảng.', () => canUsePath('/gps/playback')),
     task('Hiện vùng và lớp phủ trên bản đồ', ['Bật **Hiện vùng giám sát** và tìm tên hoặc mã vùng.', 'Chọn vùng cần so sánh, bấm **Xem toàn vùng**. Bật lớp KMZ phù hợp nếu có.', 'Chọn lại xe để so vị trí với ranh giới. Tắt lớp che khuất hoặc chỉnh độ mờ.'], 'Lựa chọn hiển thị chỉ ảnh hưởng bản đồ đang xem.', fences),
@@ -72,8 +72,4 @@ export const gps: Topics = {
   ],
   '/gps/speed-alert': alarms(false),
   '/gps/offline-logs': alarms(true),
-  '/canh-bao/lich-su': [
-    task('Tìm kết luận hoặc lý do bỏ qua cảnh báo', ['Đối chiếu số **Đã xử lý** và **Đã bỏ qua** ở phần tổng hợp.', 'Tìm theo nội dung cảnh báo, phân hệ hoặc lý do trong **Nhật ký xử lý**.', 'Chọn **Hiện tất cả** để đọc kết luận, người xử lý, thời gian phát sinh và kết thúc.'], 'Bảng này dùng tra cứu các cảnh báo đã kết thúc.'),
-    task('Đối chiếu một cảnh báo với các lần phát sinh khác', ['Gõ phần tiêu đề chung để tìm các dòng liên quan.', 'So cột phân hệ và thời điểm phát sinh. Đọc kết luận của từng lần, tránh lấy lý do của dòng khác.', 'Xóa từ khóa để trở về danh sách đầy đủ.'], 'Dùng cả thời gian và người xử lý để xác định đúng lần kết thúc.')
-  ]
 };

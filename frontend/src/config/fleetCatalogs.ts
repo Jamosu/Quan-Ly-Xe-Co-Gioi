@@ -22,16 +22,16 @@ export const fleetGroups = (catalog: Array<{ code: string; name: string }>) => [
 export const VEHICLE_CATALOG_TITLE = 'Quản lý nhóm/loại xe';
 
 export const FLEET_CATALOGS = [
-  { title: 'Công việc', path: '/danh-muc/cong-viec', description: 'Công việc, đơn vị tính và thời gian không làm việc mặc định (nghỉ trưa 2 giờ, có thể chỉnh sửa).', icon: ClipboardList, color: 'bg-orange-50 text-orange-700' },
-  { title: VEHICLE_CATALOG_TITLE, path: '/danh-muc/loai-xe', description: 'Nhóm, chủng loại, thuộc tính kỹ thuật, hãng và model.', icon: Truck, color: 'bg-cyan-50 text-cyan-700' },
-  { title: 'Cơ cấu công ty', path: '/danh-muc/co-cau-cong-ty', description: 'Công ty, Khu liên hợp, Khu vực, Xí nghiệp, Nông trường/Trang trại, Lô và Thửa.', icon: Building2, color: 'bg-emerald-50 text-emerald-700' },
-  { title: 'Cơ cấu tổ chức cơ giới', path: '/danh-muc/co-cau-don-vi?tab=complexes', fallbackPath: '/danh-muc/co-cau-don-vi?tab=worksites', description: 'Khu vực, Đơn vị/Xí nghiệp, nhân sự phụ trách, nơi tập kết và vị trí làm việc.', icon: Wrench, color: 'bg-teal-50 text-teal-700' },
-  { title: 'Đề xuất vị trí', path: '/danh-muc/de-xuat-vi-tri', description: 'Xem xét và duyệt vị trí làm việc mới theo đơn vị, xí nghiệp.', icon: MapPin, color: 'bg-amber-50 text-amber-700' },
-  { title: 'Quản lý nhân viên', path: '/danh-muc/nhan-vien', description: 'Nhân viên, quản lý, tài xế và người vận hành.', icon: Users, color: 'bg-indigo-50 text-indigo-700' },
-  { title: 'Trạng thái Xe/MMTB', path: '/danh-muc/trang-thai', description: 'Tên và mô tả trạng thái.', icon: Settings2, color: 'bg-violet-50 text-violet-700' },
-  { title: 'Loại đăng kiểm/kiểm định', path: '/danh-muc/loai-dang-kiem', description: 'Loại áp dụng theo Xe/MMTB.', icon: ShieldCheck, color: 'bg-rose-50 text-rose-700' },
-  ...(FLEET_MAINTENANCE_STANDARDS_ENABLED ? [{ title: 'Định mức bảo dưỡng', path: '/danh-muc/dinh-muc-bao-duong', description: 'Bộ đo, mốc bảo dưỡng và ngưỡng nhắc.', icon: Wrench, color: 'bg-amber-50 text-amber-700' }] as const : []),
-  { title: 'Cấu hình GPS', path: '/danh-muc/cau-hinh-gps', description: 'Cảnh báo, biểu tượng xe và Google Maps.', icon: MapPin, color: 'bg-teal-50 text-teal-700' },
+  { title: 'Công việc', path: '/danh-muc/cong-viec', permissionKey: 'menuCatalogJobs', description: 'Công việc, đơn vị tính và thời gian không làm việc mặc định (nghỉ trưa 2 giờ, có thể chỉnh sửa).', icon: ClipboardList, color: 'bg-orange-50 text-orange-700' },
+  { title: VEHICLE_CATALOG_TITLE, path: '/danh-muc/loai-xe', permissionKey: 'menuCatalogVehicles', description: 'Nhóm, chủng loại, thuộc tính kỹ thuật, hãng và model.', icon: Truck, color: 'bg-cyan-50 text-cyan-700' },
+  { title: 'Cơ cấu công ty', path: '/danh-muc/co-cau-cong-ty', permissionKey: 'menuCatalogCompany', description: 'Công ty, Khu liên hợp, Khu vực, Xí nghiệp, Nông trường/Trang trại, Lô và Thửa.', icon: Building2, color: 'bg-emerald-50 text-emerald-700' },
+  { title: 'Cơ cấu tổ chức cơ giới', path: '/danh-muc/co-cau-don-vi?tab=complexes', permissionKey: 'menuCatalogUnits', fallbackPath: '/danh-muc/co-cau-don-vi?tab=worksites', description: 'Khu vực, Đơn vị/Xí nghiệp, nhân sự phụ trách, nơi tập kết và vị trí làm việc.', icon: Wrench, color: 'bg-teal-50 text-teal-700' },
+  { title: 'Đề xuất vị trí', path: '/danh-muc/de-xuat-vi-tri', permissionKey: 'workLocationProposals', description: 'Xem xét và duyệt vị trí làm việc mới theo đơn vị, xí nghiệp.', icon: MapPin, color: 'bg-amber-50 text-amber-700' },
+  { title: 'Quản lý nhân viên', path: '/danh-muc/nhan-vien', permissionKey: 'menuCatalogEmployees', description: 'Nhân viên, quản lý, tài xế và người vận hành.', icon: Users, color: 'bg-indigo-50 text-indigo-700' },
+  { title: 'Trạng thái Xe/MMTB', path: '/danh-muc/trang-thai', permissionKey: 'menuCatalogStatus', description: 'Tên và mô tả trạng thái.', icon: Settings2, color: 'bg-violet-50 text-violet-700' },
+  { title: 'Loại đăng kiểm/kiểm định', path: '/danh-muc/loai-dang-kiem', permissionKey: 'menuCatalogInspection', description: 'Loại áp dụng theo Xe/MMTB.', icon: ShieldCheck, color: 'bg-rose-50 text-rose-700' },
+  ...(FLEET_MAINTENANCE_STANDARDS_ENABLED ? [{ title: 'Định mức bảo dưỡng', path: '/danh-muc/dinh-muc-bao-duong', permissionKey: 'menuCatalogMaintenance', description: 'Bộ đo, mốc bảo dưỡng và ngưỡng nhắc.', icon: Wrench, color: 'bg-amber-50 text-amber-700' }] as const : []),
+  { title: 'Cấu hình GPS', path: '/danh-muc/cau-hinh-gps', permissionKey: 'menuCatalogGps', description: 'Cảnh báo, biểu tượng xe và Google Maps.', icon: MapPin, color: 'bg-teal-50 text-teal-700' },
 ] as const;
 
 export const fleetCatalogLinks = (canView: (path: string) => boolean) => FLEET_CATALOGS.map(item =>

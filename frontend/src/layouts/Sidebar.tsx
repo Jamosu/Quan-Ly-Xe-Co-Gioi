@@ -2,47 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   BookOpen,
-  LayoutDashboard,
-  Briefcase,
-  Navigation,
-  Truck,
-  FileSpreadsheet,
-  Wrench,
-  ClipboardCheck,
-  BarChart3,
-  Database,
-  ShieldCheck,
   ChevronDown,
   ChevronRight,
   ChevronLeft,
-  History,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
-import { canUsePath, MECHANICAL_PERSONNEL_PATH, usePermissions } from '../store/usePermissions';
+import { canUsePath, usePermissions } from '../store/usePermissions';
 import { WORKSHOP_ROUTES } from '../config/workshopRoutes';
-import { isFleetAdmin, showsDailyWorkMenu, WORKSHOP_TICKET_TRACKING_ENABLED } from '../../../backend/src/permissions/permission-catalog';
-import { fleetCatalogLinks } from '../config/fleetCatalogs';
-
-interface NavSubItem {
-  label: string;
-  path: string;
-}
-
-interface NavItem {
-  label: string;
-  path: string;
-  children?: NavSubItem[];
-}
-
-export interface NavGroup {
-  id: string;
-  icon: React.ReactNode;
-  title: string;
-  path?: string;
-  badge?: number;
-  badgeColor?: string;
-  children?: NavItem[];
-}
+import { isFleetAdmin, showsDailyWorkMenu } from '../../../backend/src/permissions/permission-catalog';
+import { fleetNavigation } from '../config/fleetNavigation';
+export type { NavGroup } from '../config/fleetNavigation';
 
 const UserGuide = React.lazy(() => import('./UserGuide'));
 
@@ -74,78 +43,7 @@ export const Sidebar: React.FC = () => {
   const access = usePermissions(state => state.access);
   const location = useLocation();
 
-  const NAV_MODULES: NavGroup[] = [
-    { id: 'dashboard', icon: <LayoutDashboard className="w-4 h-4" />, title: 'Dashboard', path: '/dashboard' },
-    { id: 'workplace', icon: <Briefcase className="w-4 h-4" />, title: 'Workplace', path: '/workplace' },
-    { id: 'fleet', icon: <Truck className="w-4 h-4" />, title: 'Quản lý Xe & MMTB', path: '/doi-xe' },
-    { id: 'rental', icon: <Truck className="w-4 h-4" />, title: 'Quản lý Xe & MMTB thuê', path: '/doi-xe/xe-thue' },
-    ...([{
-      id: 'allocation', icon: <FileSpreadsheet className="w-4 h-4" />, title: 'Phân bổ & Mượn Xe/MMTB', children: [
-        { label: 'Phân xe', path: '/doi-xe/phan-xe' },
-        { label: 'Lịch sử biến động xe', path: '/doi-xe/lich-su' },
-        { label: 'Nhu cầu bổ sung xe', path: '/doi-xe/nhu-cau-bo-sung' },
-        { label: 'Mượn xe MMTB', path: '/doi-xe/tiep-nhan' },
-      ]
-    }]),
-    {
-      id: 'daily-work', icon: <ClipboardCheck className="w-4 h-4" />, title: 'Công việc hằng ngày', children: [
-        { label: 'Kế hoạch đơn vị', path: '/ke-hoach-xi-nghiep' },
-        { label: 'Giao công việc', path: '/giao-cong-viec' },
-        { label: 'Nhập báo cáo ngày', path: '/nhap-bao-cao-ngay' },
-        { label: 'Đợt & Lũy kế', path: '/giao-cong-viec/dot-cong-viec' },
-        { label: 'Ngoại lệ vận hành', path: '/ngoai-le-van-hanh' },
-        { label: 'Kiểm tra hiện trường', path: '/kiem-tra-hien-truong' },
-        { label: 'Giải trình ngoại lệ', path: '/giai-trinh-ngoai-le' },
-      ],
-    },
-    {
-      id: 'gps', icon: <Navigation className="w-4 h-4" />, title: 'GPS & Giám sát', children: [
-        { label: 'Bản đồ Xe/MMTB', path: '/gps/realtime' },
-        { label: 'Lịch sử hành trình', path: '/gps/playback' },
-        { label: 'Thiết bị GPS & Cảm biến', path: '/doi-xe/gps-cam-bien' },
-        { label: 'Vùng giám sát', path: '/gps/geofence' },
-        { label: 'Cảnh báo tốc độ & Vùng', path: '/gps/speed-alert' },
-        { label: 'Nhật ký mất kết nối', path: '/gps/offline-logs' },
-      ]
-    },
-    {
-      id: 'workshop', icon: <Wrench className="w-4 h-4" />, title: 'Theo dõi trạng thái xe', children: [
-        { label: 'Đăng kiểm', path: WORKSHOP_ROUTES.inspection },
-        ...(WORKSHOP_TICKET_TRACKING_ENABLED ? [
-          { label: 'Sửa chữa', path: WORKSHOP_ROUTES.repairTracking },
-          { label: 'Bảo dưỡng', path: WORKSHOP_ROUTES.maintenanceTracking },
-        ] : []),
-      ]
-    },
-    {
-      id: 'reports', icon: <BarChart3 className="w-4 h-4" />, title: 'Báo cáo', children: [
-        { label: 'Tổng hợp', path: '/bao-cao/so-sanh-klh' },
-        { label: 'Báo cáo ngày tổng hợp', path: '/bao-cao/danh-sach-lenh-dieu-xe' },
-        { label: 'Hiệu quả, năng suất & nhu cầu', path: '/bao-cao/hieu-qua-van-hanh' },
-        { label: 'Nhật ký hoạt động xe', path: '/bao-cao/xe-ngay' },
-        { label: 'Bảng kê nhiên liệu xe', path: '/bao-cao/nhien-lieu-theo-xe' },
-        { label: 'Lịch sử từng xe', path: '/bao-cao/lich-su-xe' },
-      ]
-    },
-    {
-      id: 'master-data', icon: <Database className="w-4 h-4" />, title: 'Danh mục', children: [
-        ...fleetCatalogLinks(canUsePath).map(item => ({ label: item.title, path: item.path })),
-        ...(!canUsePath('/danh-muc/co-cau-don-vi') && canUsePath(MECHANICAL_PERSONNEL_PATH)
-          ? [{ label: 'Nhân sự phụ trách', path: MECHANICAL_PERSONNEL_PATH }] : []),
-      ]
-    },
-    {
-      id: 'alerts', icon: <History className="w-4 h-4" />, title: 'Lịch sử cảnh báo', path: '/canh-bao/lich-su'
-    },
-    {
-      id: 'permissions', icon: <ShieldCheck className="w-4 h-4" />, title: 'Quản trị hệ thống', children: [
-        { label: 'Người dùng & Tài khoản', path: '/phan-quyen/nguoi-dung' },
-        { label: 'Nhóm quyền & Nhân sự nhập liệu', path: '/phan-quyen/nhom-quyen' },
-        { label: 'Nhật ký hệ thống', path: '/phan-quyen/audit' },
-      ]
-    },
-  ];
-  const visibleModules = NAV_MODULES
+  const visibleModules = fleetNavigation(canUsePath)
     .filter(module => module.id !== 'daily-work' || isFleetAdmin(currentUser) || showsDailyWorkMenu(access?.groupCode))
     .map(module => ({ ...module, children: module.children?.map(child => ({ ...child, children: child.children?.filter(sub => canUsePath(sub.path)) })).filter(child => child.children ? !!child.children.length : canUsePath(child.path) && (child.path !== '/kiem-tra-hien-truong' || currentUser?.role === 'SUPER_ADMIN' || !!access?.groupId)) })).filter(module => module.path ? canUsePath(module.path) : !!module.children?.length);
   const showGuide = !!currentUser && loadedId === String(currentUser.id) && !!access && (access.isActive || isFleetAdmin(currentUser)) && visibleModules.length > 0;

@@ -7,6 +7,10 @@ import { canPauseFleetAsset, isFleetAdmin, isFleetKmzAdmin, receivesDailyWorkNot
 import { GPS_KMZ_UPLOAD, ADMIN_GPS_MENUS, isGpsKmzUploadGroup, isMechanicalRoleDelegator, MECHANICAL_PERSONNEL_ROLES, REPAIR_STAFF_GROUP, REPAIR_STAFF_ACTIONS, REPAIR_TRACKING_PATH, PermissionAction, allowsVehicleRequestAction, usesFixedUnitScope } from "../../../backend/src/permissions/permission-catalog";
 
 export const MECHANICAL_PERSONNEL_PATH = '/danh-muc/co-cau-don-vi?tab=managers';
+export const WORK_BATCH_ACCESS = {
+  path: '/giao-cong-viec/dot-cong-viec',
+  viewAnyOf: ['workPlans', 'workAssignments'],
+} as const;
 
 export interface PermissionScreen {
   key: string;
@@ -183,7 +187,7 @@ export function canUsePath(path: string, action = "view") {
     if (report === 'gps') return canUseScreen('operationalReports', action) && operationalReportCodes(access.groupCode).includes('BC10');
     if (action === 'view') return canUseScreen('operationalReports') || (!report || report === 'tuan-thu') && canUseScreen('diaryCompliance');
   }
-  if (cleanPath === '/giao-cong-viec/dot-cong-viec' && action === 'view') return canUseScreen('workAssignments') || canUseScreen('workPlans');
+  if (cleanPath === WORK_BATCH_ACCESS.path && action === 'view') return WORK_BATCH_ACCESS.viewAnyOf.some(key => canUseScreen(key));
   if (cleanPath === '/doi-xe/ho-so-xe/bien-dong' || cleanPath === '/bao-cao/lich-su-xe') {
     const canReadProfile = canUseScreen('fleet') || canUseScreen('rental');
     return action === 'view' && canReadProfile &&

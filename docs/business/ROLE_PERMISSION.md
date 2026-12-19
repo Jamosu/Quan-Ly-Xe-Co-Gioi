@@ -1,5 +1,13 @@
 # Roles and permissions
 
+## 19/12/2026 — Chọn quyền theo menu và ẩn hai mục GPS
+
+- Khi Admin Fleet xem danh sách tài khoản hoặc nhóm quyền, các tài khoản quản trị Fleet được hiển thị và tính chung trong A06 – Quản trị hệ thống. Tài khoản quản trị được bảo vệ và chỉ có thể xem tại đây. Quyền hiệu lực của Admin vẫn theo vai trò hệ thống. Tài khoản A06 thông thường vẫn theo quyền nhóm và phạm vi đã cấp.
+- Trong Quản trị hệ thống → Nhóm quyền & Nhân sự nhập liệu, tên và thứ tự menu lấy từ cùng cấu hình với thanh bên. Khi sửa nhóm, nút Chọn tất cả áp dụng cho phân hệ hoặc menu tương ứng, theo bộ lọc hiện tại và trong phạm vi được cấp. Hệ thống tự bật quyền Xem cần thiết. Có thể hoàn tác lần chọn hàng loạt vừa thực hiện trước khi lưu. Các quyền ngoài menu web được tách riêng và không có nút chọn hàng loạt.
+- Tuân thủ nhập liệu là thẻ báo cáo trong Báo cáo → Hiệu quả, năng suất & nhu cầu. Thẻ theo dõi nhật ký xe đúng hạn, trễ hoặc còn thiếu. Tìm BC07 trong ma trận để lọc riêng thẻ này. Quyền `diaryCompliance` vẫn độc lập với `operationalReports`.
+- Trong Công việc hằng ngày, Đợt & Lũy kế có dòng riêng hiển thị trạng thái theo quyền Xem của Kế hoạch đơn vị hoặc Giao công việc. Thay đổi một trong hai quyền nguồn sẽ cập nhật trạng thái. Dòng này không có công tắc riêng và không làm tăng số quyền khi chọn tất cả.
+- Thanh bên và Hướng dẫn sử dụng ẩn Cảnh báo tốc độ & Vùng và Nhật ký mất kết nối cho mọi tài khoản, kể cả Admin Fleet. Hai mục tiếp tục được ẩn trong phân quyền nhóm và cá nhân. Giữ nguyên mã quyền đã lưu và quy tắc mở đường dẫn trực tiếp dành cho Admin Fleet.
+
 | Capability | SUPER_ADMIN | DISPATCHER | FARM_MANAGER | DRIVER |
 | --- | --- | --- | --- | --- |
 | Manage users/catalog assignments | Yes | Limited/read by controller | Team-scoped where implemented | No |

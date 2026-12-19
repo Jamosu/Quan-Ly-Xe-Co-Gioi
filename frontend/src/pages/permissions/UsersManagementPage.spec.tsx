@@ -34,6 +34,18 @@ async function chooseComplex() {
 }
 describe('Account creation permissions and real data', () => {
   beforeEach(() => { vi.clearAllMocks(); useAppStore.setState({ selectedKLH: 'ALL', selectedRegion: 'ALL' }); });
+  it('shows Admin under A06 without account management actions', async () => {
+    const admin = { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001', isActive: true };
+    const group = { id: 18, code: 'A06', name: 'Quản trị hệ thống', isActive: true };
+    vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/users' ? [admin] : url === '/permission-groups' ? [group] : [] } }));
+    useAppStore.setState({ currentUser: admin });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'A06 · Quản trị hệ thống (1)' }));
+    expect(screen.getByText('admin').closest('tr')).toHaveTextContent('Toàn hệ thống');
+    expect(screen.queryByTitle('Ngưng hoạt động tài khoản')).toBeNull();
+    fireEvent.click(screen.getByTitle('Xem tài khoản'));
+    expect(screen.queryByLabelText('Mật khẩu mới')).toBeNull();
+  });
   const setupAccounts = () => {
     const groups = [{ id: 15, code: 'A03', name: 'Chuyên viên', isActive: true }, { id: 16, code: 'A04', name: 'Trưởng cơ giới', isActive: true }, { id: 18, code: 'A06', name: 'Quản trị hệ thống', isActive: true }];
     const units = [{ id: 1, code: 'AD', name: 'Khu vực AD', complexCode: 'KOUN_MOM', level: 'OWNER', status: 'ACTIVE', managementRegion: { code: 'AD', name: 'Andong Meas' } }, { id: 2, code: 'CGTC-AD', name: 'CGTC AD', complexCode: 'KOUN_MOM', level: 'TEAM', parentId: 1, status: 'ACTIVE', managementRegion: { code: 'AD', name: 'Andong Meas' } }];
