@@ -48,17 +48,24 @@ it('requires an explicit UC21 grant and does not inherit legacy ungrouped access
   usePermissions.setState({ access: { ...usePermissions.getState().access!, groupId: null, permissions: null } });
   expect(canUsePath('/giai-trinh-ngoai-le')).toBe(false);
 });
-it('restricts A06 legacy grants to the same reads as the API', () => {
+it('honors all 30 A06 grants and still checks each stored permission', () => {
   setup();
-  usePermissions.setState({ access: { ...usePermissions.getState().access!, groupCode: 'A06', permissions: {
-    allocation: ['view', 'create', 'approve'], fleet: ['view', 'edit'], meterChanges: ['view'],
-  } } });
-  expect(canUseScreen('allocation')).toBe(true);
-  expect(canUseScreen('allocation', 'create')).toBe(false);
-  expect(canUseScreen('allocation', 'approve')).toBe(false);
+  const permissions = {
+    workplace: ['view'], menuAllocation: ['view'], menuAllocationHistory: ['view'],
+    fleet: ['view','create','edit','delete','import','export','status'],
+    rental: ['view','create','edit','delete','import','export','status'],
+    meterChanges: ['view','create'], allocation: ['view','create','edit','export','confirm','approve'],
+    vehicleRequests: ['view','create','edit','export','confirm'],
+  };
+  const access = { ...usePermissions.getState().access!, groupCode: 'A06', permissions };
+  usePermissions.setState({ access });
+  expect(Object.values(permissions).flat()).toHaveLength(30);
+  for (const [screen, actions] of Object.entries(permissions))
+    for (const action of actions) expect(canUseScreen(screen, action), screen + '.' + action).toBe(true);
+  expect(canUseScreen('vehicleRequests', 'approve')).toBe(false);
+  usePermissions.setState({ access: { ...access, permissions: { fleet: ['view'] } } });
   expect(canUseScreen('fleet', 'edit')).toBe(false);
-  expect(canUseScreen('meterChanges')).toBe(false);
-  expect(canUseScreen('rental')).toBe(false);
+  expect(canUseScreen('allocation', 'create')).toBe(false);
 });
 it('keeps A04 fleet and rental profiles read-only even with a legacy edit grant', () => {
   setup();

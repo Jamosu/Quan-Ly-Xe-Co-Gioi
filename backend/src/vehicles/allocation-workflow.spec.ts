@@ -3,6 +3,14 @@ import { Role, Unit } from '@prisma/client';
 import { AllocationWorkflowService, workflowActions } from './allocation-workflow.service';
 import { requestPermission } from '../permissions/permission-catalog';
 const actor = (permissions: object) => ({ id: 1, role: Role.FARM_MANAGER, unit: Unit.KOUN_MOM, permissionGroupId: 16, permissionGroup: { code: 'A04', isActive: true, permissions } });
+it('allows A06 confirmation only for participating units in scope', () => {
+  const user = actor({ allocation: ['view', 'confirm'] });
+  user.permissionGroup.code = 'A06';
+  const row = { complexCode: 'KM', fromUnitId: 1, toUnitId: 2, kind: 'TRANSFER', workflowVersion: 1, stage: 'HANDED_OVER' } as const;
+  expect(workflowActions(row, user, [1,2], ['KM'])).toContain('receive');
+  expect(workflowActions(row, user, [1], ['KM'])).not.toContain('receive');
+  expect(workflowActions({ ...row, stage: 'READY_TO_HANDOVER' }, user, [1], ['KM'])).toContain('handover');
+});
 it('restricts the A04 roster to assigned teams without enabling creation', async () => {
   const unit = { id: 7, complexCode: Unit.KOUN_MOM, code: 'XN7', name: 'XN 7' };
   const db = {
@@ -40,7 +48,7 @@ it.each(['A04','A05'])('rejects legacy processing grants for %s', async code => 
   for (const action of ['mark_seen','consider','propose','decide','reopen'])
     await expect(service.planRequest(1, { action } as never, user)).rejects.toThrow('Chưa được cấp');
 });
-it.each(['A02','A03'])('limits proposals to granted complexes for %s', async code => {
+it.each(['A02','A03','A06'])('limits proposals to granted complexes for %s', async code => {
   const user = actor({ vehicleRequests: ['view','edit'] });
   user.permissionGroup.code = code;
   const updatedAt = new Date();

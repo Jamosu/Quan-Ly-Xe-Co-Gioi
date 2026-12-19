@@ -16,7 +16,7 @@ export function assetStatusInput(body: Record<string, unknown>) {
 export function requireAssetStatusAccess(actor: OperationalActor | undefined, status?: VehicleStatus) {
   if (status === VehicleStatus.TAM_DUNG && actor?.application !== 'UNIT_DISPATCH' &&
       !canPauseFleetAsset(actor, actor?.permissionGroup?.code)) {
-    throw new ForbiddenException('Chỉ Admin Fleet, A02 và A03 được chọn Tạm dừng.');
+    throw new ForbiddenException('Chỉ Admin Fleet, A02, A03 và A06 được chọn Tạm dừng.');
   }
 }
 

@@ -8,7 +8,7 @@
 
 ## A06 và dữ liệu Phân xe
 
-A06 được xem dữ liệu phân bổ, thông báo giao nhận, lịch sử và nhu cầu theo quyền menu và phạm vi KLH đã cấp. Phân xe dùng danh mục loại xe và nơi tập kết thuộc KLH được cấp. Với A06 thông thường, giao diện đối chiếu quyền đã lưu với IT_GROUP_ACTIONS để loại thao tác bị API chặn, kể cả khi dữ liệu cũ còn quyền ghi. Không sửa quyền đã lưu hay thay đổi quyền Admin.
+A06 được xem dữ liệu phân bổ, thông báo giao nhận, lịch sử và nhu cầu theo quyền menu và phạm vi KLH đã cấp. Phân xe dùng danh mục loại xe và nơi tập kết thuộc KLH được cấp. A06 dùng các quyền đã cấp trong KLH phụ trách. Bộ 30 quyền gồm Workplace (1), xe và MMTB mua (7), thuê (7), đồng hồ (2), phân bổ (6), hai menu phân bổ (2) và nhu cầu xe (5). Cho phép ghi nhận đã ký, thu hồi và xác nhận giao nhận đúng bước, đúng đơn vị. Thay đồng hồ cần minh chứng. Duyệt phân bổ khác với duyệt nhu cầu xe, quyền duyệt nhu cầu không nằm trong bộ này. Giữ nguyên quyền Admin và giới hạn dữ liệu theo KLH.
 
 ## 19/12/2026 — Chọn quyền theo menu và ẩn hai mục GPS
 

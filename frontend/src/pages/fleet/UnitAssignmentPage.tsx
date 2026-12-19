@@ -1473,7 +1473,7 @@ const BackupAllocationPage: React.FC<{ defaultCollapsed?: boolean; onSelectAlloc
               <Button className="w-full" disabled={!canTransferSelection} onClick={() => { onSelectAllocation({ kind: 'TRANSFER', assetKeys: operationAssets.map(row => row.id) }); setOperationAssets(null); }}>Điều chuyển</Button>
               <p className="mt-1 text-xs text-slate-600">Chuyển xe sang xí nghiệp khác.</p>
             </div>}
-            {canInitialAllocate && (isFleetAdmin(currentUser) || currentUser?.role === 'FARM_MANAGER' && ['A02','A03'].includes(access?.groupCode || '') && canUseScreen('menuAllocation')) && <div>
+            {canInitialAllocate && (isFleetAdmin(currentUser) || currentUser?.role === 'FARM_MANAGER' && ['A02','A03','A06'].includes(access?.groupCode || '') && canUseScreen('menuAllocation')) && <div>
               <Button className="w-full" onClick={() => { onSelectAllocation({ kind: 'RECALL', assetKeys: operationAssets.map(row => row.id) }); setOperationAssets(null); }}>Thu hồi</Button>
               <p className="mt-1 text-xs text-slate-600">Áp dụng ngay khi xác nhận, đưa xe về bãi và rút lịch chưa thực hiện từ hôm nay.</p>
             </div>}

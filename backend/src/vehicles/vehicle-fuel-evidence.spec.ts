@@ -3,6 +3,12 @@ import { assertFuelEvidence } from './vehicle-fuel-evidence';
 import { VehiclesService } from './vehicles.service';
 const actor = { id: 1, role: Role.FARM_MANAGER, unit: Unit.KOUN_MOM, permissionGroup: { code: 'A03', isActive: true, permissions: { fleet: ['view', 'edit'] } } };
 const proof = { key: 'file.pdf', name: 'Biên bản.pdf', reason: 'Kiểm tra thực tế', expectedUpdatedAt: '2026-11-12T00:00:00.000Z' };
+it('accepts A06 evidence only for meter changes, never fuel changes', () => {
+ const user = { ...actor, permissionGroup: { ...actor.permissionGroup, code: 'A06' } };
+ expect(() => assertFuelEvidence(user, proof, 'đồng hồ')).not.toThrow();
+ expect(() => assertFuelEvidence(user, undefined, 'đồng hồ')).toThrow('minh chứng');
+ expect(() => assertFuelEvidence(user, proof)).toThrow('A03');
+});
 it('requires new evidence and a reason from A03, with Admin retaining administration', () => {
  expect(() => assertFuelEvidence(actor, proof)).not.toThrow();
  expect(() => assertFuelEvidence({ ...actor, role: Role.SUPER_ADMIN }, proof)).not.toThrow();

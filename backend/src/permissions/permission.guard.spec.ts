@@ -17,13 +17,43 @@ describe("Custom permission groups", () => {
     await expect(itCheck(path)).resolves.toBe(true);
   });
   it('limits A06 lookups to allocation references and preserves grant checks', async () => {
+    await expect(itCheck('/catalogs')).resolves.toBe(true);
+    await expect(itCheck('/catalogs', { type: 'ENTERPRISE' })).rejects.toThrow(ForbiddenException);
     await expect(itCheck('/catalogs', { type: 'VEHICLE_CATEGORY' })).resolves.toBe(true);
     await expect(itCheck('/operational-locations', { type: 'DEPOT' })).resolves.toBe(true);
     await expect(itCheck('/operational-locations', { type: 'WORKSITE' })).rejects.toThrow(ForbiddenException);
     await expect(itCheck('/fleet-borrowings/context', {}, 'GET', { allocation: ['view'] })).rejects.toThrow(ForbiddenException);
     await expect(itCheck('/allocation-workflow/notifications', {}, 'GET', { allocation: ['view'] })).rejects.toThrow(ForbiddenException);
-    await expect(itCheck('/allocation-workflow', {}, 'POST')).rejects.toThrow(ForbiddenException);
+    await expect(itCheck('/allocation-workflow', {}, 'POST')).resolves.toBe(true);
+    await expect(itCheck('/allocation-workflow', {}, 'POST', { allocation: ['view'], menuAllocation: ['view'] })).rejects.toThrow(ForbiddenException);
     await expect(itCheck('/allocation-workflow/baselines')).rejects.toThrow(ForbiddenException);
+  });
+  it('checks A06 writes by menu, action, asset owner and complex', async () => {
+    const permissions = {
+      fleet: ['view','create','edit','delete','import','status'], rental: ['view'],
+      meterChanges: ['view','create'], allocation: ['view','create','edit','approve','confirm'],
+      menuAllocation: ['view'], menuAllocationHistory: ['view'], vehicleRequests: ['view','create','edit','confirm'],
+    };
+    const run = (path: string, method: string, body = {}) => check(permissions, '/api' + path, method, {
+      body, user: { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 18,
+        permissionGroup: { code: 'A06', isActive: true, permissions } },
+    }).result;
+    for (const path of ['/vehicles', '/vehicles/import-row', '/implements', '/implements/import-row',
+      '/allocation-workflow/signed', '/allocation-workflow/recall', '/allocation-workflow/requests', '/daily-reports/meters'])
+      await expect(run(path, 'POST')).resolves.toBe(true);
+    for (const path of ['/allocation-workflow/1/review','/allocation-workflow/1/decision','/allocation-workflow/1/receive',
+      '/vehicles/1','/vehicles/1/status','/vehicles/1/meter-evidence','/implements/1/status'])
+      await expect(run(path, 'PATCH')).resolves.toBe(true);
+    await expect(run('/allocation-workflow/requests/1', 'PATCH', { action: 'mark_seen' })).resolves.toBe(true);
+    await expect(run('/allocation-workflow/requests/1', 'PATCH', { action: 'propose' })).resolves.toBe(true);
+    await expect(run('/allocation-workflow/requests/1', 'PATCH', { action: 'decide' })).rejects.toThrow(ForbiddenException);
+    await expect(run('/vehicles/1', 'DELETE')).resolves.toBe(true);
+    db.vehicle.findUnique.mockResolvedValueOnce({ catalogAttributes: { ownership: 'THUÊ' } });
+    await expect(run('/vehicles/1', 'DELETE')).rejects.toThrow(ForbiddenException);
+    await expect(run('/vehicles/1', 'PATCH', { complexCode: 'OTHER' })).rejects.toThrow(ForbiddenException);
+    await expect(run('/vehicles/1/fuel-evidence', 'PATCH')).rejects.toThrow(ForbiddenException);
+    await expect(run('/catalogs', 'POST')).rejects.toThrow(ForbiddenException);
+    await expect(run('/allocation-workflow/baselines', 'POST')).rejects.toThrow(ForbiddenException);
   });
   it('makes only the scoped Dashboard asset read available to every authenticated Fleet role', async () => {
     const path = '/api/dashboard/assets';

@@ -45,7 +45,7 @@ async function typeWorkIds(tx: Prisma.TransactionClient, vehicleTypeId?: number 
 const allocationDay = (value: string) => new Date(value.slice(0, 10) + 'T00:00:00+07:00');
 const today = () => allocationDay(new Date(Date.now() + 7 * 3600000).toISOString());
 function canRecordSigned(actor: OperationalActor) {
-  return (actor.role === 'SUPER_ADMIN' || ['A02', 'A03', 'A04'].includes(actor.permissionGroup?.code || ''))
+  return (actor.role === 'SUPER_ADMIN' || ['A02', 'A03', 'A04', 'A06'].includes(actor.permissionGroup?.code || ''))
     && can(actor, 'allocation', 'create') && can(actor, 'menuAllocation', 'view');
 }
 function signedHandoverLinks(reference: string | undefined, urls: string[] = []) {
@@ -74,7 +74,7 @@ async function allocationDepot(tx: Prisma.TransactionClient, id: number, complex
 }
 export function workflowActions(row: Pick<FleetTransfer, 'complexCode' | 'fromUnitId' | 'toUnitId' | 'kind' | 'workflowVersion' | 'stage'>, actor: OperationalActor, units: number[] | null, broad: string[]) {
   const ban = units === null || broad.includes(row.complexCode || '');
-  const unitConfirmation = units === null || !ban;
+  const unitConfirmation = units === null || !ban || actor.permissionGroup?.code === 'A06';
   const from = unitConfirmation && (units === null || row.fromUnitId !== null && units.includes(row.fromUnitId));
   const to = row.kind === 'RECALL' ? ban : unitConfirmation && (units === null || row.toUnitId !== null && units.includes(row.toUnitId));
   const actions: string[] = [];
@@ -300,7 +300,7 @@ export class AllocationWorkflowService {
   }
 
   async recall(dto: DirectRecallDto, actor: OperationalActor) {
-    if (!isFleetAdmin(actor) && (actor.application !== 'FLEET' || actor.role !== 'FARM_MANAGER' || !['A02', 'A03'].includes(actor.permissionGroup?.code || '') || !canRecordSigned(actor)))
+    if (!isFleetAdmin(actor) && (actor.application !== 'FLEET' || actor.role !== 'FARM_MANAGER' || !['A02', 'A03', 'A06'].includes(actor.permissionGroup?.code || '') || !canRecordSigned(actor)))
       throw new ForbiddenException('Chưa có quyền thu hồi trực tiếp.');
     if (!dto.fromUnitId || !dto.destinationDepotId) throw new BadRequestException('Chọn đơn vị giao và bãi tiếp nhận thu hồi.');
     const requestedDate = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);

@@ -256,7 +256,7 @@ export class VehiclesController {
   @Patch(':id/meter-evidence')
   @Roles(Role.SUPER_ADMIN, Role.FARM_MANAGER, Role.DISPATCHER)
   async changeMeter(@Param('id', ParseIntPipe) id: number, @Body('data') data: unknown, @Body('reason') reason: string, @Body('documentUrl') link: string | undefined, @Body('expectedUpdatedAt') expectedUpdatedAt: string, @CurrentUser() actor: OperationalActor) {
-    if (actor.role !== Role.SUPER_ADMIN && actor.permissionGroup?.code !== 'A03') throw new ForbiddenException('Chỉ Chuyên viên Ban Cơ giới được điều chỉnh đồng hồ.');
+    if (actor.role !== Role.SUPER_ADMIN && !['A03', 'A06'].includes(actor.permissionGroup?.code || '')) throw new ForbiddenException('Chưa có quyền điều chỉnh đồng hồ.');
     let parsed: unknown; try { parsed = typeof data === 'string' ? JSON.parse(data) : data; } catch { throw new BadRequestException('Thông tin đồng hồ không hợp lệ.'); }
     const dto = await new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }).transform(parsed, { type: 'body', metatype: VehicleMeterChangeDto });
     const document = { url: httpsDocumentUrl(link), name: 'Biên bản trực tuyến' };

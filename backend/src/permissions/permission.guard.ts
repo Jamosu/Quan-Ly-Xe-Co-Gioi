@@ -18,6 +18,7 @@ import {
   withWorkLocationPermissions,
   WORKSITES,
   IT_GROUP_ACTIONS,
+  vehicleReferenceTypes,
   PERMISSION_SCREENS,
   TCG_UNIT_GROUP, usesFixedUnitScope,
   MECHANICAL_PERSONNEL_ROLES,
@@ -121,15 +122,34 @@ export class FleetPermissionGuard implements CanActivate {
         || path === '/fleet-transfers' && (assignment || history)
         || history && (/^\/enterprise-fleet-history(?:\/transfers\/\d+)?$/.test(path)
           || /^\/fleet-transfers\/\d+\/documents\/\d+$/.test(path));
-      const scopedRead = /^\/(vehicles|implements)(?:\/(\d+|statistics|filter-options))?$/.test(path)
+      const profile = canView('fleet') || canView('rental');
+      const meterRead = canView('meterChanges') && (path === '/daily-reports/activity/context'
+        || /^\/daily-reports\/meters\/(list|\d+\/document)$/.test(path));
+      const profileRead = profile && (/^\/vehicles\/(next-code|rental-contractors\/history)$/.test(path)
+        || /^\/vehicles\/\d+\/(fuel|meter)-history(?:\/\d+\/document)?$/.test(path)
+        || /^\/implements\/\d+\/repair-history$/.test(path) || /^\/maintenance\/vehicles\/\d+\/profile$/.test(path));
+      const scopedRead = meterRead || profileRead || /^\/(vehicles|implements)(?:\/(\d+|statistics|filter-options))?$/.test(path)
         || allocationRead || path === '/vehicles/history/events'
         || path === '/dashboard/fleet-report' || path === '/fleet-insights/dashboard' || path === '/fleet-insights/reports';
       const reference = permits(group.permissions, 'menuCatalogEmployees', 'view') && /^\/catalogs\/employees\/(?:list|hrm\/directory)$/.test(path) || path === '/driver-management/units' || path === '/vehicle-types'
         || path === '/operational-locations' && req.query.type === 'DEPOT' && assignment
         || path === '/catalogs' && ['COMPLEX', 'REGION', 'VEHICLE_GROUP', 'VEHICLE_CATEGORY'].includes(req.query.type);
-      if (req.user.role !== 'FARM_MANAGER' || !read || (!scopedRead && !reference))
-        throw new ForbiddenException('CNTT chỉ sử dụng các chức năng đã hỗ trợ phạm vi KLH.');
-      if (reference) return true;
+      const profileReference = profile && (path === '/catalogs' && (!req.query.type || vehicleReferenceTypes.includes(req.query.type))
+        || /^\/vehicles\/(manufacturers|models)\/list$/.test(path));
+      // Admit only the supported routes. The common checks below enforce the actual
+      // owner, menu and action, and the services check the assigned complex.
+      const write = req.method === 'POST' && (
+          /^\/(vehicles|implements)(\/import-row)?$/.test(path) || path === '/implements/import'
+          || path === '/daily-reports/meters' || /^\/allocation-workflow(?:\/(requests|recall|signed))?$/.test(path))
+        || req.method === 'PATCH' && (
+          /^\/(vehicles|implements)\/\d+(\/status|\/rental\/(renew|pause))?$/.test(path)
+          || profile && /^\/vehicles\/\d+\/meter-evidence$/.test(path)
+          || /^\/allocation-workflow\/(requests\/\d+|\d+\/[a-z_]+)$/.test(path)
+          || /^\/fleet-transfers\/\d+$/.test(path))
+        || req.method === 'DELETE' && /^\/(vehicles|implements)\/\d+$/.test(path);
+      if (req.user.role !== 'FARM_MANAGER' || !(read ? scopedRead || reference || profileReference : write))
+        throw new ForbiddenException('Thao tác ngoài phạm vi được cấp cho A06.');
+      if (read && (reference || profileReference)) return true;
     }
     const scopedLocation = ['A02', 'A03', 'A04'].includes(group.code) && /^\/operational-locations(?:\/|$)/.test(path);
     if (path.startsWith('/catalogs/unit-drivers/') || scopedLocation && (!read || path === '/operational-locations' && req.query.type === 'DEPOT')) {

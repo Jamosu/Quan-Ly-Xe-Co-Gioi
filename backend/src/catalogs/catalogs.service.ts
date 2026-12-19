@@ -344,6 +344,8 @@ export class CatalogsService {
     if ((type === CatalogType.GPS_MAP_LAYER || type === CatalogType.GPS_VEHICLE_ICON)) throw new BadRequestException('Dùng danh mục bản đồ hoặc biểu tượng GPS chuyên biệt.');
     const where: any = { type: { notIn: [CatalogType.GPS_MAP_LAYER, CatalogType.GPS_VEHICLE_ICON] } };
     const groupCode = actor?.permissionGroup?.code;
+    const profileOnly = !type && groupCode === IT_GROUP;
+    if (profileOnly) where.type = { in: Object.values(CatalogType).filter(value => vehicleReferenceTypes.includes(value)) };
     if (actor && (usesFixedUnitScope(groupCode) || ['A01', 'A02', 'A03', IT_GROUP].includes(groupCode || '')) && (type === 'COMPLEX' || type === 'REGION')) {
       const scopes = await this.prisma.driverManagementAccessScope.findMany({
         where: { userId: actor.id, ...(groupCode === IT_GROUP ? { managementUnitId: null, isManagerProjection: false }
@@ -382,7 +384,7 @@ export class CatalogsService {
         where.OR = searchCondition;
       }
     }
-    if (actor && (!type || organizationCatalogTypes.some(value => value === type))) {
+    if (actor && !profileOnly && (!type || organizationCatalogTypes.some(value => value === type))) {
       const allowed = await this.organizationReadIds(actor);
       if (allowed) {
         const scope = type ? { id: { in: [...allowed] } } : {

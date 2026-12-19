@@ -16,7 +16,7 @@ export function DiaryControlsPage({ embeddedMode, preset, onSaved }: { embeddedM
   const path = useLocation().pathname, driver = useAppStore(state => state.currentUser?.role === 'DRIVER');
   const mode = embeddedMode || (path.endsWith('thay-dong-ho') ? 'meters' : 'activity');
   const role = useAppStore(state => state.currentUser?.role), group = usePermissions(state => state.access?.groupCode);
-  const canCreate = mode === 'activity' || role === 'SUPER_ADMIN' || group === 'A03';
+  const canCreate = mode === 'activity' || role === 'SUPER_ADMIN' || group === 'A03' || group === 'A06';
   const screen = mode === 'meters' ? 'meterChanges' : 'vehicleDayReports';
   const [date, setDate] = useState(preset?.reportDate || reportToday()), [unit, setUnit] = useState(preset?.managementUnitId || ''), [asset, setAsset] = useState(preset?.assetKey || '');
   const [context, setContext] = useState<DayContext>({ units: [], assets: [], reports: [], windows: [] }), [meters, setMeters] = useState<MeterChange[]>([]);

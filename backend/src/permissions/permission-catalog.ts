@@ -63,7 +63,7 @@ export const isFleetAdmin = (actor?: { application?: string; role?: string; code
 export const isFleetKmzAdmin = isFleetAdmin;
 
 export function canPauseFleetAsset(actor: Parameters<typeof isFleetAdmin>[0], groupCode?: string) {
-  return isFleetAdmin(actor) || groupCode === 'A02' || groupCode === 'A03';
+  return isFleetAdmin(actor) || groupCode === 'A02' || groupCode === 'A03' || groupCode === IT_GROUP;
 }
 
 export function withGpsKmzPermission(code: string | undefined, stored: unknown): PermissionMap {
@@ -130,8 +130,13 @@ export function canAssignFleetGroup(role: string | undefined, currentCode: strin
 }
 export const DRIVER_GROUP_ACTIONS: PermissionMap = { driverDailyReports: ['view', 'confirm'] };
 export const IT_GROUP_ACTIONS: PermissionMap = {
-  dashboard: ['view'], workplace: ['view'], fleet: ['view'], rental: ['view'], operationalReports: ['view'],
-  allocation: ['view'], menuAllocation: ['view'], menuAllocationHistory: ['view'], vehicleRequests: ['view'],
+  dashboard: ['view'], workplace: ['view'], operationalReports: ['view'],
+  fleet: ['view', 'create', 'edit', 'delete', 'import', 'export', 'status'],
+  rental: ['view', 'create', 'edit', 'delete', 'import', 'export', 'status'],
+  meterChanges: ['view', 'create'],
+  allocation: ['view', 'create', 'edit', 'export', 'confirm', 'approve'],
+  menuAllocation: ['view'], menuAllocationHistory: ['view'],
+  vehicleRequests: ['view', 'create', 'edit', 'export', 'confirm'],
   catalogs: ['view'], menuCatalogEmployees: ['view'],
 };
 const vehicleRequestActions: PermissionAction[] = ['view', 'create', 'edit', 'export', 'approve', 'confirm'];
@@ -215,7 +220,7 @@ export interface PermissionScreenDefinition {
 }
 export const PERMISSION_MENUS: readonly PermissionScreenDefinition[] = [
   { key: 'menuAllocation', parent: 'allocation', group: 'Phân bổ & Mượn', name: 'Phân xe', paths: ['^/doi-xe/(phan-xe|giao-nhan)(/|$)'], actions: ['view'],
-    operationNote: 'Thu hồi ngay (Admin, A02/A03 toàn KLH), phân bổ hoặc điều chuyển đã ký dùng quyền Tạo ở ô Thao tác giao nhận. Lập phiếu mượn dùng quyền Tạo ở ô Mượn / Cho mượn.' },
+    operationNote: 'Thu hồi ngay (Admin, A02/A03/A06 toàn KLH), phân bổ hoặc điều chuyển đã ký dùng quyền Tạo ở ô Thao tác giao nhận. Lập phiếu mượn dùng quyền Tạo ở ô Mượn / Cho mượn.' },
   { key: 'menuAllocationHistory', parent: 'allocation', group: 'Phân bổ & Mượn', name: 'Lịch sử biến động xe', paths: ['^/doi-xe/lich-su(?:-phan-xe)?$'], actions: ['view'],
     operationNote: 'Xem hồ sơ và chứng từ theo phạm vi. Sửa hồ sơ giao nhận, duyệt hoặc xác nhận theo các quyền ở ô Thao tác giao nhận và điều kiện của từng phiếu.' },
   { "key": "menuGpsLive", "parent": "gps", "group": "GPS & Giám sát", "name": "Bản đồ Xe/MMTB", "paths": ["^/gps/(realtime|tracksolid)(/|$)"], "actions": ["view"] },
@@ -564,6 +569,8 @@ export function requestPermission(
     return { screens: ['exceptionExplanations', 'dailyReports'], action: 'view' as const };
   if (path === '/exception-explanations/diary-preview') return { screens: ['exceptionExplanations'], action: 'create' as const };
   if (/^\/exception-explanations(?:\/|$)/.test(path)) return { screens: ['exceptionExplanations'], action: (read ? 'view' : /\/(review|recall)$/.test(path) ? 'approve' : /\/(draft|submit)$/.test(path) ? 'edit' : 'create') as PermissionAction };
+  if (groupCode === IT_GROUP && method === 'PATCH' && /^\/vehicles\/\d+\/meter-evidence$/.test(path))
+    return { screens: ['meterChanges'], action: 'create' as const };
   const profileScreens = query.ownership === 'THUÊ' ? ['rental'] : query.ownership === 'KLH' ? ['fleet'] : ['fleet', 'rental'];
   if (read && path === '/enterprise-fleet-history') return { screens: ['allocation', 'borrowing'], action: 'view' as const };
   if (read && /^\/enterprise-fleet-history\/transfers\/\d+$/.test(path)) return { screens: ['allocation'], action: 'view' as const };

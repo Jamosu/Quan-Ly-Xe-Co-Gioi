@@ -41,6 +41,16 @@ describe('Fleet reference catalogs', () => {
     expect(catalogItem.update.mock.calls[0][0].data.metadataJson.nameEnSource).toBe('GOOGLE_TRANSLATE');
   });
 
+  it('limits the A06 profile lookup to asset references', async () => {
+    catalogItem.findMany.mockResolvedValue([]);
+    await service.findAll(undefined, undefined, undefined, { permissionGroup: { code: 'A06' } } as never);
+    const types = catalogItem.findMany.mock.calls.at(-1)[0].where.type.in;
+    expect(types).toContain('MMTB_CODE');
+    expect(types).toContain('RENTAL_CONTRACTOR');
+    expect(types).not.toContain('COMPLEX');
+    expect(types).not.toContain('ENTERPRISE');
+  });
+
   it('automatically assigns a short rental code and keeps archived aliases out of catalogs', async () => {
     const locked = { catalogItem, $queryRaw: jest.fn().mockResolvedValue([{ code: 'NT-196' }]) };
     transaction.mockImplementation(callback => callback(locked));
