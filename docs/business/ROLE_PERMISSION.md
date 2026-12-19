@@ -2,6 +2,7 @@
 
 ## 19/12/2026 — Chọn quyền theo menu và ẩn hai mục GPS
 
+- Trong Người dùng & Tài khoản, các thẻ nhóm lấy theo danh mục nhóm quyền và giữ nguyên thứ tự của danh mục. Mỗi thẻ đếm tài khoản được gán nhóm trong phạm vi đang xem. Tài xế chưa gán nhóm không được cộng vào nhóm DRIVER. Tài khoản chưa gán nhóm vẫn tra cứu được trong Tất cả. Khi chuyển nhóm, bảng trở về trang đầu.
 - Khi Admin Fleet xem danh sách tài khoản hoặc nhóm quyền, các tài khoản quản trị Fleet được hiển thị và tính chung trong A06 – Quản trị hệ thống. Tài khoản quản trị được bảo vệ và chỉ có thể xem tại đây. Quyền hiệu lực của Admin vẫn theo vai trò hệ thống. Tài khoản A06 thông thường vẫn theo quyền nhóm và phạm vi đã cấp.
 - Trong Quản trị hệ thống → Nhóm quyền & Nhân sự nhập liệu, tên và thứ tự menu lấy từ cùng cấu hình với thanh bên. Khi sửa nhóm, nút Chọn tất cả áp dụng cho phân hệ hoặc menu tương ứng, theo bộ lọc hiện tại và trong phạm vi được cấp. Hệ thống tự bật quyền Xem cần thiết. Có thể hoàn tác lần chọn hàng loạt vừa thực hiện trước khi lưu. Các quyền ngoài menu web được tách riêng và không có nút chọn hàng loạt.
 - Tuân thủ nhập liệu là thẻ báo cáo trong Báo cáo → Hiệu quả, năng suất & nhu cầu. Thẻ theo dõi nhật ký xe đúng hạn, trễ hoặc còn thiếu. Tìm BC07 trong ma trận để lọc riêng thẻ này. Quyền `diaryCompliance` vẫn độc lập với `operationalReports`.

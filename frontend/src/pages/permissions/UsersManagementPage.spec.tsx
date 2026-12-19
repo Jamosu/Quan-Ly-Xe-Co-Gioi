@@ -34,6 +34,29 @@ async function chooseComplex() {
 }
 describe('Account creation permissions and real data', () => {
   beforeEach(() => { vi.clearAllMocks(); useAppStore.setState({ selectedKLH: 'ALL', selectedRegion: 'ALL' }); });
+  it('uses only configured group tabs and counts assigned drivers without losing unassigned accounts', async () => {
+    const groups = ['DRIVER', 'A06', 'A05', 'A04', 'A03', 'A02', 'A01'].map((code, index) => ({
+      id: index + 1, code, name: code === 'DRIVER' ? 'Tài xế' : 'Nhóm ' + code, isActive: true,
+    }));
+    const accounts = [
+      { id: 11, username: 'assigned', fullName: 'Tài xế đã gán', role: 'DRIVER', permissionGroup: groups[0], isActive: true },
+      { id: 12, username: 'other.driver', fullName: 'Tài xế chưa gán', role: 'DRIVER', isActive: true },
+      { id: 13, username: 'other.manager', fullName: 'Quản lý chưa gán', role: 'FARM_MANAGER', isActive: true },
+    ];
+    vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups'
+      ? groups : url === '/permission-groups/accounts' ? accounts : [] } }));
+    useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    await screen.findByText('assigned');
+    const tabs = within(screen.getByRole('tablist', { name: 'Nhóm quyền tài khoản' }));
+    expect(tabs.getAllByRole('tab').map(tab => tab.textContent?.split(' · ')[0])).toEqual(['Tất cả (3)', ...groups.map(group => group.code)]);
+    expect(screen.getByText('other.manager').closest('tr')).toHaveTextContent('Chưa gán nhóm');
+    fireEvent.click(tabs.getByRole('tab', { name: 'DRIVER · Tài xế (1)' }));
+    expect(screen.getByText('assigned')).toBeVisible();
+    expect(screen.queryByText('other.driver')).toBeNull();
+    fireEvent.click(tabs.getByRole('tab', { name: 'Tất cả (3)' }));
+    expect(screen.getByText('other.driver')).toBeVisible();
+  });
   it('shows Admin under A06 without account management actions', async () => {
     const admin = { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001', isActive: true };
     const group = { id: 18, code: 'A06', name: 'Quản trị hệ thống', isActive: true };
@@ -45,6 +68,23 @@ describe('Account creation permissions and real data', () => {
     expect(screen.queryByTitle('Ngưng hoạt động tài khoản')).toBeNull();
     fireEvent.click(screen.getByTitle('Xem tài khoản'));
     expect(screen.queryByLabelText('Mật khẩu mới')).toBeNull();
+  });
+  it('starts on page one after switching between groups with multiple pages', async () => {
+    const groups = ['A04', 'A03'].map((code, id) => ({ id: id + 1, code, name: 'Nhóm ' + code, isActive: true }));
+    const accounts = groups.flatMap(group => Array.from({ length: 31 }, (_, i) => ({
+      id: group.id * 100 + i, username: group.code + '.' + i, fullName: 'Nhân sự ' + i,
+      role: 'FARM_MANAGER', permissionGroup: group, isActive: true,
+    })));
+    vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups'
+      ? groups : url === '/permission-groups/accounts' ? accounts : [] } }));
+    useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
+    render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: /A04 ·/ }));
+    fireEvent.click(screen.getByTitle('Trang sau'));
+    expect(screen.getByText('A04.30')).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: /A03 ·/ }));
+    expect(screen.getByText('A03.0')).toBeVisible();
+    expect(screen.getByTitle('Trang trước')).toBeDisabled();
   });
   const setupAccounts = () => {
     const groups = [{ id: 15, code: 'A03', name: 'Chuyên viên', isActive: true }, { id: 16, code: 'A04', name: 'Trưởng cơ giới', isActive: true }, { id: 18, code: 'A06', name: 'Quản trị hệ thống', isActive: true }];
