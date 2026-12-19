@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, UserPlus, XCircle } from 'lucide-react';
+import { CheckCircle2, Search, UserPlus, XCircle } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { DriverManagementUnit, isRegionalManagementUnit } from '../../api/driverManagementApi';
 import { canAssignFleetGroup, DRIVER_GROUP, IT_GROUP, REPAIR_STAFF_GROUP, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
@@ -16,6 +16,8 @@ export interface SsoRequest {
 }
 type Group = { id: number; code: string; name: string; isActive: boolean };
 
+const searchKey = (value: string) => value.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/\s+/g, '');
+
 const input = 'mt-1 block w-full rounded-lg border border-slate-200 bg-white p-2 text-sm';
 
 /** Workspace SSO access requests: the Admin approves with name, KLH, group and area, or rejects. */
@@ -27,6 +29,9 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
   focusId?: number;
   onDone: () => Promise<void> | void;
 }) {
+  const [query, setQuery] = useState('');
+  const [match, setMatch] = useState('');
+  const [filterComplex, setFilterComplex] = useState('');
   const [approving, setApproving] = useState<SsoRequest | null>(null);
   const [rejecting, setRejecting] = useState<SsoRequest | null>(null);
   const [groupId, setGroupId] = useState(0);
@@ -49,6 +54,15 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusId, requests.length]);
   if (!requests.length) return null;
+  const needle = searchKey(query);
+  const filtered = requests.filter(request => {
+    const employee = request.employeeRecord;
+    if (match && (match === 'linked') !== !!employee) return false;
+    if (filterComplex && employee?.complex !== filterComplex) return false;
+    return !needle || [request.username, request.fullName, employee?.fullName, employee?.empCode]
+      .some(value => value && searchKey(value).includes(needle));
+  });
+  const filtering = !!(query || match || filterComplex);
 
   const options = groups.filter(group => group.isActive && ![DRIVER_GROUP, REPAIR_STAFF_GROUP].includes(group.code)
     && canAssignFleetGroup('FARM_MANAGER', undefined, group.code));
@@ -87,11 +101,40 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
   };
 
   return <section aria-label="Yêu cầu cấp tài khoản từ Workspace" className="rounded-xl border border-b-[3px] border-amber-300 bg-amber-50/60 p-3 shadow-2xs">
-    <h2 className="flex items-center gap-2 text-sm font-bold text-amber-900"><UserPlus size={16} /> Yêu cầu cấp tài khoản từ Workspace ({requests.length})</h2>
+    <h2 className="flex items-center gap-2 text-sm font-bold text-amber-900"><UserPlus size={16} /> Yêu cầu cấp tài khoản từ Workspace ({filtering ? filtered.length + '/' : ''}{requests.length})</h2>
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <label className="relative min-w-0 flex-[2_1_18rem]">
+        <Search size={16} aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+        <input type="search" aria-label="Tìm yêu cầu cấp tài khoản" placeholder="Tìm họ tên, email, mã nhân viên…"
+          className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm"
+          value={query} onChange={event => setQuery(event.target.value)} />
+      </label>
+      <div className="min-w-0 flex-[1_1_13rem]">
+        <SelectText aria-label="Trạng thái khớp hồ sơ" className={input} value={match} onChange={value => {
+          setMatch(value);
+          if (value === 'unlinked') setFilterComplex('');
+        }}>
+          <option value="">Tất cả hồ sơ</option>
+          <option value="linked">Đã khớp nhân viên</option>
+          <option value="unlinked">Chưa khớp nhân viên</option>
+        </SelectText>
+      </div>
+      <div className="min-w-0 flex-[1_1_13rem]">
+        <SelectText aria-label="Khu liên hợp theo hồ sơ" className={input} value={filterComplex}
+          disabled={match === 'unlinked'} onChange={setFilterComplex}>
+          <option value="">Tất cả Khu liên hợp</option>
+          {complexes.map(row => <option key={row.code} value={row.code}>{row.name}</option>)}
+        </SelectText>
+      </div>
+      <Button type="button" variant="outline" disabled={!filtering} onClick={() => {
+        setQuery(''); setMatch(''); setFilterComplex('');
+      }}>Xóa bộ lọc</Button>
+    </div>
     <ul className="mt-2 divide-y divide-amber-100 rounded-lg bg-white">
-      {requests.map(request => <li key={request.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+      {!filtered.length && <li role="status" className="p-5 text-center text-sm text-slate-500">Không có yêu cầu phù hợp với bộ lọc.</li>}
+      {filtered.map(request => <li key={request.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
         <div className="min-w-0">
-          <p className="font-semibold text-slate-800">{request.employeeRecord?.fullName || request.fullName} <span className="font-mono text-xs text-slate-500">{request.username}</span></p>
+          <p className="font-semibold text-slate-800">{request.employeeRecord?.fullName || request.fullName} <span className="break-all font-mono text-xs text-slate-500">{request.username}</span></p>
           <p className="text-xs text-slate-500">{request.employeeRecord ? `Nhân viên ${request.employeeRecord.empCode} · ${complexes.find(row => row.code === request.employeeRecord?.complex)?.name || request.employeeRecord.complex || 'Chưa có KLH'}` : 'Chưa khớp hồ sơ nhân viên'} · Gửi lúc {new Date(request.createdAt).toLocaleString('vi-VN')}</p>
         </div>
         <div className="flex gap-2">

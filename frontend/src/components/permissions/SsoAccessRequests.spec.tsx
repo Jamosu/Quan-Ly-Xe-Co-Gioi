@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { SsoAccessRequests } from './SsoAccessRequests';
+import { SsoAccessRequests, type SsoRequest } from './SsoAccessRequests';
 import { apiClient } from '../../api/client';
 import { chooseSelect } from '../../test/selectText';
 
@@ -14,7 +14,7 @@ const groups = [
 ];
 const unlinked = { id: 73, username: 'nv.b@thagrico.vn', fullName: 'nv.b', createdAt: '2026-12-18T03:00:00Z', employeeRecord: null };
 
-const renderRequests = (requests = [unlinked], focusId?: number) => {
+const renderRequests = (requests: SsoRequest[] = [unlinked], focusId?: number) => {
   const onDone = vi.fn();
   render(<MemoryRouter><SsoAccessRequests requests={requests} groups={groups} units={[]} complexes={[{ code: 'KOUN_MOM', name: 'KLH Koun Mom' }, { code: 'KLH_B', name: 'KLH B' }]} focusId={focusId} onDone={onDone} /></MemoryRouter>);
   return onDone;
@@ -24,6 +24,26 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [employee] } });
   vi.mocked(apiClient.post).mockResolvedValue({ data: { data: {} } });
+});
+
+it('filters Workspace identities and opens the selected request even with duplicate names', () => {
+  const linked = { ...unlinked, id: 74, username: 'other@thagrico.vn', employeeRecord: employee };
+  renderRequests([{ ...unlinked, fullName: employee.fullName }, linked]);
+  const search = screen.getByRole('searchbox');
+  const type = (value: string) => fireEvent.change(search, { target: { value } });
+  type('nhan vien b');
+  expect(screen.getAllByRole('button', { name: 'Duyệt' })).toHaveLength(2);
+  type('NV030');
+  expect(screen.queryByText(unlinked.username)).toBeNull();
+  chooseSelect(screen.getByLabelText('Khu liên hợp theo hồ sơ'), 'KLH_B');
+  expect(screen.getByText(/Không có yêu cầu phù hợp/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Xóa bộ lọc' }));
+  chooseSelect(screen.getByLabelText('Trạng thái khớp hồ sơ'), 'unlinked');
+  expect(screen.queryByText(linked.username)).toBeNull();
+  type('NV.B@THAGRICO.VN');
+  fireEvent.click(screen.getByRole('button', { name: 'Duyệt' }));
+  expect(screen.getByText('Duyệt yêu cầu — ' + unlinked.username)).toBeVisible();
+  expect(apiClient.post).not.toHaveBeenCalled();
 });
 
 it('approves without an employee record: the Admin picks the KLH and may correct the name', async () => {
