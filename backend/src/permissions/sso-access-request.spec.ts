@@ -59,6 +59,16 @@ describe('Workspace SSO access requests', () => {
     expect(db.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ permissionGroupId: 18 }) }));
   });
 
+  it('grants A06 the primary KLH and distinct additional active complexes', async () => {
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 18, code: 'A06', isActive: true });
+    db.catalogItem.findFirst.mockImplementation(async ({ where }: { where: { code: string } }) => ({ code: where.code }));
+    await service.approveSsoRequest(73, { groupId: 18, complexCode: 'KOUN_MOM', scopeLevel: 'COMPLEX', complexes: ['KOUN_MOM','KLH_B'] }, 1);
+    expect(db.driverManagementAccessScope.createMany).toHaveBeenCalledWith({ data: [
+      expect.objectContaining({ complexCode: 'KOUN_MOM', managementUnitId: null }),
+      expect.objectContaining({ complexCode: 'KLH_B', managementUnitId: null }),
+    ] });
+  });
+
   it('rejects A06 unit scope before changing the request', async () => {
     db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 18, code: 'A06', isActive: true });
     await expect(service.approveSsoRequest(73, { groupId: 18, scopeLevel: 'UNIT', managementUnitIds: [5] }, 1)).rejects.toThrow('Khu liên hợp');

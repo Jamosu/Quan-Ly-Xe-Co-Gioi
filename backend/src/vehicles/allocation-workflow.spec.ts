@@ -38,14 +38,14 @@ it('does not grant receiving for another unit or for missing/revoked group permi
   expect(workflowActions(row, actor({ allocation: ['view', 'confirm'] }), [1], [])).not.toContain('receive');
   expect(workflowActions(row, actor({ allocation: ['view'] }), [2], [])).not.toContain('receive');
 });
-it.each(['A04','A05'])('rejects legacy processing grants for %s', async code => {
+it.each(['A04','A05'])('keeps dispatch and final decisions separate from request editing for %s', async code => {
   const user = actor({ vehicleRequests: ['view','edit','approve','confirm'], allocation: ['view','create'], borrowing: ['view','create'] });
   user.permissionGroup.code = code;
   const service = new AllocationWorkflowService({} as never);
   const linked = { requestId: 7 } as never;
   await expect(service.propose(linked, user)).rejects.toThrow('điều phối');
   await expect(new FleetBorrowingsService({} as never).create(linked, user)).rejects.toThrow('điều phối');
-  for (const action of ['mark_seen','consider','propose','decide','reopen'])
+  for (const action of (code === 'A05' ? ['mark_seen','consider','decide'] : ['decide']))
     await expect(service.planRequest(1, { action } as never, user)).rejects.toThrow('Chưa được cấp');
 });
 it.each(['A02','A03','A06'])('limits proposals to granted complexes for %s', async code => {

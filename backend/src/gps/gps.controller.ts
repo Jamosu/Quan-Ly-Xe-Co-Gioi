@@ -119,15 +119,15 @@ export class GpsController {
   activateOverlay(@Param('id') id: string, @CurrentUser() actor: OperationalActor) { return this.overlays.setActive(id, true, actor); }
 
   @Post('geofences')
-  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
+  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)
   createFence(@Body() dto: GpsFenceDto, @CurrentUser() actor: OperationalActor) { return this.gps.createFence(dto, actor); }
 
   @Put('geofences/:id')
-  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
+  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)
   updateFence(@Param('id') id: string, @Body() dto: UpdateGpsFenceDto, @CurrentUser() actor: OperationalActor) { return this.gps.updateFence(id, dto, actor); }
 
   @Delete('geofences/:id')
-  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
+  @Roles(Role.SUPER_ADMIN, Role.DISPATCHER, Role.FARM_MANAGER)
   deleteFence(@Param('id') id: string, @CurrentUser() actor: OperationalActor) { return this.gps.deleteFence(id, actor); }
 
   @Get('devices')

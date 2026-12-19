@@ -423,14 +423,14 @@ it('saves and reopens A04 vehicle request grants independently of approval', asy
   render(<MemoryRouter><PermissionGroupsPage /></MemoryRouter>);
   const edit = async () => fireEvent.click(within(await screen.findByRole('row', { name: /TCG XN/ })).getByRole('button', { name: 'Chỉnh sửa' }));
   const grant = (label: string) => screen.getByRole('checkbox', { name: 'Nhu cầu bổ sung xe: ' + label });
-  const actions = ['Tạo mới', 'Xuất Excel'];
+  const actions = ['Tạo mới', 'Sửa', 'Xuất Excel', 'Xác nhận'];
   await edit();
   actions.forEach(action => fireEvent.click(grant(action)));
   fireEvent.click(screen.getByRole('button', { name: 'Lưu nhóm quyền' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   await edit();
   actions.forEach(action => expect(grant(action)).toBeChecked());
-  for (const action of ['Sửa','Xác nhận','Duyệt']) expect(screen.queryByRole('checkbox', { name: 'Nhu cầu bổ sung xe: ' + action })).not.toBeInTheDocument();
+  expect(screen.queryByRole('checkbox', { name: 'Nhu cầu bổ sung xe: Duyệt' })).not.toBeInTheDocument();
 });
 
 it('saves and reopens the direct recall under allocation.create without explanation grants', async () => {

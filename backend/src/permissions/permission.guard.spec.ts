@@ -292,8 +292,13 @@ describe("Custom permission groups", () => {
     };
     const saved = ['view', 'create', 'edit', 'export', 'approve', 'confirm'];
     await expect(send(saved)).resolves.toBe(true);
-    for (const action of ['propose', 'decide', 'consider', 'mark_seen', 'reopen'])
-      await expect(send(saved, action)).rejects.toThrow(ForbiddenException);
+    for (const action of ['propose', 'reopen']) await expect(send(saved, action)).resolves.toBe(true);
+    for (const action of ['consider', 'mark_seen']) {
+      if (code === 'A04') await expect(send(saved, action)).resolves.toBe(true);
+      else await expect(send(saved, action)).rejects.toThrow(ForbiddenException);
+    }
+    await expect(send(saved, 'decide')).rejects.toThrow(ForbiddenException);
+    await expect(send(['view'], 'propose')).rejects.toThrow(ForbiddenException);
     await expect(send(['view'])).rejects.toThrow(ForbiddenException);
   });
 

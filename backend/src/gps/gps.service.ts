@@ -352,6 +352,12 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
     return { ...totals, byUnit: [...unitsById].map(([unitId, counts]) => ({ unitId, ...counts })) };
   }
 
+  private fenceAccess(actor: OperationalActor, action: 'create' | 'edit' | 'delete') {
+    return actor.role === Role.SUPER_ADMIN || actor.role === Role.DISPATCHER ||
+      actor.application === 'FLEET' && actor.role === Role.FARM_MANAGER && !!actor.permissionGroup?.isActive &&
+      permits(actor.permissionGroup.permissions, 'menuGpsFences', 'view') && permits(actor.permissionGroup.permissions, 'gps', action);
+  }
+
   async fences(actor: OperationalActor, complexCode?: string, regionCode?: string) {
     const unitScope = await scopedManagementUnitIds(this.prisma, actor);
     const vehicles = await this.prisma.vehicle.findMany({ where: await this.vehicleWhere(actor, complexCode, regionCode, unitScope), select: { id: true, code: true, plate: true } });
@@ -367,13 +373,13 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
       if (!global && !related.length && !(unscoped && !fence.vehicles.length)) return [];
       const { points } = fenceGeometry(fence);
       const rule = speedRules.find(item => item.fenceId === fence.id);
-      const canManage = (actor.role === Role.SUPER_ADMIN || actor.role === Role.DISPATCHER) && (global || related.length === fence.vehicles.length);
+      const canManage = (this.fenceAccess(actor, 'edit') || this.fenceAccess(actor, 'delete')) && (global || related.length === fence.vehicles.length);
       return [{ id: fence.id, name: fence.name, type: fence.type, points, radius: fence.radius, description: fence.description, active: fence.active ?? true, color: fence.color ?? '#7c3aed', alerts: Array.isArray(fence.alerts) ? fence.alerts.filter((item): item is string => item === 'in' || item === 'out') : [], vehicles: related.map(vehicle => ({ id: vehicle.id, code: vehicle.code, plate: vehicle.plate })), canDelete: canManage, minSpeedKmH: rule?.minSpeedKmH ?? null, maxSpeedKmH: rule?.maxSpeedKmH ?? null, createdUser: fence.createdUser, updatedUser: fence.updatedUser, createdAt: fence.createdAt, updatedAt: fence.updatedAt, source: 'LOCAL' as const }];
     });
   }
 
   async createFence(dto: GpsFenceDto, actor: OperationalActor) {
-    this.assertConnectionRole(actor);
+    if (!this.fenceAccess(actor, 'create')) throw new ForbiddenException('Chưa có quyền tạo vùng GPS.');
     if (!dto.name.trim() || !validFenceDefinition(dto)) throw new BadRequestException('Nhập tên và hình học hợp lệ; đường cần ít nhất 2 điểm khác nhau liên tiếp, đa giác không tự cắt hoặc trùng đỉnh.');
     if (dto.alerts.length) throw new BadRequestException('Vùng giám sát chỉ dùng để hiển thị ranh giới.');
     if (dto.type === 'polyline' && dto.vehicleIds.length) throw new BadRequestException('Đường chỉ hiển thị trên bản đồ, không gán xe.');
@@ -395,7 +401,7 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async updateFence(id: string, dto: UpdateGpsFenceDto, actor: OperationalActor) {
-    this.assertConnectionRole(actor);
+    if (!this.fenceAccess(actor, 'edit')) throw new ForbiddenException('Chưa có quyền sửa vùng GPS.');
     if (!dto.name.trim() || !validFenceDefinition(dto)) throw new BadRequestException('Nhập tên và hình học khu vực/đường hợp lệ.');
     const visible = (await this.fences(actor)).find(fence => fence.id === id && fence.canDelete);
     if (!visible) throw new NotFoundException('Không tìm thấy vùng thuộc toàn bộ phạm vi quản lý.');
@@ -424,7 +430,7 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async deleteFence(id: string, actor: OperationalActor) {
-    this.assertConnectionRole(actor);
+    if (!this.fenceAccess(actor, 'delete')) throw new ForbiddenException('Chưa có quyền xóa vùng GPS.');
     if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id) || !(await this.fences(actor)).some(fence => fence.id === id && fence.canDelete)) throw new NotFoundException('Không tìm thấy vùng giám sát thuộc toàn bộ phạm vi quản lý.');
     try {
       await this.prisma.$transaction(async tx => {
@@ -443,7 +449,7 @@ export class GpsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private assertConnectionRole(actor: OperationalActor, allowSpecialist = false) {
-    if (actor.role !== Role.SUPER_ADMIN && actor.role !== Role.DISPATCHER && !(allowSpecialist && actor.role === Role.FARM_MANAGER && actor.permissionGroup?.isActive && actor.permissionGroup.code === 'A03')) throw new ForbiddenException('Chỉ quản trị viên, nhân sự điều hành hoặc chuyên viên Ban Cơ giới được quản lý thiết bị GPS.');
+    if (actor.role !== Role.SUPER_ADMIN && actor.role !== Role.DISPATCHER && !(allowSpecialist && actor.role === Role.FARM_MANAGER && actor.permissionGroup?.isActive && (actor.permissionGroup.code === 'A03' || actor.permissionGroup.code === 'A01' && permits(actor.permissionGroup.permissions, 'gps', 'edit')))) throw new ForbiddenException('Chỉ quản trị viên, nhân sự điều hành hoặc chuyên viên Ban Cơ giới được quản lý thiết bị GPS.');
   }
 
   async connect(id: number, dto: GpsConnectionDto, actor: OperationalActor) {

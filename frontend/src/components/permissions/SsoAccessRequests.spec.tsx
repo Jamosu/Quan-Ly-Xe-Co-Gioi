@@ -16,7 +16,7 @@ const unlinked = { id: 73, username: 'nv.b@thagrico.vn', fullName: 'nv.b', creat
 
 const renderRequests = (requests = [unlinked], focusId?: number) => {
   const onDone = vi.fn();
-  render(<MemoryRouter><SsoAccessRequests requests={requests} groups={groups} units={[]} complexes={[{ code: 'KOUN_MOM', name: 'KLH Koun Mom' }]} focusId={focusId} onDone={onDone} /></MemoryRouter>);
+  render(<MemoryRouter><SsoAccessRequests requests={requests} groups={groups} units={[]} complexes={[{ code: 'KOUN_MOM', name: 'KLH Koun Mom' }, { code: 'KLH_B', name: 'KLH B' }]} focusId={focusId} onDone={onDone} /></MemoryRouter>);
   return onDone;
 };
 
@@ -53,9 +53,10 @@ it('selects A06 and replaces any prior unit selection with complex scope', async
   const submit = dialog.getByRole('button', { name: 'Duyệt và kích hoạt' });
   expect(submit).toBeDisabled();
   chooseSelect(dialog.getByRole('combobox', { name: 'Khu liên hợp tài khoản' }), 'KOUN_MOM');
+  fireEvent.click(dialog.getByRole('checkbox', { name: 'KLH B' }));
   fireEvent.click(submit);
   await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', expect.objectContaining({
-    groupId: 18, complexCode: 'KOUN_MOM', scopeLevel: 'COMPLEX', managementUnitIds: [],
+    groupId: 18, complexCode: 'KOUN_MOM', complexes: ['KOUN_MOM','KLH_B'], scopeLevel: 'COMPLEX', managementUnitIds: [],
   })));
 });
 

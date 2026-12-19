@@ -7,7 +7,7 @@ import { assertManagementUnitAccess } from '../common/utils/management-scope';
 import { headerViewScope } from '../common/utils/header-view-scope';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProposeWorkLocationDto, ResubmitWorkLocationDto, ReviewWorkLocationDto, WorkLocationQueryDto } from './work-location.dto';
-import { assertWorkLocationUnit, hasGlobalWorkLocationScope, locationKey, workLocationConflict, notifyLocationProposal, proposeWorkLocation, unitLocationChoices, requireWorkLocationPermission, workLocationScope } from './work-locations';
+import { assertWorkLocationUnit, canUseWorkLocation, locationKey, workLocationConflict, notifyLocationProposal, proposeWorkLocation, unitLocationChoices, requireWorkLocationPermission, workLocationScope } from './work-locations';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -26,7 +26,7 @@ export class WorkLocationProposalsController {
     requireWorkLocationPermission(actor, 'workLocationProposals', 'view');
     const scope = await workLocationScope(this.db, actor);
     const units = await headerViewScope.exit(() => this.db.driverManagementUnit.findMany({ where: { status: 'ACTIVE', ...(scope ? { id: { in: scope } } : {}) }, select: { id: true, name: true, complexCode: true }, orderBy: [{ complexCode: 'asc' }, { name: 'asc' }] }));
-    return { units, canReview: hasGlobalWorkLocationScope(actor) };
+    return { units, canReview: canUseWorkLocation(actor, 'workLocationProposals', 'approve') };
   }
   @Get()
   async list(@Query() query: WorkLocationQueryDto, @CurrentUser() actor: OperationalActor) {
@@ -111,7 +111,6 @@ export class WorkLocationProposalsController {
   @Put(':id/review')
   async review(@Param('id', ParseIntPipe) id: number, @Body() dto: ReviewWorkLocationDto, @CurrentUser() actor: OperationalActor) {
     requireWorkLocationPermission(actor, 'workLocationProposals', 'approve');
-    if (!hasGlobalWorkLocationScope(actor)) throw new ForbiddenException('Chỉ Admin, A02 hoặc A03 được duyệt vị trí.');
     if (dto.action === 'reject' && !dto.reason?.trim()) throw new BadRequestException('Nhập lý do từ chối.');
     if (dto.action === 'reject' && dto.edits) throw new BadRequestException('Chỉ lưu điều chỉnh khi duyệt vị trí.');
     return this.db.$transaction(async tx => {

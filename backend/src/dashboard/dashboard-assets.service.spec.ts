@@ -10,6 +10,7 @@ const actor: OperationalActor = {
 
 function setup() {
   const db = {
+    alertEvent: { findMany: jest.fn().mockResolvedValue([]) },
     vehicle: { findMany: jest.fn().mockResolvedValue([]) },
     agriculturalImplement: { findMany: jest.fn().mockResolvedValue([]) },
     driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([]) },
@@ -18,6 +19,18 @@ function setup() {
   };
   return { db, service: new DashboardAssetsService(db as never) };
 }
+
+it('only includes the current driver’s open alerts with both view grants', async () => {
+  const { db, service } = setup();
+  const driver = { ...actor, role: Role.DRIVER, permissionGroup: { code: 'DRIVER', isActive: true, permissions: { alerts: ['view'], menuAlertsOpen: ['view'] } } };
+  expect(await service.getAssets(driver)).toHaveProperty('driverAlerts', []);
+  expect(db.alertEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: { driverId: actor.id, status: { in: ['OPEN', 'IN_PROGRESS'] } },
+  }));
+  driver.permissionGroup.permissions.alerts = [];
+  expect(await service.getAssets(driver)).not.toHaveProperty('driverAlerts');
+  expect(db.alertEvent.findMany).toHaveBeenCalledTimes(1);
+});
 
 it('intersects explicit unit descendants with the selected header filter without granting the rest of the complex', async () => {
   const { db, service } = setup();

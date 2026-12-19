@@ -35,6 +35,7 @@ export const FleetProfileOverview: React.FC<{ compact?: boolean }> = ({ compact 
   const region = useAppStore(s => s.selectedRegion);
   const headerUnit = useAppStore(s => s.selectedManagementUnit);
   const user = useAppStore(s => s.currentUser);
+  const [alerts, setAlerts] = useState<Awaited<ReturnType<typeof apiService.getDashboardAssets>>['driverAlerts']>();
   const [assetRows, setRows] = useState<FleetAssetRow[]>([]);
   const rows = useMemo(() => withFleetStatusNames(assetRows), [assetRows, statusNames]);
   const [loading, setLoading] = useState(true);
@@ -51,11 +52,11 @@ export const FleetProfileOverview: React.FC<{ compact?: boolean }> = ({ compact 
 
   useEffect(() => {
     let active = true;
-    setRows([]); setError(''); setLoading(true);
+    setRows([]); setAlerts(undefined); setError(''); setLoading(true);
     if (compact) {
       const controller = new AbortController();
       apiService.getDashboardAssets(user?.role !== 'DRIVER', controller.signal)
-        .then(data => { if (active) setRows(mergeFleetAssets(data.vehicles, data.implements, [])); })
+        .then(data => { if (active) { setRows(mergeFleetAssets(data.vehicles, data.implements, [])); setAlerts(data.driverAlerts); } })
         .catch(() => { if (active) setError('Không tải được dữ liệu Dashboard. Vui lòng làm mới để thử lại.'); })
         .finally(() => { if (active) setLoading(false); });
       return () => { active = false; controller.abort(); };
@@ -137,7 +138,17 @@ export const FleetProfileOverview: React.FC<{ compact?: boolean }> = ({ compact 
     { key: 'status', title: 'TRẠNG THÁI', render: row => { const state = inspectionStatus(row.inspectionExpiryDate || undefined); return <Badge variant={view === 'inspection' ? state === 'overdue' ? 'red' : state === 'expiring' ? 'amber' : 'gray' : row.state === 'repair' ? 'red' : row.state === 'maintenance' ? 'amber' : row.state === 'ready' ? 'green' : 'gray'}>{view === 'inspection' ? ({ overdue: 'Tới hạn / Quá hạn', expiring: 'Sắp hết hạn (30 ngày)', valid: 'Còn hạn', unknown: 'Chưa có thời hạn' }[state]) : displayStatus(row)}</Badge>; } },
     { key: 'actions', title: 'CHI TIẾT', render: row => canOpenProfile(row) && <Link aria-label={`Xem hồ sơ ${row.code}`} to={assetUrl(row)} className="inline-flex rounded-lg p-2 text-primary hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary"><ArrowUpRight className="h-4 w-4" /></Link> },
   ];
-  if (compact) return <FleetDashboardSummary rows={rows} loading={loading} error={error} columns={columns} />;
+  if (compact) return <>
+    {user?.role === 'DRIVER' && alerts && <details className="rounded-xl border bg-white p-4">
+      <summary className="cursor-pointer font-semibold">Cảnh báo của tôi ({alerts.length})</summary>
+      {!alerts.length && <p className="mt-2 text-sm">Không có cảnh báo đang mở.</p>}
+      <ul className="max-h-80 divide-y overflow-auto">{alerts.map(alert => <li key={alert.id} className="py-3 text-sm">
+        <strong>{alert.title}</strong> · {new Date(alert.occurredAt).toLocaleString('vi-VN')}
+        <p>{alert.message}</p>
+      </li>)}</ul>
+    </details>}
+    <FleetDashboardSummary rows={rows} loading={loading} error={error} columns={columns} />
+  </>;
   return <div className="space-y-4 pb-6">
     <header className="rounded-2xl border border-slate-200 bg-white p-5"><p className="text-xs font-bold uppercase tracking-wide text-primary">Quản lý Xe & MMTB</p><div className="mt-1 flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-bold text-slate-900">Hồ sơ & phân bổ Xe/MMTB</h2>{canUsePath('/doi-xe/phan-xe') && <Link to="/doi-xe/phan-xe" className="rounded-xl bg-primary px-3 py-2 text-xs font-semibold text-white hover:bg-primary-dark">Phân bổ & Điều chuyển</Link>}</div><p className="mt-2 text-sm text-slate-500">Hồ sơ, tình trạng, kiểm định và đơn vị sử dụng trong khu liên hợp{region !== 'ALL' ? ` · khu vực ${region}` : ''} đang chọn.</p>{region !== 'ALL' && <p role="status" className="mt-2 text-xs text-slate-500">Lọc khu vực theo xe và MMTB đang gắn.</p>}</header>
     {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}

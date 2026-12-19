@@ -12,7 +12,7 @@ const input = 'mt-1 min-h-11 w-full rounded-xl border bg-white p-2 text-base sm:
 export function VehicleMeterControl({ vehicle, onSaved }: { vehicle: VehicleProfile; onSaved: (vehicle: VehicleProfile) => void }) {
   const vehicleId = Number(String(vehicle.id).replace(/^V/, ''));
   const role = useAppStore(state => state.currentUser?.role), group = usePermissions(state => state.access?.groupCode);
-  const canChange = (role === 'SUPER_ADMIN' || group === 'A03' || group === 'A06') && canUseScreen('meterChanges', 'create');
+  const canChange = (role === 'SUPER_ADMIN' || ['A01','A02','A03','A06'].includes(group || '')) && canUseScreen('meterChanges', 'create');
   const [meterType, setMeterType] = useState<'HOURS' | 'KM'>('HOURS'), [kind, setKind] = useState('REPLACEMENT');
   const [oldReading, setOldReading] = useState(''), [newReading, setNewReading] = useState('');
   const [effectiveAt, setEffectiveAt] = useState(() => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16));

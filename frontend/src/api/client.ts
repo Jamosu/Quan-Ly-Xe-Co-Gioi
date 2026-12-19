@@ -312,7 +312,7 @@ export const apiService = {
       params: applyHeaderScope ? undefined : { headerScope: 'reference' }, signal,
     });
     const data = unwrapPayload(response);
-    return { vehicles: data.vehicles.map(mapVehicleResponse) as VehicleProfile[], implements: data.implements as ImplementItem[] };
+    return { vehicles: data.vehicles.map(mapVehicleResponse) as VehicleProfile[], implements: data.implements as ImplementItem[], driverAlerts: data.driverAlerts as { id: number; title: string; message: string; occurredAt: string }[] | undefined };
   },
 
   // 2. Vehicles

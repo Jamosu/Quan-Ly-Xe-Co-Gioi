@@ -50,7 +50,7 @@ export class FleetPermissionGuard implements CanActivate {
       const planUpload = req.method === 'POST' && /^\/fleet-work-plans(?:\/preview)?\/?$/.test(path);
       const inspectionUpload = req.method === 'POST' && /^\/field-inspections\/import(?:\/preview)?$/.test(path);
       const kmzUpload = req.method === 'POST' && /^\/gps\/overlays\/?$/.test(path);
-      if (kmzUpload && !permitsGpsKmzUpload(req.user)) throw new ForbiddenException('Chỉ Admin Fleet hoặc nhóm A02/A03 có quyền được thêm KMZ.');
+      if (kmzUpload && !permitsGpsKmzUpload(req.user)) throw new ForbiddenException('Chưa có quyền thêm KMZ.');
       if (!planUpload && !inspectionUpload && !kmzUpload && /^multipart\/form-data(?:;|$)/i.test(String(req.headers?.['content-type'] || ''))) {
         throw new ForbiddenException('Ảnh và chứng từ chỉ nhận liên kết HTTPS. Để nhập Excel, hãy chọn tệp tại chức năng Nhập Excel.');
       }

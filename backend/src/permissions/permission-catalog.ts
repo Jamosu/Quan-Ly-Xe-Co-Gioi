@@ -56,7 +56,7 @@ export function withWorkLocationPermissions(code: string | undefined, stored: un
 }
 export const GPS_KMZ_UPLOAD = 'gpsKmzUpload';
 export const ADMIN_GPS_MENUS = new Set(['menuGpsSpeed', 'menuGpsOffline']);
-export const isGpsKmzUploadGroup = (code?: string) => code === 'A02' || code === 'A03';
+export const isGpsKmzUploadGroup = (code?: string) => code === 'A01' || code === 'A02' || code === 'A03';
 export const isFleetAdmin = (actor?: { application?: string; role?: string; code?: string } | null) =>
   actor?.application === 'FLEET' && actor.role === 'SUPER_ADMIN' && !actor.code?.startsWith('QLTH-');
 
@@ -68,7 +68,7 @@ export function canPauseFleetAsset(actor: Parameters<typeof isFleetAdmin>[0], gr
 
 export function withGpsKmzPermission(code: string | undefined, stored: unknown): PermissionMap {
   const permissions = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as PermissionMap : {};
-  if (!isGpsKmzUploadGroup(code) || Object.prototype.hasOwnProperty.call(permissions, GPS_KMZ_UPLOAD)) return permissions;
+  if (code === 'A01' || !isGpsKmzUploadGroup(code) || Object.prototype.hasOwnProperty.call(permissions, GPS_KMZ_UPLOAD)) return permissions;
   return { ...permissions, [GPS_KMZ_UPLOAD]: ['view', 'create'] };
 }
 
@@ -128,7 +128,7 @@ export function canAssignFleetGroup(role: string | undefined, currentCode: strin
   if (targetCode === DRIVER_GROUP || (usesFixedUnitScope(targetCode) || targetCode === IT_GROUP) && role !== 'FARM_MANAGER') return false;
   return currentCode !== TCG_UNIT_GROUP || targetCode === TCG_UNIT_GROUP;
 }
-export const DRIVER_GROUP_ACTIONS: PermissionMap = { driverDailyReports: ['view', 'confirm'] };
+export const DRIVER_GROUP_ACTIONS: PermissionMap = { driverDailyReports: ['view', 'confirm'], alerts: ['view'], menuAlertsOpen: ['view'] };
 export const IT_GROUP_ACTIONS: PermissionMap = {
   dashboard: ['view'], workplace: ['view'], operationalReports: ['view'],
   fleet: ['view', 'create', 'edit', 'delete', 'import', 'export', 'status'],
@@ -141,10 +141,10 @@ export const IT_GROUP_ACTIONS: PermissionMap = {
 };
 const vehicleRequestActions: PermissionAction[] = ['view', 'create', 'edit', 'export', 'approve', 'confirm'];
 const borrowingActions: PermissionAction[] = ['view', 'create', 'edit', 'export', 'confirm', 'approve', 'cancel'];
-const unitRequestActions: PermissionAction[] = ['view', 'create', 'export'];
+const unitRequestActions: PermissionAction[] = ['view', 'create', 'edit', 'export', 'confirm'];
 export function allowsVehicleRequestAction(code: string | undefined, action: string) {
-  if (usesFixedUnitScope(code)) return unitRequestActions.includes(action as PermissionAction);
-  return action !== 'create' || (code !== 'A02' && code !== 'A03');
+  if (usesFixedUnitScope(code)) return unitRequestActions.includes(action as PermissionAction) && !(code === 'A05' && action === 'confirm');
+  return vehicleRequestActions.includes(action as PermissionAction);
 }
 
 export const TCG_UNIT_ACTIONS: PermissionMap = {
@@ -281,8 +281,8 @@ export const PERMISSION_SCREENS: readonly PermissionScreenDefinition[] = [
   { key: 'fieldInspections', group: 'Công việc hằng ngày', name: 'Kiểm tra hiện trường', paths: ['^/kiem-tra-hien-truong(/|$)'], actions: ['view', 'create', 'edit', 'approve', 'import'],
     actionLabels: { create: 'Lập biên bản kiểm tra', edit: 'Sửa biên bản đang mở', approve: 'Đánh giá và đóng biên bản', import: 'Nhập Excel biên bản (cần quyền Tạo)' } },
   { key: 'exceptionExplanations', group: 'Công việc hằng ngày', name: 'Giải trình ngoại lệ', paths: ['^/giai-trinh-ngoai-le(/|$)'], actions: ['view', 'create', 'edit', 'approve'], actionLabels: { view: 'Xem giải trình và căn cứ trong phiếu của đơn vị (A04)', create: 'Lập yêu cầu giải trình', edit: 'Lưu nháp / Gửi / Bổ sung', approve: 'Yêu cầu bổ sung / Xác nhận và đóng sổ, hoàn thành biên bản liên kết (A03) / Xử lý ngoại lệ' } },
-  { key: GPS_KMZ_UPLOAD, group: 'GPS & Giám sát', name: 'Vùng giám sát · Lớp phủ KMZ (Admin, A02, A03)', paths: ['^/gps/geofence(/|$)'], actions: ['view', 'create'], actionLabels: { create: 'Thêm tệp KMZ trong phạm vi KLH' } },
-  { key: 'workLocationProposals', group: 'Danh mục', name: 'Đề xuất vị trí làm việc', paths: ['^/danh-muc/de-xuat-vi-tri(/|$)'], actions: ['view', 'create', 'edit', 'approve'], actionLabels: { create: 'Đề xuất vị trí mới', edit: 'Sửa và gửi lại đề xuất bị từ chối', approve: 'Chỉnh thông tin khi duyệt / từ chối vị trí (Admin, A02, A03)' } },
+  { key: GPS_KMZ_UPLOAD, group: 'GPS & Giám sát', name: 'Vùng giám sát · Lớp phủ KMZ (Admin, A01, A02, A03)', paths: ['^/gps/geofence(/|$)'], actions: ['view', 'create'], actionLabels: { create: 'Thêm tệp KMZ trong phạm vi KLH' } },
+  { key: 'workLocationProposals', group: 'Danh mục', name: 'Đề xuất vị trí làm việc', paths: ['^/danh-muc/de-xuat-vi-tri(/|$)'], actions: ['view', 'create', 'edit', 'approve'], actionLabels: { create: 'Đề xuất vị trí mới', edit: 'Sửa và gửi lại đề xuất bị từ chối', approve: 'Chỉnh thông tin khi duyệt / từ chối vị trí theo phạm vi được cấp' } },
   { key: 'unitDepots', parent: 'menuCatalogUnits', group: 'Danh mục', name: 'Nơi tập kết theo đơn vị', paths: ['^/danh-muc/co-cau-don-vi\\?tab=areas$'], actions: ['view', 'create', 'edit', 'delete'] },
   { key: 'unitDrivers', parent: 'menuCatalogUnits', group: 'Danh mục', name: 'Tài xế theo đơn vị', paths: ['^/danh-muc/co-cau-don-vi[?]tab=drivers$'], actions: ['view', 'create', 'edit', 'delete'], operationNote: 'Thêm từ nhân viên hoặc tạo hồ sơ. Sửa gồm gán Đội trưởng. Xóa chỉ gỡ khỏi danh sách tài xế.' },
   { key: WORKSITES, group: 'Danh mục', name: 'Cơ cấu tổ chức cơ giới · Vị trí làm việc', paths: ['^/danh-muc/co-cau-don-vi\\?tab=worksites$'], actions: ['view', 'create', 'edit', 'delete'], actionLabels: { create: 'Thêm vị trí làm việc', edit: 'Sửa / ngừng vị trí làm việc' } },

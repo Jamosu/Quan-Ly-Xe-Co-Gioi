@@ -703,6 +703,10 @@ export function PermissionGroupsPage() {
           </> : undefined}
         >
           <form id="permission-group-form" onSubmit={save} className="space-y-3">
+            {form.code === IT_GROUP && <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">
+              A06 áp dụng các quyền đã chọn trong một hoặc nhiều Khu liên hợp được cấp cho từng tài khoản.
+              Admin hệ thống có quyền toàn hệ thống dù cùng hiển thị trong nhóm này.
+            </p>}
             <fieldset disabled={busy || edit.readOnly} className="min-w-0 space-y-3">
               {edit.personal ? <p className="text-sm text-slate-600">Nhóm {form.code}. Các ô đã chọn từ nhóm được khóa. Chọn thêm quyền riêng cho tài khoản này.</p> : <>
               <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 md:grid-cols-[20%_1fr_auto]">

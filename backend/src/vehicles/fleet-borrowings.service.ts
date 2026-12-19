@@ -8,7 +8,7 @@ import { Application, FleetBorrowing, OperationalEntityType, Prisma, Role, Unit 
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
 import { scopedManagementUnitIds } from '../common/utils/management-scope';
-import { allowsVehicleRequestAction, allowsBorrowingDecision, borrowingActionPermission, isBorrowingReviewGroup, permits } from '../permissions/permission-catalog';
+import { usesFixedUnitScope, allowsBorrowingDecision, borrowingActionPermission, isBorrowingReviewGroup, permits } from '../permissions/permission-catalog';
 import { assertBorrowingCondition, borrowingWorkflow, requireBorrowingDocumentLinks, type BorrowingAdjustment } from './borrowing-workflow';
 import { isLongBorrowing } from '../common/utils/borrowing-term';
 import { borrowingAssetWhere, lockBorrowingAsset, PHYSICAL_BORROWING_STAGES, RESERVED_BORROWING_STAGES } from '../common/utils/fleet-borrowing';
@@ -332,7 +332,7 @@ export class FleetBorrowingsService {
     return !!last?.receivedAt && isConsecutiveLoan(last.receivedAt, at);
   }
   async create(dto: CreateFleetBorrowingDto, actor: OperationalActor, files?: Express.Multer.File[]) {
-    if (dto.requestId && !allowsVehicleRequestAction(actor.permissionGroup?.code, 'edit')) throw new ForbiddenException('Đơn vị không được điều phối xe theo nhu cầu.');
+    if (dto.requestId && usesFixedUnitScope(actor.permissionGroup?.code)) throw new ForbiddenException('Đơn vị không được điều phối xe theo nhu cầu.');
     if (![Role.SUPER_ADMIN, Role.FARM_MANAGER].some(role => role === actor.role)) throw new ForbiddenException('Tài khoản chỉ có quyền tra cứu phiếu mượn.');
     const ids = await this.scope(actor);
     if (ids !== null && !ids.includes(dto.toUnitId)) throw new ForbiddenException('Chỉ được lập phiếu cho đơn vị mượn được cấp.');

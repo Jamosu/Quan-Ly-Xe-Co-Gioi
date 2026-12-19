@@ -18,11 +18,24 @@ it.each(['A04','A05'])('preserves borrowing grants separately from approval and 
 it.each(['A04','A05'])('honors saved vehicle request actions for %s without expanding presets', code => {
   const actions = ['view','create','edit','export', ...(code === 'A04' ? ['confirm'] : [])] as const;
   const group = { id: 1, code, permissions: { vehicleRequests: actions } };
-  expect(effectivePermissions(group).vehicleRequests).toEqual(['view','create','export']);
-  expect(effectivePermissions(group, { groupId: 1, permissions: { vehicleRequests: ['view','approve'] } }).vehicleRequests).toEqual(['view','create','export']);
+  expect(effectivePermissions(group).vehicleRequests).toEqual(actions);
+  expect(effectivePermissions(group, { groupId: 1, permissions: { vehicleRequests: ['view','approve'] } }).vehicleRequests).toEqual(actions);
   expect(effectivePermissions({ ...group, permissions: { vehicleRequests: ['view'] } }).vehicleRequests).toEqual(['view']);
   expect(groupPreset(code, {}).vehicleRequests).toEqual(['view']);
   expect(groupPreset(code, { vehicleRequests: ['view','create'] }).vehicleRequests).toEqual(['view','create']);
+});
+
+it.each(['A01','A03'])('honors saved GPS and delegated actions without adding them to %s presets', code => {
+  const permissions = { gps: ['view','create','edit','delete'], gpsPollingAdministration: ['view','polling','retention'],
+    gpsKmzUpload: ['view','create'], menuAdminAudit: ['view','restore'], menuAdminUsers: ['view','password'] };
+  const rights = effectivePermissions({ code, id: 1, permissions });
+  expect(rights.gps).toEqual(permissions.gps);
+  expect(rights.gpsKmzUpload).toEqual(permissions.gpsKmzUpload);
+  expect(rights.gpsPollingAdministration).toEqual(permissions.gpsPollingAdministration);
+  expect(rights.menuAdminAudit).toEqual(code === 'A03' ? permissions.menuAdminAudit : []);
+  expect(rights.menuAdminUsers).toEqual(code === 'A03' ? permissions.menuAdminUsers : []);
+  expect(groupPreset(code, {}).menuAdminAudit).toEqual([]);
+  expect(groupPreset(code, {}).gpsPollingAdministration).not.toContain('retention');
 });
 
 it.each(['A02','A03'])('keeps KMZ grants and respects revocation for %s', code => {

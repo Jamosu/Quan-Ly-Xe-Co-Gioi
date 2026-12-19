@@ -1,4 +1,4 @@
-import { allowsVehicleRequestAction, PermissionMap, PermissionAction, PERMISSION_SCREENS, isGpsKmzUploadGroup, usesFixedUnitScope } from './permission-catalog';
+import { GPS_KMZ_UPLOAD, allowsVehicleRequestAction, PermissionMap, PermissionAction, PERMISSION_SCREENS, isGpsKmzUploadGroup, usesFixedUnitScope } from './permission-catalog';
 
 const unitRead = new Set([
   'workplace','dashboard','fleet','rental','allocation',
@@ -11,6 +11,12 @@ const unitEntry = new Set(['workPlans','workAssignments','dailyReports','vehicle
 const crud = ['view','create','edit','delete'];
 
 function allowed(code: string, key: string, action: PermissionAction, previous: PermissionMap) {
+  // Only explicit group grants may enable delegated administration, never a preset or a personal override.
+  const saved = !!previous[key]?.includes(action);
+  if (code === 'A03' && ['menuAdminUsers','menuAdminAudit'].includes(key)) return saved;
+  if (['A01','A03'].includes(code) && (key === 'gpsPollingAdministration' || key === 'gps' && !['view','export'].includes(action)))
+    return action === 'view' || saved;
+  if (code === 'A01' && key === GPS_KMZ_UPLOAD) return saved;
   if (/^(menuAdmin|menuAlerts|alerts)/.test(key)) return false;
   if (key === 'gpsRuleCatalog' && code === 'A01') return false;
   if (['gpsRuleCatalog','menuCatalogGps','gpsIconAdministration','gpsMapAdministration','kmzAdministration'].includes(key))
@@ -30,7 +36,11 @@ function allowed(code: string, key: string, action: PermissionAction, previous: 
   if (key === 'employeeHrmSync') return crud.includes(action);
   if (key.startsWith('menuCatalog') || key === 'catalogs') return crud.includes(action) || !usesFixedUnitScope(code);
   if (key === 'gps') return action === 'view' || (!usesFixedUnitScope(code) && action === 'export');
-  if (key === 'vehicleRequests') return allowsVehicleRequestAction(code, action);
+  if (key === 'vehicleRequests') {
+    if (action === 'create' && ['A02','A03'].includes(code) || usesFixedUnitScope(code) && ['edit','confirm'].includes(action))
+      return saved && allowsVehicleRequestAction(code, action);
+    return allowsVehicleRequestAction(code, action);
+  }
   if (!usesFixedUnitScope(code)) return true;
   if (key === 'borrowing') return true;
   if (['fleet','rental'].includes(key)) return action === 'view' || action === 'status';

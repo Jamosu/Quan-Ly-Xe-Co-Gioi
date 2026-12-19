@@ -97,7 +97,7 @@ export class GpsOverlayService {
   }
 
   async uploadScope(actor: OverlayActor) {
-    if (!permitsGpsKmzUpload(actor)) throw new ForbiddenException('Chỉ Admin Fleet hoặc nhóm A02/A03 có quyền được thêm KMZ.');
+    if (!permitsGpsKmzUpload(actor)) throw new ForbiddenException('Chưa có quyền thêm KMZ.');
     if (isFleetKmzAdmin(actor)) {
       const complexes = await this.prisma.catalogItem.findMany({
         where: { type: 'COMPLEX', status: 'HOAT_DONG' },

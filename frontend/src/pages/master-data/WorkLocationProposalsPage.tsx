@@ -132,7 +132,7 @@ export function WorkLocationProposalsPage() {
       <label className="block">Tên vị trí<input className={input} aria-label="Tên vị trí đề xuất" maxLength={191} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
       <label className="block">Mã vị trí (có thể để trống)<input className={input} aria-label="Mã vị trí đề xuất" maxLength={191} value={form.code} onChange={e => setForm({ ...form, code: e.target.value })} /></label>
       <label className="block">Địa chỉ / mô tả<textarea className={input} aria-label="Mô tả vị trí đề xuất" maxLength={1000} rows={3} value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} /></label>
-      <p className="text-slate-500">Vị trí chỉ xuất hiện trong Vị trí làm việc sau khi được Admin, A02 hoặc A03 duyệt.</p>
+      <p className="text-slate-500">Vị trí chỉ xuất hiện trong Vị trí làm việc sau khi người có quyền duyệt chấp thuận.</p>
       {error && <p role="alert" className="text-rose-700">{error}</p>}
     </div></Modal>}
   </div>;

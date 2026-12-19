@@ -222,5 +222,5 @@ export function useHeaderUnitFilterOnly() {
 export function useGpsManagementAccess(action = 'edit') {
   const role = useAppStore(state => state.currentUser?.role);
   const access = usePermissions(state => state.access);
-  return (role === 'SUPER_ADMIN' || role === 'DISPATCHER' || role === 'FARM_MANAGER' && access?.groupCode === 'A03') && canUseScreen('gps', action);
+  return (role === 'SUPER_ADMIN' || role === 'DISPATCHER' || role === 'FARM_MANAGER' && ['A01', 'A03'].includes(access?.groupCode || '')) && canUseScreen('gps', action);
 }

@@ -210,7 +210,7 @@ it('opens a signed transfer from asset selection without header shortcuts', asyn
 
 it.each(['A02','A03','A04','A05'])('separates processing and tracking for %s and exports filtered requests', async groupCode => {
   const unit = ['A04','A05'].includes(groupCode);
-  const label = unit ? 'Theo dõi' : 'Xử lý';
+  const label = 'Xử lý';
   const context = await allocationWorkflowApi.context();
   const requests = [1,2].map(id => ({ id, managementUnit: context.units[0], vehicleType: context.types[0], stage: 'SUBMITTED',
     events: [], transfers: [], borrowings: [], quantity: 1, purpose: 'Đào đất', reason: 'Thiếu xe',
@@ -224,9 +224,9 @@ it.each(['A02','A03','A04','A05'])('separates processing and tracking for %s and
   fireEvent.click(screen.getByRole('button', { name: 'Xuất Excel' }));
   await waitFor(() => expect(writeExcelRows).toHaveBeenCalledWith([expect.objectContaining({ 'Số đơn': 'YC-2' })], expect.stringContaining('.xlsx'), expect.any(String)));
   fireEvent.click(screen.getByRole('button', { name: label }));
-  expect(!!screen.queryByRole('button', { name: 'Yêu cầu bổ sung xe' })).toBe(unit);
+  expect(!!screen.queryByRole('button', { name: 'Yêu cầu bổ sung xe' })).toBe(true);
   for (const name of ['Đánh dấu đã xem', 'Bắt đầu xem xét', 'Đề xuất phương án', 'Chốt phương án'])
-    expect(!!screen.queryByRole('button', { name })).toBe(!unit);
+    expect(!!screen.queryByRole('button', { name })).toBe(name === 'Chốt phương án' ? !unit : name === 'Đề xuất phương án' || groupCode !== 'A05');
   expect(screen.getByText(/Lịch sử xử lý/)).toBeVisible();
 });
 it.each([

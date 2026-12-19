@@ -1,5 +1,13 @@
 # Roles and permissions
 
+## Quyền đã cấp và phạm vi quản trị
+
+- DOCUMENTED BEHAVIOR — Các quy tắc cũ giới hạn tạo nhu cầu ở A02/A03 và xử lý ở A04/A05.
+- GAP — Quyền lưu cho A01–A05 từng bị loại khi tạo phiên. A06 được gán nhiều KLH khi tạo hoặc sửa tài khoản nhưng chỉ được một KLH khi duyệt Workspace.
+- IMPLEMENTED BEHAVIOR — Giữ các quyền nhóm đã cấp về GPS, KMZ, cấu hình lấy và lưu dữ liệu GPS, quản trị người dùng và nhật ký của A03, nhu cầu xe và đồng hồ. Thay đổi cấu hình GPS toàn hệ thống vẫn có tác động toàn hệ thống. Không tự thêm quyền quản trị vào mẫu nhóm. A04/A05 chỉ xử lý nhu cầu trong đơn vị được giao theo quyền, không được chốt hoặc điều phối xe theo nhu cầu. Tài xế xem cảnh báo mở của chính mình trên Dashboard nếu có cả hai quyền xem cảnh báo.
+- A06 giữ quyền theo nhóm và phạm vi từng tài khoản. Duyệt Workspace cấp KLH chính và các KLH đang hoạt động được chọn thêm. Admin hệ thống vẫn có toàn quyền. Hai menu GPS đã ẩn tiếp tục ẩn dù dữ liệu cũ có quyền xem.
+- RECOMMENDED CHANGE — Khi thay đổi quyền nhóm, kiểm tra cả quyền hiệu lực, cấp đơn vị và các thao tác ngoài phạm vi.
+
 ## Kiểm tra quyền đọc Fleet
 
 - DRIVER được đọc GET /dashboard/assets theo liên kết tài xế và công việc trong ngày do DashboardAssetsService lọc. Không cấp quyền xem báo cáo tổng hợp hay quản lý phân bổ.

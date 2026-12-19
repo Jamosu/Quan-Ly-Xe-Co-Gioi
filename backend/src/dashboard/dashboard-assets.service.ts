@@ -9,7 +9,7 @@ import { rentalOwnership } from '../common/utils/rental';
 import { workSupplementalKey } from '../fleet-work/fleet-work-assets';
 import { workDayWindow } from '../fleet-work/fleet-work-schedule';
 import { entryComplexes } from '../permissions/entry-scope';
-import { REPAIR_STAFF_GROUP } from '../permissions/permission-catalog';
+import { permits, REPAIR_STAFF_GROUP } from '../permissions/permission-catalog';
 import { PrismaService } from '../prisma/prisma.service';
 import { receivedLoanProfileScope } from '../vehicles/fleet-profile-history-access';
 
@@ -73,7 +73,10 @@ export class DashboardAssetsService {
     const where = await headerViewScope.exit(() => this.scopes(actor));
     const vehicleType = { select: { code: true, name: true, assetGroup: true } } as const;
     const managementUnit = { select: { id: true, name: true } } as const;
-    const [vehicles, equipment] = await Promise.all([
+    const group = actor.permissionGroup;
+    const showDriverAlerts = actor.role === Role.DRIVER && group?.isActive
+      && permits(group.permissions, 'alerts', 'view') && permits(group.permissions, 'menuAlertsOpen', 'view');
+    const [vehicles, equipment, driverAlerts] = await Promise.all([
       this.db.vehicle.findMany({ where: where.vehicles, orderBy: { id: 'asc' }, select: {
         id: true, code: true, name: true, plate: true, category: true, assetGroup: true, complexCode: true,
         assignedUnitCode: true, managementUnitId: true, managementUnit, vehicleType, status: true,
@@ -85,9 +88,15 @@ export class DashboardAssetsService {
         assignedUnitCode: true, managementUnitId: true, managementUnit, vehicleType, status: true,
         gatheringLocation: true, currentVehicleId: true, catalogAttributes: true,
       } }),
+      showDriverAlerts ? this.db.alertEvent.findMany({
+        where: { driverId: actor.id, status: { in: ['OPEN', 'IN_PROGRESS'] } },
+        select: { id: true, title: true, message: true, occurredAt: true },
+        orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+      }) : undefined,
     ]);
     const withWorkStatus = await headerViewScope.exit(() => withDailyVehicleWork(this.db, vehicles));
     return {
+      ...(driverAlerts && { driverAlerts }),
       vehicles: withWorkStatus.map(({ gpsImei, catalogAttributes, rentalState, contractStatus, ...asset }) => ({
         ...asset, hasGps: !!gpsImei?.trim(), catalogAttributes: { ownership: rentalOwnership(catalogAttributes) },
       })),

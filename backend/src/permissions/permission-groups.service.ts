@@ -50,7 +50,7 @@ export class PermissionGroupsService {
       if (key === 'menuReportTrips' && Array.isArray(actions) && actions.every(a => a === 'view')) continue; // Menu cũ đã gộp vào Hiệu quả vận hành (?report=gps); giữ tương thích cấu hình đã lưu.
       if (key === 'menuAllocationDecisions' && Array.isArray(actions) && actions.every(a => a === 'view')) continue; // Mã cũ cho các nhóm đã có cấu hình.
       if (!adminEditor && key === GPS_KMZ_UPLOAD && Array.isArray(actions) && actions.length && !isGpsKmzUploadGroup(code))
-        throw new BadRequestException('Quyền thêm KMZ dành cho nhóm A02 và A03.');
+        throw new BadRequestException('Quyền thêm KMZ dành cho nhóm A01, A02 và A03.');
       // Preserve retired codes on existing groups without assigning their old meaning to new grants.
       const legacy = key === 'menuCatalogGps' ? ['create', 'edit', 'delete'] : key === 'catalogs' ? ['delete'] : [];
       const validActions = Array.isArray(actions) ? actions.filter(action => !legacy.includes(action) ||
@@ -384,11 +384,13 @@ export class PermissionGroupsService {
     const itAccount = group.code === IT_GROUP;
     if (itAccount && (dto.scopeLevel !== 'COMPLEX' || dto.enterpriseId || dto.managementUnitIds?.length))
       throw new BadRequestException('A06 chỉ được cấp theo Khu liên hợp.');
+    if (dto.complexes && !itAccount) throw new BadRequestException('Chỉ A06 được duyệt với nhiều KLH.');
     const employeeId = account.employeeRecordId ?? dto.employeeRecordId;
     if (account.employeeRecordId && dto.employeeRecordId && dto.employeeRecordId !== account.employeeRecordId)
       throw new BadRequestException('Yêu cầu đã liên kết với một nhân viên khác.');
     // The employee record is optional: without one the account is identified by its Workspace email.
     const employee = await this.db.$transaction(async tx => {
+      for (const code of dto.complexes ?? []) await requireActiveComplex(tx, code);
       if (!employeeId) {
         if (!dto.complexCode) throw new BadRequestException('Chọn Khu liên hợp cho tài khoản.');
         const unit = await requireActiveComplex(tx, dto.complexCode);
@@ -407,7 +409,7 @@ export class PermissionGroupsService {
     });
     const complexCode = employee?.complex ?? dto.complexCode;
     await this.assign(id, dto.groupId, dto.enterpriseId, dto.scopeLevel === 'UNIT' ? dto.managementUnitIds ?? [] : [], actorId, dto.scopeLevel,
-      itAccount ? [complexCode!] : undefined);
+      itAccount ? [...new Set([complexCode!, ...(dto.complexes ?? [])])] : undefined);
     const now = new Date();
     return this.db.$transaction(async tx => {
       const result = await tx.user.update({

@@ -14,7 +14,7 @@ import { assertVehicleRequestLink, assertVehicleRequestWorkWindow, fulfillVehicl
 import { notifyAllocation } from './allocation-notifications';
 import { headerViewScope } from '../common/utils/header-view-scope';
 import { resolveTransferRegion } from './fleet-transfer-route';
-import { allocationDecisionPermission, isFleetAdmin, allowsVehicleRequestAction } from '../permissions/permission-catalog';
+import { allocationDecisionPermission, isFleetAdmin, usesFixedUnitScope, allowsVehicleRequestAction } from '../permissions/permission-catalog';
 import { httpsDocumentUrl } from '../common/utils/document-url';
 
 export interface AllocationWorkflow extends Prisma.JsonObject {
@@ -334,7 +334,7 @@ export class AllocationWorkflowService {
     recallFrom?: number;
   }) {
     const { files, signedReference, explanation, recallFrom } = options;
-    if (dto.requestId && !allowsVehicleRequestAction(actor.permissionGroup?.code, 'edit')) throw new ForbiddenException('Đơn vị không được điều phối xe theo nhu cầu.');
+    if (dto.requestId && usesFixedUnitScope(actor.permissionGroup?.code)) throw new ForbiddenException('Đơn vị không được điều phối xe theo nhu cầu.');
     const directRecall = recallFrom !== undefined;
     const applyNow = !!signedReference || directRecall;
     if (!dto.reason.trim() || !dto.purpose.trim()) throw new BadRequestException('Nhập căn cứ và mục đích bàn giao.');
@@ -566,13 +566,14 @@ export class AllocationWorkflowService {
   }
   async planRequest(id: number, dto: PlanVehicleRequestDto, actor: OperationalActor) {
     const statusAction = ['mark_seen', 'consider'].includes(dto.action);
-    if (!allowsVehicleRequestAction(actor.permissionGroup?.code, 'edit') || !can(actor, 'vehicleRequests', statusAction ? 'confirm' : dto.action === 'decide' ? 'approve' : 'edit')) throw new ForbiddenException('Chưa được cấp thao tác xử lý nhu cầu.');
+    const action = statusAction ? 'confirm' : dto.action === 'decide' ? 'approve' : 'edit';
+    if (!allowsVehicleRequestAction(actor.permissionGroup?.code, action) || !can(actor, 'vehicleRequests', action)) throw new ForbiddenException('Chưa được cấp thao tác xử lý nhu cầu.');
     if (!dto.note.trim()) throw new BadRequestException('Nhập căn cứ phương án.');
     return this.db.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM fleet_vehicle_requests WHERE id = ${id} FOR UPDATE`;
       const row = await tx.fleetVehicleRequest.findUnique({ where: { id }, include: { managementUnit: true } });
       if (!row) throw new NotFoundException('Không có yêu cầu.');
-      if (statusAction) await assertManagementUnitAccess(tx, actor, row.managementUnitId);
+      if (statusAction || usesFixedUnitScope(actor.permissionGroup?.code)) await assertManagementUnitAccess(tx, actor, row.managementUnitId);
       else await assertAllocationComplex(tx, actor, row.managementUnit.complexCode);
       if (row.updatedAt.toISOString() !== dto.expectedUpdatedAt) throw new ConflictException('Yêu cầu đã đổi. Hãy tải lại.');
       const author = await tx.user.findUniqueOrThrow({ where: { id: actor.id }, select: { fullName: true, username: true } });
