@@ -8,7 +8,7 @@ import { Application, FleetBorrowing, OperationalEntityType, Prisma, Role, Unit 
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
 import { scopedManagementUnitIds } from '../common/utils/management-scope';
-import { usesFixedUnitScope, allowsBorrowingDecision, borrowingActionPermission, isBorrowingReviewGroup, permits } from '../permissions/permission-catalog';
+import { IT_GROUP, usesFixedUnitScope, allowsBorrowingDecision, borrowingActionPermission, isBorrowingReviewGroup, permits } from '../permissions/permission-catalog';
 import { assertBorrowingCondition, borrowingWorkflow, requireBorrowingDocumentLinks, type BorrowingAdjustment } from './borrowing-workflow';
 import { isLongBorrowing } from '../common/utils/borrowing-term';
 import { borrowingAssetWhere, lockBorrowingAsset, PHYSICAL_BORROWING_STAGES, RESERVED_BORROWING_STAGES } from '../common/utils/fleet-borrowing';
@@ -190,12 +190,15 @@ export class FleetBorrowingsService {
   }
   async context(actor: OperationalActor, complexCode?: string, includeWorkshop = false) {
     const manageableUnitIds = await this.scope(actor);
-    const ownUnits = manageableUnitIds === null ? [] : await this.prisma.driverManagementUnit.findMany({ where: { id: { in: manageableUnitIds } }, select: { complexCode: true } });
-    const complexes = [...new Set(ownUnits.map(row => row.complexCode))];
+    // A06 is granted whole complexes, including those without active management units.
+    const byComplex = actor.permissionGroup?.code === IT_GROUP && actor.role === Role.FARM_MANAGER;
+    const ownUnits = byComplex || manageableUnitIds === null ? [] : await this.prisma.driverManagementUnit.findMany({ where: { id: { in: manageableUnitIds } }, select: { complexCode: true } });
+    const complexes = byComplex ? await entryComplexes(this.prisma, actor) : [...new Set(ownUnits.map(row => row.complexCode))];
     if (manageableUnitIds !== null && complexCode && complexCode !== 'ALL' && !complexes.includes(complexCode)) throw new ForbiddenException('Khu liên hợp nằm ngoài phạm vi được cấp.');
     const scope = complexCode && complexCode !== 'ALL' ? { complexCode } : manageableUnitIds === null ? {} : { complexCode: { in: complexes } };
     const units = await this.prisma.driverManagementUnit.findMany({ where: { ...scope, status: 'ACTIVE' }, include: { parent: true, mainDepot: true }, orderBy: { name: 'asc' } });
-    const codes = [...new Set(units.map(row => row.complexCode))];
+    const codes = byComplex ? complexes.filter(code => !complexCode || complexCode === 'ALL' || code === complexCode)
+      : [...new Set(units.map(row => row.complexCode))];
     const [vehicles, implementsList] = await Promise.all([
       this.prisma.vehicle.findMany({ where: { complexCode: { in: codes } }, select: { id: true, code: true, name: true, plate: true, complexCode: true, managementUnitId: true, assignedUnitCode: true, status: true, assetGroup: true, vehicleTypeId: true, regionCode: true, allocationDate: true, currentLocationName: true, managerName: true, managerPhone: true, conditionStatus: true, gpsImei: true, inspectionDate: true, inspectionExpiryDate: true, maintenanceHourStandardId: true, maintenanceKmStandardId: true, alertTier: true, notes: true, transferHistory: true, createdAt: true, updatedAt: true, catalogAttributes: true, vehicleType: { select: { name: true, code: true, isAssignable: true } } }, orderBy: { code: 'asc' } }),
       this.prisma.agriculturalImplement.findMany({ where: { unit: { in: codes as Unit[] } }, select: { id: true, code: true, name: true, unit: true, managementUnitId: true, assignedUnitCode: true, status: true, assetGroup: true, vehicleTypeId: true, category: true, gatheringLocation: true, managerName: true, managerPhone: true, usageMode: true, sourceGroup: true, currentVehicle: { select: { code: true, name: true } }, createdAt: true, updatedAt: true, catalogAttributes: true }, orderBy: { code: 'asc' } }),

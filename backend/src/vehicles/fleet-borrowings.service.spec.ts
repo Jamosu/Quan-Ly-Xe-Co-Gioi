@@ -54,6 +54,20 @@ it('rejects borrowing from the same unit before repeat checking or creating any 
   expect(tx.fleetBorrowing.groupBy).not.toHaveBeenCalled();
 });
 
+it('allows A06 to select an assigned complex before its first unit exists', async () => {
+  const { tx, service } = fixture();
+  tx.driverManagementAccessScope.findMany.mockResolvedValue(['KOUN_MOM','SNOUL'].map(complexCode => ({ complexCode, managementUnitId: null, isManagerProjection: false })));
+  tx.driverManagementUnit.findMany.mockResolvedValue([]);
+  tx.vehicle.findMany = jest.fn().mockResolvedValue([]);
+  tx.agriculturalImplement.findMany = jest.fn().mockResolvedValue([]);
+  tx.catalogItem = { findMany: jest.fn().mockResolvedValue([]) };
+  const user = { ...lender, application: Application.FLEET, permissionGroupId: 6,
+    permissionGroup: { code: 'A06', isActive: true, permissions: { allocation: ['view'] } } };
+  await expect(service.context(user, 'SNOUL')).resolves.toMatchObject({ units: [], assets: [] });
+  expect(tx.vehicle.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { complexCode: { in: ['SNOUL'] } } }));
+  await expect(service.context(user, 'OTHER')).rejects.toThrow(ForbiddenException);
+});
+
 it('keeps due indicators in scope during manual status management', async () => {
   const { tx, service, asset } = fixture();
   const own = { ...asset, status: 'SUA_CHUA', maintenanceHourStandardId: 1, maintenanceKmStandardId: null, alertTier: 'RED' };
