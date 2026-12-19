@@ -34,6 +34,25 @@ async function chooseComplex() {
 }
 describe('Account creation permissions and real data', () => {
   beforeEach(() => { vi.clearAllMocks(); useAppStore.setState({ selectedKLH: 'ALL', selectedRegion: 'ALL' }); });
+  it.each(['/', '/?yeuCau=51'])('separates pending requests and follows notification links at %s', async path => {
+    const request = { id: 51, username: 'pending@example.com', code: 'SSO-51', role: 'FARM_MANAGER', fullName: 'Workspace', isActive: false };
+    vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups/accounts' ? [request] : [] } }));
+    useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
+    render(<MemoryRouter initialEntries={[path]}><UsersManagementPage /></MemoryRouter>);
+    const tab = await screen.findByRole('tab', { name: 'Chờ duyệt (1)' });
+    if (path === '/') {
+      expect(screen.queryByText(request.username)).toBeNull();
+      fireEvent.click(tab);
+    } else {
+      expect(await screen.findByText('Duyệt yêu cầu — ' + request.username)).toBeVisible();
+    }
+    expect(tab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('table')).toBeNull();
+    if (path === '/') {
+      fireEvent.click(screen.getByRole('tab', { name: 'Tất cả (0)' }));
+      expect(screen.queryByText(request.username)).toBeNull();
+    }
+  });
   it('uses only configured group tabs and counts assigned drivers without losing unassigned accounts', async () => {
     const groups = ['DRIVER', 'A06', 'A05', 'A04', 'A03', 'A02', 'A01'].map((code, index) => ({
       id: index + 1, code, name: code === 'DRIVER' ? 'Tài xế' : 'Nhóm ' + code, isActive: true,
@@ -49,7 +68,7 @@ describe('Account creation permissions and real data', () => {
     render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
     await screen.findByText('assigned');
     const tabs = within(screen.getByRole('tablist', { name: 'Nhóm quyền tài khoản' }));
-    expect(tabs.getAllByRole('tab').map(tab => tab.textContent?.split(' · ')[0])).toEqual(['Tất cả (3)', ...groups.map(group => group.code)]);
+    expect(tabs.getAllByRole('tab').map(tab => tab.textContent?.split(' · ')[0])).toEqual(['Tất cả (3)', 'Chờ duyệt (0)', ...groups.map(group => group.code)]);
     expect(screen.getByText('other.manager').closest('tr')).toHaveTextContent('Chưa gán nhóm');
     fireEvent.click(tabs.getByRole('tab', { name: 'DRIVER · Tài xế (1)' }));
     expect(screen.getByText('assigned')).toBeVisible();

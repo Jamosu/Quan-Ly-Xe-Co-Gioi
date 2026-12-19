@@ -46,7 +46,9 @@ export function UsersManagementPage() {
   const canAssign = allowed('assign');
   const canCreate = allowed('create');
   const complexes = useScopeCatalog('COMPLEX', canView) || [];
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const focusId = Number(params.get('yeuCau')) || undefined;
+  const reviewing = canAssign && (params.get('tab') === 'cho-duyet' || !!focusId);
   const [items, setItems] = useState<Account[]>([]);
   const [groups, setGroups] = useState<Array<{ id: number; code: string; name: string; isActive: boolean }>>([]);
   const [enterprises, setEnterprises] = useState<Array<{ id: string; code: string; name: string; complexCode: string }>>([]);
@@ -192,8 +194,10 @@ export function UsersManagementPage() {
     { key: 'actions', title: 'Tác vụ', align: 'center', width: '110px', render: row => <div className="flex justify-center gap-2"><TableRowActions onView={() => open(row)} viewTitle="Xem tài khoản" onEdit={canAssign && row.role !== 'DRIVER' && row.role !== 'SUPER_ADMIN' && (!!row.permissionGroup || row.role === 'FARM_MANAGER') ? () => openScope(row) : undefined} editTitle="Cập nhật nhóm quyền và phạm vi đơn vị" />{!isCatalogAdmin(row) && allowed('status') && <button type="button" disabled={saving} title={row.isActive ? 'Ngưng hoạt động tài khoản' : 'Kích hoạt tài khoản'} onClick={event => { event.stopPropagation(); void toggle(row); }} className="text-amber-600"><Power size={16} /></button>}</div> },
   ];
   const input = 'mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm';
-  const activeTab = groups.some(group => group.code === groupTab) ? groupTab : 'ALL';
-  const scopedItems = items.filter(row => isCatalogAdmin(row) || (selectedKLH === 'ALL' || complexCodes(row).includes(selectedKLH) || row.unit === 'TOAN_KLH') && (selectedRegion === 'ALL' || scopeUnits(row).some(unit => unit.managementRegion?.code === selectedRegion || unit.regions?.some(region => region.code === selectedRegion) || unit.code === selectedRegion)));
+  const pending = items.filter(isPendingSsoRequest);
+  const accounts = items.filter(row => !isPendingSsoRequest(row));
+  const activeTab = reviewing ? 'cho-duyet' : groups.some(group => group.code === groupTab) ? groupTab : 'ALL';
+  const scopedItems = accounts.filter(row => isCatalogAdmin(row) || (selectedKLH === 'ALL' || complexCodes(row).includes(selectedKLH) || row.unit === 'TOAN_KLH') && (selectedRegion === 'ALL' || scopeUnits(row).some(unit => unit.managementRegion?.code === selectedRegion || unit.regions?.some(region => region.code === selectedRegion) || unit.code === selectedRegion)));
   const matchesGroup = useCallback((row: Account) => activeTab === 'ALL' || row.permissionGroup?.code === activeTab, [activeTab]);
   const scopeGroup = groups.find(group => group.id === scopeEdit?.groupId);
   const itEdit = scopeGroup?.code === IT_GROUP;
@@ -201,18 +205,32 @@ export function UsersManagementPage() {
   const editUnits = units.filter(unit => scopeEdit && complexCodes(scopeEdit.account).includes(unit.complexCode) && (!scopeEdit.enterpriseId || scopeGroup?.code !== 'A05' || unit.complexCode === enterprises.find(enterprise => enterprise.id === scopeEdit.enterpriseId)?.complexCode));
   return <div className="space-y-5">
     <h1 className="sr-only">Tài khoản Xe cơ giới</h1>
-    <div className="rounded-xl border border-b-[3px] border-emerald-400 bg-white px-4 py-3 text-sm text-slate-700 shadow-2xs flex items-center gap-3"><span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><Users size={18} /></span><div><b className="text-emerald-900">{items.length} tài khoản</b><p className="mt-0.5 text-xs text-slate-500">Quản lý theo nhóm quyền và đơn vị. Tài xế chỉ xem việc và nhật ký của mình.</p></div></div>
+    <div className="rounded-xl border border-b-[3px] border-emerald-400 bg-white px-4 py-3 text-sm text-slate-700 shadow-2xs flex items-center gap-3"><span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><Users size={18} /></span><div><b className="text-emerald-900">{accounts.length} tài khoản</b><p className="mt-0.5 text-xs text-slate-500">Quản lý theo nhóm quyền và đơn vị. Tài xế chỉ xem việc và nhật ký của mình.</p></div></div>
     {error && <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error} <button onClick={() => void load()} className="underline">Tải lại</button></div>}
-    {canAssign && <SsoAccessRequests requests={items.filter(isPendingSsoRequest)} groups={groups} units={units} complexes={complexes} focusId={Number(params.get('yeuCau')) || undefined} onDone={load} />}
     <div role="tablist" aria-label="Nhóm quyền tài khoản" className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-2xs">
-      {[{ code: 'ALL', name: 'Tất cả' }, ...groups.map(group => ({ code: group.code, name: group.code + ' · ' + group.name }))].map(tab => (
+      {[{ code: 'ALL', name: 'Tất cả' }, ...(canAssign ? [{ code: 'cho-duyet', name: 'Chờ duyệt' }] : []), ...groups.map(group => ({ code: group.code, name: group.code + ' · ' + group.name }))].map(tab => (
         <Button key={tab.code} role="tab" aria-selected={activeTab === tab.code}
-          variant={activeTab === tab.code ? 'primary' : 'outline'} onClick={() => setGroupTab(tab.code)}>
-          {tab.name} ({tab.code === 'ALL' ? scopedItems.length : scopedItems.filter(row => row.permissionGroup?.code === tab.code).length})
+          variant={activeTab === tab.code ? 'primary' : 'outline'} onClick={() => {
+            if (tab.code === activeTab) return;
+            if (tab.code !== 'cho-duyet') setGroupTab(tab.code);
+            if (reviewing || tab.code === 'cho-duyet') {
+              const next = new URLSearchParams(params);
+              next.delete('yeuCau');
+              if (reviewing) next.delete('tab');
+              else next.set('tab', 'cho-duyet');
+              setParams(next);
+            }
+          }}>
+          {tab.name} ({tab.code === 'cho-duyet' ? pending.length : tab.code === 'ALL' ? scopedItems.length : scopedItems.filter(row => row.permissionGroup?.code === tab.code).length})
         </Button>
       ))}
     </div>
-    <DataTable actions={<>{canCreate && <Button icon={<Plus size={16} />} onClick={() => { setCreate(true); setForm(empty); setScopeLevel('UNIT'); setSelectedEmployee(null); setModalError(''); }}>Tạo tài khoản</Button>}</>} columns={columns} data={scopedItems} rowFilter={matchesGroup} isLoading={loading} showExport={false} useGlobalFilters={false} minWidth={0} onRowClick={open} searchPlaceholder="Tìm tài khoản, họ tên, email, mã nhân viên..." catalogFields={[
+    {reviewing ? (
+      pending.length ? <SsoAccessRequests requests={pending} groups={groups} units={units} complexes={complexes} focusId={focusId} onDone={load} />
+        : !error && <div role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+          {loading ? 'Đang tải yêu cầu…' : 'Không có yêu cầu cấp tài khoản nào đang chờ duyệt.'}
+        </div>
+    ) : <DataTable actions={<>{canCreate && <Button icon={<Plus size={16} />} onClick={() => { setCreate(true); setForm(empty); setScopeLevel('UNIT'); setSelectedEmployee(null); setModalError(''); }}>Tạo tài khoản</Button>}</>} columns={columns} data={scopedItems} rowFilter={matchesGroup} isLoading={loading} showExport={false} useGlobalFilters={false} minWidth={0} onRowClick={open} searchPlaceholder="Tìm tài khoản, họ tên, email, mã nhân viên..." catalogFields={[
       { key: 'username', label: 'Tên đăng nhập', text: true }, { key: 'fullName', label: 'Họ và tên', text: true },
       { key: 'employeeCode', label: 'Mã nhân viên', text: true }, { key: 'email', label: 'Email', text: true },
       { key: 'group', label: 'Nhóm quyền', value: groupLabel },
@@ -221,7 +239,7 @@ export function UsersManagementPage() {
       { key: 'managementUnit', label: 'Đơn vị cơ giới', value: row => [...new Set([...scopeUnits(row).map(unit => unit.name), ...(row.driverManagementScopes || []).flatMap(scope => scope.managementUnit?.name || [])])] },
       { key: 'region', label: 'Khu vực', value: row => [...new Set(scopeUnits(row).flatMap(unit => unit.managementRegion?.name || unit.regions?.map(region => region.name) || []))] },
       { key: 'status', label: 'Trạng thái tài khoản', value: row => row.isActive ? 'Hoạt động' : 'Ngưng hoạt động' },
-    ]} />
+    ]} />}
     {scopeEdit && canAssign && <Modal isOpen onClose={() => !saving && setScopeEdit(null)} title={`Nhóm quyền & phạm vi đơn vị — ${scopeEdit.account.fullName}`} size="md"><form onSubmit={saveScope} className="space-y-4">
       <p className="text-sm">Tài khoản: <b>{scopeEdit.account.username}</b></p>
       <label className="block text-sm">Nhóm quyền<SelectText aria-label="Nhóm quyền cập nhật" className={input} value={scopeEdit.groupId} onChange={value => setScopeEdit({ ...scopeEdit, groupId: Number(value), ids: [], level: usesFixedUnitScope(groups.find(group => group.id === Number(value))?.code) ? 'UNIT' : scopeEdit.account.driverManagementScopes?.length ? 'KEEP' : 'COMPLEX' })}>{!scopeEdit.groupId && <option value={0}>Chọn nhóm quyền</option>}{groups.filter(group => group.isActive && canAssignFleetGroup(scopeEdit.account.role, scopeEdit.account.permissionGroup?.code, group.code) && (group.code !== REPAIR_STAFF_GROUP || scopeEdit.account.employeeRecord?.softwareRole === REPAIR_STAFF_GROUP)).map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}</SelectText></label>
