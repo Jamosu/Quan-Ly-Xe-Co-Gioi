@@ -48,8 +48,10 @@ describe('Account creation permissions and real data', () => {
     }
     expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByRole('tablist', { name: 'Nhóm quyền tài khoản' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Tạo tài khoản' })).toBeNull();
     if (path === '/') {
-      fireEvent.click(screen.getByRole('tab', { name: 'Tất cả (0)' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Tài khoản (0)' }));
       expect(screen.queryByText(request.username)).toBeNull();
     }
   });
@@ -68,12 +70,16 @@ describe('Account creation permissions and real data', () => {
     render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
     await screen.findByText('assigned');
     const tabs = within(screen.getByRole('tablist', { name: 'Nhóm quyền tài khoản' }));
-    expect(tabs.getAllByRole('tab').map(tab => tab.textContent?.split(' · ')[0])).toEqual(['Tất cả (3)', 'Chờ duyệt (0)', ...groups.map(group => group.code)]);
+    expect(tabs.getAllByRole('tab').map(tab => tab.getAttribute('aria-label')?.split(' · ')[0])).toEqual(['Tất cả (3)', ...groups.map(group => group.code)]);
     expect(screen.getByText('other.manager').closest('tr')).toHaveTextContent('Chưa gán nhóm');
     fireEvent.click(tabs.getByRole('tab', { name: 'DRIVER · Tài xế (1)' }));
     expect(screen.getByText('assigned')).toBeVisible();
     expect(screen.queryByText('other.driver')).toBeNull();
-    fireEvent.click(tabs.getByRole('tab', { name: 'Tất cả (3)' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Chờ duyệt (0)' }));
+    expect(screen.getByText(/Không có yêu cầu cấp tài khoản/)).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'Tài khoản (3)' }));
+    expect(screen.getByRole('tab', { name: 'DRIVER · Tài xế (1)' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Tất cả (3)' }));
     expect(screen.getByText('other.driver')).toBeVisible();
   });
   it('shows Admin under A06 without account management actions', async () => {
@@ -256,7 +262,7 @@ describe('Account creation permissions and real data', () => {
     render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
     expect(await screen.findByText('tcg.tha-km-001')).toBeVisible();
     expect(screen.getByText('tcg.tha-km-002')).toBeVisible();
-    expect(screen.getByText('3 tài khoản')).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Tài khoản (3)' })).toBeVisible();
     expect(apiClient.get).toHaveBeenCalledWith('/permission-groups/accounts');
   });
   it('shows the three CG account names without unrelated driver or legacy rows', async () => {
@@ -268,7 +274,7 @@ describe('Account creation permissions and real data', () => {
     useAppStore.setState({ currentUser: { id: 3, username: 'manager', fullName: 'Quản lý', role: 'SUPER_ADMIN', code: 'QLTH-CG-MAU-01' } });
     render(<MemoryRouter initialEntries={['/phan-quyen/nguoi-dung?create=1']}><UsersManagementPage /></MemoryRouter>);
     await screen.findByText('qlcg.mau03');
-    expect(screen.getByText('3 tài khoản')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Tài khoản (3)' })).toBeInTheDocument();
     expect(screen.queryByText('Mẫu cũ')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Lưu tài khoản' })).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByTitle('Xem tài khoản')[0]);

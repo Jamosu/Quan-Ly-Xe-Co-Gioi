@@ -6,7 +6,7 @@ import { ComplexScopePicker } from '../../components/permissions/ComplexScopePic
 import { canAssignFleetGroup, IT_GROUP, REPAIR_STAFF_GROUP, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { KeyRound, Plus, Power, Users } from 'lucide-react';
+import { Clock3, KeyRound, Plus, Power, Users } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { canUseScreen, usePermissions } from '../../store/usePermissions';
@@ -196,41 +196,64 @@ export function UsersManagementPage() {
   const input = 'mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm';
   const pending = items.filter(isPendingSsoRequest);
   const accounts = items.filter(row => !isPendingSsoRequest(row));
-  const activeTab = reviewing ? 'cho-duyet' : groups.some(group => group.code === groupTab) ? groupTab : 'ALL';
+  const activeTab = groups.some(group => group.code === groupTab) ? groupTab : 'ALL';
   const scopedItems = accounts.filter(row => isCatalogAdmin(row) || (selectedKLH === 'ALL' || complexCodes(row).includes(selectedKLH) || row.unit === 'TOAN_KLH') && (selectedRegion === 'ALL' || scopeUnits(row).some(unit => unit.managementRegion?.code === selectedRegion || unit.regions?.some(region => region.code === selectedRegion) || unit.code === selectedRegion)));
   const matchesGroup = useCallback((row: Account) => activeTab === 'ALL' || row.permissionGroup?.code === activeTab, [activeTab]);
+  const switchView = (pendingView: boolean) => {
+    if (reviewing === pendingView) return;
+    const next = new URLSearchParams(params);
+    next.delete('yeuCau');
+    if (pendingView) next.set('tab', 'cho-duyet');
+    else next.delete('tab');
+    setParams(next);
+  };
   const scopeGroup = groups.find(group => group.id === scopeEdit?.groupId);
   const itEdit = scopeGroup?.code === IT_GROUP;
   const repairEdit = scopeGroup?.code === REPAIR_STAFF_GROUP;
   const editUnits = units.filter(unit => scopeEdit && complexCodes(scopeEdit.account).includes(unit.complexCode) && (!scopeEdit.enterpriseId || scopeGroup?.code !== 'A05' || unit.complexCode === enterprises.find(enterprise => enterprise.id === scopeEdit.enterpriseId)?.complexCode));
   return <div className="space-y-5">
     <h1 className="sr-only">Tài khoản Xe cơ giới</h1>
-    <div className="rounded-xl border border-b-[3px] border-emerald-400 bg-white px-4 py-3 text-sm text-slate-700 shadow-2xs flex items-center gap-3"><span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><Users size={18} /></span><div><b className="text-emerald-900">{accounts.length} tài khoản</b><p className="mt-0.5 text-xs text-slate-500">Quản lý theo nhóm quyền và đơn vị. Tài xế chỉ xem việc và nhật ký của mình.</p></div></div>
-    {error && <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error} <button onClick={() => void load()} className="underline">Tải lại</button></div>}
-    <div role="tablist" aria-label="Nhóm quyền tài khoản" className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-2xs">
-      {[{ code: 'ALL', name: 'Tất cả' }, ...(canAssign ? [{ code: 'cho-duyet', name: 'Chờ duyệt' }] : []), ...groups.map(group => ({ code: group.code, name: group.code + ' · ' + group.name }))].map(tab => (
-        <Button key={tab.code} role="tab" aria-selected={activeTab === tab.code}
-          variant={activeTab === tab.code ? 'primary' : 'outline'} onClick={() => {
-            if (tab.code === activeTab) return;
-            if (tab.code !== 'cho-duyet') setGroupTab(tab.code);
-            if (reviewing || tab.code === 'cho-duyet') {
-              const next = new URLSearchParams(params);
-              next.delete('yeuCau');
-              if (reviewing) next.delete('tab');
-              else next.set('tab', 'cho-duyet');
-              setParams(next);
-            }
-          }}>
-          {tab.name} ({tab.code === 'cho-duyet' ? pending.length : tab.code === 'ALL' ? scopedItems.length : scopedItems.filter(row => row.permissionGroup?.code === tab.code).length})
-        </Button>
-      ))}
+    <div className="rounded-xl border border-slate-200 bg-white shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 px-3 sm:px-4">
+        <div role="tablist" aria-label="Quản lý tài khoản" className="flex gap-3 sm:gap-6">
+          {[{ label: 'Tài khoản', count: scopedItems.length, icon: Users, pending: false },
+            ...(canAssign ? [{ label: 'Chờ duyệt', count: pending.length, icon: Clock3, pending: true }] : [])
+          ].map(({ label, count, icon: Icon, pending: pendingView }) => (
+            <button key={label} type="button" role="tab" aria-selected={reviewing === pendingView}
+              aria-label={label + ' (' + count + ')'} onClick={() => switchView(pendingView)}
+              className={`flex items-center gap-1.5 border-b-[3px] py-4 text-sm font-semibold focus-visible:outline-emerald-600 ${reviewing === pendingView ? 'border-emerald-700 text-emerald-800' : 'border-transparent text-slate-600 hover:text-emerald-700'}`}>
+              <Icon size={17} className="hidden sm:block" />{label}
+              <span className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${pendingView && count ? 'bg-amber-100 text-amber-900' : reviewing === pendingView ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{count}</span>
+            </button>
+          ))}
+        </div>
+        {canCreate && !reviewing && <div className="py-2"><Button icon={<Plus size={16} />} onClick={() => { setCreate(true); setForm(empty); setScopeLevel('UNIT'); setSelectedEmployee(null); setModalError(''); }}>Tạo tài khoản</Button></div>}
+      </div>
+      {!reviewing && <div role="tablist" aria-label="Nhóm quyền tài khoản" className="grid grid-cols-2 gap-2 border-t border-slate-100 p-3 lg:grid-cols-4">
+        {[{ code: 'ALL', name: 'Tất cả' }, ...groups].map(group => {
+          const all = group.code === 'ALL';
+          const selected = activeTab === group.code;
+          const count = all ? scopedItems.length : scopedItems.filter(row => row.permissionGroup?.code === group.code).length;
+          const label = all ? group.name : group.code + ' · ' + group.name;
+          return <button key={group.code} type="button" role="tab" aria-selected={selected}
+            aria-label={label + ' (' + count + ')'} onClick={() => setGroupTab(group.code)}
+            className={`flex min-w-0 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-emerald-600 ${selected ? 'border-emerald-800 bg-emerald-800 text-white' : 'border-slate-200 text-slate-800 hover:border-emerald-300 hover:bg-emerald-50'}`}>
+            <span className="min-w-0 break-words">
+              <span className={`block text-[11px] font-semibold uppercase tracking-wide ${selected ? 'text-emerald-100' : 'text-slate-500'}`}>{all ? 'Nhóm quyền' : group.code}</span>
+              <span className="block text-sm font-medium leading-tight">{group.name}</span>
+            </span>
+            <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${selected ? 'bg-white/20' : 'bg-slate-100 text-slate-600'}`}>{count}</span>
+          </button>;
+        })}
+      </div>}
     </div>
+    {error && <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error} <button onClick={() => void load()} className="underline">Tải lại</button></div>}
     {reviewing ? (
       pending.length ? <SsoAccessRequests requests={pending} groups={groups} units={units} complexes={complexes} focusId={focusId} onDone={load} />
         : !error && <div role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
           {loading ? 'Đang tải yêu cầu…' : 'Không có yêu cầu cấp tài khoản nào đang chờ duyệt.'}
         </div>
-    ) : <DataTable actions={<>{canCreate && <Button icon={<Plus size={16} />} onClick={() => { setCreate(true); setForm(empty); setScopeLevel('UNIT'); setSelectedEmployee(null); setModalError(''); }}>Tạo tài khoản</Button>}</>} columns={columns} data={scopedItems} rowFilter={matchesGroup} isLoading={loading} showExport={false} useGlobalFilters={false} minWidth={0} onRowClick={open} searchPlaceholder="Tìm tài khoản, họ tên, email, mã nhân viên..." catalogFields={[
+    ) : <DataTable columns={columns} data={scopedItems} rowFilter={matchesGroup} isLoading={loading} showExport={false} useGlobalFilters={false} minWidth={0} onRowClick={open} searchPlaceholder="Tìm tài khoản, họ tên, email, mã nhân viên..." catalogFields={[
       { key: 'username', label: 'Tên đăng nhập', text: true }, { key: 'fullName', label: 'Họ và tên', text: true },
       { key: 'employeeCode', label: 'Mã nhân viên', text: true }, { key: 'email', label: 'Email', text: true },
       { key: 'group', label: 'Nhóm quyền', value: groupLabel },
