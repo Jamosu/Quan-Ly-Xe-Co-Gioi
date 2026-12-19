@@ -1,3 +1,4 @@
+import { checkExceptionDate } from '../fleet-operations/exception-start';
 import { downloadDriveFile } from '../common/utils/drive-file';
 import { mechanicalUnitOptions } from '../common/utils/mechanical-unit-options';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
@@ -103,6 +104,10 @@ export class FieldInspectionsService {
       } catch {
         invalid(['documentUrls'], 'Tối đa 5 đường dẫn biên bản hoặc hình ảnh hợp lệ, mỗi đường dẫn một dòng. Với Fleet, dùng liên kết HTTPS.');
       }
+      if (inspectedAt) {
+        try { checkExceptionDate(new Date(inspectedAt)); }
+        catch (error) { invalid(['inspectedAt'], (error as Error).message); }
+      }
       const dto = plainToInstance(FieldInspectionDto, { assetType: asset?.assetType, assetId: asset?.id, inspectedAt, classification,
         description: text(values.description), directResponsible: text(values.directResponsible),
         indirectResponsible1: text(values.indirectResponsible1), indirectResponsible2: text(values.indirectResponsible2),
@@ -159,6 +164,7 @@ export class FieldInspectionsService {
   private async saveRow(tx: Prisma.TransactionClient, id: number | null, dto: FieldInspectionDto, actor: OperationalActor, files: Express.Multer.File[], scope: Prisma.FleetFieldInspectionWhereInput, imported?: { key: string; unitId: number }) {
     if (!dto.description.trim()) throw new BadRequestException('Nhập tóm tắt nội dung.');
     const inspectedAt = new Date(dto.inspectedAt);
+    checkExceptionDate(inspectedAt);
     if (inspectedAt > new Date()) throw new BadRequestException('Thời gian kiểm tra không được ở tương lai.');
     const requestedDueAt = dto.dueAt ? new Date(dto.dueAt) : undefined;
     if (requestedDueAt && requestedDueAt < inspectedAt) throw new BadRequestException('Hạn khắc phục phải từ thời gian kiểm tra trở đi.');

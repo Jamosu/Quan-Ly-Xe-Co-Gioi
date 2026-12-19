@@ -150,6 +150,10 @@ export function UsersManagementPage() {
   }, [admin, canView]);
   const save = async (event: React.FormEvent) => {
     event.preventDefault(); if (!canCreate) return;
+    if (createGroupCode && !itCreate && !repairCreate && form.role !== 'DRIVER' && !usesFixedUnitScope(createGroupCode)
+        && selectableUnits.length && !form.managementUnitIds.length) {
+      setModalError('Chọn ít nhất một đơn vị hoặc chọn tất cả trong khu liên hợp.'); return;
+    }
     // Web accounts are entered by the Admin; only a driver account comes from its driver profile.
     const driverCreate = form.role === 'DRIVER';
     if (driverCreate ? !form.employeeRecordId || !selectedEmployee : !form.username.trim() || !form.fullName.trim()) {
@@ -281,7 +285,7 @@ export function UsersManagementPage() {
         : <>
       <label className="block text-sm">Xí nghiệp<SelectText aria-label="Xí nghiệp cập nhật" className={input} value={scopeEdit.enterpriseId} onChange={value => setScopeEdit({ ...scopeEdit, enterpriseId: value, ids: [] })}><option value="">Không gán xí nghiệp</option>{enterprises.filter(enterprise => complexCodes(scopeEdit.account).includes(enterprise.complexCode)).map(enterprise => <option key={enterprise.id} value={enterprise.id}>{enterprise.name}</option>)}</SelectText></label>
       {!['A04', 'A05'].includes(scopeGroup?.code || '') && <label className="block text-sm">Cấp phạm vi<SelectText aria-label="Cấp phạm vi cập nhật" className={input} value={scopeEdit.level} onChange={value => setScopeEdit({ ...scopeEdit, level: value as 'KEEP' | 'UNIT' | 'COMPLEX', ids: [] })}><option value="KEEP">Giữ nguyên phạm vi hiện có</option><option value="COMPLEX">Toàn bộ đơn vị trong KLH đang được cấp</option>{scopeEdit.account.role !== 'WORKSHOP_MANAGER' && <option value="UNIT">Chọn khu vực / đơn vị cụ thể</option>}</SelectText></label>}
-      {scopeEdit.level === 'UNIT' && <ManagementUnitTree ariaLabel="Phạm vi đơn vị cập nhật" units={editUnits} selectableIds={scopeGroup?.code === 'A05' ? editUnits.filter(unit => !isRegionalManagementUnit(unit)).map(unit => unit.id) : undefined} multiple={scopeGroup?.code !== 'A05'} value={scopeEdit.ids} onChange={ids => setScopeEdit({ ...scopeEdit, ids })} />}
+      {scopeEdit.level === 'UNIT' && <ManagementUnitTree ariaLabel="Phạm vi đơn vị cập nhật" allowWholeComplex={!usesFixedUnitScope(scopeGroup?.code)} units={editUnits} selectableIds={scopeGroup?.code === 'A05' ? editUnits.filter(unit => !isRegionalManagementUnit(unit)).map(unit => unit.id) : undefined} multiple={scopeGroup?.code !== 'A05'} value={scopeEdit.ids} onChange={ids => setScopeEdit({ ...scopeEdit, ids })} />}
       <p className="text-sm text-slate-600">KLH hiện được cấp: {complexCodes(scopeEdit.account).join(' · ')}. {scopeGroup?.code === 'A05' ? 'Nhân sự kế hoạch cần được cấp một đơn vị cơ giới.' : scopeGroup?.code === 'A04' ? 'Trưởng cơ giới cần khu vực hoặc đơn vị cụ thể.' : 'Quyền thao tác vẫn theo Nhóm quyền.'}</p>
       </>}
       {modalError && <p role="alert" className="text-red-700">{modalError}</p>}

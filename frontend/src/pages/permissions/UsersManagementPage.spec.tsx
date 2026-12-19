@@ -192,11 +192,11 @@ describe('Account creation permissions and real data', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Lưu phạm vi đơn vị' }));
     await waitFor(() => expect(apiClient.patch).toHaveBeenCalledWith('/permission-groups/accounts/73/group', { groupId: 15, enterpriseId: '', scopeLevel: 'COMPLEX', managementUnitIds: [] }));
   });
-  it('limits enterprise selection to DRIVER, A04 and A05 and clears unit restrictions for the whole complex', async () => {
+  it('limits enterprise selection to DRIVER, A04 and A05 and submits only the remaining units after select all', async () => {
     const groups = ['A03', 'A04', 'A05', 'DRIVER'].map((code, i) => ({ id: i + 1, code, name: code, isActive: true }));
     vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups' ? groups
       : url === '/permission-groups/enterprises' ? [{ id: 'BE01', code: 'DP1', name: 'DP1', complexCode: 'KOUN_MOM' }]
-      : url === '/driver-management/units' ? [{ id: 138, code: 'DP1', name: 'XN DP1', complexCode: 'KOUN_MOM', level: 'TEAM', status: 'ACTIVE' }]
+      : url === '/driver-management/units' ? Array.from({ length: 10 }, (_, i) => ({ id: i + 1, code: 'DP' + (i + 1), name: 'XN DP' + (i + 1), complexCode: 'KOUN_MOM', level: 'TEAM', status: 'ACTIVE' }))
       : url === '/catalogs' ? complexCatalog : [] } }));
     vi.mocked(apiClient.post).mockResolvedValue({ data: { data: { id: 999 } } });
     useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
@@ -209,23 +209,23 @@ describe('Account creation permissions and real data', () => {
     for (const id of ['4', '3', '2']) {
       chooseSelect(group, id);
       expect(enterprise()).toBeVisible();
-      expect(screen.queryByRole('button', { name: /^Toàn KLH/ })).toBeNull();
+      expect(screen.queryByRole('checkbox', { name: /^Chọn tất cả/ })).toBeNull();
     }
     chooseSelect(enterprise()!, 'BE01');
     chooseSelect(group, '1');
     expect(enterprise()).toBeNull();
-    const all = screen.getByRole('button', { name: /^Toàn KLH/ });
+    const all = screen.getByRole('checkbox', { name: /^Chọn tất cả/ });
     const unit = screen.getByRole('checkbox', { name: 'Cấp quyền DP1' });
-    fireEvent.click(unit);
-    expect(all).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(all);
-    expect(all).toHaveAttribute('aria-pressed', 'true');
+    expect(unit).toBeChecked();
+    fireEvent.click(unit);
+    expect(all).toBePartiallyChecked();
     expect(unit).not.toBeChecked();
     typeAccount('test.scope', 'Kiểm tra phạm vi');
     fireEvent.change(screen.getByLabelText('Mật khẩu khởi tạo'), { target: { value: 'Example-Password-42' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu tài khoản' }));
     await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts',
-      expect.objectContaining({ complexes: ['KOUN_MOM'], managementUnitIds: [], enterpriseId: undefined })));
+      expect.objectContaining({ complexes: ['KOUN_MOM'], managementUnitIds: [2, 3, 4, 5, 6, 7, 8, 9, 10], enterpriseId: undefined })));
   });
   it('creates a grouped account with separate enterprise and vehicle-unit IDs through the existing atomic endpoint', async () => {
     vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups' ? [{ id: 17, code: 'A05', name: 'Kế hoạch XN', isActive: true }]

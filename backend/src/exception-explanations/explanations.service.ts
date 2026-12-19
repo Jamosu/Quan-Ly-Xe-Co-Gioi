@@ -1,3 +1,4 @@
+import { checkExceptionDate } from '../fleet-operations/exception-start';
 import { workflowNotices } from '../common/utils/workflow-notices';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { FleetExceptionExplanation, Prisma, Role } from '@prisma/client';
@@ -293,6 +294,7 @@ export class ExplanationsService implements OnModuleInit, OnModuleDestroy {
   }
   async create(dto: CreateExplanationDto, actor: OperationalActor) {
     this.permit(actor, 'create');
+    checkExceptionDate(new Date());
     if (!dto.requestText.trim()) throw new BadRequestException('Nhập yêu cầu giải trình / khắc phục.');
     const dueAt = dto.dueAt ? new Date(dto.dueAt) : null;
     if (dueAt && dueAt < new Date()) throw new BadRequestException('Hạn khắc phục không được trước thời điểm lập yêu cầu.');
@@ -309,6 +311,7 @@ export class ExplanationsService implements OnModuleInit, OnModuleDestroy {
       const inspection = isInspection ? await tx.fleetFieldInspection.findUnique({ where: { id: dto.sourceId }, include: { documents: fleetDocumentMetadata } }) : null;
       const alert = !isInspection ? await tx.alertEvent.findUnique({ where: { id: dto.sourceId } }) : null;
       if (!inspection && !alert || alert && (alert.sourceType !== 'FLEET_UC19' || !alert.managementUnitId)) throw new NotFoundException('Không tìm thấy ngoại lệ hoặc biên bản kiểm tra hợp lệ.');
+      checkExceptionDate(inspection?.inspectedAt ?? alert!.occurredAt);
       const unitId = inspection?.managementUnitId || alert!.managementUnitId!;
       const unit = await tx.driverManagementUnit.findUniqueOrThrow({ where: { id: unitId } });
       await assertAllocationComplex(tx, actor, unit.complexCode);

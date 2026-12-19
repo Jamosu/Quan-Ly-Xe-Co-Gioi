@@ -1,3 +1,5 @@
+import { exceptionStart } from '../fleet-operations/exception-start';
+import { localToday } from '../fleet-operations/work-exceptions.rules';
 import { ConflictException } from '@nestjs/common';
 import { AlertEvent, FleetExceptionExplanation, FleetFieldInspection, Prisma } from '@prisma/client';
 import { scopedManagementUnitIds } from '../common/utils/management-scope';
@@ -201,6 +203,10 @@ export async function assignExplanation(db: Db, id: number) {
 
 export async function createAutomaticExplanation(db: Db, source: AlertEvent | FleetFieldInspection) {
   const isAlert = 'alertType' in source;
+  if (process.env.FLEET_EXCEPTION_START_ON) {
+    const day = localToday(isAlert ? source.occurredAt : source.inspectedAt);
+    if (exceptionStart(day) > day || exceptionStart(localToday()) > localToday()) return null;
+  }
   const diaryDossier = isAlert && isVehicleFollowUpViolation(source);
   const driverOnly = diaryDossier && source.sourceId?.startsWith('DRIVER:');
   const key = isAlert ? { alertEventId: source.id } : { inspectionId: source.id };

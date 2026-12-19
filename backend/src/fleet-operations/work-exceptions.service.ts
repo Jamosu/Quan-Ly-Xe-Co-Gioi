@@ -1,3 +1,4 @@
+import { exceptionStart } from './exception-start';
 import { diaryOwner } from './diary-owner';
 import { mechanicalUnitOptions } from '../common/utils/mechanical-unit-options';
 import { Optional } from '@nestjs/common';
@@ -203,14 +204,15 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
     const linkage = resource ? resource[0] === 'VEHICLE' ? { vehicleId: assetId } : { implementId: assetId } : {};
     const complexes = await this.complexes(actor, units), catalogCodes = complexes.map(row => row.code);
     const broad = hasGlobalOperationalAccess(actor) ? catalogCodes : (await entryComplexes(this.db, actor)).filter(code => catalogCodes.includes(code));
-    const start = new Date(`${range.from}T00:00:00+07:00`), end = new Date(+new Date(`${range.to}T00:00:00+07:00`) + 86400000);
+    const firstDay = exceptionStart(range.from);
+    const start = new Date(`${firstDay}T00:00:00+07:00`), end = new Date(+new Date(`${range.to}T00:00:00+07:00`) + 86400000);
     const [reports, days, loans, rules, closedFuel] = await Promise.all([
-      this.db.fleetDailyReport.findMany({ where: { ...linkage, managementUnitId: { in: ids }, reportDate: { gte: reportDay(range.from), lte: reportDay(range.to) }, status: 'ACCEPTED', confirmedById: { not: null } }, orderBy: { id: 'asc' } }),
-      this.db.fleetVehicleDayReport.findMany({ where: { ...linkage, managementUnitId: { in: ids }, reportDate: { gte: reportDay(range.from), lte: reportDay(range.to) }, status: 'ACCEPTED', confirmedById: { not: null } }, orderBy: { id: 'asc' } }),
+      this.db.fleetDailyReport.findMany({ where: { ...linkage, managementUnitId: { in: ids }, reportDate: { gte: reportDay(firstDay), lte: reportDay(range.to) }, status: 'ACCEPTED', confirmedById: { not: null } }, orderBy: { id: 'asc' } }),
+      this.db.fleetVehicleDayReport.findMany({ where: { ...linkage, managementUnitId: { in: ids }, reportDate: { gte: reportDay(firstDay), lte: reportDay(range.to) }, status: 'ACCEPTED', confirmedById: { not: null } }, orderBy: { id: 'asc' } }),
       this.db.fleetBorrowing.findMany({ where: { ...linkage, toUnitId: { in: ids }, receivedAt: { lte: end }, startAt: { lt: end }, AND: [{ OR: [{ stage: { in: ['BORROWED', 'RETURN_REQUESTED'] } }, { stage: 'COMPLETED', returnedAt: { not: null } }] }, { OR: [{ returnedAt: null }, { returnedAt: { gt: start } }] }] } }),
       this.db.alertRule.findMany({ where: { code: { in: catalogCodes.map(settingsCode) } } }),
       this.db.alertEvent.findMany({
-        where: { sourceType, alertType: 'FUEL', managementUnitId: { in: ids }, exceptionPeriodStart: range.from,
+        where: { sourceType, alertType: 'FUEL', managementUnitId: { in: ids }, exceptionPeriodStart: firstDay,
           explanationClosedAt: { not: null }, NOT: { dedupeKey: { startsWith: 'UC19_HISTORY:' } }, ...linkage },
         select: { sourceId: true, managementUnitId: true, explanation: { select: { id: true } } },
       }),
@@ -240,7 +242,7 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
     for (const loan of loans) groupFor(linkedAssetKey(loan), loan.toUnitId);
     const amount = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
     const handled = new Map(closedFuel.map(row => [`${row.sourceId}:${row.managementUnitId}`, row.explanation?.id]));
-    const rows = assets.flatMap(asset => {
+    const rows = (firstDay > range.to ? [] : assets).flatMap(asset => {
       const entries = groups.get(asset.key);
       const currentUnit = asset.managementUnitId && byUnit.has(asset.managementUnitId) ? asset.managementUnitId : null;
       const unitGroups = entries?.size ? [...entries] : [[currentUnit, { work: [], idle: [] }]] as const;
@@ -423,6 +425,9 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
   }
   private async evaluate(units: { id: number; complexCode: string }[], range: { from: string; to: string }, gpsCheck?: { assetKey?: string; force: boolean }, lease?: ReconcileLease) {
     if (!units.length) return;
+    const firstDay = exceptionStart(range.from);
+    if (firstDay > range.to || firstDay > localToday()) return;
+    range = { ...range, from: firstDay };
     const ids = units.map(row => row.id), complexes = [...new Set(units.map(row => row.complexCode))];
     const [rules, transfers, loans] = await Promise.all([
       this.db.alertRule.findMany({ where: { code: { in: [...complexes.map(settingsCode), diaryMonitoringRuleCode] } } }),
@@ -450,7 +455,7 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
     const ownerOn = (asset: typeof assets[number], date: string) =>
       diaryOwner(asset, date, transfersByAsset.get(asset.key)!, loansByAsset.get(asset.key)!);
     const now = new Date(), today = localToday(now);
-    const from = periodFor(range.from, 'MONTH').from, monthEnd = periodFor(range.to, 'MONTH').to, to = monthEnd > today ? today : monthEnd;
+    const from = exceptionStart(periodFor(range.from, 'MONTH').from), monthEnd = periodFor(range.to, 'MONTH').to, to = monthEnd > today ? today : monthEnd;
     const reportDate = { gte: reportDay(from), lte: reportDay(to) };
     const reportDates = { reportDate };
     const driverRoster = gpsCheck ? [] : (await this.diaryRoster(complexes)).flatMap(({ employee, unit }) => {
@@ -604,7 +609,7 @@ export class WorkExceptionsService implements OnModuleInit, OnModuleDestroy {
       if (!asset) return;
       const period = periodFor(dateText(row.reportDate), 'MONTH');
       if (period.to < range.from || period.from > range.to) return;
-      const item = base(asset, row.managementUnitId, 'FUEL', period.from, period.to, ':MONTH'), unit = units.find(unit => unit.id === row.managementUnitId)!;
+      const item = base(asset, row.managementUnitId, 'FUEL', exceptionStart(period.from), period.to, ':MONTH'), unit = units.find(unit => unit.id === row.managementUnitId)!;
       let group = fuelGroups.get(item.key);
       if (!group) {
         group = { item, work: [], idle: [], revision: revisionOn(histories.get(unit.complexCode) || [], period.to > localToday() ? localToday() : period.to) };

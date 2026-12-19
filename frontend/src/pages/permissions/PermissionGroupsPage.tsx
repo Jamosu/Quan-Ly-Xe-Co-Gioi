@@ -978,6 +978,13 @@ export function PermissionGroupsPage() {
             className="space-y-4"
             onSubmit={async (e) => {
               e.preventDefault();
+              if (!itCreate && !repairCreate && !usesFixedUnitScope(createGroupCode) && createGroupCode !== 'DRIVER'
+                  && accountForm.role !== 'WORKSHOP_MANAGER' && accountForm.complexes.some(code => {
+                    const members = units.filter(unit => unit.complexCode === code);
+                    return members.length && !members.some(unit => accountForm.managementUnitIds.includes(unit.id));
+                  })) {
+                setModalError('Chọn ít nhất một đơn vị hoặc chọn tất cả trong từng khu liên hợp.'); return;
+              }
               setBusy(true);
               setModalError("");
               try {
@@ -1092,7 +1099,7 @@ export function PermissionGroupsPage() {
             </fieldset>
             {!repairCreate && createGroupCode !== 'DRIVER' && <fieldset>
               <legend className="text-sm font-semibold">
-                {groups.find(group => group.id === accountForm.groupId)?.code === 'A05' ? 'Đơn vị cơ giới * (bắt buộc)' : createEnterpriseId ? 'Đơn vị cơ giới / Phạm vi xe được cấp' : 'Giới hạn đơn vị (bỏ trống để cấp toàn KLH đã chọn)'}
+                {groups.find(group => group.id === accountForm.groupId)?.code === 'A05' ? 'Đơn vị cơ giới * (bắt buộc)' : createEnterpriseId ? 'Đơn vị cơ giới / Phạm vi xe được cấp' : 'Chọn đơn vị trong từng KLH'}
               </legend>
               <ManagementUnitTree ariaLabel="Phạm vi xe tạo tài khoản" allowWholeComplex={!!createGroupCode && !usesFixedUnitScope(createGroupCode) && accountForm.role !== 'WORKSHOP_MANAGER'} units={units.filter(unit => accountForm.complexes.includes(unit.complexCode))} selectableIds={units.filter(unit => groups.find(group => group.id === accountForm.groupId)?.code === 'A04' ? isRegionalManagementUnit(unit) === (scopeLevel === 'REGION') : groups.find(group => group.id === accountForm.groupId)?.code !== 'A05' || !isRegionalManagementUnit(unit)).map(unit => unit.id)} multiple={groups.find(group => group.id === accountForm.groupId)?.code !== 'A05'} disabled={accountForm.role === 'WORKSHOP_MANAGER'} value={accountForm.managementUnitIds} onChange={ids => setAccountForm({ ...accountForm, managementUnitIds: ids })} />
             </fieldset>}
