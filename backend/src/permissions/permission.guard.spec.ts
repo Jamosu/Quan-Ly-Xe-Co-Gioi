@@ -4,6 +4,27 @@ import { effectivePermissions } from './account-permissions';
 import { permits, requestPermission, requestMenus } from "./permission-catalog";
 
 describe("Custom permission groups", () => {
+  const itCheck = (path: string, query = {}, method = 'GET', permissions = {
+    allocation: ['view', 'create'], menuAllocation: ['view'], menuAllocationHistory: ['view'],
+    fleet: ['view'], rental: ['view'], vehicleRequests: ['view'],
+  } as Record<string, string[]>) => check(permissions, '/api' + path, method, {
+    query, user: { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 18,
+      permissionGroup: { code: 'A06', isActive: true, permissions } },
+  }).result;
+  it.each(['/allocation-workflow', '/allocation-workflow/notifications', '/fleet-borrowings/context',
+    '/fleet-transfers', '/enterprise-fleet-history', '/fleet-insights/sources',
+    '/vehicles/filter-options', '/implements/filter-options', '/vehicles/history/events'])('allows A06 scoped read of %s', async path => {
+    await expect(itCheck(path)).resolves.toBe(true);
+  });
+  it('limits A06 lookups to allocation references and preserves grant checks', async () => {
+    await expect(itCheck('/catalogs', { type: 'VEHICLE_CATEGORY' })).resolves.toBe(true);
+    await expect(itCheck('/operational-locations', { type: 'DEPOT' })).resolves.toBe(true);
+    await expect(itCheck('/operational-locations', { type: 'WORKSITE' })).rejects.toThrow(ForbiddenException);
+    await expect(itCheck('/fleet-borrowings/context', {}, 'GET', { allocation: ['view'] })).rejects.toThrow(ForbiddenException);
+    await expect(itCheck('/allocation-workflow/notifications', {}, 'GET', { allocation: ['view'] })).rejects.toThrow(ForbiddenException);
+    await expect(itCheck('/allocation-workflow', {}, 'POST')).rejects.toThrow(ForbiddenException);
+    await expect(itCheck('/allocation-workflow/baselines')).rejects.toThrow(ForbiddenException);
+  });
   it('makes only the scoped Dashboard asset read available to every authenticated Fleet role', async () => {
     const path = '/api/dashboard/assets';
     expect(requestPermission('/dashboard/assets', 'GET', {}, {}, 'REPAIR_STAFF')).toEqual({ screens: ['dashboard'], action: 'view' });

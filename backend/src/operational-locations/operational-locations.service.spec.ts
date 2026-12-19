@@ -1,6 +1,19 @@
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalLocationsService } from './operational-locations.service';
 
+it('intersects an A06 depot filter with explicit whole-complex grants', async () => {
+  const db = { driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([{ complexCode: 'KM' }]) },
+    operationalLocation: { findMany: jest.fn().mockResolvedValue([]) } };
+  const service = new OperationalLocationsService(db as unknown as PrismaService);
+  await service.findAll({ type: 'DEPOT', complexCode: 'OTHER' }, { id: 4, role: 'FARM_MANAGER', permissionGroup: { code: 'A06' } } as any);
+  expect(db.driverManagementAccessScope.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: { userId: 4, managementUnitId: null, isManagerProjection: false },
+  }));
+  expect(db.operationalLocation.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ complexCode: 'OTHER', AND: [{ complexCode: { in: ['KM'] } }] }),
+  }));
+});
+
 it('protects referenced depots even when their foreign keys allow SetNull', async () => {
   const location = { findUnique: jest.fn().mockResolvedValue({ id: 7, _count: { vehicles: 1, managementUnits: 0 } }), delete: jest.fn() };
   const service = new OperationalLocationsService({ operationalLocation: location } as unknown as PrismaService);

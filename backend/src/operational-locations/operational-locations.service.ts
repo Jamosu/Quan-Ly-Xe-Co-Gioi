@@ -6,7 +6,8 @@ import { OperationalActor, scopedUnit } from '../common/utils/operational-access
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOperationalLocationDto, UpdateOperationalLocationDto } from './dto/operational-location.dto';
 import { headerViewScope } from '../common/utils/header-view-scope';
-import { TCG_UNIT_GROUP, WORKSITES } from '../permissions/permission-catalog';
+import { IT_GROUP, TCG_UNIT_GROUP, WORKSITES } from '../permissions/permission-catalog';
+import { entryComplexes } from '../permissions/entry-scope';
 import { matchesCatalogRegionOwner } from '../common/utils/catalog-region-owner';
 
 const worksiteUnitSelect = {
@@ -142,7 +143,9 @@ export class OperationalLocationsService {
         ...(query.search ? { AND: [{ OR: [{ code: { contains: query.search } }, { name: { contains: query.search } }, { address: { contains: query.search } }] }] } : {}) }, orderBy: { name: 'asc' } });
     }
     const depotScope = unitEditor(actor) && (!query.type || query.type === 'DEPOT') ? await this.depotScope(actor) : undefined;
-    const unit = depotScope || actor?.role === Role.SUPER_ADMIN ? query.unit : scopedUnit(actor, query.unit);
+    const itDepots = actor.permissionGroup?.code === IT_GROUP && query.type === 'DEPOT'
+      ? await entryComplexes(this.prisma, actor) : undefined;
+    const unit = itDepots || depotScope || actor?.role === Role.SUPER_ADMIN ? query.unit : scopedUnit(actor, query.unit);
     const worksiteScope = !query.type ? await this.visibleWorksites(actor) : undefined;
     const where: Prisma.OperationalLocationWhereInput = {
       ...(depotScope ? query.type ? depotScope : { OR: [{ type: { not: 'DEPOT' } }, depotScope] } : {}),
@@ -151,7 +154,8 @@ export class OperationalLocationsService {
       ...(query.complexCode ? { complexCode: query.complexCode } : {}),
       ...(query.enterpriseCode ? { enterpriseCode: query.enterpriseCode } : {}),
       ...(query.farmCode ? { farmCode: query.farmCode } : {}),
-      ...((unit || query.search || worksiteScope) ? { AND: [
+      ...((itDepots || unit || query.search || worksiteScope) ? { AND: [
+        ...(itDepots ? [{ complexCode: { in: itDepots } }] : []),
         ...(unit ? [{ OR: [{ unit }, { unit: null }] }] : []),
         ...(query.search ? [{ OR: [{ code: { contains: query.search } }, { name: { contains: query.search } }, { address: { contains: query.search } }] }] : []),
         ...(worksiteScope ? [{ OR: [{ type: { not: 'WORKSITE' as const } }, { type: 'WORKSITE' as const, ...worksiteScope }] }] : []),

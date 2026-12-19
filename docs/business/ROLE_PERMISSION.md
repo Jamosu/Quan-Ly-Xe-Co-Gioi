@@ -1,5 +1,9 @@
 # Roles and permissions
 
+## A06 và dữ liệu Phân xe
+
+A06 được xem dữ liệu phân bổ, thông báo giao nhận, lịch sử và nhu cầu theo quyền menu và phạm vi KLH đã cấp. Phân xe dùng danh mục loại xe và nơi tập kết thuộc KLH được cấp. Các thao tác ghi vẫn chịu giới hạn của API dành cho A06.
+
 ## 19/12/2026 — Chọn quyền theo menu và ẩn hai mục GPS
 
 - Trong Người dùng & Tài khoản, các thẻ nhóm lấy theo danh mục nhóm quyền và giữ nguyên thứ tự của danh mục. Mỗi thẻ đếm tài khoản được gán nhóm trong phạm vi đang xem. Tài xế chưa gán nhóm không được cộng vào nhóm DRIVER. Tài khoản chưa gán nhóm vẫn tra cứu được trong Tất cả. Khi chuyển nhóm, bảng trở về trang đầu.

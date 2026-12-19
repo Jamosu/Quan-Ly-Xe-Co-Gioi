@@ -131,6 +131,7 @@ export function canAssignFleetGroup(role: string | undefined, currentCode: strin
 export const DRIVER_GROUP_ACTIONS: PermissionMap = { driverDailyReports: ['view', 'confirm'] };
 export const IT_GROUP_ACTIONS: PermissionMap = {
   dashboard: ['view'], workplace: ['view'], fleet: ['view'], rental: ['view'], operationalReports: ['view'],
+  allocation: ['view'], menuAllocation: ['view'], menuAllocationHistory: ['view'], vehicleRequests: ['view'],
   catalogs: ['view'], menuCatalogEmployees: ['view'],
 };
 const vehicleRequestActions: PermissionAction[] = ['view', 'create', 'edit', 'export', 'approve', 'confirm'];

@@ -110,10 +110,23 @@ export class FleetPermissionGuard implements CanActivate {
       throw new ForbiddenException('Nhân sự sửa chữa chỉ được xem và cập nhật xử lý phiếu sửa chữa trong KLH được cấp.');
     }
     if (group.code === IT_GROUP) {
+      const canView = (key: string) => permits(group.permissions, key, 'view');
+      const assignment = canView('allocation') && canView('menuAllocation');
+      const history = canView('allocation') && canView('menuAllocationHistory');
+      // These reads still pass the menu and action checks below. Services scope rows by KLH.
+      const allocationRead = path === '/allocation-workflow' || path === '/allocation-workflow/notifications'
+        || /^\/allocation-workflow\/requests\/\d+\/documents\/\d+$/.test(path)
+        || path === '/fleet-insights/sources' && (assignment || canView('vehicleRequests'))
+        || path === '/fleet-borrowings/context' && assignment
+        || path === '/fleet-transfers' && (assignment || history)
+        || history && (/^\/enterprise-fleet-history(?:\/transfers\/\d+)?$/.test(path)
+          || /^\/fleet-transfers\/\d+\/documents\/\d+$/.test(path));
       const scopedRead = /^\/(vehicles|implements)(?:\/(\d+|statistics|filter-options))?$/.test(path)
+        || allocationRead || path === '/vehicles/history/events'
         || path === '/dashboard/fleet-report' || path === '/fleet-insights/dashboard' || path === '/fleet-insights/reports';
       const reference = permits(group.permissions, 'menuCatalogEmployees', 'view') && /^\/catalogs\/employees\/(?:list|hrm\/directory)$/.test(path) || path === '/driver-management/units' || path === '/vehicle-types'
-        || path === '/catalogs' && ['COMPLEX', 'REGION', 'VEHICLE_GROUP'].includes(req.query.type);
+        || path === '/operational-locations' && req.query.type === 'DEPOT' && assignment
+        || path === '/catalogs' && ['COMPLEX', 'REGION', 'VEHICLE_GROUP', 'VEHICLE_CATEGORY'].includes(req.query.type);
       if (req.user.role !== 'FARM_MANAGER' || !read || (!scopedRead && !reference))
         throw new ForbiddenException('CNTT chỉ sử dụng các chức năng đã hỗ trợ phạm vi KLH.');
       if (reference) return true;
