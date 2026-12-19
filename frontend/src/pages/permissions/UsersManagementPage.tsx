@@ -6,7 +6,7 @@ import { ComplexScopePicker } from '../../components/permissions/ComplexScopePic
 import { canDeleteFleetAccount, canAssignFleetGroup, IT_GROUP, REPAIR_STAFF_GROUP, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Clock3, KeyRound, Plus, Power, Users } from 'lucide-react';
+import { Building2, Clock3, KeyRound, Plus, Power, UserPlus, UserRound, Users } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { canUseScreen, usePermissions } from '../../store/usePermissions';
@@ -203,6 +203,7 @@ export function UsersManagementPage() {
         onDelete={canRemove(row) ? () => void removeAccount(row) : undefined} deleteTitle="Xóa tài khoản" disabledDelete={saving} onView={() => open(row)} viewTitle="Xem tài khoản" onEdit={canAssign && row.role !== 'DRIVER' && row.role !== 'SUPER_ADMIN' && (!!row.permissionGroup || row.role === 'FARM_MANAGER') ? () => openScope(row) : undefined} editTitle="Cập nhật nhóm quyền và phạm vi đơn vị" />{!isCatalogAdmin(row) && allowed('status') && <button type="button" disabled={saving} title={row.isActive ? 'Ngưng hoạt động tài khoản' : 'Kích hoạt tài khoản'} onClick={event => { event.stopPropagation(); void toggle(row); }} className="text-amber-600"><Power size={16} /></button>}</div> },
   ];
   const input = 'mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm';
+  const createInput = input + ' bg-white font-normal text-slate-900 placeholder:text-slate-400';
   const pending = items.filter(isPendingSsoRequest);
   const accounts = items.filter(row => !isPendingSsoRequest(row));
   const activeTab = groups.some(group => group.code === groupTab) ? groupTab : 'ALL';
@@ -236,7 +237,7 @@ export function UsersManagementPage() {
             </button>
           ))}
         </div>
-        {canCreate && !reviewing && <div className="py-2"><Button icon={<Plus size={16} />} onClick={() => { setCreate(true); setForm(empty); setScopeLevel('UNIT'); setSelectedEmployee(null); setModalError(''); }}>Tạo tài khoản</Button></div>}
+        {canCreate && !reviewing && <div className="py-2"><Button icon={<Plus size={16} />} onClick={() => { setCreate(true); setForm(empty); setCreateComplexes([]); setScopeLevel('UNIT'); setSelectedEmployee(null); setModalError(''); }}>Tạo tài khoản</Button></div>}
       </div>
       {!reviewing && <div role="tablist" aria-label="Nhóm quyền tài khoản" className="grid grid-cols-2 gap-2 border-t border-slate-100 p-3 lg:grid-cols-4">
         {[{ code: 'ALL', name: 'Tất cả' }, ...groups].map(group => {
@@ -286,33 +287,57 @@ export function UsersManagementPage() {
       {modalError && <p role="alert" className="text-red-700">{modalError}</p>}
       <Button type="submit" disabled={saving || !scopeEdit.groupId || (itEdit ? !scopeEdit.complexes.length : !repairEdit && scopeEdit.level === 'UNIT' && !scopeEdit.ids.length)}>{itEdit ? 'Lưu phạm vi KLH' : 'Lưu phạm vi đơn vị'}</Button>
     </form></Modal>}
-    {create && canCreate && <Modal isOpen onClose={() => { if (!saving) setCreate(false); }} title="Tạo tài khoản" size="md"><form onSubmit={save} className="space-y-4">
-      <label className="block text-xs font-semibold">Nhóm quyền *<SelectText aria-label="Nhóm quyền tạo tài khoản" required className={input} value={form.groupId || ''} onChange={value => {
-        const code = groups.find(group => group.id === Number(value))?.code;
-        setForm({ ...form, groupId: Number(value), role: code === 'DRIVER' ? 'DRIVER' : 'FARM_MANAGER', managementUnitIds: [],
-          password: code === 'A05' && form.password === empty.password ? '' : form.password });
-      }}><option value="">Chọn chức danh / Nhóm quyền</option>{groups.filter(group => group.isActive).map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}</SelectText></label>
-      {form.role === 'DRIVER' ? <>
-        <AccountEmployeeSelect groupCode={createGroupCode} value={form.employeeRecordId} onChange={employee => {
-          setSelectedEmployee(employee);
-          setForm({ ...form, employeeRecordId: employee?.id ?? null, username: employee?.empCode || '', fullName: employee?.fullName || '', unit: employee?.complex || '',
-            enterpriseId: undefined, managementUnitIds: [] });
-        }} />
-        <label className="block text-xs font-semibold">Tên đăng nhập<input readOnly aria-label="Tên đăng nhập" className={input} value={selectedEmployee?.empCode || ''} /></label>
-      </> : <>
-        <label className="block text-xs font-semibold">{form.ssoOnly ? 'Email Workspace *' : 'Tên đăng nhập hoặc email *'}<input required aria-label="Tên đăng nhập" autoComplete="off" maxLength={191} type={form.ssoOnly ? 'email' : 'text'} placeholder={form.ssoOnly ? 'vd: nguyen.van.a@thaco.com.vn' : 'vd: nguyen.van.a hoặc email'} className={input} value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} /></label>
-        <label className="block text-xs font-semibold">Họ và tên *<input required aria-label="Họ và tên" maxLength={191} className={input} value={form.fullName} onChange={e => setForm({ ...form, fullName: e.target.value })} /></label>
-      </>}
-      <label className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs"><input type="checkbox" className="mt-0.5" aria-label="Chỉ đăng nhập qua SSO Workspace" checked={form.ssoOnly && form.role !== 'DRIVER'} disabled={form.role === 'DRIVER'} onChange={e => setForm({ ...form, ssoOnly: e.target.checked })} /><span><b>Chỉ đăng nhập qua SSO Workspace</b> (không cần mật khẩu). Người dùng mở phần mềm từ Workspace THACO bằng email trên.{form.role === 'DRIVER' && ' Tài xế cần mật khẩu cho app di động.'}</span></label>
-      {!(form.ssoOnly && form.role !== 'DRIVER') && <label className="block text-xs font-semibold">Mật khẩu khởi tạo<input required minLength={6} type="password" autoComplete="new-password" aria-label="Mật khẩu khởi tạo" className={input} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label>}
-      {itCreate ? <ComplexScopePicker options={complexes} value={createComplexes} onChange={setCreateComplexes} /> : <>
-      <label className="block text-xs font-semibold">Khu liên hợp<SelectText aria-label="Khu liên hợp" className={input} value={form.unit} onChange={value => setForm({ ...form, unit: value, enterpriseId: '', managementUnitIds: [] })}><option value="">Chọn Khu liên hợp</option>{complexes.map(row => <option key={row.id} value={row.code}>{row.name}</option>)}</SelectText></label>
-      {groups.find(group => group.id === form.groupId)?.code === 'A04' && <label className="block text-xs font-semibold">Cấp quản lý *<SelectText aria-label="Cấp quản lý tài khoản" className={input} value={scopeLevel} onChange={value => { setScopeLevel(value as 'UNIT' | 'REGION'); setForm({ ...form, enterpriseId: '', managementUnitIds: [] }); }}><option value="UNIT">Đơn vị / Xí nghiệp</option><option value="REGION">Toàn khu vực và các đơn vị trực thuộc</option></SelectText></label>}
-      {!repairCreate && <>{!regionalAccount && <label className="block text-xs font-semibold">Đơn vị xí nghiệp (nếu có)<SelectText aria-label="Đơn vị xí nghiệp" className={input} value={createEnterpriseId} onChange={value => setForm({ ...form, enterpriseId: value })}><option value="">Chọn xí nghiệp</option>{enterprises.filter(row => row.complexCode === form.unit).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</SelectText></label>}{form.role === 'FARM_MANAGER' ? <fieldset className="space-y-2 rounded-xl border p-3"><legend className="px-1 text-xs font-semibold">Đơn vị cơ giới / Phạm vi xe{groups.find(group => group.id === form.groupId)?.code === 'A05' ? ' *' : ''}</legend><ManagementUnitTree ariaLabel="Đơn vị cơ giới / Phạm vi xe" units={units.filter(unit => unit.complexCode === form.unit)} selectableIds={selectableUnits.map(unit => unit.id)} multiple={groups.find(group => group.id === form.groupId)?.code !== 'A05'} value={form.managementUnitIds} onChange={ids => setForm({ ...form, managementUnitIds: ids })} /><p className="text-xs font-normal text-slate-500">{regionalAccount ? 'Bao gồm xe của mọi đơn vị, xí nghiệp và đội trực thuộc khu vực đã chọn.' : 'Chọn đơn vị cơ giới của nhân sự kế hoạch.'}</p></fieldset> : <p className="text-xs text-slate-500">Đơn vị cơ giới của nhân viên: {selectedEmployee?.team || selectedEmployee?.enterprise || 'Chọn nhân viên để xem đơn vị'}. Tài xế chỉ xem xe và công việc được giao cho mình.</p>}</>}
-      </>}
-      <p className="text-xs text-slate-500">{form.role === 'DRIVER' ? 'Tài xế nhập nhật ký theo công việc được giao.' : 'Quyền thao tác theo Nhóm quyền, dữ liệu theo phạm vi được cấp.'}</p>
-      {modalError && <p role="alert" className="text-sm text-red-600">{modalError}</p>}<Button type="submit" disabled={saving || (form.role === 'DRIVER' ? !selectedEmployee : !form.username.trim() || !form.fullName.trim()) || itCreate && !createComplexes.length}>{saving ? 'Đang tạo...' : 'Lưu tài khoản'}</Button>
-    </form></Modal>}
+    {create && canCreate && <Modal isOpen title="Tạo tài khoản" size="xl" onClose={() => { if (!saving) setCreate(false); }}
+      footer={<>
+        {modalError && <p role="alert" className="mr-auto min-w-0 text-sm text-red-700">{modalError}</p>}
+        <Button variant="outline" disabled={saving} onClick={() => setCreate(false)}>Hủy</Button>
+        <Button type="submit" form="create-fleet-account" icon={<UserPlus size={16} />} disabled={saving || !form.groupId || (form.role === 'DRIVER' ? !selectedEmployee : !form.username.trim() || !form.fullName.trim()) || itCreate && !createComplexes.length}>
+          {saving ? 'Đang tạo...' : 'Lưu tài khoản'}
+        </Button>
+      </>}>
+      <form id="create-fleet-account" onSubmit={save} className="grid items-start gap-5 text-slate-800 md:grid-cols-2">
+        <section className="min-w-0 space-y-3">
+          <h4 className="flex items-center gap-2 text-base font-bold text-emerald-900"><UserRound size={19} />Thông tin tài khoản</h4>
+          <label className="block text-sm font-semibold">Nhóm quyền *<SelectText aria-label="Nhóm quyền tạo tài khoản" required className={createInput} value={form.groupId || ''} onChange={value => {
+            const code = groups.find(group => group.id === Number(value))?.code;
+            setForm({ ...form, groupId: Number(value), role: code === 'DRIVER' ? 'DRIVER' : 'FARM_MANAGER', managementUnitIds: [],
+              password: code === 'A05' && form.password === empty.password ? '' : form.password });
+          }}><option value="">Chọn chức danh / Nhóm quyền</option>{groups.filter(group => group.isActive).map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}</SelectText></label>
+          {form.role === 'DRIVER' ? <>
+            <AccountEmployeeSelect groupCode={createGroupCode} value={form.employeeRecordId} onChange={employee => {
+              setSelectedEmployee(employee);
+              setForm({ ...form, employeeRecordId: employee?.id ?? null, username: employee?.empCode || '', fullName: employee?.fullName || '', unit: employee?.complex || '',
+                enterpriseId: undefined, managementUnitIds: [] });
+            }} />
+            <label className="block text-sm font-semibold">Tên đăng nhập<input readOnly aria-label="Tên đăng nhập" className={createInput} value={selectedEmployee?.empCode || ''} /></label>
+          </> : <>
+            <label className="block text-sm font-semibold">{form.ssoOnly ? 'Email Workspace *' : 'Tên đăng nhập hoặc email *'}<input required aria-label="Tên đăng nhập" autoComplete="off" maxLength={191} type={form.ssoOnly ? 'email' : 'text'} placeholder={form.ssoOnly ? 'vd: nguyen.van.a@thaco.com.vn' : 'vd: nguyen.van.a hoặc email'} className={createInput} value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} /></label>
+            <label className="block text-sm font-semibold">Họ và tên *<input required aria-label="Họ và tên" placeholder="Nhập họ và tên" maxLength={191} className={createInput} value={form.fullName} onChange={e => setForm({ ...form, fullName: e.target.value })} /></label>
+          </>}
+          {form.role !== 'DRIVER' && <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2.5">
+            <input type="checkbox" className="h-4 w-4 shrink-0 accent-emerald-700" aria-label="Chỉ đăng nhập qua SSO Workspace" checked={form.ssoOnly} onChange={e => setForm({ ...form, ssoOnly: e.target.checked })} />
+            <span className="text-sm font-semibold">Chỉ đăng nhập qua SSO Workspace
+              <span className="block text-xs font-normal text-slate-600">Dùng email Workspace, không cần mật khẩu.</span>
+            </span>
+          </label>}
+          {!(form.ssoOnly && form.role !== 'DRIVER') && <label className="block text-sm font-semibold">Mật khẩu khởi tạo *<input required minLength={6} type="password" autoComplete="new-password" aria-label="Mật khẩu khởi tạo" className={createInput} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label>}
+        </section>
+        <section className="min-w-0 space-y-3 border-t border-slate-200 pt-4 md:border-l md:border-t-0 md:pl-5 md:pt-0">
+          <h4 className="flex items-center gap-2 text-base font-bold text-emerald-900"><Building2 size={19} />Đơn vị và phạm vi dữ liệu</h4>
+          {itCreate ? <ComplexScopePicker options={complexes} value={createComplexes} onChange={setCreateComplexes} /> : <>
+            <label className="block text-sm font-semibold">Khu liên hợp<SelectText aria-label="Khu liên hợp" className={createInput} value={form.unit} onChange={value => setForm({ ...form, unit: value, enterpriseId: '', managementUnitIds: [] })}><option value="">Chọn Khu liên hợp</option>{complexes.map(row => <option key={row.id} value={row.code}>{row.name}</option>)}</SelectText></label>
+            {createGroupCode === 'A04' && <label className="block text-sm font-semibold">Cấp quản lý *<SelectText aria-label="Cấp quản lý tài khoản" className={createInput} value={scopeLevel} onChange={value => { setScopeLevel(value as 'UNIT' | 'REGION'); setForm({ ...form, enterpriseId: '', managementUnitIds: [] }); }}><option value="UNIT">Đơn vị / Xí nghiệp</option><option value="REGION">Toàn khu vực và các đơn vị trực thuộc</option></SelectText></label>}
+            {!repairCreate && <>{!regionalAccount && <label className="block text-sm font-semibold">Đơn vị xí nghiệp (nếu có)<SelectText aria-label="Đơn vị xí nghiệp" className={createInput} value={createEnterpriseId} onChange={value => setForm({ ...form, enterpriseId: value })}><option value="">Chọn xí nghiệp</option>{enterprises.filter(row => row.complexCode === form.unit).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</SelectText></label>}{form.role === 'FARM_MANAGER' ? !form.unit ? (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-600">
+                <p className="mb-1 font-semibold text-slate-800">Đơn vị cơ giới / Phạm vi xe</p>
+                Chọn khu liên hợp để xem các đơn vị và phạm vi xe tương ứng.
+              </div>
+            ) : <fieldset className="space-y-2 rounded-xl border p-3"><legend className="px-1 text-xs font-semibold">Đơn vị cơ giới / Phạm vi xe{createGroupCode === 'A05' ? ' *' : ''}</legend><ManagementUnitTree ariaLabel="Đơn vị cơ giới / Phạm vi xe" units={units.filter(unit => unit.complexCode === form.unit)} selectableIds={selectableUnits.map(unit => unit.id)} multiple={createGroupCode !== 'A05'} value={form.managementUnitIds} onChange={ids => setForm({ ...form, managementUnitIds: ids })} /><p className="text-xs font-normal text-slate-500">{regionalAccount ? 'Bao gồm xe của mọi đơn vị, xí nghiệp và đội trực thuộc khu vực đã chọn.' : createGroupCode === 'A05' ? 'Chọn đơn vị cơ giới của nhân sự kế hoạch.' : null}</p></fieldset> : <p className="text-xs text-slate-500">Đơn vị cơ giới của nhân viên: {selectedEmployee?.team || selectedEmployee?.enterprise || 'Chọn nhân viên để xem đơn vị'}. Tài xế chỉ xem xe và công việc được giao cho mình.</p>}</>}
+          </>}
+          {form.role === 'DRIVER' && <p className="text-sm text-slate-600">Tài xế cần mật khẩu để đăng nhập ứng dụng di động.</p>}
+        </section>
+      </form>
+    </Modal>}
     {detail && <Modal isOpen onClose={() => setDetail(null)} title={detail.fullName} subtitle={`@${detail.username}`} size="lg"><div className="space-y-4"><DetailSection title="Thông tin tài khoản" columns={2}><DetailField label="Tài khoản" value={detail.username} mono /><DetailField label="Trạng thái" badge={<span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${detail.isActive ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' : 'bg-slate-100 text-slate-600 ring-1 ring-slate-200'}`}>{detail.isActive ? 'Hoạt động' : 'Ngưng hoạt động'}</span>} /><DetailField label="Nhóm quyền" value={groupLabel(detail)} /><DetailField label="Đơn vị xí nghiệp" value={detail.enterprise?.name || 'Chưa gán'} /><DetailField label="Đơn vị cơ giới / Phạm vi xe" value={isCatalogAdmin(detail) ? 'Toàn hệ thống' : detail.role === 'DRIVER' ? `${detail.employeeRecord?.team || detail.employeeRecord?.enterprise || 'Theo hồ sơ nhân viên'} · Chỉ công việc được giao` : detail.driverManagementScopes?.map(scope => scope.managementUnit?.name || (scope.managementUnitId ? String(scope.managementUnitId) : 'Toàn KLH được cấp')).join(' · ') || 'Chưa cấp'} className="sm:col-span-2" /><DetailField label="Email" value={detail.employeeRecord?.email || (detail.username.includes('@') ? detail.username : 'Chưa khai báo')} />{detail.employeeRecord && <DetailField label="Hồ sơ tài xế / nhân sự" value={detail.employeeRecord.empCode} mono />}</DetailSection>{!isCatalogAdmin(detail) && allowed('password') && <form onSubmit={changePassword} className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-4"><h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Đổi mật khẩu tài khoản</h4><label className="block text-xs font-semibold text-slate-700">Mật khẩu mới<input type="password" required minLength={6} autoComplete="new-password" aria-label="Mật khẩu mới" value={password} onChange={e => setPassword(e.target.value)} className={input} /></label><div className="flex justify-end"><Button type="submit" disabled={saving} icon={<KeyRound size={16} />}>Cập nhật mật khẩu</Button></div></form>}{modalError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{modalError}</p>}{message && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</p>}</div></Modal>}
   </div>;
 }

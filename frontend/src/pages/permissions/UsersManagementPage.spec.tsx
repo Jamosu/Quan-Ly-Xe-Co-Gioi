@@ -234,7 +234,7 @@ describe('Account creation permissions and real data', () => {
     expect(screen.getByText('Email Workspace *')).toBeInTheDocument();
     typeAccount('khong-phai-email', 'Chuyên viên SSO');
     await chooseComplex();
-    fireEvent.submit(screen.getByRole('button', { name: 'Lưu tài khoản' }).closest('form')!);
+    fireEvent.submit(screen.getByRole<HTMLButtonElement>('button', { name: 'Lưu tài khoản' }).form!);
     expect(await screen.findByRole('alert')).toHaveTextContent('email Workspace');
     expect(apiClient.post).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('Tên đăng nhập'), { target: { value: ' cv.sso@thagrico.vn ' } });
