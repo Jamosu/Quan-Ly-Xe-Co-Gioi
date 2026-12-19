@@ -8,7 +8,18 @@ vi.mock('../alerts/AlertThresholdsPage', () => ({ AlertThresholdsPage: () => <p>
 vi.mock('./GpsVehicleIconsPage', () => ({ GpsVehicleIconsPage: () => <p>Icons panel</p> }));
 vi.mock('./GpsMapSettingsPage', () => ({ GpsMapSettingsPage: () => { const [value, setValue] = useState(''); return <input aria-label="Map draft" value={value} onChange={e => setValue(e.target.value)} />; } }));
 vi.mock('./GpsOverlaySettings', () => ({ GpsOverlaySettings: () => <p>KMZ panel</p> }));
-afterEach(cleanup);
+const mocks = vi.hoisted(() => ({ allowed: true, get: vi.fn().mockResolvedValue({ data: [] }) }));
+vi.mock('../../store/usePermissions', () => ({ canUseScreen: () => mocks.allowed, usePermissions: () => undefined }));
+vi.mock('../../api/client', () => ({ apiClient: { get: mocks.get } }));
+vi.mock('../../api/gpsApi', () => ({ gpsApi: { vehicleIcons: async () => [], mapSettings: async () => ({ layers: [] }) } }));
+afterEach(() => { cleanup(); mocks.allowed = true; mocks.get.mockClear(); });
+it('skips the rules tab and request when the group lacks access even on a direct link', () => {
+  mocks.allowed = false;
+  render(<MemoryRouter initialEntries={['/danh-muc/cau-hinh-gps?tab=alerts']}><GpsSettingsPage /></MemoryRouter>);
+  expect(screen.getByText('Icons panel')).toBeVisible();
+  expect(screen.queryByRole('tab', { name: /Cảnh báo/ })).toBeNull();
+  expect(mocks.get).not.toHaveBeenCalled();
+});
 it('shows one catalog menu and switches the GPS panels while retaining a map draft', () => {
   expect(FLEET_CATALOGS.filter(item => item.path.includes('gps'))).toHaveLength(1);
   render(<MemoryRouter initialEntries={['/danh-muc/cau-hinh-gps?tab=map']}><GpsSettingsPage /></MemoryRouter>);

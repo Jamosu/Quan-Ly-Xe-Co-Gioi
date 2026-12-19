@@ -111,7 +111,8 @@ export const GPSPlaybackPage: React.FC = () => {
         onClick={() => saveGpsFile(trackKml(selected?.plate || selected?.code || 'Hành trình GPS', points), `gps-${query?.vehicleId}.kml`, 'application/vnd.google-earth.kml+xml')}>Xuất KML</Button>} />
     {(fleetError || error) && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error || fleetError}</p>}
     {waitingForGps && <p role="status" className="px-1 text-sm text-slate-600">{points.length ? 'Đang hiển thị hành trình đã tải.' : 'Hành trình chưa tải được. Vui lòng thử lại sau.'}</p>}
-    {history?.partial && !waitingForGps && <p role="status" className="px-1 text-sm text-slate-600">Hành trình chưa đồng bộ đủ. Đang hiển thị các điểm đã có.</p>}
+    {history?.providerUnavailable && !waitingForGps && <p role="status" className="px-1 text-sm text-slate-600">Chưa cấu hình Tracksolid. Chỉ hiển thị các điểm GPS đã lưu.</p>}
+    {history?.partial && !history.providerUnavailable && !waitingForGps && <p role="status" className="px-1 text-sm text-slate-600">Hành trình chưa đồng bộ đủ. Đang hiển thị các điểm đã có.</p>}
     {history?.reduced && <p className="px-1 text-sm text-slate-600">Hành trình có ngày đã giảm số điểm GPS. Điểm đầu và cuối ngày được giữ lại.</p>}
     {gpsSwitch}
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
@@ -147,7 +148,7 @@ export const GPSPlaybackPage: React.FC = () => {
                 <span className="inline-flex items-center gap-1.5"><span className="h-[3px] w-6 rounded-full bg-sky-500" />Chưa đi</span>
               </div>
             </div>
-          </> : <p role="status" className="font-medium">{loading ? 'Đang tải hành trình…' : history?.partial ? 'Đang chờ đồng bộ điểm GPS.' : history ? 'Không có mẫu định vị trong khoảng thời gian đã chọn.' : ''}</p>}
+          </> : <p role="status" className="font-medium">{loading ? 'Đang tải hành trình…' : history?.providerUnavailable ? 'Không có điểm GPS đã lưu trong khoảng thời gian đã chọn.' : history?.partial ? 'Đang chờ đồng bộ điểm GPS.' : history ? 'Không có mẫu định vị trong khoảng thời gian đã chọn.' : ''}</p>}
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
               <Button size="sm" variant="outline" className="h-[38px] !text-[13px]" disabled={!points.length} icon={<RotateCcw size={15} />} onClick={() => seek(0)}>Về đầu</Button>

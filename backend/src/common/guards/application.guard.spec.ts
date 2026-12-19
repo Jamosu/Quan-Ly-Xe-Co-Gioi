@@ -41,7 +41,7 @@ describe('fleet vehicle-only scope', () => {
   });
 
   it.each([
-    ['GET', '/auth/profile'], ['GET', '/fleet-work/mine?date=2026-12-09'],
+    ['GET', '/dashboard/assets'], ['GET', '/auth/profile'], ['GET', '/fleet-work/mine?date=2026-12-09'],
     ['POST', '/fleet-work/1/acknowledge'], ['POST', '/auth/logout'],
   ])('admits driver assignment and session requests %s %s', (method, path) => {
     expect(guard.canActivate(context(method, path, Application.FLEET, Role.DRIVER))).toBe(true);
@@ -51,7 +51,7 @@ describe('fleet vehicle-only scope', () => {
     ['GET', '/alerts'], ['PATCH', '/alerts/1/read'], ['GET', '/daily-reports'],
     ['POST', '/daily-reports'], ['PUT', '/daily-reports/1'], ['POST', '/daily-reports/1/submit'],
     ['POST', '/daily-reports/activity'], ['PUT', '/daily-reports/activity/1'],
-    ['POST', '/daily-reports/activity/1/transition'], ['GET', '/fleet-work'], ['GET', '/dashboard'],
+    ['POST', '/daily-reports/activity/1/transition'], ['POST', '/dashboard/assets'], ['GET', '/fleet-work'], ['GET', '/dashboard'],
   ])('blocks driver diary and management requests %s %s', (method, path) => {
     expect(() => guard.canActivate(context(method, path, Application.FLEET, Role.DRIVER))).toThrow();
   });

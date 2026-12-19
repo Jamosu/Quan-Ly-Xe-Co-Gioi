@@ -5,6 +5,7 @@ import { AlertThresholdsPage } from '../alerts/AlertThresholdsPage';
 import { GpsVehicleIconsPage } from './GpsVehicleIconsPage';
 import { GpsMapSettingsPage } from './GpsMapSettingsPage';
 import { apiClient } from '../../api/client';
+import { canUseScreen, usePermissions } from '../../store/usePermissions';
 import { gpsApi } from '../../api/gpsApi';
 
 import { GpsOverlaySettings } from './GpsOverlaySettings';
@@ -36,7 +37,10 @@ const tabs = [
 
 export function GpsSettingsPage() {
   const [params, setParams] = useSearchParams();
-  const active = tabs.find((tab) => tab.id === params.get('tab'))?.id || 'alerts';
+  usePermissions(state => state.access);
+  const canReadRules = canUseScreen('gpsRuleCatalog');
+  const availableTabs = tabs.filter(tab => tab.id !== 'alerts' || canReadRules);
+  const active = availableTabs.find(tab => tab.id === params.get('tab'))?.id || availableTabs[0].id;
 
   // Keep visited panels mounted so map drafts survive tab changes and browser back/forward.
   const [visited, setVisited] = useState<string[]>([active]);
@@ -52,14 +56,14 @@ export function GpsSettingsPage() {
     const fetchCounts = async () => {
       try {
         const [rulesRes, iconsRes, mapRes] = await Promise.allSettled([
-          apiClient.get('/alerts/rules'),
+          canReadRules ? apiClient.get('/alerts/rules') : null,
           gpsApi.vehicleIcons(),
           gpsApi.mapSettings(),
         ]);
         if (!activeEffect) return;
 
         let alertCount: number | null = null;
-        if (rulesRes.status === 'fulfilled') {
+        if (rulesRes.status === 'fulfilled' && rulesRes.value) {
           const payload = rulesRes.value.data?.data || rulesRes.value.data;
           const items = Array.isArray(payload) ? payload : [];
           const filtered = items.filter(
@@ -103,7 +107,7 @@ export function GpsSettingsPage() {
       window.removeEventListener('thaco_refresh_current_page', refresh);
       window.removeEventListener('gps-vehicle-icons-updated', refresh);
     };
-  }, []);
+  }, [canReadRules]);
 
   const select = (id: string) => setParams({ tab: id });
 
@@ -112,7 +116,7 @@ export function GpsSettingsPage() {
       <h1 className="sr-only">Cấu hình GPS</h1>
 
       <div role="tablist" aria-label="Cấu hình GPS" className="grid gap-3 grid-cols-2 lg:grid-cols-4">
-        {tabs.map((tab) => {
+        {availableTabs.map((tab) => {
           const Icon = tab.icon;
           const selected = active === tab.id;
           const count = counts[tab.id];
@@ -145,7 +149,7 @@ export function GpsSettingsPage() {
         })}
       </div>
 
-      {tabs.map(
+      {availableTabs.map(
         (tab) =>
           (visited.includes(tab.id) || tab.id === active) && (
             <div

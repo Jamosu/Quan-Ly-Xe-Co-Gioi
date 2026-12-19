@@ -64,6 +64,7 @@ export interface GpsHistory {
   calendar?: GpsHistoryCalendar;
   points: GpsTrackPoint[];
   partial?: boolean;
+  providerUnavailable?: boolean;
   reduced?: boolean;
 }
 export interface GpsLive extends Partial<GpsHistoryPolicy> {

@@ -1,5 +1,11 @@
 # Roles and permissions
 
+## Kiểm tra quyền đọc Fleet
+
+- DRIVER được đọc GET /dashboard/assets theo liên kết tài xế và công việc trong ngày do DashboardAssetsService lọc. Không cấp quyền xem báo cáo tổng hợp hay quản lý phân bổ.
+- Cấu hình GPS chỉ mở tab Cảnh báo và gọi GET /alerts/rules khi có gpsRuleCatalog.view.
+- Khi chưa cấu hình Tracksolid, lịch sử GPS trả providerUnavailable và các điểm đã lưu trong phạm vi xe, thiết bị và thời gian được phép. Vẫn áp dụng chính sách lưu trữ của từng máy chủ.
+
 ## A06 và dữ liệu Phân xe
 
 A06 được xem dữ liệu phân bổ, thông báo giao nhận, lịch sử và nhu cầu theo quyền menu và phạm vi KLH đã cấp. Phân xe dùng danh mục loại xe và nơi tập kết thuộc KLH được cấp. Các thao tác ghi vẫn chịu giới hạn của API dành cho A06.

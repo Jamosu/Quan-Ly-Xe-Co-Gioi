@@ -44,6 +44,23 @@ function fixture() {
   const track = new GpsTrackHistoryService(db as never, provider as never);
   return { db, provider, speed, localFence, track, service: new GpsService(db as never, provider as never, speed as never, track) };
 }
+it('reads saved GPS points without contacting an unconfigured provider', async () => {
+  const { db, provider, track } = fixture();
+  Object.assign(provider, { isConfigured: () => false });
+  const key = { vehicleId: 143, imei };
+  const start = new Date(Date.now() - 60000);
+  const finish = new Date();
+  db.gpsTrackPoint.findMany.mockResolvedValue([{ ...key, time: start, compacted: false }]);
+  expect(await track.read(key, start, finish)).toMatchObject({
+    providerUnavailable: true, partial: true, points: [{ time: start }],
+  });
+  expect(db.gpsTrackPoint.findMany).toHaveBeenCalledWith({
+    where: { ...key, time: { gte: start, lte: finish } }, orderBy: { time: 'asc' },
+  });
+  expect(provider.listDevices).not.toHaveBeenCalled();
+  expect(provider.track).not.toHaveBeenCalled();
+});
+
 it('counts scoped Fleet GPS events using Vietnam calendar boundaries without querying the provider', async () => {
   const { db, provider, service } = fixture();
   const dto = { from: '2026-10-20', to: '2026-10-20' };

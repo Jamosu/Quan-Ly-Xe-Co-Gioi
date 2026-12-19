@@ -199,8 +199,9 @@ export class GpsTrackHistoryService implements OnModuleInit, OnModuleDestroy {
   }
 
   async read(key: TrackKey, start: Date, finish: Date) {
-    if (automaticExpiry()) return this.localReads.run([key.vehicleId, key.imei, start, finish],
-      () => this.readLocalHistory(key, start, finish));
+    const providerUnavailable = this.source.isConfigured?.() === false;
+    if (automaticExpiry() || providerUnavailable) return this.localReads.run([key.vehicleId, key.imei, start, finish],
+      () => this.readLocalHistory(key, start, finish, providerUnavailable));
     const id = `${key.vehicleId}:${key.imei}`;
     const queued = this.pending.get(id);
     const work = (queued ? queued.catch(() => undefined) : Promise.resolve()).then(() => this.load(key, start, finish));
@@ -209,8 +210,8 @@ export class GpsTrackHistoryService implements OnModuleInit, OnModuleDestroy {
     finally { if (this.pending.get(id) === work) this.pending.delete(id); }
   }
 
-  private async readLocalHistory(key: TrackKey, start: Date, finish: Date) {
-    const cutoff = twoMonthCutoff();
+  private async readLocalHistory(key: TrackKey, start: Date, finish: Date, providerUnavailable: boolean) {
+    const cutoff = automaticExpiry() ? twoMonthCutoff() : start;
     const from = new Date(Math.max(+start, +cutoff));
     const inRange = from <= finish;
     const [stored, covered] = inRange ? await Promise.all([
@@ -225,7 +226,7 @@ export class GpsTrackHistoryService implements OnModuleInit, OnModuleDestroy {
     let partial = inRange && missingTrackWindows(from, finish, covered).length > 0;
     let prefix: TrackPoint[] = [];
     // A query crossing the boundary may request only the expired prefix from the provider.
-    if (start < cutoff) {
+    if (start < cutoff && !providerUnavailable) {
       const end = new Date(Math.min(+finish, +cutoff - second));
       const begin = new Date(Math.ceil(+start / second) * second);
       if (begin <= end) {
@@ -239,7 +240,8 @@ export class GpsTrackHistoryService implements OnModuleInit, OnModuleDestroy {
       }
     }
     return {
-      partial,
+      partial: partial || start < cutoff && providerUnavailable,
+      ...(providerUnavailable ? { providerUnavailable } : {}),
       reduced: stored.some(row => row.compacted),
       points: [...prefix, ...stored.map(({ vehicleId, imei, compacted, ...point }) => point)],
     };

@@ -1,4 +1,4 @@
-import { delegatedAdministration } from '../../permissions/permission-catalog';
+import { DASHBOARD_ASSETS_PATH, delegatedAdministration } from '../../permissions/permission-catalog';
 import { AUDIT_VISIT_PATH } from '../../audit/audit-activity';
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -31,7 +31,7 @@ export class ApplicationGuard implements CanActivate {
       }
       if (req.user?.role === Role.DRIVER) {
         const driverRoute = read
-          ? ['/auth/profile', '/fleet-work/mine'].includes(path)
+          ? ['/auth/profile', '/fleet-work/mine', DASHBOARD_ASSETS_PATH].includes(path)
           : req.method === 'POST' && (/^\/auth\/(heartbeat|logout)$/.test(path) || /^\/fleet-work\/\d+\/acknowledge$/.test(path));
         if (!driverRoute) throw new ForbiddenException('Tài xế chỉ được xem và xác nhận đã nhận công việc được giao.');
         return true;
