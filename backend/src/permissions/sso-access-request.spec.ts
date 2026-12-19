@@ -52,7 +52,20 @@ describe('Workspace SSO access requests', () => {
     expect(db.user.update).not.toHaveBeenCalled();
   });
 
-  it.each(['A06', 'DRIVER', 'REPAIR_STAFF'])('leaves %s accounts to the dedicated creation flow', async code => {
+  it.each([undefined, 30])('grants A06 for the approved complex with employee %s', async employeeRecordId => {
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 18, code: 'A06', isActive: true });
+    await service.approveSsoRequest(73, { employeeRecordId, complexCode: employeeRecordId ? 'OTHER' : 'KOUN_MOM', groupId: 18, scopeLevel: 'COMPLEX' }, 1);
+    expect(db.driverManagementAccessScope.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ userId: 73, complexCode: 'KOUN_MOM', managementUnitId: null })] });
+    expect(db.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ permissionGroupId: 18 }) }));
+  });
+
+  it('rejects A06 unit scope before changing the request', async () => {
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 18, code: 'A06', isActive: true });
+    await expect(service.approveSsoRequest(73, { groupId: 18, scopeLevel: 'UNIT', managementUnitIds: [5] }, 1)).rejects.toThrow('Khu liên hợp');
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['DRIVER', 'REPAIR_STAFF'])('leaves %s accounts to the dedicated creation flow', async code => {
     db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 9, code, isActive: true });
     await expect(service.approveSsoRequest(73, { employeeRecordId: 30, groupId: 9, scopeLevel: 'COMPLEX' }, 1)).rejects.toThrow('Tạo tài khoản');
     expect(db.user.update).not.toHaveBeenCalled();

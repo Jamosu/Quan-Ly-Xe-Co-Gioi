@@ -35,13 +35,28 @@ it('approves without an employee record: the Admin picks the KLH and may correct
   expect(dialog.getByLabelText('Họ và tên tài khoản')).toHaveValue('nguoidung');
   const groupSelect = dialog.getByRole('combobox', { name: 'Nhóm quyền duyệt' });
   chooseSelect(groupSelect, '15');
-  expect(() => chooseSelect(groupSelect, '18')).toThrow();
   expect(() => chooseSelect(groupSelect, '20')).toThrow();
   expect(dialog.getByRole('button', { name: 'Duyệt và kích hoạt' })).toBeDisabled();
   chooseSelect(dialog.getByRole('combobox', { name: 'Khu liên hợp tài khoản' }), 'KOUN_MOM');
   fireEvent.change(dialog.getByLabelText('Họ và tên tài khoản'), { target: { value: 'Nguyễn Văn A' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Duyệt và kích hoạt' }));
   await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', { complexCode: 'KOUN_MOM', fullName: 'Nguyễn Văn A', groupId: 15, scopeLevel: 'COMPLEX', managementUnitIds: [] }));
+});
+
+it('selects A06 and replaces any prior unit selection with complex scope', async () => {
+  renderRequests();
+  fireEvent.click(screen.getByRole('button', { name: 'Duyệt' }));
+  const dialog = within(screen.getByRole('dialog'));
+  chooseSelect(dialog.getByRole('combobox', { name: 'Khu vực được cấp' }), 'UNIT');
+  chooseSelect(dialog.getByRole('combobox', { name: 'Nhóm quyền duyệt' }), '18');
+  expect(dialog.queryByRole('combobox', { name: 'Khu vực được cấp' })).toBeNull();
+  const submit = dialog.getByRole('button', { name: 'Duyệt và kích hoạt' });
+  expect(submit).toBeDisabled();
+  chooseSelect(dialog.getByRole('combobox', { name: 'Khu liên hợp tài khoản' }), 'KOUN_MOM');
+  fireEvent.click(submit);
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', expect.objectContaining({
+    groupId: 18, complexCode: 'KOUN_MOM', scopeLevel: 'COMPLEX', managementUnitIds: [],
+  })));
 });
 
 it('opens the request named by the notification link and keeps an existing employee link', async () => {

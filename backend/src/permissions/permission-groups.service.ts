@@ -379,8 +379,11 @@ export class PermissionGroupsService {
     const account = await this.pendingSsoRequest(id);
     const group = await this.db.fleetPermissionGroup.findUnique({ where: { id: dto.groupId } });
     if (!group?.isActive) throw new BadRequestException('Chọn nhóm quyền đang hoạt động.');
-    if ([IT_GROUP, DRIVER_GROUP, REPAIR_STAFF_GROUP].includes(group.code))
-      throw new BadRequestException('Tài khoản CNTT, tài xế và nhân sự sửa chữa được tạo tại Tạo tài khoản; từ chối yêu cầu này nếu không phù hợp.');
+    if ([DRIVER_GROUP, REPAIR_STAFF_GROUP].includes(group.code))
+      throw new BadRequestException('Tài xế và nhân sự sửa chữa được tạo tại Tạo tài khoản.');
+    const itAccount = group.code === IT_GROUP;
+    if (itAccount && (dto.scopeLevel !== 'COMPLEX' || dto.enterpriseId || dto.managementUnitIds?.length))
+      throw new BadRequestException('A06 chỉ được cấp theo Khu liên hợp.');
     const employeeId = account.employeeRecordId ?? dto.employeeRecordId;
     if (account.employeeRecordId && dto.employeeRecordId && dto.employeeRecordId !== account.employeeRecordId)
       throw new BadRequestException('Yêu cầu đã liên kết với một nhân viên khác.');
@@ -402,7 +405,9 @@ export class PermissionGroupsService {
       await tx.user.update({ where: { id }, data: { employeeRecordId: row.id, fullName: row.fullName, phone: row.phone, unit: row.complex } });
       return row;
     });
-    await this.assign(id, dto.groupId, dto.enterpriseId, dto.scopeLevel === 'UNIT' ? dto.managementUnitIds ?? [] : [], actorId, dto.scopeLevel);
+    const complexCode = employee?.complex ?? dto.complexCode;
+    await this.assign(id, dto.groupId, dto.enterpriseId, dto.scopeLevel === 'UNIT' ? dto.managementUnitIds ?? [] : [], actorId, dto.scopeLevel,
+      itAccount ? [complexCode!] : undefined);
     const now = new Date();
     return this.db.$transaction(async tx => {
       const result = await tx.user.update({

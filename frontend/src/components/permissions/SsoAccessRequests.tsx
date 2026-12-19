@@ -48,11 +48,11 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
   }, [focusId, requests.length]);
   if (!requests.length) return null;
 
-  const options = groups.filter(group => group.isActive && ![IT_GROUP, DRIVER_GROUP, REPAIR_STAFF_GROUP].includes(group.code)
+  const options = groups.filter(group => group.isActive && ![DRIVER_GROUP, REPAIR_STAFF_GROUP].includes(group.code)
     && canAssignFleetGroup('FARM_MANAGER', undefined, group.code));
   const groupCode = groups.find(group => group.id === groupId)?.code;
   const fixedUnits = usesFixedUnitScope(groupCode);
-  const scopeLevel = fixedUnits ? 'UNIT' : level;
+  const scopeLevel = groupCode === IT_GROUP ? 'COMPLEX' : fixedUnits ? 'UNIT' : level;
   const employee = approving?.employeeRecord ?? null;
   const complex = employee ? employee.complex || '' : complexCode;
   const complexUnits = units.filter(unit => unit.complexCode === complex);
@@ -112,13 +112,13 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
         {!groupId && <option value={0}>Chọn nhóm quyền</option>}
         {options.map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}
       </SelectText></label>
-      {!fixedUnits && <label className="block text-sm">Khu vực được cấp<SelectText aria-label="Khu vực được cấp" className={input} value={level} onChange={value => { setLevel(value as 'COMPLEX' | 'UNIT'); setUnitIds([]); }}>
+      {!fixedUnits && groupCode !== IT_GROUP && <label className="block text-sm">Khu vực được cấp<SelectText aria-label="Khu vực được cấp" className={input} value={level} onChange={value => { setLevel(value as 'COMPLEX' | 'UNIT'); setUnitIds([]); }}>
         <option value="COMPLEX">Toàn bộ đơn vị trong Khu liên hợp</option>
         <option value="UNIT">Chọn khu vực / đơn vị cụ thể</option>
       </SelectText></label>}
       {scopeLevel === 'UNIT' && complex && <ManagementUnitTree ariaLabel="Khu vực duyệt" units={complexUnits} value={unitIds} onChange={setUnitIds}
         multiple={groupCode !== 'A05'} selectableIds={groupCode === 'A05' ? complexUnits.filter(unit => !isRegionalManagementUnit(unit)).map(unit => unit.id) : undefined} />}
-      <p className="text-xs text-slate-500">{groupCode === 'A05' ? 'Nhân sự kế hoạch được cấp một đơn vị cơ giới.' : groupCode === 'A04' ? 'Trưởng cơ giới cần khu vực hoặc đơn vị cụ thể.' : 'Quyền thao tác theo Nhóm quyền, dữ liệu theo khu vực được cấp.'} Tài khoản CNTT, tài xế và nhân sự sửa chữa tạo tại Tạo tài khoản.</p>
+      <p className="text-xs text-slate-500">{groupCode === IT_GROUP ? 'Quyền A06 áp dụng cho toàn bộ Khu liên hợp đã chọn.' : groupCode === 'A05' ? 'Nhân sự kế hoạch được cấp một đơn vị cơ giới.' : groupCode === 'A04' ? 'Trưởng cơ giới cần khu vực hoặc đơn vị cụ thể.' : 'Quyền thao tác theo Nhóm quyền, dữ liệu theo khu vực được cấp.'} Tài xế và nhân sự sửa chữa được tạo tại Tạo tài khoản.</p>
       {(error || missing) && <p role="alert" className={`text-sm ${error ? 'text-red-700' : 'text-slate-500'}`}>{error || missing}</p>}
       <Button type="submit" disabled={saving || !!missing}>{saving ? 'Đang duyệt...' : 'Duyệt và kích hoạt'}</Button>
     </form></Modal>}
