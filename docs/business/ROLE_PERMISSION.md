@@ -14,6 +14,13 @@
 - Cấu hình GPS chỉ mở tab Cảnh báo và gọi GET /alerts/rules khi có gpsRuleCatalog.view.
 - Khi chưa cấu hình Tracksolid, lịch sử GPS trả providerUnavailable và các điểm đã lưu trong phạm vi xe, thiết bị và thời gian được phép. Vẫn áp dụng chính sách lưu trữ của từng máy chủ.
 
+## A06 quản trị theo KLH
+
+- DOCUMENTED BEHAVIOR — Admin toàn hệ thống duyệt yêu cầu Workspace, kể cả yêu cầu chưa xác định KLH. A06 quản trị trong một hoặc nhiều KLH được cấp trực tiếp.
+- IMPLEMENTED BEHAVIOR — Trước đây quyền lưu và danh sách API riêng giới hạn A06 ở các chức năng xe. Phiên đăng nhập và danh sách nhóm hiện dùng chung IT_GROUP_ACTIONS. Không đổi vai trò cơ sở thành SUPER_ADMIN.
+- GAP — Cấu hình chung, sửa định nghĩa nhóm toàn hệ thống và khôi phục nhật ký chưa có ranh giới KLH. Những thao tác này dành cho Admin. Nhật ký A06 chỉ gồm hoạt động HTTP của tài khoản hiện nằm trọn trong phạm vi được giao.
+- RECOMMENDED CHANGE — Quản lý A06 bằng trạng thái nhóm và phạm vi từng tài khoản. Không sửa từng quyền của A06. Khi cấp quyền, kiểm tra cả KLH hiện tại và đích. Quyền phụ trách đơn vị tự sinh không thay thế quyền KLH.
+
 ## A06 và dữ liệu Phân xe
 
 A06 được xem dữ liệu phân bổ, thông báo giao nhận, lịch sử và nhu cầu theo quyền menu và phạm vi KLH đã cấp. Phân xe dùng danh mục loại xe và nơi tập kết thuộc KLH được cấp. A06 dùng các quyền đã cấp trong KLH phụ trách. Bộ 30 quyền gồm Workplace (1), xe và MMTB mua (7), thuê (7), đồng hồ (2), phân bổ (6), hai menu phân bổ (2) và nhu cầu xe (5). Cho phép ghi nhận đã ký, thu hồi và xác nhận giao nhận đúng bước, đúng đơn vị. Thay đồng hồ cần minh chứng. Duyệt phân bổ khác với duyệt nhu cầu xe, quyền duyệt nhu cầu không nằm trong bộ này. Giữ nguyên quyền Admin và giới hạn dữ liệu theo KLH.

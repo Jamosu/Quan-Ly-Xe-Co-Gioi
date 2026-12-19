@@ -23,9 +23,9 @@ export const PERMISSION_ACTIONS = {
 };
 export type PermissionAction = keyof typeof PERMISSION_ACTIONS;
 export const allocationDecisionPermission = (groupCode?: string): PermissionAction => groupCode === 'A03' ? 'edit' : 'approve';
-export const isBorrowingReviewGroup = (code?: string) => code === 'A02' || code === 'A03';
+export const isBorrowingReviewGroup = (code?: string) => code === 'A02' || code === 'A03' || code === IT_GROUP;
 export function allowsBorrowingDecision(action: string, groupCode?: string) {
-  return !groupCode || groupCode === TCG_UNIT_GROUP || !['lender_approve', 'reject'].includes(action);
+  return !groupCode || groupCode === IT_GROUP || groupCode === TCG_UNIT_GROUP || !['lender_approve', 'reject'].includes(action);
 }
 export function borrowingActionPermission(action: string): PermissionAction {
   if (action === 'lender_approve') return 'confirm';
@@ -56,7 +56,7 @@ export function withWorkLocationPermissions(code: string | undefined, stored: un
 }
 export const GPS_KMZ_UPLOAD = 'gpsKmzUpload';
 export const ADMIN_GPS_MENUS = new Set(['menuGpsSpeed', 'menuGpsOffline']);
-export const isGpsKmzUploadGroup = (code?: string) => code === 'A01' || code === 'A02' || code === 'A03';
+export const isGpsKmzUploadGroup = (code?: string) => code === IT_GROUP || code === 'A01' || code === 'A02' || code === 'A03';
 export const isFleetAdmin = (actor?: { application?: string; role?: string; code?: string } | null) =>
   actor?.application === 'FLEET' && actor.role === 'SUPER_ADMIN' && !actor.code?.startsWith('QLTH-');
 
@@ -129,15 +129,14 @@ export function canAssignFleetGroup(role: string | undefined, currentCode: strin
   return currentCode !== TCG_UNIT_GROUP || targetCode === TCG_UNIT_GROUP;
 }
 export const DRIVER_GROUP_ACTIONS: PermissionMap = { driverDailyReports: ['view', 'confirm'], alerts: ['view'], menuAlertsOpen: ['view'] };
-export const IT_GROUP_ACTIONS: PermissionMap = {
-  dashboard: ['view'], workplace: ['view'], operationalReports: ['view'],
-  fleet: ['view', 'create', 'edit', 'delete', 'import', 'export', 'status'],
-  rental: ['view', 'create', 'edit', 'delete', 'import', 'export', 'status'],
-  meterChanges: ['view', 'create'],
-  allocation: ['view', 'create', 'edit', 'export', 'confirm', 'approve'],
-  menuAllocation: ['view'], menuAllocationHistory: ['view'],
-  vehicleRequests: ['view', 'create', 'edit', 'export', 'confirm'],
-  catalogs: ['view'], menuCatalogEmployees: ['view'],
+// A06 inherits scoped operations. Shared system configuration stays with global administrators.
+const scopedAdminLimits: PermissionMap = {
+  menuAdminGroups: ['view', 'export', 'assign', 'individual'],
+  menuAdminAudit: ['view', 'export'],
+  catalogs: ['view'], menuCatalogUnits: ['view', 'assign'],
+  employeeHrmSync: [], [MECHANICAL_PERSONNEL_ROLES]: [],
+  gpsPollingAdministration: [], gpsIconAdministration: ['view'], gpsMapAdministration: ['view'],
+  kmzAdministration: ['view'], gpsRuleCatalog: ['view'], driverDailyReports: [],
 };
 const vehicleRequestActions: PermissionAction[] = ['view', 'create', 'edit', 'export', 'approve', 'confirm'];
 const borrowingActions: PermissionAction[] = ['view', 'create', 'edit', 'export', 'confirm', 'approve', 'cancel'];
@@ -439,6 +438,11 @@ export const PERMISSION_SCREENS: readonly PermissionScreenDefinition[] = [
   ...PERMISSION_MENUS,
 ] as const;
 
+export const IT_GROUP_ACTIONS: PermissionMap = Object.fromEntries(
+  PERMISSION_SCREENS.filter(({ key }) => !ADMIN_GPS_MENUS.has(key)).map(({ key, actions }) =>
+    [key, scopedAdminLimits[key] ?? (key.startsWith('menuCatalog') ? ['view'] : [...actions])]),
+);
+
 export function permits(
   permissions: unknown,
   screen: string,
@@ -547,7 +551,7 @@ export function requestPermission(
   const unitAction: PermissionAction = read ? 'view' : method === 'DELETE' ? 'delete' : method === 'POST' && !path.endsWith('/deactivate') ? 'create' : 'edit';
   if (path.startsWith('/catalogs/unit-drivers/')) return { screens: ['unitDrivers'], action: unitAction };
   if (/^\/operational-locations\/worksites(?:\/|$)/.test(path)) return { screens: [WORKSITES], action: unitAction };
-  if (['A02', 'A03', 'A04'].includes(groupCode || '') && /^\/operational-locations(?:\/|$)/.test(path))
+  if (['A02', 'A03', 'A04', IT_GROUP].includes(groupCode || '') && /^\/operational-locations(?:\/|$)/.test(path))
     return { screens: ['unitDepots'], action: unitAction };
   if (isMechanicalRoleAssignmentPath(path)) return { screens: [MECHANICAL_PERSONNEL_ROLES], action: (read ? 'view' : 'edit') as PermissionAction };
   if (read && path === '/work-location-proposals/locations') return { screens: ['workPlans', 'workAssignments', 'workLocationProposals', 'ownLandCatalogs'], action: 'view' as const };

@@ -17,7 +17,7 @@ export function entryPermission(
 }
 export async function entryComplexes(
   db: PrismaService | Prisma.TransactionClient,
-  actor: OperationalActor,
+  actor: Pick<OperationalActor, 'id' | 'permissionGroup'>,
 ) {
   if (usesFixedUnitScope(actor.permissionGroup?.code)) return [];
   const scopes = await db.driverManagementAccessScope.findMany({

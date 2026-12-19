@@ -16,6 +16,27 @@ describe("Custom permission groups", () => {
     '/vehicles/filter-options', '/implements/filter-options', '/vehicles/history/events'])('allows A06 scoped read of %s', async path => {
     await expect(itCheck(path)).resolves.toBe(true);
   });
+  it('requires explicit KLH even for A06 administration and grants no global settings', async () => {
+    const grants = effectivePermissions({ id: 18, code: 'A06', permissions: {} });
+    for (const path of ['/permission-groups/accounts', '/permission-groups', '/audit'])
+      await expect(itCheck(path, {}, 'GET', grants)).resolves.toBe(true);
+    await expect(itCheck('/permission-groups/3', {}, 'DELETE', grants)).rejects.toThrow(ForbiddenException);
+    await expect(itCheck('/audit/3/restore', {}, 'POST', grants)).rejects.toThrow(ForbiddenException);
+    db.driverManagementAccessScope.findMany.mockResolvedValueOnce([]);
+    await expect(itCheck('/permission-groups/accounts', {}, 'GET', grants)).rejects.toThrow(ForbiddenException);
+  });
+  it('rejects another KLH in a grant and checks every existing scope before a password change', async () => {
+    const permissions = effectivePermissions({ id: 18, code: 'A06', permissions: {} });
+    const user = { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 18,
+      permissionGroup: { code: 'A06', isActive: true, permissions } };
+    await expect(check(permissions, '/api/permission-groups/accounts', 'POST',
+      { user, body: { complexes: ['KOUN_MOM', 'NAM_LAO'] } }).result).rejects.toThrow('ngoài KLH');
+    await expect(check(permissions, '/api/users/181', 'PATCH',
+      { user, body: { password: 'example' } }).result).rejects.toThrow('ngoài KLH');
+    expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      id: 181, driverManagementScopes: { every: { complexCode: { in: ['KOUN_MOM'] } } },
+    }) }));
+  });
   it('limits A06 lookups to allocation references and preserves grant checks', async () => {
     await expect(itCheck('/catalogs')).resolves.toBe(true);
     await expect(itCheck('/catalogs', { type: 'ENTERPRISE' })).rejects.toThrow(ForbiddenException);
@@ -185,10 +206,11 @@ describe("Custom permission groups", () => {
     ]) expect(requestPermission(path, method)).toEqual({ screens: ['reports'], action: 'export' });
   });
   const db = {
+    user: { findFirst: jest.fn() },
     driverManagementUnit: { findUnique: jest.fn() },
     vehicle: { findUnique: jest.fn(), findFirst: jest.fn() },
     agriculturalImplement: { findUnique: jest.fn() },
-    driverManagementAccessScope: { findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
+    driverManagementAccessScope: { findFirst: jest.fn(), findMany: jest.fn().mockImplementation(({ where }) => Promise.resolve(where.isManagerProjection === false && !where.complexCode && where.managementUnitId === null ? [{ complexCode: 'KOUN_MOM' }] : [])) },
     workshopRequest: { findUnique: jest.fn() },
     fleetTransfer: { findUnique: jest.fn() },
     fleetBorrowing: { findUnique: jest.fn() },

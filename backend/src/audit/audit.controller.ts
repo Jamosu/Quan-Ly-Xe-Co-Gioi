@@ -26,7 +26,7 @@ export class AuditController {
   @Get()
   list(@Query() query: AuditQueryDto, @CurrentUser() actor: AuditAdmin) {
     this.requireFleetAdmin(actor);
-    return this.service.list(query);
+    return this.service.list(query, actor);
   }
 
   private requireFleetAdmin(actor?: AuditAdmin, action: PermissionAction = 'view') {
@@ -52,7 +52,7 @@ export class AuditController {
   @Get('export')
   async download(@Query() query: AuditQueryDto, @Res() response: Response, @CurrentUser() actor: AuditAdmin) {
     this.requireFleetAdmin(actor, 'export');
-    const chunks = this.service.exportCsv(query);
+    const chunks = this.service.exportCsv(query, actor);
     // Validate the range before sending any headers.
     const first = await chunks.next();
     response.setHeader('Content-Type', 'text/csv; charset=utf-8');

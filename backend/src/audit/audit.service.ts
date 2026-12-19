@@ -1,3 +1,4 @@
+import { accountScope, adminComplexes, ScopeActor } from '../permissions/administration';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { OperationalEntityType, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -72,7 +73,7 @@ export class AuditService {
     } });
   }
 
-  private where(query: AuditQueryDto): Prisma.OperationalAuditLogWhereInput {
+  private async where(query: AuditQueryDto, viewer?: ScopeActor): Promise<Prisma.OperationalAuditLogWhereInput> {
     const from = new Date(query.from), to = new Date(query.to);
     if (!query.from || !query.to || !Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from > to) {
       throw new BadRequestException('Nhập khoảng thời gian hợp lệ: từ ngày giờ không được sau đến ngày giờ.');
@@ -80,6 +81,8 @@ export class AuditService {
     const actor = query.actor?.trim();
     const term = query.action?.trim();
     const filters: Prisma.OperationalAuditLogWhereInput[] = [];
+    const codes = await adminComplexes(this.prisma, viewer);
+    if (codes) filters.push({ actor: accountScope(codes), entityType: 'HTTP_REQUEST' });
     if (actor) filters.push({ OR: [
       { actor: { username: { contains: actor } } }, { actor: { fullName: { contains: actor } } },
       { entityType: 'HTTP_REQUEST', newValue: { path: '$.actor.username', string_contains: actor } },
@@ -90,8 +93,8 @@ export class AuditService {
     return { createdAt: { gte: from, lte: to }, ...(filters.length ? { AND: filters } : {}) };
   }
 
-  async list(query: AuditQueryDto) {
-    const where = this.where(query);
+  async list(query: AuditQueryDto, viewer?: ScopeActor) {
+    const where = await this.where(query, viewer);
     const direction = query.sortDirection ?? 'asc';
     const [items, total] = await this.prisma.$transaction([
       this.prisma.operationalAuditLog.findMany({ where, select, orderBy: [{ createdAt: direction }, { id: direction }], skip: (query.page - 1) * query.limit, take: query.limit }),
@@ -100,8 +103,8 @@ export class AuditService {
     return { items: items.map(publicAudit), pagination: { page: query.page, limit: query.limit, total, totalPages: Math.ceil(total / query.limit) } };
   }
 
-  async *exportCsv(query: AuditQueryDto) {
-    const where = this.where(query);
+  async *exportCsv(query: AuditQueryDto, viewer?: ScopeActor) {
+    const where = await this.where(query, viewer);
     yield '\uFEFF' + ['Mã nhật ký', 'Thời gian (Asia/Ho_Chi_Minh)', 'Họ và tên', 'Tên đăng nhập', 'Thao tác', 'Màn hình', 'Đối tượng', 'Mã đối tượng', 'Kết quả', 'Nội dung'].map(csvCell).join(',') + '\r\n';
     // Freeze the upper ID so concurrent writes cannot keep extending a download.
     const last = await this.prisma.operationalAuditLog.findFirst({ where, orderBy: { id: 'desc' }, select: { id: true } });

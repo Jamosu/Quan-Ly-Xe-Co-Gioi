@@ -43,7 +43,7 @@ export class ApplicationGuard implements CanActivate {
       const diaryEntry = req.method === 'PUT' && /^\/daily-reports\/(?:\d+(?:\/correction)?|activity\/\d+)$/.test(diaryPath)
         || req.method === 'POST' && (/^\/daily-reports(?:\/(?:batch|unplanned(?:\/batch)?|activity|\d+\/submit))?$/.test(diaryPath)
           || /^\/daily-reports\/activity\/\d+\/transition$/.test(diaryPath) && req.body?.action === 'submit');
-      if (diaryEntry && req.user.role !== Role.SUPER_ADMIN && (!['A01','A02','A03','A04','A05'].includes(groupCode || '') || req.user.role !== Role.FARM_MANAGER)) {
+      if (diaryEntry && req.user.role !== Role.SUPER_ADMIN && (!['A01','A02','A03','A04','A05','A06'].includes(groupCode || '') || req.user.role !== Role.FARM_MANAGER)) {
         throw new ForbiddenException('Chỉ Admin, Trưởng Cơ giới hoặc Kế hoạch XN được nhập và sửa nhật ký.');
       }
       if (groupCode === 'A05' && /^\/daily-reports(?:\/|$)/.test(diaryPath)) {

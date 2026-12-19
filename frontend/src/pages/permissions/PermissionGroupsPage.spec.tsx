@@ -272,7 +272,7 @@ it('saves and reopens KMZ controls without changing hidden GPS grants', async ()
 
 it('shows Workplace immediately and keeps shared catalog actions on their existing permission keys', async () => {
   const group = {
-    id: 21, code: 'A06', name: 'Nhập liệu thử', isActive: true,
+    id: 21, code: 'ENTRY_TEST', name: 'Nhập liệu thử', isActive: true,
     permissions: { catalogs: ['view'], menuCatalogVehicles: ['view'] } as Record<string, string[]>,
     _count: { users: 0 },
   };
@@ -284,7 +284,7 @@ it('shows Workplace immediately and keeps shared catalog actions on their existi
   useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
   usePermissions.setState({ userId: '1', access: {
     groupId: null, isActive: true, permissions: null, actions: PERMISSION_ACTIONS,
-    scopedGroupActions: { A06: { dashboard: ['view'] } },
+    scopedGroupActions: { ENTRY_TEST: { dashboard: ['view'] } },
     screens: PERMISSION_SCREENS.map(item => ({ ...item, paths: [...item.paths], actions: [...item.actions] })),
   } });
 

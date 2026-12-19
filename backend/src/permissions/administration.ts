@@ -1,3 +1,7 @@
+import { Prisma, Unit } from '@prisma/client';
+import { enterpriseCatalogs } from '../common/utils/enterprise-catalog';
+import { entryComplexes } from './entry-scope';
+import { IT_GROUP } from './permission-catalog';
 import { ForbiddenException } from '@nestjs/common';
 import { OperationalActor } from '../common/utils/operational-access';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,8 +19,44 @@ export function hasAdministrationGrant(request: { [catalogGrant]?: boolean; user
   return !!required?.screens.some(screen => delegatedAdministration(request.user, screen, required.action));
 }
 
+export type ScopeActor = Pick<Actor, 'id' | 'permissionGroup'>;
+export async function adminComplexes(db: PrismaService, actor?: ScopeActor) {
+  if (actor?.permissionGroup?.code !== IT_GROUP) return null;
+  const codes = (await entryComplexes(db, actor)).filter(code => code !== Unit.TOAN_KLH);
+  if (!codes.length) throw new ForbiddenException('A06 cần được cấp ít nhất một KLH.');
+  return codes;
+}
+
+// A mixed-scope account must never be managed through its primary KLH alone.
+export function accountScope(codes: string[]): Prisma.UserWhereInput {
+  return {
+    application: 'FLEET', role: { in: ['FARM_MANAGER', 'WORKSHOP_MANAGER', 'DRIVER'] },
+    unit: { in: codes as Unit[] },
+    driverManagementScopes: { every: { complexCode: { in: codes } } },
+    OR: [{ employeeRecordId: null }, { employeeRecord: { complex: { in: codes } } }],
+  };
+}
+
+async function checkAdminTarget(db: PrismaService, codes: string[], path: string, body: Record<string, unknown>) {
+  const deny = () => { throw new ForbiddenException('Tài khoản hoặc đơn vị ngoài KLH được giao.'); };
+  const id = Number(path.match(/^\/(?:users|permission-groups\/accounts)\/(\d+)/)?.[1] || body.accountId);
+  if (id && !await db.user.findFirst({ where: { id, ...accountScope(codes) }, select: { id: true } })) deny();
+  if (body.complexCode && !codes.includes(String(body.complexCode))) deny();
+  if (body.complexes && (!Array.isArray(body.complexes) || body.complexes.some(code => !codes.includes(code)))) deny();
+  if (body.employeeRecordId && !await db.employeeRecord.findFirst({
+    where: { id: Number(body.employeeRecordId), complex: { in: codes } }, select: { id: true },
+  })) deny();
+  if (body.enterpriseId && !(await enterpriseCatalogs(db)).some(row => row.id === body.enterpriseId && codes.includes(row.complexCode))) deny();
+  const units = new Set<number>(Array.isArray(body.managementUnitIds) ? body.managementUnitIds : []);
+  const region = path.match(/^\/permission-groups\/units\/(\d+)\/region-scope$/);
+  if (region) units.add(Number(region[1]));
+  if (units.size && await db.driverManagementUnit.count({ where: { id: { in: [...units] }, complexCode: { in: codes } } }) !== units.size) deny();
+}
+
 // A delegated administrator may only pass on permissions they hold.
 export async function checkDelegation(db: PrismaService, actor: Actor, path: string, method: string, body: Record<string, unknown>) {
+  const codes = await adminComplexes(db, actor);
+  if (codes) await checkAdminTarget(db, codes, path, body);
   if (['GET', 'HEAD'].includes(method)) return;
   const held = effectivePermissions({ ...actor.permissionGroup, code: actor.permissionGroup.code || '', id: actor.permissionGroupId });
   const check = (permissions: unknown) => {

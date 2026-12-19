@@ -684,8 +684,8 @@ export class DailyReportsService {
       if (dto.assignmentId) await tx.$queryRaw`SELECT id FROM fleet_work_assignments WHERE id = ${dto.assignmentId} FOR UPDATE`;
       const old = id ? await this.accessible(tx, id, actor) : undefined;
       if (planner && old && !['DRAFT', 'REVISION_REQUESTED'].includes(old.status)) throw new ForbiddenException('Kế hoạch chỉ được sửa nhật ký nháp hoặc bị trả lại.');
-      if (directCompletion && old?.status === 'SUBMITTED_ON_TIME' && await this.hasReopenedDiary(tx, old) && (actor.role !== Role.FARM_MANAGER || !['A01','A02','A03','A04'].includes(actor.permissionGroup?.code ?? ''))) throw new ForbiddenException('Chỉ Trưởng Cơ giới XN được sửa số liệu nhật ký đã hoàn thành và mở sổ.');
-      if (!correcting && old?.assignmentId && actor.role !== Role.DRIVER && actor.role !== Role.SUPER_ADMIN && !['A01','A02','A03','A04'].includes(actor.permissionGroup?.code ?? '') && !planner && (old.valuesJson as ReportValues).entryMode !== 'ON_BEHALF') throw new ForbiddenException('Dùng chức năng Chỉnh sửa nhật ký với quyền Trưởng Cơ giới XN.');
+      if (directCompletion && old?.status === 'SUBMITTED_ON_TIME' && await this.hasReopenedDiary(tx, old) && (actor.role !== Role.FARM_MANAGER || !['A01','A02','A03','A04','A06'].includes(actor.permissionGroup?.code ?? ''))) throw new ForbiddenException('Chỉ Trưởng Cơ giới XN được sửa số liệu nhật ký đã hoàn thành và mở sổ.');
+      if (!correcting && old?.assignmentId && actor.role !== Role.DRIVER && actor.role !== Role.SUPER_ADMIN && !['A01','A02','A03','A04','A06'].includes(actor.permissionGroup?.code ?? '') && !planner && (old.valuesJson as ReportValues).entryMode !== 'ON_BEHALF') throw new ForbiddenException('Dùng chức năng Chỉnh sửa nhật ký với quyền Trưởng Cơ giới XN.');
       const replacingSubmission = old?.status === 'SUBMITTED_ON_TIME' && actor.role === Role.DRIVER && await this.driverMayEdit(tx, old, actor.id);
       const editableStatuses = correcting ? ['SUBMITTED_ON_TIME', 'REVISION_REQUESTED'] : directCompletion ? ['DRAFT', 'REVISION_REQUESTED', 'SUBMITTED_ON_TIME'] : ['DRAFT', 'REVISION_REQUESTED'];
       if (old && (old.version !== dto.expectedVersion || !editableStatuses.includes(old.status) && !replacingSubmission)) {
@@ -694,7 +694,7 @@ export class DailyReportsService {
       if (replacingSubmission) dto = { ...dto, submit: true };
       if (old && (old.assignmentId ?? null) !== (dto.assignmentId ?? null)) throw new ConflictException('Không đổi hoặc bỏ công việc đã liên kết với nhật ký.');
       if (old?.assignmentId && (old.vehicleId !== (dto.vehicleId || null) || old.implementId !== (dto.implementId || null))) {
-        if (actor.role !== Role.SUPER_ADMIN && !['A01','A02','A03','A04'].includes(actor.permissionGroup?.code ?? '')) throw new ForbiddenException('Chỉ Trưởng cơ giới hoặc Admin được đổi xe trên nhật ký.');
+        if (actor.role !== Role.SUPER_ADMIN && !['A01','A02','A03','A04','A06'].includes(actor.permissionGroup?.code ?? '')) throw new ForbiddenException('Chỉ Trưởng cơ giới hoặc Admin được đổi xe trên nhật ký.');
         if (!this.work) throw new ConflictException('Chưa tải được phân công để đồng bộ xe.');
         await this.work.replaceDiaryAsset(tx, old.assignmentId, dto.vehicleId ? 'VEHICLE' : 'IMPLEMENT', dto.vehicleId || dto.implementId!, actor);
         dto = { ...dto, meterChangeId: null };
@@ -1048,7 +1048,7 @@ export class DailyReportsService {
   }
   async correct(id: number, dto: CorrectDailyReportDto, actor: OperationalActor) {
     requireOperation(actor, 'dailyReports', 'edit');
-    if (actor.role !== Role.SUPER_ADMIN && (actor.role !== Role.FARM_MANAGER || !['A01','A02','A03','A04'].includes(actor.permissionGroup?.code ?? ''))) {
+    if (actor.role !== Role.SUPER_ADMIN && (actor.role !== Role.FARM_MANAGER || !['A01','A02','A03','A04','A06'].includes(actor.permissionGroup?.code ?? ''))) {
       throw new ForbiddenException('Chỉ Trưởng cơ giới đúng phạm vi được chỉnh sửa nhật ký đã gửi.');
     }
     const reason = dto.reason?.trim() || '';
@@ -1080,7 +1080,7 @@ export class DailyReportsService {
 
   private requireReopenAccess(actor: OperationalActor) {
     requireOperation(actor, 'reportWindows', 'create');
-    if (actor.role !== Role.SUPER_ADMIN && (actor.role !== Role.FARM_MANAGER || !['A01','A02','A03','A04'].includes(actor.permissionGroup?.code ?? ''))) {
+    if (actor.role !== Role.SUPER_ADMIN && (actor.role !== Role.FARM_MANAGER || !['A01','A02','A03','A04','A06'].includes(actor.permissionGroup?.code ?? ''))) {
       throw new ForbiddenException('Chỉ Admin và A01–A04 được cấp quyền mới được mở sổ.');
     }
   }

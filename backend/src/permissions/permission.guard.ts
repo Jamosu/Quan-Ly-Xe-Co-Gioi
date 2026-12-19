@@ -1,3 +1,4 @@
+import { adminComplexes } from './administration';
 import {
   CanActivate,
   ExecutionContext,
@@ -70,6 +71,12 @@ export class FleetPermissionGuard implements CanActivate {
     // This endpoint can append only the current user's visit. It grants no screen or data access.
     if (path === AUDIT_VISIT_PATH && req.method === 'POST') return true;
     const read = ["GET", "HEAD"].includes(req.method);
+    if (group.code === IT_GROUP) {
+      if (req.user.role !== 'FARM_MANAGER') throw new ForbiddenException('Vai trò A06 không hợp lệ.');
+      const codes = await adminComplexes(this.db, req.user);
+      if (req.body?.complexCode && !codes?.includes(req.body.complexCode))
+        throw new ForbiddenException('Ngoài KLH được giao.');
+    }
     const admin = administrationRequest(path, req.method, req.body || {});
     if (admin && (!admin.screens.includes('gpsRuleCatalog') || permits(group.permissions, 'gpsRuleCatalog', 'view'))) {
       if (admin.screens.includes('gpsRuleCatalog') && !permits(group.permissions, 'menuCatalogGps', 'view'))
@@ -147,11 +154,18 @@ export class FleetPermissionGuard implements CanActivate {
           || /^\/allocation-workflow\/(requests\/\d+|\d+\/[a-z_]+)$/.test(path)
           || /^\/fleet-transfers\/\d+$/.test(path))
         || req.method === 'DELETE' && /^\/(vehicles|implements)\/\d+$/.test(path);
-      if (req.user.role !== 'FARM_MANAGER' || !(read ? scopedRead || reference || profileReference : write))
+      const operational = /^\/(daily-reports|fleet-work|fleet-work-plans|fleet-insights|fleet-exceptions|field-inspections|exception-explanations|work-location-proposals|alerts|workshop|maintenance|repairs)(\/|$)/.test(path)
+        || canView('borrowing') && /^\/fleet-borrowings(\/|$)/.test(path)
+        || /^\/gps(\/|$)/.test(path) && (read || req.method === 'POST' && /^\/gps\/overlays\/?$/.test(path))
+        || /^\/operational-locations(\/|$)/.test(path) && canView('menuCatalogUnits')
+        || path.startsWith('/catalogs/unit-drivers/')
+        || path === '/fleet-drive/file' && req.body?.kind === 'excel'
+        || read && canView('catalogs') && (path === '/catalogs' || path.startsWith('/driver-management/unit-directory'));
+      if (!operational && !(read ? scopedRead || reference || profileReference : write))
         throw new ForbiddenException('Thao tác ngoài phạm vi được cấp cho A06.');
       if (read && (reference || profileReference)) return true;
     }
-    const scopedLocation = ['A02', 'A03', 'A04'].includes(group.code) && /^\/operational-locations(?:\/|$)/.test(path);
+    const scopedLocation = ['A02', 'A03', 'A04', IT_GROUP].includes(group.code) && /^\/operational-locations(?:\/|$)/.test(path);
     if (path.startsWith('/catalogs/unit-drivers/') || scopedLocation && (!read || path === '/operational-locations' && req.query.type === 'DEPOT')) {
       const required = requestPermission(path, req.method, req.body, req.query, group.code);
       if (req.user.role !== 'FARM_MANAGER' || !permits(group.permissions, 'menuCatalogUnits', 'view') ||

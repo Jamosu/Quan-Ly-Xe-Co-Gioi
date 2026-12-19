@@ -52,7 +52,7 @@ interface Account {
   isActive: boolean;
   createdAt: string;
   permissionGroupId: number | null;
-  permissionGroup?: { name: string };
+  permissionGroup?: { name: string; code?: string };
   employeeRecord?: AccountEmployee | null;
   driverManagementScopes: {
     complexCode: string;
@@ -331,7 +331,7 @@ export function PermissionGroupsPage() {
           <div className="flex flex-wrap items-center justify-center gap-1">
             <TableRowActions
               onView={() => open(r, true)}
-              onEdit={allowed('edit') ? () => open(r) : undefined}
+              onEdit={allowed('edit') && r.code !== IT_GROUP ? () => open(r) : undefined}
               disabledEdit={busy}
               requireAdminToDelete={false}
               onDelete={allowed('delete') ? () => void remove(r) : undefined}
@@ -416,7 +416,7 @@ export function PermissionGroupsPage() {
       title: "Tác vụ",
       render: (r) => r.role === 'SUPER_ADMIN' ? null : (
         <div className="flex flex-wrap justify-center gap-1">
-        {allowed('individual') && <Button size="sm" variant="outline" disabled={busy || !r.permissionGroupId}
+        {allowed('individual') && r.permissionGroup?.code !== IT_GROUP && <Button size="sm" variant="outline" disabled={busy || !r.permissionGroupId}
           onClick={() => void openPersonal(r)}>Quyền cá nhân</Button>}
         {canAssign && <Button
           size="sm"
@@ -704,7 +704,7 @@ export function PermissionGroupsPage() {
         >
           <form id="permission-group-form" onSubmit={save} className="space-y-3">
             {form.code === IT_GROUP && <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">
-              A06 áp dụng các quyền đã chọn trong một hoặc nhiều Khu liên hợp được cấp cho từng tài khoản.
+              A06 tự động có quyền quản trị trong các Khu liên hợp được giao. Admin toàn hệ thống quản lý cấu hình dùng chung và duyệt yêu cầu chưa xác định Khu liên hợp.
               Admin hệ thống có quyền toàn hệ thống dù cùng hiển thị trong nhóm này.
             </p>}
             <fieldset disabled={busy || edit.readOnly} className="min-w-0 space-y-3">

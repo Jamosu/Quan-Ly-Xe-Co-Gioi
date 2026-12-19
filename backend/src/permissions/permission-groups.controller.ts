@@ -1,3 +1,4 @@
+import { ScopeActor } from './administration';
 import { isFleetAdmin } from './permission-catalog';
 type Editor = { id: number; username: string; application: string; role: string; code?: string };
 import {
@@ -35,12 +36,12 @@ export class PermissionGroupsController {
   @Get("access") @Header('Cache-Control', 'private, no-store') access(@CurrentUser("id") id: number) {
     return this.service.access(id);
   }
-  @Get() @CatalogWrite("delete") list() {
-    return this.service.list();
+  @Get() @CatalogWrite("delete") list(@CurrentUser() actor: ScopeActor) {
+    return this.service.list(actor);
   }
-  @Get("enterprises") @CatalogWrite("delete") enterprises() { return this.service.enterprises(); }
-  @Get("accounts") @CatalogWrite("delete") accounts() {
-    return this.service.accounts();
+  @Get("enterprises") @CatalogWrite("delete") enterprises(@CurrentUser() actor: ScopeActor) { return this.service.enterprises(actor); }
+  @Get("accounts") @CatalogWrite("delete") accounts(@CurrentUser() actor: ScopeActor) {
+    return this.service.accounts(actor);
   }
   @Get('accounts/:id/permissions') @CatalogWrite('delete')
   personal(@Param('id', ParseIntPipe) id: number) {

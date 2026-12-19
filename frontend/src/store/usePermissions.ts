@@ -82,7 +82,7 @@ export function canUseScreen(screen: string, action = "view") {
   if (['dailyReports', 'vehicleDayReports'].includes(screen) && action !== 'view') {
     const group = userId === String(current?.id) ? access?.groupCode : undefined;
     if (group === 'A05' && !['create', 'edit'].includes(action)) return false;
-    if (['create', 'edit'].includes(action) && current?.role !== 'SUPER_ADMIN' && !['A01','A02','A03','A04','A05'].includes(group || '')) return false;
+    if (['create', 'edit'].includes(action) && current?.role !== 'SUPER_ADMIN' && !['A01','A02','A03','A04','A05','A06'].includes(group || '')) return false;
   }
   if (screen === 'workplace') {
     if (action !== 'view' || !current || current.role === 'DRIVER') return false;
@@ -222,5 +222,5 @@ export function useHeaderUnitFilterOnly() {
 export function useGpsManagementAccess(action = 'edit') {
   const role = useAppStore(state => state.currentUser?.role);
   const access = usePermissions(state => state.access);
-  return (role === 'SUPER_ADMIN' || role === 'DISPATCHER' || role === 'FARM_MANAGER' && ['A01', 'A03'].includes(access?.groupCode || '')) && canUseScreen('gps', action);
+  return (role === 'SUPER_ADMIN' || role === 'DISPATCHER' || role === 'FARM_MANAGER' && ['A01', 'A03', IT_GROUP].includes(access?.groupCode || '')) && canUseScreen('gps', action);
 }

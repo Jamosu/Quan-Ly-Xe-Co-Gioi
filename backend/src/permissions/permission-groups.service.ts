@@ -3,6 +3,7 @@ import { effectivePermissions } from './account-permissions';
 import { ADMIN_GPS_MENUS, isFleetAdmin } from './permission-catalog';
 import { AccountPermissionsDto } from './permission-group.dto';
 import { requireActiveComplex } from '../common/utils/active-complex';
+import { accountScope, adminComplexes, ScopeActor } from './administration';
 import { enterpriseCatalogs } from '../common/utils/enterprise-catalog';
 import {
   BadRequestException,
@@ -110,14 +111,18 @@ export class PermissionGroupsService {
       scopedGroupActions: { [TCG_UNIT_GROUP]: TCG_UNIT_ACTIONS, [DRIVER_GROUP]: DRIVER_GROUP_ACTIONS, [IT_GROUP]: IT_GROUP_ACTIONS, [REPAIR_STAFF_GROUP]: REPAIR_STAFF_ACTIONS },
     };
   }
-  async list() {
+  async list(actor?: ScopeActor) {
+    const codes = await adminComplexes(this.db, actor);
     const groups = await this.db.fleetPermissionGroup.findMany({
       orderBy: { id: "desc" },
-      include: { _count: { select: { users: true } } },
+      include: { _count: { select: { users: codes ? { where: accountScope(codes) } : true } } },
     });
-    return groups.map(group => ({ ...group, permissions: withWorkLocationPermissions(group.code, withGpsKmzPermission(group.code, withMechanicalRolePermission(group.code, group.permissions))) }));
+    return groups.map(group => ({ ...group, permissions: group.code === IT_GROUP ? effectivePermissions(group) : withWorkLocationPermissions(group.code, withGpsKmzPermission(group.code, withMechanicalRolePermission(group.code, group.permissions))) }));
   }
-  enterprises() { return enterpriseCatalogs(this.db); }
+  async enterprises(actor?: ScopeActor) {
+    const codes = await adminComplexes(this.db, actor);
+    return (await enterpriseCatalogs(this.db)).filter(row => !codes || codes.includes(row.complexCode));
+  }
   unitRegionScope(unitId: number) {
     return headerViewScope.exit(() => loadUnitRegionScope(this.db, unitId));
   }
@@ -149,9 +154,10 @@ export class PermissionGroupsService {
       return { added: added.length, removed: removed.length };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
-  accounts() {
+  async accounts(actor?: ScopeActor) {
+    const codes = await adminComplexes(this.db, actor);
     return this.db.user.findMany({
-      where: { application: "FLEET", role: {in:[Role.FARM_MANAGER,Role.WORKSHOP_MANAGER,Role.DRIVER]}, AND: [visibleAccount] },
+      where: { application: "FLEET", role: {in:[Role.FARM_MANAGER,Role.WORKSHOP_MANAGER,Role.DRIVER]}, AND: codes ? [visibleAccount, accountScope(codes)] : [visibleAccount] },
       select: {
         id: true,
         code: true,
@@ -190,6 +196,7 @@ export class PermissionGroupsService {
     if (userId === actorId) throw new ForbiddenException('Không thể tự cấp quyền cá nhân.');
     return this.db.$transaction(async tx => {
       const before = await this.personal(userId, tx);
+      if (before.code === IT_GROUP) throw new BadRequestException('Quyền A06 áp dụng theo KLH được giao.');
       if (before.groupId !== dto.groupId || before.revision !== dto.revision)
         throw new ConflictException('Quyền đã thay đổi. Mở lại tài khoản để cập nhật.');
       this.validate(dto.permissions, before.code, undefined, adminEditor);
@@ -230,6 +237,8 @@ export class PermissionGroupsService {
       throw new NotFoundException("Không tìm thấy nhóm quyền.");
     if (dto.code && dto.code !== current.code && [TCG_UNIT_GROUP, DRIVER_GROUP, IT_GROUP, REPAIR_STAFF_GROUP].some(code => dto.code === code || current.code === code))
       throw new BadRequestException('Giữ nguyên mã nhóm có quy tắc phạm vi riêng.');
+    if (current.code === IT_GROUP && dto.permissions)
+      throw new BadRequestException('A06 tự động có quyền quản trị theo KLH. Hãy sửa phạm vi tài khoản.');
     if (dto.permissions) this.validate(dto.permissions, current.code, current.permissions, adminEditor);
     if (
       dto.code &&

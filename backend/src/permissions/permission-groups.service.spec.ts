@@ -24,7 +24,13 @@ describe("Permission group lifecycle", () => {
     db.catalogItem.count.mockImplementation(({ where }) => where.code.in.length);
     db.$transaction.mockImplementation((fn) => fn(db));
   });
-  it.each(['DRIVER', 'A04', 'A05', 'A06', 'REPAIR_STAFF'])('lets Fleet Admin switch any valid action on and off for %s', async code => {
+  it('preserves the scoped A06 policy while allowing an administrator to disable the group', async () => {
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 4, code: 'A06', permissions: {} });
+    await expect(service.update(4, { permissions: { fleet: ['view'] } }, 'admin', true)).rejects.toThrow('A06');
+    await service.update(4, { isActive: false }, 'admin', true);
+    expect(db.fleetPermissionGroup.update).toHaveBeenCalledTimes(1);
+  });
+  it.each(['DRIVER', 'A04', 'A05', 'REPAIR_STAFF'])('lets Fleet Admin switch any valid action on and off for %s', async code => {
     const permissions = { fleet: ['view', 'edit'], workPlans: ['view'], dailyReports: ['view', 'confirm'], menuAdminAudit: ['view', 'export'] };
     db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 4, code, permissions: {} });
     await service.update(4, { permissions }, 'editor', true);
