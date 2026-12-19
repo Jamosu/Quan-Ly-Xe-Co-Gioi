@@ -26,7 +26,7 @@ import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/u
 import { backendApplication } from '../common/utils/backend-application';
 import { headerViewScope } from '../common/utils/header-view-scope';
 import { allocationPermission } from '../vehicles/allocation-access';
-import { FLEET_MAINTENANCE_STANDARDS_ENABLED, delegatedAdministration, permits } from '../permissions/permission-catalog';
+import { FLEET_MAINTENANCE_STANDARDS_ENABLED, delegatedAdministration } from '../permissions/permission-catalog';
 
 type AlertDb = Prisma.TransactionClient | PrismaService;
 
@@ -172,7 +172,7 @@ export class AlertsService {
       ...(!FLEET_MAINTENANCE_STANDARDS_ENABLED && actor.application === 'FLEET' ? ['MaintenanceOccurrence'] : [])] };
     where.AND = [{ OR: [{ alertType: { not: 'WORK_LOCATION_PROPOSED' } }, { alertType: 'WORK_LOCATION_PROPOSED', metadataJson: { path: '$.recipientId', equals: actor.id } }] }];
     // Workspace SSO account requests reach only the people who can approve them.
-    if (!canHandleSsoRequests(actor as Parameters<typeof canHandleSsoRequests>[0], permits)) where.AND.push({ alertType: { not: SSO_ACCESS_REQUEST } });
+    if (!canHandleSsoRequests(actor)) where.AND.push({ alertType: { not: SSO_ACCESS_REQUEST } });
     if (actor.role !== Role.SUPER_ADMIN) where.AND.push({
       OR: [{ alertType: { not: 'FLEET_PLAN_SUBMITTED' } }, {
         alertType: 'FLEET_PLAN_SUBMITTED',

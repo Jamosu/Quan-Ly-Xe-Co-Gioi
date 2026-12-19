@@ -125,19 +125,14 @@ describe('Danh mục nhóm nhân sự và chọn quyền hàng loạt', () => {
     })));
   });
 
-  it('skips locked actions and children whose parent cannot be granted', async () => {
+  it('keeps group definitions read-only despite legacy delegated edit grants', async () => {
     const url = window.location.href;
     window.history.replaceState(null, '', '/phan-quyen/nhom-quyen');
     try {
       renderGroups(true);
-      await editGroup();
-      expect(selectAll('Danh mục')).toBeDisabled();
-      fireEvent.click(selectAll('Workplace'));
-      fireEvent.click(selectAll('Nhóm quyền & Nhân sự nhập liệu'));
-      fireEvent.click(screen.getByRole('button', { name: 'Lưu nhóm quyền' }));
-      await waitFor(() => expect(apiClient.patch).toHaveBeenCalledWith('/permission-groups/7', expect.objectContaining({
-        permissions: { dashboard: ['view'], workplace: ['view'], menuAdminGroups: ['view', 'edit'] },
-      })));
+      await screen.findByRole('table');
+      expect(screen.queryByRole('button', { name: 'Chỉnh sửa' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Tạo nhóm quyền' })).toBeNull();
     } finally {
       window.history.replaceState(null, '', url);
     }
@@ -458,7 +453,7 @@ it('saves and reopens the direct recall under allocation.create without explanat
   expect(group.permissions).not.toHaveProperty('exceptionExplanations');
 });
 
-it.each(['A02','A03'])('saves and reopens regional assignment without admin menus for %s', async code => {
+it.each(['A02','A03'])('does not delegate regional access grants to %s', async code => {
   const keys = ['catalogs', 'menuCatalogUnits'];
   const screens = PERMISSION_SCREENS.filter(item => keys.includes(item.key)).reverse()
     .map(item => ({ ...item, paths: [...item.paths], actions: [...item.actions] }));
@@ -473,13 +468,6 @@ it.each(['A02','A03'])('saves and reopens regional assignment without admin menu
   render(<MemoryRouter><PermissionGroupsPage /></MemoryRouter>);
   const edit = async () => fireEvent.click(within(await screen.findByRole('row', { name: /Nhóm cơ giới/ })).getByRole('button', { name: 'Chỉnh sửa' }));
   await edit();
-  const checkbox = () => screen.getByRole('checkbox', { name: /Cấp phạm vi khu vực/ });
-  expect(checkbox()).not.toBeChecked();
-  fireEvent.click(checkbox());
-  fireEvent.click(screen.getByRole('button', { name: 'Lưu nhóm quyền' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  await edit();
-  expect(checkbox()).toBeChecked();
-  expect(group.permissions.menuCatalogUnits).toContain('assign');
+  expect(screen.queryByRole('checkbox', { name: /Cấp phạm vi khu vực/ })).toBeNull();
   expect(group.permissions).not.toHaveProperty('menuAdminUsers');
 });

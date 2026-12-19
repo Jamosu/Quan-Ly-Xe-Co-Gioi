@@ -1,4 +1,4 @@
-import { GPS_KMZ_UPLOAD, allowsVehicleRequestAction, PermissionMap, PermissionAction, PERMISSION_SCREENS, isGpsKmzUploadGroup, usesFixedUnitScope } from './permission-catalog';
+import { adminOnlyGrant, GPS_KMZ_UPLOAD, allowsVehicleRequestAction, PermissionMap, PermissionAction, PERMISSION_SCREENS, isGpsKmzUploadGroup, usesFixedUnitScope } from './permission-catalog';
 
 const unitRead = new Set([
   'workplace','dashboard','fleet','rental','allocation',
@@ -28,7 +28,6 @@ function allowed(code: string, key: string, action: PermissionAction, previous: 
       return action === 'view';
   }
   if (key === 'gpsKmzUpload') return isGpsKmzUploadGroup(code) && (action === 'view' || action === 'create');
-  if (key === 'menuCatalogUnits' && action === 'assign') return code === 'A02' || code === 'A03';
   if ((code === 'A02' || code === 'A03') && ['mechanicalPersonnelRoles','employeeHrmSync'].includes(key))
     return PERMISSION_SCREENS.some(screen => screen.key === key && (screen.actions as readonly string[]).includes(action));
   if (['mechanicalPersonnelRoles','gpsPollingAdministration'].includes(key))
@@ -53,9 +52,9 @@ function allowed(code: string, key: string, action: PermissionAction, previous: 
 
 // Restrict the union of group and individual grants. Never synthesize grants at login.
 export function limitGroup(code: string, input: PermissionMap, previous: PermissionMap): PermissionMap {
-  if (!/^A0[1-5]$/.test(code)) return input;
+  const standard = /^A0[1-5]$/.test(code);
   return Object.fromEntries(Object.entries(input).map(([key, actions]) =>
-    [key, actions.filter(action => allowed(code, key, action, previous))]));
+    [key, actions.filter(action => !adminOnlyGrant(key, action) && (!standard || allowed(code, key, action, previous)))]));
 }
 
 export function groupPreset(code: string, previous: PermissionMap) {

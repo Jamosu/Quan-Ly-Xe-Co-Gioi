@@ -60,6 +60,12 @@ export const isGpsKmzUploadGroup = (code?: string) => code === IT_GROUP || code 
 export const isFleetAdmin = (actor?: { application?: string; role?: string; code?: string } | null) =>
   actor?.application === 'FLEET' && actor.role === 'SUPER_ADMIN' && !actor.code?.startsWith('QLTH-');
 
+// Account and group grants cannot be delegated, even by a legacy personal override.
+export const adminOnlyGrant = (key: string, action: string) =>
+  key === 'menuAdminGroups' && !['view', 'export'].includes(action)
+  || key === 'menuAdminUsers' && ['create', 'assign'].includes(action)
+  || key === 'menuCatalogUnits' && action === 'assign';
+
 export const isFleetKmzAdmin = isFleetAdmin;
 
 export function canPauseFleetAsset(actor: Parameters<typeof isFleetAdmin>[0], groupCode?: string) {
@@ -131,9 +137,10 @@ export function canAssignFleetGroup(role: string | undefined, currentCode: strin
 export const DRIVER_GROUP_ACTIONS: PermissionMap = { driverDailyReports: ['view', 'confirm'], alerts: ['view'], menuAlertsOpen: ['view'] };
 // A06 inherits scoped operations. Shared system configuration stays with global administrators.
 const scopedAdminLimits: PermissionMap = {
-  menuAdminGroups: ['view', 'export', 'assign', 'individual'],
+  menuAdminGroups: ['view', 'export'],
+  menuAdminUsers: ['view', 'status', 'password'],
   menuAdminAudit: ['view', 'export'],
-  catalogs: ['view'], menuCatalogUnits: ['view', 'assign'],
+  catalogs: ['view'], menuCatalogUnits: ['view'],
   employeeHrmSync: ['view', 'create', 'edit', 'delete', 'export'], [MECHANICAL_PERSONNEL_ROLES]: [],
   gpsPollingAdministration: [], gpsIconAdministration: ['view'], gpsMapAdministration: ['view'],
   kmzAdministration: ['view'], gpsRuleCatalog: ['view'], driverDailyReports: [],
@@ -266,7 +273,7 @@ export const PERMISSION_MENUS: readonly PermissionScreenDefinition[] = [
     actions: ['view', 'create', 'assign', 'status', 'password'], administrative: true },
   { key: 'menuAdminGroups', group: 'Quản trị hệ thống', name: 'Nhóm quyền & Nhân sự nhập liệu', paths: ['^/phan-quyen/nhom-quyen(/|$)'],
     actions: ['view', 'create', 'edit', 'delete', 'export', 'status', 'assign', 'individual'], administrative: true,
-    operationNote: 'Người được ủy quyền chỉ cấp lại các quyền mình có cho tài khoản khác. Xóa nhóm chưa được sử dụng.' },
+    operationNote: 'Chỉ Admin hệ thống được thay đổi nhóm và cấp quyền cho tài khoản.' },
   { key: 'menuAdminAudit', group: 'Quản trị hệ thống', name: 'Nhật ký hệ thống', paths: ['^/phan-quyen/audit(/|$)'],
     actions: ['view', 'export', 'restore'], administrative: true,
     actionLabels: { export: 'Tải nhật ký CSV', restore: 'Kiểm tra và khôi phục thao tác' },
@@ -517,7 +524,7 @@ export function delegatedAdministration(actor: {
   application?: string; role?: string; code?: string; permissionGroupId?: number | null;
   permissionGroup?: { isActive: boolean; permissions: unknown } | null;
 } | undefined, screen: string, action: PermissionAction) {
-  return actor?.application === 'FLEET' && actor.role !== 'DRIVER' && !actor.code?.startsWith('QLTH-')
+  return !adminOnlyGrant(screen, action) && actor?.application === 'FLEET' && actor.role !== 'DRIVER' && !actor.code?.startsWith('QLTH-')
     && !!actor.permissionGroupId && !!actor.permissionGroup?.isActive && permits(actor.permissionGroup.permissions, screen, action);
 }
 

@@ -23,7 +23,7 @@ import {
   UpdatePermissionGroupDto,
   UpdateUnitRegionScopeDto,
 } from "./permission-group.dto";
-import { IT_GROUP, IT_GROUP_ACTIONS, PERMISSION_ACTIONS, PERMISSION_SCREENS, TCG_UNIT_ACTIONS, TCG_UNIT_GROUP, PermissionAction, PermissionMap, usesFixedUnitScope } from "./permission-catalog";
+import { adminOnlyGrant, IT_GROUP, IT_GROUP_ACTIONS, PERMISSION_ACTIONS, PERMISSION_SCREENS, TCG_UNIT_ACTIONS, TCG_UNIT_GROUP, PermissionAction, PermissionMap, usesFixedUnitScope } from "./permission-catalog";
 import { accountEmployee, accountEmployeeFields } from '../common/utils/account-employee';
 import { DRIVER_GROUP, DRIVER_GROUP_ACTIONS, REPAIR_STAFF_GROUP, REPAIR_STAFF_ACTIONS } from './permission-catalog';
 import { assertPlannerUnit, employeeIsDriver } from '../common/utils/unit-personnel';
@@ -61,6 +61,7 @@ export class PermissionGroupsService {
         !screen ||
         !Array.isArray(actions) ||
         new Set(actions).size !== actions.length ||
+        validActions.some(action => adminOnlyGrant(key, action)) ||
         validActions.some(
           (a) => !(screen.actions as readonly string[]).includes(a),
         ) ||
@@ -117,7 +118,13 @@ export class PermissionGroupsService {
       orderBy: { id: "desc" },
       include: { _count: { select: { users: codes ? { where: accountScope(codes) } : true } } },
     });
-    return groups.map(group => ({ ...group, permissions: group.code === IT_GROUP ? effectivePermissions(group) : withWorkLocationPermissions(group.code, withGpsKmzPermission(group.code, withMechanicalRolePermission(group.code, group.permissions))) }));
+    return groups.map(group => {
+      if (group.code === IT_GROUP) return { ...group, permissions: effectivePermissions(group) };
+      const grants = withWorkLocationPermissions(group.code, withGpsKmzPermission(group.code, withMechanicalRolePermission(group.code, group.permissions)));
+      const permissions = Object.fromEntries(Object.entries(grants).map(([key, actions]) =>
+        [key, actions.filter(action => !adminOnlyGrant(key, action))]));
+      return { ...group, permissions };
+    });
   }
   async enterprises(actor?: ScopeActor) {
     const codes = await adminComplexes(this.db, actor);

@@ -14,13 +14,7 @@ export const isWorkspaceOnlyAccount = (account: { code?: string | null }) => !!a
 export const isPendingSsoRequest = (account: { code?: string | null; isActive?: boolean | null }) =>
   !account.isActive && !!account.code?.startsWith(SSO_REQUEST_PREFIX) && !isSsoRejected(account) && !isWorkspaceOnlyAccount(account);
 
-/** Who handles requests: the system administrator, or a delegated administrator of Users who may assign. */
-export function canHandleSsoRequests(actor?: {
-  application?: string | null; role?: string | null; code?: string | null; permissionGroupId?: number | null;
-  permissionGroup?: { isActive?: boolean; permissions?: unknown } | null;
-} | null, permits?: (permissions: any, screen: string, action: any) => boolean) {
-  if (!actor || actor.code?.startsWith('QLTH-')) return false;
-  if (actor.role === 'SUPER_ADMIN') return true;
-  return !!permits && actor.application === 'FLEET' && actor.role !== 'DRIVER' && !!actor.permissionGroupId
-    && !!actor.permissionGroup?.isActive && permits(actor.permissionGroup.permissions, 'menuAdminUsers', 'assign');
+/** Only Fleet administrators receive Workspace account requests. */
+export function canHandleSsoRequests(actor?: { application?: string; role?: string; code?: string } | null) {
+  return actor?.role === 'SUPER_ADMIN' && actor.application === 'FLEET' && !actor.code?.startsWith('QLTH-');
 }

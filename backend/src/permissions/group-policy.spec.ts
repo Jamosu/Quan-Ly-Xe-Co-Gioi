@@ -61,7 +61,7 @@ it.each(['A01','A02','A03','A04','A05'])('limits combined grants for %s', code =
     : ['view','create','edit','delete','export','status','titles','roles','sync']);
   if (['A02','A03'].includes(code)) {
     for (const screen of PERMISSION_SCREENS.filter(s => s.group === 'Danh mục'))
-      expect(result[screen.key]).toEqual(screen.actions);
+      expect(result[screen.key]).toEqual(screen.actions.filter(action => action !== 'assign'));
     expect(effectivePermissions({ code, id: 1, permissions: { menuCatalogUnits: ['view'] } }).menuCatalogUnits).toEqual(['view']);
   }
   expect(result.menuCatalogJobs).toEqual(fixed ? ['view'] : ['view','create','edit','delete']);

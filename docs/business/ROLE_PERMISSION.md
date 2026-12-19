@@ -14,6 +14,10 @@
 - Cấu hình GPS chỉ mở tab Cảnh báo và gọi GET /alerts/rules khi có gpsRuleCatalog.view.
 - Khi chưa cấu hình Tracksolid, lịch sử GPS trả providerUnavailable và các điểm đã lưu trong phạm vi xe, thiết bị và thời gian được phép. Vẫn áp dụng chính sách lưu trữ của từng máy chủ.
 
+## Cấp quyền tài khoản
+
+Chỉ Admin Fleet toàn hệ thống được tạo tài khoản kèm quyền, xử lý yêu cầu Workspace, thay đổi nhóm quyền, cấp quyền cá nhân hoặc thay đổi phạm vi KLH và khu vực. A06 và các nhóm khác vẫn được xem theo phạm vi và quyền hiện có. Quyền cấp lại từng lưu trong nhóm hoặc quyền cá nhân không còn hiệu lực. Phân vai nhân viên trong danh mục không thay đổi nhóm quyền đăng nhập.
+
 ## A06 quản trị theo KLH
 
 - DOCUMENTED BEHAVIOR — Admin toàn hệ thống duyệt yêu cầu Workspace, kể cả yêu cầu chưa xác định KLH. A06 quản trị trong một hoặc nhiều KLH được cấp trực tiếp.

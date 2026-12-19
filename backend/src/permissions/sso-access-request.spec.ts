@@ -1,6 +1,6 @@
 import { PermissionGroupsService } from './permission-groups.service';
 import { canHandleSsoRequests, isPendingSsoRequest } from './sso-access-request';
-import { administrationRequest, permits } from './permission-catalog';
+import { administrationRequest } from './permission-catalog';
 
 describe('Workspace SSO access requests', () => {
   let db: any;
@@ -120,10 +120,10 @@ describe('Workspace SSO access requests', () => {
     expect(administrationRequest('/permission-groups/accounts/73/sso-approve', 'POST')).toEqual({ screens: ['menuAdminGroups', 'menuAdminUsers'], action: 'assign' });
     expect(administrationRequest('/permission-groups/accounts/73/sso-reject', 'POST')).toEqual({ screens: ['menuAdminGroups', 'menuAdminUsers'], action: 'assign' });
     const delegate = { application: 'FLEET', role: 'FARM_MANAGER', permissionGroupId: 6, permissionGroup: { isActive: true, permissions: { menuAdminUsers: ['view', 'assign'] } } };
-    expect(canHandleSsoRequests({ role: 'SUPER_ADMIN', code: 'ADMIN-001' }, permits)).toBe(true);
-    expect(canHandleSsoRequests({ role: 'SUPER_ADMIN', code: 'QLTH-01' }, permits)).toBe(false);
-    expect(canHandleSsoRequests(delegate, permits)).toBe(true);
-    expect(canHandleSsoRequests({ ...delegate, permissionGroup: { isActive: true, permissions: { menuAdminUsers: ['view'] } } }, permits)).toBe(false);
+    expect(canHandleSsoRequests({ application: 'FLEET', role: 'SUPER_ADMIN', code: 'ADMIN-001' })).toBe(true);
+    expect(canHandleSsoRequests({ application: 'FLEET', role: 'SUPER_ADMIN', code: 'QLTH-01' })).toBe(false);
+    expect(canHandleSsoRequests(delegate)).toBe(false);
+    expect(canHandleSsoRequests({ ...delegate, application: 'UNIT_DISPATCH', role: 'SUPER_ADMIN' })).toBe(false);
     expect(isPendingSsoRequest({ code: 'SSO-1', isActive: false })).toBe(true);
   });
 });

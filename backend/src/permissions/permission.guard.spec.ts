@@ -32,7 +32,7 @@ describe("Custom permission groups", () => {
     const user = { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 18,
       permissionGroup: { code: 'A06', isActive: true, permissions } };
     await expect(check(permissions, '/api/permission-groups/accounts', 'POST',
-      { user, body: { complexes: ['KOUN_MOM', 'NAM_LAO'] } }).result).rejects.toThrow('ngoài KLH');
+      { user, body: { complexes: ['KOUN_MOM', 'NAM_LAO'] } }).result).rejects.toThrow('Chỉ Admin');
     await expect(check(permissions, '/api/users/181', 'PATCH',
       { user, body: { password: 'example' } }).result).rejects.toThrow('ngoài KLH');
     expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
@@ -246,23 +246,20 @@ describe("Custom permission groups", () => {
     };
   };
   beforeEach(() => jest.clearAllMocks());
-  it.each(['A02', 'A03'])('limits region assignment to the granted complex for %s', async code => {
-    const route = '/api/permission-groups/units/138/region-scope';
-    const run = (method: string, actions: string[], accountId = 19, path = route) => check({}, path, method, {
-      body: { accountId }, user: { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 1,
-        permissionGroup: { code, isActive: true, permissions: { menuCatalogUnits: actions } } },
-    }).result;
-    const all = ['view','edit','assign'];
-    db.driverManagementUnit.findUnique.mockResolvedValue({ complexCode: 'KM' });
-    db.driverManagementAccessScope.findFirst.mockResolvedValue({ id: 1 });
-    await expect(run('GET', all)).resolves.toBe(true);
-    await expect(run('PATCH', all)).resolves.toBe(true);
-    expect(db.driverManagementUnit.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 138 } }));
-    await expect(run('PATCH', all, 180)).rejects.toThrow(ForbiddenException);
-    await expect(run('PATCH', ['view','edit'])).rejects.toThrow(ForbiddenException);
-    await expect(run('PATCH', all, 19, '/api/permission-groups/1')).rejects.toThrow(ForbiddenException);
-    db.driverManagementAccessScope.findFirst.mockResolvedValue(null);
-    await expect(run('GET', all)).rejects.toThrow(ForbiddenException);
+  it.each(['A01', 'A02', 'A03', 'A04', 'A05', 'A06', 'DRIVER', 'CUSTOM'])('reserves grants for Admin despite stale %s permissions', async code => {
+    const permissions = { menuAdminUsers: ['view','create','assign'], menuAdminGroups: ['view','edit','individual','assign'], menuCatalogUnits: ['view','edit','assign'] };
+    const user = { id: 180, application: 'FLEET', role: code === 'DRIVER' ? 'DRIVER' : 'FARM_MANAGER',
+      permissionGroupId: 1, permissionGroup: { code, isActive: true, permissions } };
+    const grants = effectivePermissions({ id: 1, code, permissions });
+    expect(grants.menuAdminUsers || []).not.toContain('assign');
+    expect(grants.menuAdminGroups || []).not.toContain('individual');
+    expect(grants.menuCatalogUnits || []).not.toContain('assign');
+    for (const [method, path] of [['POST','accounts'], ['PATCH','accounts/19/group'], ['PATCH','accounts/19/permissions'],
+      ['POST','accounts/19/sso-approve'], ['POST','accounts/19/sso-reject'], ['PATCH','units/138/region-scope'], ['PATCH','1']]) {
+      const url = '/api/permission-groups/' + path;
+      await expect(check(permissions, url, method, { user }).result).rejects.toThrow(ForbiddenException);
+      await expect(check({}, url, method, { user: { application: 'FLEET', role: 'SUPER_ADMIN' } }).result).resolves.toBe(true);
+    }
   });
 
   it('excludes daily-work notices for A01 while keeping report and borrowing access', async () => {
@@ -330,7 +327,7 @@ describe("Custom permission groups", () => {
     const view = { menuAdminGroups: ['view'] };
     await expect(check(view, '/api/permission-groups').result).resolves.toBe(true);
     await expect(check(view, '/api/permission-groups/accounts/2/permissions').result).rejects.toThrow(ForbiddenException);
-    await expect(check({ menuAdminGroups: ['view', 'individual'] }, '/api/permission-groups/accounts/2/permissions').result).resolves.toBe(true);
+    await expect(check({ menuAdminGroups: ['view', 'individual'] }, '/api/permission-groups/accounts/2/permissions').result).rejects.toThrow(ForbiddenException);
     await expect(check(view, '/api/permission-groups', 'POST').result).rejects.toThrow(ForbiddenException);
     await expect(check({ menuAdminGroups: ['view', 'create'] }, '/api/permission-groups', 'POST', { body: { permissions: { menuAdminAudit: ['view'] } } }).result).rejects.toThrow(ForbiddenException);
     await expect(check({ menuAdminAudit: ['view'] }, '/api/audit/export').result).rejects.toThrow(ForbiddenException);

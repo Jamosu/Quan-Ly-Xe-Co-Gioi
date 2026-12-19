@@ -21,8 +21,8 @@ describe('AlertsService read receipts', () => {
 
   it('shows Workspace account requests only to the people who can approve them', async () => {
     const hidden = { alertType: { not: 'SSO_ACCESS_REQUEST' } };
-    const admin = await (service as any).scopeWhere({ id: 1, role: Role.SUPER_ADMIN, code: 'ADMIN-001', unit: Unit.TOAN_KLH });
-    const management = await (service as any).scopeWhere({ id: 2, role: Role.SUPER_ADMIN, code: 'QLTH-01', unit: Unit.TOAN_KLH });
+    const admin = await (service as any).scopeWhere({ id: 1, application: 'FLEET', role: Role.SUPER_ADMIN, code: 'ADMIN-001', unit: Unit.TOAN_KLH });
+    const management = await (service as any).scopeWhere({ id: 2, application: 'FLEET', role: Role.SUPER_ADMIN, code: 'QLTH-01', unit: Unit.TOAN_KLH });
     expect(admin.AND).not.toContainEqual(hidden);
     expect(management.AND).toContainEqual(hidden);
   });

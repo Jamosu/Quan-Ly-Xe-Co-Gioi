@@ -7,7 +7,7 @@ import { AccountEmployee, AccountEmployeeSelect, accountEmployeeEnterpriseId } f
 import { SelectText } from '../../components/common/SelectText';
 import { ManagementUnitTree } from '../../components/permissions/ManagementUnitTree';
 import { ComplexScopePicker } from '../../components/permissions/ComplexScopePicker';
-import { canAssignFleetGroup, showsDailyWorkMenu, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, isMechanicalRoleDelegator, isWorkLocationLead, IT_GROUP, REPAIR_STAFF_GROUP, MECHANICAL_PERSONNEL_ROLES, allowsVehicleRequestAction, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
+import { adminOnlyGrant, canAssignFleetGroup, showsDailyWorkMenu, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, isMechanicalRoleDelegator, isWorkLocationLead, IT_GROUP, REPAIR_STAFF_GROUP, MECHANICAL_PERSONNEL_ROLES, allowsVehicleRequestAction, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
 import { useEffect, useState } from "react";
 import { CheckCheck, ChevronDown, Plus, Power, Search, ShieldCheck, Undo2, UserPlus, Users } from "lucide-react";
 import { apiClient } from "../../api/client";
@@ -455,6 +455,7 @@ export function PermissionGroupsPage() {
   const assignedComplex = enterprises.find(row => row.id === assignedEnterprise)?.complexCode;
   const currentAssignedGroupCode = groups.find(group => group.id === assign?.permissionGroupId)?.code;
   const screens = permissionMenu(edit ? access?.screens || [] : []).flatMap(screen => {
+    screen = { ...screen, actions: screen.actions.filter(action => !adminOnlyGrant(screen.key, action)) };
     if (screen.viewAnyOf) return [screen];
     if (edit?.personal) {
       const grants = limitGroup(form.code, { [screen.key]: screen.actions } as FleetGrants, edit.personal.inherited as FleetGrants);
@@ -704,7 +705,7 @@ export function PermissionGroupsPage() {
         >
           <form id="permission-group-form" onSubmit={save} className="space-y-3">
             {form.code === IT_GROUP && <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">
-              A06 tự động có quyền quản trị trong các Khu liên hợp được giao. Admin toàn hệ thống quản lý cấu hình dùng chung và duyệt yêu cầu chưa xác định Khu liên hợp.
+              A06 tự động có quyền quản trị trong các Khu liên hợp được giao. Chỉ Admin toàn hệ thống được cấp quyền, thay đổi phạm vi tài khoản và duyệt yêu cầu Workspace.
               Admin hệ thống có quyền toàn hệ thống dù cùng hiển thị trong nhóm này.
             </p>}
             <fieldset disabled={busy || edit.readOnly} className="min-w-0 space-y-3">

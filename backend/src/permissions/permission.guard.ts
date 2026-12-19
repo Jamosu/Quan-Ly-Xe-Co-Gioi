@@ -77,6 +77,8 @@ export class FleetPermissionGuard implements CanActivate {
       if ([req.body?.complexCode, req.body?.unit].some(code => code && !codes?.includes(code)))
         throw new ForbiddenException('Ngoài KLH được giao.');
     }
+    if (!read && /^\/permission-groups(?:\/|$)/i.test(path))
+      throw new ForbiddenException('Chỉ Admin hệ thống được cấp hoặc thay đổi quyền tài khoản.');
     const admin = administrationRequest(path, req.method, req.body || {});
     if (admin && (!admin.screens.includes('gpsRuleCatalog') || permits(group.permissions, 'gpsRuleCatalog', 'view'))) {
       if (admin.screens.includes('gpsRuleCatalog') && !permits(group.permissions, 'menuCatalogGps', 'view'))
@@ -85,20 +87,6 @@ export class FleetPermissionGuard implements CanActivate {
         throw new ForbiddenException('Chưa được cấp thao tác quản trị này.');
       if (admin.screens.includes('gpsPollingAdministration') && (req.body?.historyFullResolutionDays !== undefined || req.body?.historyReductionPercent !== undefined) && !delegatedAdministration(req.user, 'gpsPollingAdministration', 'retention'))
         throw new ForbiddenException('Chưa được cấp quyền lưu trữ hành trình.');
-      if (admin.screens.includes('menuCatalogUnits') &&
-        !['menuAdminGroups', 'menuAdminUsers'].some(key => delegatedAdministration(req.user, key, 'assign'))) {
-        if (!['A02', 'A03'].includes(group.code)) throw new ForbiddenException('Chưa được cấp quyền quản lý khu vực.');
-        const unitId = Number(path.split('/')[3]);
-        const source = await this.db.driverManagementUnit.findUnique({ where: { id: unitId }, select: { complexCode: true } });
-        if (!source || req.user.role !== 'FARM_MANAGER' || !permits(group.permissions, 'menuCatalogUnits', 'assign')
-          || !permits(group.permissions, 'menuCatalogUnits', read ? 'view' : 'edit')
-          || (!read && Number(req.body?.accountId) === req.user.id)
-          || !await this.db.driverManagementAccessScope.findFirst({ where: {
-            userId: req.user.id, complexCode: source.complexCode, managementUnitId: null, isManagerProjection: false,
-          }, select: { id: true } }))
-          throw new ForbiddenException('Không được cấp phạm vi cho tài khoản này hoặc ngoài KLH phụ trách.');
-        return true;
-      }
       if (admin.screens.includes('employeeHrmSync')) {
         if (!permits(group.permissions, 'menuCatalogEmployees', 'view') ||
           (req.body?.softwareRole !== undefined || req.body?.isFleetDriver !== undefined || req.body?.isTeamLeader !== undefined) &&
