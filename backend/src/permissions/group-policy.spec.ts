@@ -57,14 +57,18 @@ it.each(['A01','A02','A03','A04','A05'])('limits combined grants for %s', code =
   expect(result.menuAdminUsers).toEqual([]);
   expect(result.alerts).toEqual([]);
   const fixed = ['A04','A05'].includes(code);
-  expect(result.employeeHrmSync).toEqual(fixed ? ['view'] : code === 'A01' ? ['view','create','edit','delete']
+  expect(result.employeeHrmSync).toEqual(fixed || code === 'A01' ? ['view']
     : ['view','create','edit','delete','export','status','titles','roles','sync']);
   if (['A02','A03'].includes(code)) {
     for (const screen of PERMISSION_SCREENS.filter(s => s.group === 'Danh mục'))
       expect(result[screen.key]).toEqual(screen.actions.filter(action => action !== 'assign'));
     expect(effectivePermissions({ code, id: 1, permissions: { menuCatalogUnits: ['view'] } }).menuCatalogUnits).toEqual(['view']);
   }
-  expect(result.menuCatalogJobs).toEqual(fixed ? ['view'] : ['view','create','edit','delete']);
+  if (code === 'A01') {
+    for (const screen of PERMISSION_SCREENS.filter(s => s.group === 'Danh mục'))
+      expect(result[screen.key].filter(action => action !== 'view')).toEqual([]);
+  }
+  expect(result.menuCatalogJobs).toEqual(fixed || code === 'A01' ? ['view'] : ['view','create','edit','delete']);
   expect(result.gpsRuleCatalog).toEqual(fixed ? ['view'] : code === 'A01' ? [] : ['view','create','edit','delete']);
   expect(result.gpsMapAdministration).toEqual(['A02','A03'].includes(code) ? ['view','edit'] : ['view']);
   if (fixed) {

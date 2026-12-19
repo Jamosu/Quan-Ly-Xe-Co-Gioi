@@ -7,7 +7,7 @@ import { AccountEmployee, AccountEmployeeSelect, accountEmployeeEnterpriseId } f
 import { SelectText } from '../../components/common/SelectText';
 import { ManagementUnitTree } from '../../components/permissions/ManagementUnitTree';
 import { ComplexScopePicker } from '../../components/permissions/ComplexScopePicker';
-import { adminOnlyGrant, canAssignFleetGroup, showsDailyWorkMenu, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, isMechanicalRoleDelegator, isWorkLocationLead, IT_GROUP, REPAIR_STAFF_GROUP, MECHANICAL_PERSONNEL_ROLES, allowsVehicleRequestAction, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
+import { blockedCatalogAction, adminOnlyGrant, canAssignFleetGroup, showsDailyWorkMenu, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, isMechanicalRoleDelegator, isWorkLocationLead, IT_GROUP, REPAIR_STAFF_GROUP, MECHANICAL_PERSONNEL_ROLES, allowsVehicleRequestAction, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
 import { useEffect, useState } from "react";
 import { CheckCheck, ChevronDown, Plus, Power, Search, ShieldCheck, Undo2, UserPlus, Users } from "lucide-react";
 import { apiClient } from "../../api/client";
@@ -455,7 +455,7 @@ export function PermissionGroupsPage() {
   const assignedComplex = enterprises.find(row => row.id === assignedEnterprise)?.complexCode;
   const currentAssignedGroupCode = groups.find(group => group.id === assign?.permissionGroupId)?.code;
   const screens = permissionMenu(edit ? access?.screens || [] : []).flatMap(screen => {
-    screen = { ...screen, actions: screen.actions.filter(action => !adminOnlyGrant(screen.key, action)) };
+    screen = { ...screen, actions: screen.actions.filter(action => !adminOnlyGrant(screen.key, action) && !blockedCatalogAction(form.code, screen.key, action)) };
     if (screen.viewAnyOf) return [screen];
     if (edit?.personal) {
       const grants = limitGroup(form.code, { [screen.key]: screen.actions } as FleetGrants, edit.personal.inherited as FleetGrants);

@@ -194,7 +194,6 @@ export function UsersManagementPage() {
   const columns: Column<Account>[] = [
     { key: 'username', title: 'Tên đăng nhập', render: row => <span className="text-xs font-mono font-semibold">{row.username}</span> },
     { key: 'fullName', title: 'Họ và tên', render: row => <span className="text-sm font-semibold">{row.employeeRecord?.fullName || row.fullName}</span> },
-    { key: 'email', title: 'Email', render: row => row.employeeRecord?.email || <span className="text-amber-700">Chưa khai báo</span> },
     { key: 'enterprise', title: 'Đơn vị', render: row => row.permissionGroup?.code === IT_GROUP ? scopeLabel(row)
       : <div className="space-y-1"><p>Xí nghiệp: {row.enterprise?.name || 'Chưa gán'}</p><p className="text-xs text-slate-500">Cơ giới / phạm vi xe: {row.role === 'DRIVER' ? `${row.employeeRecord?.team || row.employeeRecord?.enterprise || 'Theo hồ sơ nhân viên'} · Chỉ công việc được giao` : scopeLabel(row)}</p></div> },
     { key: 'group', title: 'Nhóm quyền', render: groupLabel },

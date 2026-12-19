@@ -71,6 +71,9 @@ export class FleetPermissionGuard implements CanActivate {
     // This endpoint can append only the current user's visit. It grants no screen or data access.
     if (path === AUDIT_VISIT_PATH && req.method === 'POST') return true;
     const read = ["GET", "HEAD"].includes(req.method);
+    if (group.code === 'A01' && !read &&
+      /^\/(catalogs|vehicle-types|vehicles\/(manufacturers|models|catalogs)|operational-locations|work-location-proposals|mechanical-personnel|driver-management|alerts\/rules|gps\/(vehicle-icons|map-settings))(?:\/|$)/i.test(path))
+      throw new ForbiddenException('A01 chỉ được xem danh mục.');
     if (group.code === IT_GROUP) {
       if (req.user.role !== 'FARM_MANAGER') throw new ForbiddenException('Vai trò A06 không hợp lệ.');
       const codes = await adminComplexes(this.db, req.user);

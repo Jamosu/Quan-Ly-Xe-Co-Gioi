@@ -9,6 +9,16 @@ const setup=()=>{
  useAppStore.setState({currentUser:{id:1,username:'entry',fullName:'Entry',role:'FARM_MANAGER',permissionGroupId:2}});
  usePermissions.setState({userId:'1',access:{groupId:2,isActive:true,permissions:{fleet:['view','edit']},screens:[{key:'fleet',name:'Fleet',group:'Fleet',paths:['^/doi-xe$'],actions:['view','edit']}],actions:{view:'Xem',edit:'Sửa'}}});
 };
+it('keeps A01 catalog access read-only even with stale grants', () => {
+  setup();
+  usePermissions.setState({ access: { ...usePermissions.getState().access!, groupCode: 'A01',
+    permissions: { catalogs: ['view','create'], menuCatalogJobs: ['view','edit'], employeeHrmSync: ['view','sync'], fleet: ['view','edit'] } } });
+  expect(canUseScreen('menuCatalogJobs')).toBe(true);
+  expect(canUseScreen('menuCatalogJobs', 'edit')).toBe(false);
+  expect(canUseScreen('employeeHrmSync', 'sync')).toBe(false);
+  expect(canUseScreen('catalogs', 'create')).toBe(false);
+  expect(canUseScreen('fleet', 'edit')).toBe(true);
+});
 it('gives ungrouped Admin all menus and actions, independently of A01-A06',()=>{
   useAppStore.setState({currentUser:{id:1,username:'admin',code:'USR-001',fullName:'Admin',role:'SUPER_ADMIN',permissionGroupId:null}});
   usePermissions.setState({userId:'1',access:{groupId:null,isActive:true,permissions:null,screens:[],actions:{}}});

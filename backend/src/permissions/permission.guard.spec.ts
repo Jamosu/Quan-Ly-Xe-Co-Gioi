@@ -262,6 +262,16 @@ describe("Custom permission groups", () => {
     }
   });
 
+  it('rejects catalog mutations even with legacy A01 grants', async () => {
+    const permissions = { catalogs: ['view','create','edit','delete'], menuCatalogJobs: ['view','create','edit'],
+      menuCatalogEmployees: ['view'], employeeHrmSync: ['view','edit','create'] };
+    const user = { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 1,
+      permissionGroup: { code: 'A01', isActive: true, permissions } };
+    await expect(check(permissions, '/api/catalogs/work', 'GET', { user }).result).resolves.toBe(true);
+    for (const [method, path] of [['POST','catalogs'], ['PUT','catalogs/employees/1'], ['DELETE','vehicle-types/1'], ['PATCH','driver-management/units/1']])
+      await expect(check(permissions, '/api/' + path, method, { user }).result).rejects.toThrow('chỉ được xem danh mục');
+  });
+
   it('excludes daily-work notices for A01 while keeping report and borrowing access', async () => {
     const permissions = { dailyReports: ['view','confirm'], diaryCompliance: ['view'], exceptionExplanations: ['view','edit'], borrowing: ['view'] };
     const access = (code: string, path: string, method = 'GET') => check(permissions, '/api' + path, method, {

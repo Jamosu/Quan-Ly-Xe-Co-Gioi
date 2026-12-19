@@ -448,6 +448,10 @@ export const PERMISSION_SCREENS: readonly PermissionScreenDefinition[] = [
   ...PERMISSION_MENUS,
 ] as const;
 
+const catalogKeys = new Set(PERMISSION_SCREENS.filter(screen => screen.group === 'Danh mục').map(screen => screen.key));
+export const blockedCatalogAction = (code: string | undefined, key: string, action: string) =>
+  code === 'A01' && action !== 'view' && catalogKeys.has(key);
+
 export const IT_GROUP_ACTIONS: PermissionMap = Object.fromEntries(
   PERMISSION_SCREENS.filter(({ key }) => !ADMIN_GPS_MENUS.has(key)).map(({ key, actions }) =>
     [key, scopedAdminLimits[key] ?? (key.startsWith('menuCatalog') ? ['view'] : [...actions])]),

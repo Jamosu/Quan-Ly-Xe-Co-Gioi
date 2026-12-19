@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { apiClient } from "../api/client";
 import { useAppStore } from "./useAppStore";
 import { operationalReportCodes } from "../../../backend/src/fleet-operations/operational-report-codes";
-import { adminOnlyGrant, canPauseFleetAsset, isFleetAdmin, isFleetKmzAdmin, receivesDailyWorkNotices } from "../../../backend/src/permissions/permission-catalog";
+import { blockedCatalogAction, adminOnlyGrant, canPauseFleetAsset, isFleetAdmin, isFleetKmzAdmin, receivesDailyWorkNotices } from "../../../backend/src/permissions/permission-catalog";
 import { IT_GROUP, IT_GROUP_ACTIONS, GPS_KMZ_UPLOAD, ADMIN_GPS_MENUS, isGpsKmzUploadGroup, isMechanicalRoleDelegator, MECHANICAL_PERSONNEL_ROLES, REPAIR_STAFF_GROUP, REPAIR_STAFF_ACTIONS, REPAIR_TRACKING_PATH, PermissionAction, allowsVehicleRequestAction, usesFixedUnitScope } from "../../../backend/src/permissions/permission-catalog";
 
 export const MECHANICAL_PERSONNEL_PATH = '/danh-muc/co-cau-don-vi?tab=managers';
@@ -72,7 +72,7 @@ export const usePermissions = create<PermissionState>((set) => ({
 export function canUseScreen(screen: string, action = "view") {
   const current = useAppStore.getState().currentUser;
   if (isFleetAdmin(current)) return screen !== 'workplace' || action === 'view';
-  if (adminOnlyGrant(screen, action) || ADMIN_GPS_MENUS.has(screen)) return false;
+  if (blockedCatalogAction(usePermissions.getState().access?.groupCode, screen, action) || adminOnlyGrant(screen, action) || ADMIN_GPS_MENUS.has(screen)) return false;
   if (current?.code?.startsWith('QLTH-') && (screen.startsWith('menuAdmin') || screen === 'employeeHrmSync')) return false;
   if (current?.application === 'FLEET' && !current.permissionGroupId && !usePermissions.getState().access?.groupId) return false;
   if (["exceptionExplanations", "diaryCompliance"].includes(screen) && current?.role !== "SUPER_ADMIN" && !current?.permissionGroupId) return false;

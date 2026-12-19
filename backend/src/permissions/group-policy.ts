@@ -1,4 +1,4 @@
-import { adminOnlyGrant, GPS_KMZ_UPLOAD, allowsVehicleRequestAction, PermissionMap, PermissionAction, PERMISSION_SCREENS, isGpsKmzUploadGroup, usesFixedUnitScope } from './permission-catalog';
+import { blockedCatalogAction, adminOnlyGrant, GPS_KMZ_UPLOAD, allowsVehicleRequestAction, PermissionMap, PermissionAction, PERMISSION_SCREENS, isGpsKmzUploadGroup, usesFixedUnitScope } from './permission-catalog';
 
 const unitRead = new Set([
   'workplace','dashboard','fleet','rental','allocation',
@@ -54,7 +54,7 @@ function allowed(code: string, key: string, action: PermissionAction, previous: 
 export function limitGroup(code: string, input: PermissionMap, previous: PermissionMap): PermissionMap {
   const standard = /^A0[1-5]$/.test(code);
   return Object.fromEntries(Object.entries(input).map(([key, actions]) =>
-    [key, actions.filter(action => !adminOnlyGrant(key, action) && (!standard || allowed(code, key, action, previous)))]));
+    [key, actions.filter(action => !adminOnlyGrant(key, action) && !blockedCatalogAction(code, key, action) && (!standard || allowed(code, key, action, previous)))]));
 }
 
 export function groupPreset(code: string, previous: PermissionMap) {

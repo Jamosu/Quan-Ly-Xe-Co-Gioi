@@ -125,6 +125,7 @@ describe('Account creation permissions and real data', () => {
     setupAccounts();
     render(<MemoryRouter><UsersManagementPage /></MemoryRouter>);
     const name = await screen.findByText('a03.test');
+    expect(screen.queryByRole('columnheader', { name: /^Email$/i })).toBeNull();
     fireEvent.click(name);
     expect(screen.queryByRole('dialog')).toBeNull();
     fireEvent.click(within(name.closest('tr')!).getByTitle('Xem tài khoản'));
