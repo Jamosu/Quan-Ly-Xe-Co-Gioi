@@ -35,7 +35,7 @@ interface Account {
   employeeCode?: string;
   driverManagementScopes?: { complexCode?: string; managementUnitId?: number | null; managementUnit?: { name: string } | null }[];
 }
-const empty = { username: '', fullName: '', password: 'Thaco@123', unit: '', employeeRecordId: null as number | null, role: 'FARM_MANAGER' as 'DRIVER' | 'FARM_MANAGER', groupId: 0, enterpriseId: undefined as string | undefined, managementUnitIds: [] as number[], ssoOnly: false };
+const empty = { username: '', fullName: '', password: 'Thaco@123', unit: '', employeeRecordId: null as number | null, role: 'FARM_MANAGER' as 'DRIVER' | 'FARM_MANAGER', groupId: 0, enterpriseId: undefined as string | undefined, managementUnitIds: [] as number[], workspaceEmail: false };
 export function UsersManagementPage() {
   const current = useAppStore(state => state.currentUser);
   const admin = isCatalogAdmin(current);
@@ -183,14 +183,14 @@ export function UsersManagementPage() {
     if (driverCreate ? !form.employeeRecordId || !selectedEmployee : !form.username.trim() || !form.fullName.trim()) {
       setModalError(driverCreate ? 'Chọn hồ sơ tài xế.' : 'Nhập tên đăng nhập và họ tên.'); return;
     }
-    if (!driverCreate && form.ssoOnly && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.username.trim())) {
+    if (!driverCreate && form.workspaceEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.username.trim())) {
       setModalError('Tài khoản đăng nhập qua SSO cần tên đăng nhập là email Workspace.'); return;
     }
     setSaving(true); setModalError('');
     try {
       if (!form.groupId) { setModalError('Chọn Nhóm quyền cho tài khoản.'); return; }
       if (itCreate && !createComplexes.length) { setModalError('Chọn ít nhất một KLH được cấp.'); return; }
-      await apiClient.post('/permission-groups/accounts', { username: driverCreate ? selectedEmployee!.empCode.trim() : form.username.trim(), fullName: form.fullName.trim(), ...(form.ssoOnly && form.role !== 'DRIVER' ? { ssoOnly: true } : { password: form.password }), employeeRecordId: driverCreate || fixedCreate ? form.employeeRecordId : undefined, ...(fixedCreate && { expectedSoftwareRole: selectedEmployee?.softwareRole }), role: repairCreate ? 'WORKSHOP_MANAGER' : form.role, groupId: form.groupId, enterpriseId: createEnterpriseId || undefined, complexes: itCreate ? createComplexes : [form.unit], managementUnitIds: itCreate || fixedCreate || repairCreate || form.role === 'DRIVER' ? [] : form.managementUnitIds });
+      await apiClient.post('/permission-groups/accounts', { username: driverCreate ? selectedEmployee!.empCode.trim() : form.username.trim(), fullName: form.fullName.trim(), password: form.password, employeeRecordId: driverCreate || fixedCreate ? form.employeeRecordId : undefined, ...(fixedCreate && { expectedSoftwareRole: selectedEmployee?.softwareRole }), role: repairCreate ? 'WORKSHOP_MANAGER' : form.role, groupId: form.groupId, enterpriseId: createEnterpriseId || undefined, complexes: itCreate ? createComplexes : [form.unit], managementUnitIds: itCreate || fixedCreate || repairCreate || form.role === 'DRIVER' ? [] : form.managementUnitIds });
       setCreate(false); setForm(empty); setCreateComplexes([]); await load();
     } catch (err: any) { setModalError(String(err?.response?.data?.message || 'Không tạo được tài khoản.')); }
     finally { setSaving(false); }
@@ -345,21 +345,21 @@ export function UsersManagementPage() {
           {form.role === 'DRIVER' || fixedCreate ? <>
             <AccountEmployeeSelect groupCode={createGroupCode} value={form.employeeRecordId} onChange={employee => {
               setSelectedEmployee(employee);
-              setForm({ ...form, employeeRecordId: employee?.id ?? null, username: (fixedCreate && form.ssoOnly ? employee?.email : employee?.empCode) || '', fullName: employee?.fullName || '', unit: employee?.complex || '',
+              setForm({ ...form, employeeRecordId: employee?.id ?? null, username: (fixedCreate && form.workspaceEmail ? employee?.email : employee?.empCode) || '', fullName: employee?.fullName || '', unit: employee?.complex || '',
                 enterpriseId: undefined, managementUnitIds: [] });
             }} />
             <label className="block text-sm font-semibold">Tên đăng nhập<input readOnly aria-label="Tên đăng nhập" className={createInput} value={form.username} /></label>
           </> : <>
-            <label className="block text-sm font-semibold">{form.ssoOnly ? 'Email Workspace *' : 'Tên đăng nhập hoặc email *'}<input required aria-label="Tên đăng nhập" autoComplete="off" maxLength={191} type={form.ssoOnly ? 'email' : 'text'} placeholder={form.ssoOnly ? 'vd: nguyen.van.a@thaco.com.vn' : 'vd: nguyen.van.a hoặc email'} className={createInput} value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} /></label>
+            <label className="block text-sm font-semibold">{form.workspaceEmail ? 'Email Workspace *' : 'Tên đăng nhập hoặc email *'}<input required aria-label="Tên đăng nhập" autoComplete="off" maxLength={191} type={form.workspaceEmail ? 'email' : 'text'} placeholder={form.workspaceEmail ? 'vd: nguyen.van.a@thaco.com.vn' : 'vd: nguyen.van.a hoặc email'} className={createInput} value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} /></label>
             <label className="block text-sm font-semibold">Họ và tên *<input required aria-label="Họ và tên" placeholder="Nhập họ và tên" maxLength={191} className={createInput} value={form.fullName} onChange={e => setForm({ ...form, fullName: e.target.value })} /></label>
           </>}
           {form.role !== 'DRIVER' && <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2.5">
-            <input type="checkbox" className="h-4 w-4 shrink-0 accent-emerald-700" aria-label="Chỉ đăng nhập qua SSO Workspace" checked={form.ssoOnly} onChange={e => setForm({ ...form, ssoOnly: e.target.checked, ...(fixedCreate && { username: (e.target.checked ? selectedEmployee?.email : selectedEmployee?.empCode) || '' }) })} />
-            <span className="text-sm font-semibold">Chỉ đăng nhập qua SSO Workspace
-              <span className="block text-xs font-normal text-slate-600">Dùng email Workspace, không cần mật khẩu.</span>
+            <input type="checkbox" className="h-4 w-4 shrink-0 accent-emerald-700" aria-label="Dùng email Workspace" checked={form.workspaceEmail} onChange={e => setForm({ ...form, workspaceEmail: e.target.checked, password: "", ...(fixedCreate && { username: (e.target.checked ? selectedEmployee?.email : selectedEmployee?.empCode) || '' }) })} />
+            <span className="text-sm font-semibold">Dùng email Workspace
+              <span className="block text-xs font-normal text-slate-600">Đăng nhập qua Workspace hoặc dùng email và mật khẩu Fleet.</span>
             </span>
           </label>}
-          {!(form.ssoOnly && form.role !== 'DRIVER') && <label className="block text-sm font-semibold">Mật khẩu khởi tạo *<input required minLength={6} type="password" autoComplete="new-password" aria-label="Mật khẩu khởi tạo" className={createInput} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label>}
+          <label className="block text-sm font-semibold">Mật khẩu khởi tạo *<input required minLength={6} maxLength={128} type="password" autoComplete="new-password" aria-label="Mật khẩu khởi tạo" className={createInput} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label>
         </section>
         <section className="min-w-0 space-y-3 border-t border-slate-200 pt-4 md:border-l md:border-t-0 md:pl-5 md:pt-0">
           <h4 className="flex items-center gap-2 text-base font-bold text-emerald-900"><Building2 size={19} />Đơn vị và phạm vi dữ liệu</h4>

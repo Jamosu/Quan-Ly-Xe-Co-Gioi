@@ -78,13 +78,14 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
       : !groupId ? 'Chọn nhóm quyền.'
         : !fixedUnits && scopeLevel === 'UNIT' && !unitIds.length ? 'Chọn khu vực / đơn vị được cấp.' : '';
 
-  const approve = async (event: React.FormEvent) => {
+  const approve = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault(); if (!approving || missing) return;
     setSaving(true); setError('');
     try {
       await apiClient.post(`/permission-groups/accounts/${approving.id}/sso-approve`, {
         ...(fixedUnits && linked ? { employeeRecordId: linked.id } : employee ? {} : { complexCode, fullName: fullName.trim() }),
         ...(groupCode === IT_GROUP && additional.length ? { complexes: [complex, ...additional] } : {}),
+        password: new FormData(event.currentTarget).get('password'),
         groupId, scopeLevel, managementUnitIds: scopeLevel === 'UNIT' ? unitIds : [],
       });
       setApproving(null); await onDone();
@@ -168,6 +169,10 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
       {!fixedUnits && scopeLevel === 'UNIT' && complex && <ManagementUnitTree ariaLabel="Khu vực duyệt" units={complexUnits} value={unitIds} onChange={setUnitIds}
         multiple={groupCode !== 'A05'} selectableIds={groupCode === 'A05' ? complexUnits.filter(unit => !isRegionalManagementUnit(unit)).map(unit => unit.id) : undefined} />}
       <p className="text-xs text-slate-500">{groupCode === IT_GROUP ? 'A06 áp dụng các quyền của nhóm trong KLH chính và các KLH được chọn thêm.' : fixedUnits ? 'Phân công xí nghiệp tại Cơ cấu đơn vị sau khi duyệt.' : 'Quyền thao tác theo Nhóm quyền, dữ liệu theo khu vực được cấp.'} Tài xế và nhân sự sửa chữa được tạo tại Tạo tài khoản.</p>
+      <label className="block text-sm">Mật khẩu Fleet khởi tạo *
+        <input name="password" aria-label="Mật khẩu Fleet khởi tạo" type="password" autoComplete="new-password" required minLength={6} maxLength={128} className={input} />
+        <span className="text-xs text-slate-500">Dùng cùng email để đăng nhập trực tiếp vào Fleet. Đăng nhập qua Workspace vẫn được giữ.</span>
+      </label>
       {(error || missing) && <p role="alert" className={`text-sm ${error ? 'text-red-700' : 'text-slate-500'}`}>{error || missing}</p>}
       <Button type="submit" disabled={saving || !!missing}>{saving ? 'Đang duyệt...' : 'Duyệt và kích hoạt'}</Button>
     </form></Modal>}

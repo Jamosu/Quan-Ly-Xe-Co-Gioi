@@ -14,7 +14,6 @@ import {
 } from "@nestjs/common";
 import { Prisma, Role, Unit, VehicleStatus } from "@prisma/client";
 import * as bcrypt from "bcrypt";
-import { randomBytes } from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   ApproveSsoRequestDto, AssignPermissionGroupDto,
@@ -442,6 +441,7 @@ export class PermissionGroupsService {
       throw new BadRequestException('Chọn hồ sơ nhân sự. Phân công xí nghiệp tại Cơ cấu đơn vị.');
     if (account.employeeRecordId && dto.employeeRecordId && dto.employeeRecordId !== account.employeeRecordId)
       throw new BadRequestException('Yêu cầu đã liên kết với một nhân viên khác.');
+    const passwordHash = await bcrypt.hash(dto.password, 10);
     // The employee record is optional: without one the account is identified by its Workspace email.
     const employee = await this.db.$transaction(async tx => {
       for (const code of dto.complexes ?? []) await requireActiveComplex(tx, code);
@@ -469,7 +469,7 @@ export class PermissionGroupsService {
     return this.db.$transaction(async tx => {
       const result = await tx.user.update({
         where: { id }, data: {
-          isActive: true,
+          isActive: true, passwordHash,
           code: employee ? `INPUT-${Date.now()}-${employee.empCode}` : `${SSO_WORKSPACE_PREFIX}${id}-${Date.now()}`,
           notes: employee ? 'Tài khoản SSO Workspace đã được Admin duyệt.' : 'Tài khoản SSO Workspace đã được Admin duyệt, không liên kết hồ sơ nhân viên.',
         },
@@ -543,9 +543,7 @@ export class PermissionGroupsService {
       if (group.code === 'A05' && units.some(unit => unit.complexCode !== enterprise.complexCode)) throw new BadRequestException('Phạm vi xe phải cùng KLH với Xí nghiệp của tài khoản.');
     }
     if (role === Role.DRIVER && !dto.employeeRecordId) throw new BadRequestException('Chọn hồ sơ tài xế cho tài khoản tài xế.');
-    if (dto.ssoOnly && role === Role.DRIVER) throw new BadRequestException('Tài khoản tài xế cần mật khẩu để đăng nhập app di động; bỏ chọn Chỉ đăng nhập SSO.');
-    // SSO-only accounts get an unusable random password; an Admin can set a real one later.
-    const passwordHash = await bcrypt.hash(dto.ssoOnly ? randomBytes(32).toString('base64url') : dto.password!, 10);
+    const passwordHash = await bcrypt.hash(dto.password, 10);
     return this.db.$transaction(async (tx) => {
       const employee = fixed ? await this.syncAccountEmployee(tx, dto.employeeRecordId!, group.code, grantedById, dto.expectedSoftwareRole)
         : dto.employeeRecordId ? await accountEmployee(tx, dto.employeeRecordId, role === Role.DRIVER) : null;

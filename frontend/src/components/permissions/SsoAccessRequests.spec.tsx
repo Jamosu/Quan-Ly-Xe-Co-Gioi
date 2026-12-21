@@ -59,8 +59,9 @@ it('approves without an employee record: the Admin picks the KLH and may correct
   expect(dialog.getByRole('button', { name: 'Duyệt và kích hoạt' })).toBeDisabled();
   chooseSelect(dialog.getByRole('combobox', { name: 'Khu liên hợp tài khoản' }), 'KOUN_MOM');
   fireEvent.change(dialog.getByLabelText('Họ và tên tài khoản'), { target: { value: 'Nguyễn Văn A' } });
+  fireEvent.change(dialog.getByLabelText('Mật khẩu Fleet khởi tạo'), { target: { value: 'Example-Password-42' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Duyệt và kích hoạt' }));
-  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', { complexCode: 'KOUN_MOM', fullName: 'Nguyễn Văn A', groupId: 15, scopeLevel: 'COMPLEX', managementUnitIds: [] }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', { password: 'Example-Password-42', complexCode: 'KOUN_MOM', fullName: 'Nguyễn Văn A', groupId: 15, scopeLevel: 'COMPLEX', managementUnitIds: [] }));
 });
 
 it('selects A06 and replaces any prior unit selection with complex scope', async () => {
@@ -75,8 +76,11 @@ it('selects A06 and replaces any prior unit selection with complex scope', async
   chooseSelect(dialog.getByRole('combobox', { name: 'Khu liên hợp tài khoản' }), 'KOUN_MOM');
   fireEvent.click(dialog.getByRole('checkbox', { name: 'KLH B' }));
   fireEvent.click(submit);
+  expect(apiClient.post).not.toHaveBeenCalled();
+  fireEvent.change(dialog.getByLabelText('Mật khẩu Fleet khởi tạo'), { target: { value: 'Example-Password-42' } });
+  fireEvent.click(submit);
   await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', expect.objectContaining({
-    groupId: 18, complexCode: 'KOUN_MOM', complexes: ['KOUN_MOM','KLH_B'], scopeLevel: 'COMPLEX', managementUnitIds: [],
+    password: 'Example-Password-42', groupId: 18, complexCode: 'KOUN_MOM', complexes: ['KOUN_MOM','KLH_B'], scopeLevel: 'COMPLEX', managementUnitIds: [],
   })));
 });
 
@@ -85,8 +89,9 @@ it('opens the request named by the notification link and keeps an existing emplo
   const dialog = within(await screen.findByRole('dialog'));
   expect(dialog.getByText(/NV030 · Nhân viên B/)).toBeInTheDocument();
   chooseSelect(dialog.getByRole('combobox', { name: 'Nhóm quyền duyệt' }), '15');
+  fireEvent.change(dialog.getByLabelText('Mật khẩu Fleet khởi tạo'), { target: { value: 'Example-Password-42' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Duyệt và kích hoạt' }));
-  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', { groupId: 15, scopeLevel: 'COMPLEX', managementUnitIds: [] }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', { password: 'Example-Password-42', groupId: 15, scopeLevel: 'COMPLEX', managementUnitIds: [] }));
 });
 
 it('rejects a request with a reason', async () => {

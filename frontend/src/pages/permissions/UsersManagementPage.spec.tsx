@@ -266,7 +266,7 @@ describe('Account creation permissions and real data', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lưu tài khoản' }));
     await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts', expect.objectContaining({ username: 'NV-284', employeeRecordId: 284, expectedSoftwareRole: 'A05', role: 'FARM_MANAGER', groupId: 17, enterpriseId: undefined, managementUnitIds: [], complexes: ['KOUN_MOM'] })));
   });
-  it('creates a Workspace SSO account from the email the Admin types, without a password or employee record', async () => {
+  it('creates a Workspace SSO account from the email the Admin types, with a Fleet password and no employee record', async () => {
     vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups' ? [{ id: 15, code: 'A03', name: 'Chuyên viên', isActive: true }]
       : url === '/catalogs' ? complexCatalog : [] } }));
     vi.mocked(apiClient.post).mockResolvedValue({ data: { data: { id: 999 } } });
@@ -275,8 +275,9 @@ describe('Account creation permissions and real data', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }));
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Nhóm quyền tạo tài khoản' })).toBeInTheDocument());
     chooseSelect(screen.getByRole('combobox', { name: 'Nhóm quyền tạo tài khoản' }), '15');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Chỉ đăng nhập qua SSO Workspace' }));
-    expect(screen.queryByLabelText('Mật khẩu khởi tạo')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Dùng email Workspace' }));
+    expect(screen.getByLabelText('Mật khẩu khởi tạo')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('Mật khẩu khởi tạo'), { target: { value: 'Example-Password-42' } });
     expect(screen.getByText('Email Workspace *')).toBeInTheDocument();
     typeAccount('khong-phai-email', 'Chuyên viên SSO');
     await chooseComplex();
@@ -285,8 +286,8 @@ describe('Account creation permissions and real data', () => {
     expect(apiClient.post).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('Tên đăng nhập'), { target: { value: ' cv.sso@thagrico.vn ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu tài khoản' }));
-    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts', expect.objectContaining({ username: 'cv.sso@thagrico.vn', fullName: 'Chuyên viên SSO', groupId: 15, ssoOnly: true, complexes: ['KOUN_MOM'] })));
-    expect(vi.mocked(apiClient.post).mock.calls[0][1]).not.toHaveProperty('password');
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts', expect.objectContaining({ username: 'cv.sso@thagrico.vn', fullName: 'Chuyên viên SSO', groupId: 15, password: 'Example-Password-42', complexes: ['KOUN_MOM'] })));
+    expect(vi.mocked(apiClient.post).mock.calls[0][1]).not.toHaveProperty('ssoOnly');
     expect((vi.mocked(apiClient.post).mock.calls[0][1] as Record<string, unknown>).employeeRecordId).toBeUndefined();
   });
   it('selects drivers from the same permission-group field and submits personal driver access', async () => {
