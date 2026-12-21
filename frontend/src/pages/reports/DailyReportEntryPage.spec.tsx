@@ -16,7 +16,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { canUseScreen, usePermissions } from '../../store/usePermissions';
 import { DAILY_REPORT_FIELDS } from '../../utils/dailyReportFields';
 
-vi.mock('../../api/dailyReportsApi', () => ({ dailyReportsApi: { assignments: vi.fn(), assignmentInputs: vi.fn(), context: vi.fn(), duplicates: vi.fn(), list: vi.fn(), diaryList: vi.fn(), get: vi.fn(), exportRows: vi.fn(), save: vi.fn(), saveBatch: vi.fn(), scheduledBatch: vi.fn(), saveScheduledBatch: vi.fn(), previewReopen: vi.fn(), previewFilteredReopen: vi.fn(), reopenBatch: vi.fn(), transition: vi.fn(), history: vi.fn() } }));
+vi.mock('../../api/dailyReportsApi', () => ({ dailyReportsApi: { assignments: vi.fn(), assignmentInputs: vi.fn(), context: vi.fn(), duplicates: vi.fn(), list: vi.fn(), diaryList: vi.fn(), get: vi.fn(), correct: vi.fn(), exportRows: vi.fn(), save: vi.fn(), saveBatch: vi.fn(), scheduledBatch: vi.fn(), saveScheduledBatch: vi.fn(), previewReopen: vi.fn(), previewFilteredReopen: vi.fn(), reopenBatch: vi.fn(), transition: vi.fn(), history: vi.fn() } }));
 vi.mock('../../api/fleetOperationsApi', () => ({ fleetOperationsApi: { meters: vi.fn().mockResolvedValue([]), dayContext: vi.fn().mockResolvedValue({ units: [], assets: [], reports: [], windows: [] }), windows: vi.fn().mockResolvedValue([]), transitionDay: vi.fn() } }));
 vi.mock('../../store/usePermissions', async importOriginal => ({ ...await importOriginal<Record<string, unknown>>(), canUseScreen: vi.fn(() => true) }));
 const refs = { operatorEmployees: [{ id: 6, empCode: 'TX-6', fullName: 'Người vận hành' }], teamLeaders: [{id:5, empCode:'TX-5',fullName:'Nhân viên đội trưởng'}], units: [{ id: 10, name: 'XN Chuối LP1', code: 'LP1', complexCode: 'KOUN_MOM', teamLeaderName: 'Trưởng cơ giới không được lấy' }], jobs: [{ id: 'job-1', code: 'CV-01', name: 'Cày đất', metadataJson: { targetUnit: 'ha' } }], assets: [{ id: 31, type: 'VEHICLE', code: 'MCA-01', name: 'Máy cày', fuelQuotaRate: 0, fuelQuotaUnit: 'L_PER_HOUR' }] };
@@ -410,6 +410,72 @@ async function fillRow() {
   fireEvent.change(screen.getByLabelText('Chỉ số đồng hồ giờ/km bắt đầu dòng 1'), { target: { value: '100' } });
   fireEvent.change(screen.getByLabelText('Chỉ số đồng hồ giờ/km kết thúc dòng 1'), { target: { value: '104' } });
 }
+it('suggests the selected unit’s lots and parcels alongside existing diary locations and saves the farm label', async () => {
+  const units = [{ ...refs.units[0], code: 'DP1', name: 'XN Chuối DP1' }];
+  const plot = { id: 'plot', code: 'BE01.00.04.P029', name: 'Lô 29, XNDP1', label: 'Lô 29', farmName: 'Nông trường DP1.4' };
+  const parcel = { ...plot, id: 'parcel', code: plot.code + '.01', label: 'Lô 29 Thửa 01', name: 'Thửa 01, Lô 29, XNDP1' };
+  vi.mocked(dailyReportsApi.context).mockImplementation(async (_, unitId, _signal, includeChoices) => ({
+    ...refs, units, assets: [{ ...refs.assets[0], type: 'VEHICLE' }], workLocations: [{ name: 'Lô 21 DP1', address: 'Ratanakiri' }],
+    workLocationChoices: unitId === 10 && includeChoices ? [plot, parcel] : undefined,
+  }));
+  await openCreate();
+  await fillRow();
+  const location = screen.getByLabelText('Khu vực - Vị trí làm việc dòng 1');
+  fireEvent.change(location, { target: { value: ' ' } });
+  expect(screen.getByText('Lô 21 DP1')).toBeVisible();
+  expect(screen.getByText('Lô 29 DP1.4')).toBeVisible();
+  fireEvent.change(location, { target: { value: 'lo 29 thua' } });
+  expect(screen.getByText('Nông trường DP1.4 · BE01.00.04.P029.01')).toBeVisible();
+  fireEvent.change(location, { target: { value: parcel.code } });
+  fireEvent.click(screen.getByText('Lô 29 Thửa 01 DP1.4'));
+  expect(location).toHaveValue('Lô 29 Thửa 01 DP1.4');
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp toàn bộ' }));
+  await waitFor(() => expect(dailyReportsApi.saveBatch).toHaveBeenCalledWith(expect.objectContaining({
+    rows: [expect.objectContaining({ managementUnitId: 10, workLocation: 'Lô 29 Thửa 01 DP1.4', workLocationId: 'parcel' })],
+  })));
+});
+it.each([false, true])('updates the saved lot reference on the diary editor (correction: %s)', async correction => {
+  const entry: DailyEntry = { ...record, status: correction ? 'SUBMITTED_ON_TIME' : 'DRAFT',
+    valuesJson: { ...record.valuesJson, workLocation: 'Lô 07 LP1.1', workLocationId: 'plot' } };
+  vi.mocked(dailyReportsApi.get).mockResolvedValue(entry);
+  vi.mocked(dailyReportsApi.correct).mockResolvedValue(entry);
+  vi.mocked(dailyReportsApi.context).mockImplementation(async (_, unit, _signal, include) => ({
+    ...refs, assets: [{ ...refs.assets[0], type: 'VEHICLE' }],
+    workLocationChoices: unit === 10 && include ? [
+      { id: 'plot', code: 'P007', name: 'Lô 7', label: 'Lô 07', farmName: 'Nông trường LP1.1' },
+      { id: 'parcel', code: 'P007.02', name: 'Thửa 2', label: 'Lô 07 Thửa 02', farmName: 'Nông trường LP1.1' },
+    ] : [],
+  }));
+  render(<DailyReportEntryPage />, '/nhap-bao-cao-ngay?unit=10&' + (correction ? 'reportId=1&action=edit' : 'editId=1'));
+  const field = await screen.findByLabelText(correction ? 'Vị trí làm việc' : 'Khu vực - Vị trí làm việc');
+  await waitFor(() => expect(field).toBeEnabled());
+  fireEvent.keyDown(field, { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByText('Lô 07 Thửa 02 LP1.1'));
+  fireEvent.click(screen.getByRole('button', { name: correction ? 'Lưu chỉnh sửa' : 'Lưu nháp' }));
+  const selection = expect.objectContaining({ workLocation: 'Lô 07 Thửa 02 LP1.1', workLocationId: 'parcel' });
+  if (correction) await waitFor(() => expect(dailyReportsApi.correct).toHaveBeenCalledWith(entry, selection));
+  else await waitFor(() => expect(dailyReportsApi.save).toHaveBeenCalledWith(selection, entry.id));
+});
+
+it('replaces the land suggestions when switching diary units', async () => {
+  const units = [...refs.units, { ...refs.units[0], id: 11, code: 'DP1', name: 'XN Chuối DP1' }];
+  vi.mocked(dailyReportsApi.context).mockImplementation(async (_, unitId, _signal, includeChoices) => ({
+    ...refs, units, assets: [],
+    workLocationChoices: includeChoices ? [{ id: 'plot-' + unitId, code: 'P029', name: 'Lô 29', label: 'Lô 29',
+      farmName: unitId === 10 ? 'Nông trường LP1.1' : 'Nông trường DP1.4' }] : [],
+  }));
+  await openCreate();
+  const location = () => screen.getByLabelText('Khu vực - Vị trí làm việc dòng 1');
+  fireEvent.keyDown(location(), { key: 'ArrowDown' });
+  expect(screen.getByText('Lô 29 LP1.1')).toBeVisible();
+  fireEvent.keyDown(location(), { key: 'Escape' });
+  fireEvent.keyDown(screen.getByLabelText('Đơn vị nhập báo cáo'), { key: 'ArrowDown' });
+  fireEvent.click(screen.getByText('XN Chuối DP1'));
+  await waitFor(() => expect(screen.getByLabelText('Đơn vị nhập báo cáo')).toBeEnabled());
+  fireEvent.keyDown(location(), { key: 'ArrowDown' });
+  expect(screen.getByText('Lô 29 DP1.4')).toBeVisible();
+  expect(screen.queryByText('Lô 29 LP1.1')).toBeNull();
+});
 it('lets staff add a catalog downtime entry when creating a diary without a scheduled job', async () => {
   vi.mocked(dailyReportsApi.context).mockResolvedValue({
     ...refs, assets: [{ ...refs.assets[0], type: 'VEHICLE' }],

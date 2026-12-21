@@ -175,7 +175,7 @@ it.each([false, true])('carries the explicitly assigned group 5 Other asset into
   const f = fixture();
   const other = { ...f.asset, id: 32, code: 'KH-32', name: 'Tài sản nhóm 5', assetGroup: 'TAI_SAN_KHAC' };
   const main = otherOnly ? other : f.asset;
-  const task = { id: 11, managementUnitId: 10, vehicleId: main.id, implementId: null, driverEmployeeId: 5, jobId: 'job-1', workLocation: 'Lô 7', outputUnit: 'ha', version: 1, batchId: null, startAt: new Date('2026-11-07T00:00:00Z'), endAt: new Date('2026-11-07T10:00:00Z'), snapshotJson: { driverName: 'Tài xế', assetCode: main.code, assetName: main.name, unitName: f.unit.name, supplementalAssetKey: 'VEHICLE:32', supplementalAssetCode: other.code, supplementalAssetName: other.name }, schedules: [{ startAt: new Date('2026-11-07T00:00:00Z'), endAt: new Date('2026-11-07T10:00:00Z'), active: true, reportable: true }] };
+  const task = { id: 11, workLocationId: 'assigned-land', managementUnitId: 10, vehicleId: main.id, implementId: null, driverEmployeeId: 5, jobId: 'job-1', workLocation: 'Lô 7', outputUnit: 'ha', version: 1, batchId: null, startAt: new Date('2026-11-07T00:00:00Z'), endAt: new Date('2026-11-07T10:00:00Z'), snapshotJson: { driverName: 'Tài xế', assetCode: main.code, assetName: main.name, unitName: f.unit.name, supplementalAssetKey: 'VEHICLE:32', supplementalAssetCode: other.code, supplementalAssetName: other.name }, schedules: [{ startAt: new Date('2026-11-07T00:00:00Z'), endAt: new Date('2026-11-07T10:00:00Z'), active: true, reportable: true }] };
   f.db.fleetWorkAssignment = { ...f.db.fleetWorkAssignment, findUnique: jest.fn().mockResolvedValue(task) };
   f.db.vehicle.findUnique.mockImplementation(async ({ where }) => where.id === 32 ? other : f.asset);
   f.db.vehicle.findMany.mockResolvedValue([f.asset, other]);
@@ -187,7 +187,52 @@ it.each([false, true])('carries the explicitly assigned group 5 Other asset into
   f.db.operationalAuditLog.findFirst.mockResolvedValue({ id: 8 });
   const saved = await f.service.save({ ...dto(), vehicleId: main.id, assignmentId: 11, assignmentVersion: 1 }, { ...actor, fullName: 'Người nhập hộ kiểm thử' });
   expect(saved.vehicleId).toBe(main.id);
+  expect(saved.valuesJson).toMatchObject({ workLocationId: 'assigned-land' });
   if (!otherOnly) expect(saved.valuesJson).toMatchObject({ supplementalAssetKey: 'VEHICLE:32', supplementalAssetCode: 'KH-32' });
+});
+
+function landFixture() {
+  const f = fixture();
+  const node = (type: string, code: string, name: string, parentCode?: string) => ({
+    type, id: code, code, name, status: 'HOAT_DONG', parentCode, metadataJson: {},
+  });
+  f.db.catalogItem.findMany.mockResolvedValue([
+    node('COMPLEX', 'KOUN_MOM', 'KM'), node('ENTERPRISE', 'LP1', 'LP1', 'KOUN_MOM'),
+    node('FARM', 'F', 'Nông trường LP1.1', 'LP1'), node('PLOT', 'P7', 'Lô 7', 'F'),
+    node('LAND_PARCEL', 'P7.2', 'Thửa 2', 'P7'),
+    node('ENTERPRISE', 'LP2', 'LP2', 'KOUN_MOM'), node('FARM', 'F2', 'Nông trường LP2.1', 'LP2'),
+    node('PLOT', 'other', 'Lô 7', 'F2'),
+  ]);
+  return f;
+}
+
+it('persists lot and parcel IDs through batch creation, edits and correction with audit history', async () => {
+  const f = landFixture();
+  const first = { ...dto(), workLocation: 'Lô 07 LP1.1', workLocationId: 'P7' };
+  const saved = await f.service.saveBatch({ month: '2026-11', rows: [first] }, actor);
+  expect(saved[0].valuesJson).toMatchObject({ workLocationId: 'P7' });
+  f.db.fleetDailyReport.findMany.mockResolvedValueOnce(saved);
+  await expect(f.service.saveBatch({ month: '2026-11', rows: [{ ...first, workLocationId: 'other' }] }, actor)).rejects.toThrow('nội dung khác');
+  const edit = await f.service.save({ ...first, expectedVersion: 1, workLocation: 'Lô 07 Thửa 02 LP1.1', workLocationId: 'P7.2', submit: true }, actor, 1);
+  expect(edit.valuesJson).toMatchObject({ workLocationId: 'P7.2' });
+  const corrected = await f.service.correct(1, { expectedVersion: 2, workLocation: 'Lô 07 LP1.1', workLocationId: 'P7' }, actor);
+  expect(corrected.valuesJson).toMatchObject({ workLocationId: 'P7' });
+  expect(f.audit.at(-1)).toMatchObject({ oldValue: { valuesJson: { workLocationId: 'P7.2' } }, newValue: { valuesJson: { workLocationId: 'P7' } } });
+});
+
+it('rejects a foreign or mismatched location and keeps historical references only while unchanged', async () => {
+  const f = landFixture();
+  for (const workLocationId of ['other', 'P7.2']) {
+    await expect(f.service.save({ ...dto(), workLocationId }, actor)).rejects.toThrow('Vị trí không khớp');
+  }
+  expect(f.db.fleetDailyReport.create).not.toHaveBeenCalled();
+  const typed = await f.service.save(dto(), actor);
+  expect(typed.valuesJson).toMatchObject({ workLocationId: 'P7' });
+  f.db.catalogItem.findMany.mockResolvedValue([]);
+  const retained = await f.service.save({ ...dto(), expectedVersion: 1 }, actor, 1);
+  expect(retained.valuesJson).toMatchObject({ workLocationId: 'P7' });
+  const custom = await f.service.save({ ...dto(), workLocation: 'Bãi cũ', expectedVersion: 2 }, actor, 1);
+  expect(custom.valuesJson).not.toHaveProperty('workLocationId');
 });
 
 it('marks A04 proxy entry with the authenticated name and keeps the real operator and batch retries', async () => {

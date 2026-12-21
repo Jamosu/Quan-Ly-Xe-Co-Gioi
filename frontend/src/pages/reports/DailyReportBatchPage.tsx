@@ -64,7 +64,7 @@ function prepareRow(source: DiaryBatchInput): BatchRow {
       activityReason: source.reason || text(values.activityReason), assignmentId: text(source.assignmentId),
       assignmentVersion: text(values.assignmentVersion), jobId: source.jobId, meterType: source.meterType,
       operatorName: text(values.operatorName), operatorEmployeeId: text(source.operatorEmployeeId),
-      workLocation: text(values.workLocation), outputUnit: text(values.outputUnit),
+      workLocation: text(values.workLocation), workLocationId: text(values.workLocationId), outputUnit: text(values.outputUnit),
       teamLeaderEmployeeId: isSampleReportLeader(values.teamLeaderName) ? '' : text(values.teamLeaderEmployeeId),
       supplementalAssetKey: text(values.supplementalAssetKey), workFenceId: text(values.workFenceId),
       meterChangeId: source.meterChangeId == null ? 'ORIGINAL' : String(source.meterChangeId),
@@ -80,7 +80,7 @@ function prepareRow(source: DiaryBatchInput): BatchRow {
     ...newDailyForm(date.slice(0, 7), String(source.managementUnitId)),
     workStartTime, workEndTime, reportDate: date, assignmentId: String(source.assignmentId),
     assignmentVersion: String(input.assignmentVersion), assetKey, jobId: input.jobId,
-    operatorName: text(values.operatorName), workLocation: text(values.workLocation), outputUnit: text(values.outputUnit),
+    operatorName: text(values.operatorName), workLocation: text(values.workLocation), workLocationId: text(values.workLocationId), outputUnit: text(values.outputUnit),
     teamLeaderEmployeeId: text(input.teamLeaderEmployeeId),
     supplementalAssetKey: values.supplementalAssetKey === assetKey ? '' : text(values.supplementalAssetKey),
     meterType: input.meterType, fuelRate: text(input.fuelRates[input.meterType]),
@@ -262,7 +262,7 @@ export function DailyReportBatchPage() {
     const form = {
       ...newDailyForm(row.form.reportDate.slice(0, 7), row.form.managementUnitId),
       reportDate: row.form.reportDate, assignmentVersion: row.form.assignmentVersion,
-      assetKey: row.original.assetKey, operatorName: row.original.operatorName, workLocation: row.original.workLocation,
+      assetKey: row.original.assetKey, operatorName: row.original.operatorName, workLocation: row.original.workLocation, workLocationId: row.original.workLocationId,
       teamLeaderEmployeeId: row.form.teamLeaderEmployeeId, meterType: row.original.meterType, outputUnit: 'h',
     };
     setRows(current => current.flatMap(item => item === row

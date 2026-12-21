@@ -26,6 +26,7 @@ import { ExcelExportPhase, ExcelExportProgressButton, paintExcelExportProgress }
 import { Modal } from '../../components/common/Modal';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { canOpenDiaryBook, canReopenDiary, diaryRowLinks, reopenDiaryPath } from './DiaryRowTools';
+import { DiaryLocationField } from './DiaryLocationField';
 import { DiaryRecordAction } from './OperationalRecordPages';
 import { dailyWorkTimeError, dailyWorkTimes } from '../../utils/dailyReportFields';
 import { buildDailyWorkWorkbook, downloadDailyWorkWorkbook } from '../../utils/dailyWorkReportWorkbook';
@@ -161,7 +162,8 @@ function DailyReportMonthPage({ writer, canCreate, canEdit, canConfirm, canRevie
   useEffect(() => {
     if (!form) return;
     const controller = new AbortController(); setContextLoading(true); setEditorContext(emptyContext);
-    dailyReportsApi.context(form.reportDate, Number(form.managementUnitId) || undefined, controller.signal).then(setEditorContext)
+    dailyReportsApi.context(form.reportDate, Number(form.managementUnitId) || undefined, controller.signal, !!form.managementUnitId)
+      .then(refs => { if (!controller.signal.aborted) setEditorContext(refs); })
       .catch(e => { if (!controller.signal.aborted) setFormError(apiErrorMessage(e)); })
       .finally(() => { if (!controller.signal.aborted) setContextLoading(false); });
     return () => controller.abort();
@@ -297,7 +299,7 @@ function DailyReportMonthPage({ writer, canCreate, canEdit, canConfirm, canRevie
         <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">Nhật ký quá D+3 vẫn lưu được và được ghi nhận trễ hạn. Ô thiếu số liệu để trống. Trưởng Cơ giới XN có thể chỉnh sửa số liệu sau khi gửi.</p>
         <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm font-semibold">Ngày làm việc<input aria-label="Ngày làm việc" type="date" max={today()} className={input} value={form.reportDate} onChange={event => setForm({ ...form, reportDate: event.target.value, assetKey: '', supplementalAssetKey: '' })} /></label>
-          <label className="min-w-0 text-sm font-semibold">Đơn vị cơ giới<SearchableSelect ariaLabel="Đơn vị nhập báo cáo" className="mt-1" heightClass="h-11" value={form.managementUnitId} disabled={busy} onChange={value => setForm({ ...form, managementUnitId: value, assetKey: '', supplementalAssetKey: '' })} emptyValue="" placeholder="Chọn đơn vị" options={(editorContext.units.length ? editorContext.units : context.units).map(unit => ({ value: String(unit.id), label: unit.name, searchText: unit.code }))} /></label>
+          <label className="min-w-0 text-sm font-semibold">Đơn vị cơ giới<SearchableSelect ariaLabel="Đơn vị nhập báo cáo" className="mt-1" heightClass="h-11" value={form.managementUnitId} disabled={busy} onChange={value => { if (value !== form.managementUnitId) setForm({ ...form, managementUnitId: value, assetKey: '', supplementalAssetKey: '', workLocation: '', workLocationId: '' }); }} emptyValue="" placeholder="Chọn đơn vị" options={(editorContext.units.length ? editorContext.units : context.units).map(unit => ({ value: String(unit.id), label: unit.name, searchText: unit.code }))} /></label>
         </fieldset>
         {contextLoading && <p role="status" className="text-sm text-slate-500">Đang tải xe và danh mục công việc…</p>}
         <fieldset disabled={busy || contextLoading} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -317,7 +319,10 @@ function DailyReportMonthPage({ writer, canCreate, canEdit, canConfirm, canRevie
                   : field.key === 'operatorName' && form.operatorEmployeeId ? <SearchableSelect
                     ariaLabel={field.label} value={form.operatorEmployeeId} options={operatorOptions} clearable={false} disabled={contextLoading}
                     onChange={value => { const person = operatorOptions.find(option => option.value === value); if (person) setForm({ ...form, operatorEmployeeId: value, operatorName: person.label }); }} />
-                  : ['operatorName', 'workLocation', 'outputUnit', 'notes'].includes(field.key) ? (field.key === 'notes' ? <textarea aria-label={field.label} rows={2} maxLength={2000} className={input} value={form.notes} onChange={event => setForm({ ...form, notes: event.target.value })} /> : <input aria-label={field.label} className={input} maxLength={field.key === 'workLocation' ? 1000 : 191} value={String(form[field.key as keyof FormState])} onChange={event => setForm(field.key === 'idleHours' ? updateDailyIdle(form, event.target.value) : { ...form, [field.key]: event.target.value })} />)
+                  : field.key === 'workLocation' ? <DiaryLocationField label={field.label} disabled={busy || contextLoading || !form.managementUnitId}
+                    value={form.workLocation} locationId={form.workLocationId} choices={editorContext.workLocationChoices} recent={editorContext.workLocations}
+                    onChange={location => setForm({ ...form, ...location })} />
+                  : ['operatorName', 'outputUnit', 'notes'].includes(field.key) ? (field.key === 'notes' ? <textarea aria-label={field.label} rows={2} maxLength={2000} className={input} value={form.notes} onChange={event => setForm({ ...form, notes: event.target.value })} /> : <input aria-label={field.label} className={input} maxLength={191} value={String(form[field.key as keyof FormState])} onChange={event => setForm(field.key === 'idleHours' ? updateDailyIdle(form, event.target.value) : { ...form, [field.key]: event.target.value })} />)
                     : <span className="mt-1 flex min-h-11 break-words rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-sm font-normal">{display(formValue(field.key))}</span>}
           </label>)}
           {((asset && !!editorContext.supplementalAssets?.length) || form.supplementalAssetKey) && <label className="min-w-0 text-sm font-semibold">

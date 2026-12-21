@@ -104,12 +104,16 @@ export async function proposeWorkLocation(db: LocationDb, dto: ProposeWorkLocati
   return row;
 }
 
+export function matchingLocationChoices(choices: WorkLocationChoice[], name: string) {
+  return choices.filter(row => [row.name, row.label, row.code, row.code ? `${row.code} · ${row.name}` : '', excelChoiceLabel(row.code, row.label, row.farmName), excelChoiceLabel('', row.label, row.farmName), workLocationLabel(row)].some(value => value && locationKey(value) === name));
+}
+
 export async function resolveWorkLocation(db: LocationDb, actor: OperationalActor, input: { managementUnitId: number; workLocation: string; workLocationId?: string | null; proposeWorkLocation?: boolean }, source: string, preview = false, inherited?: { workLocation: string; workLocationId?: string | null }) {
   await assertManagementUnitAccess(db, actor, input.managementUnitId);
   if (inherited?.workLocationId && input.workLocation === inherited.workLocation && (!input.workLocationId || input.workLocationId === inherited.workLocationId)) return inherited.workLocationId;
   const choices = await unitLocationChoices(db, input.managementUnitId);
   const name = locationKey(input.workLocation);
-  const matching = choices.filter(row => [row.name, row.label, row.code, row.code ? `${row.code} · ${row.name}` : '', excelChoiceLabel(row.code, row.label, row.farmName), excelChoiceLabel('', row.label, row.farmName), workLocationLabel(row)].some(value => value && locationKey(value) === name));
+  const matching = matchingLocationChoices(choices, name);
   const selected = input.workLocationId ? matching.find(row => row.id === input.workLocationId) : matching.length === 1 ? matching[0] : undefined;
   if (selected) return selected.id;
   const error = (message: string, canProposeWorkLocation = false) => new BadRequestException({ message, fieldErrors: { workLocation: [message] }, canProposeWorkLocation, locationSuggestions: matching.map(row => ({ id: row.id, label: row.label, farmName: row.farmName })) });

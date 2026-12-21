@@ -1,4 +1,5 @@
 import { workJobOptions } from '../../components/operations/workJobOptions';
+import { DiaryLocationField } from './DiaryLocationField';
 import { DAILY_DIARY_WORKFLOW } from '../../utils/dailyReportForm';
 import { fleetOperationsApi, MeterChange } from '../../api/fleetOperationsApi';
 import { SelectText } from '../../components/common/SelectText';
@@ -70,8 +71,20 @@ export function DailyReportCreatePage() {
   const listUrl = '/nhap-bao-cao-ngay?' + new URLSearchParams({ ...listPeriod, unit });
   useEffect(() => {
     const controller = new AbortController(); setLoading(true); setByDate({});
-    Promise.all(dates.split(',').filter(Boolean).map(date => Promise.all([dailyReportsApi.context(date, Number(unit) || undefined, controller.signal), dailyReportsApi.assignments(date, controller.signal)]).then(([refs, tasks]) => { if (!controller.signal.aborted) setTasksByDate(current => ({ ...current, [date]: tasks.filter(task => !unit || task.managementUnitId === Number(unit)) })); return [date, refs] as const; })))
-      .then(results => { setByDate(Object.fromEntries(results)); setContext(results[0]?.[1] || emptyContext); })
+    Promise.all(dates.split(',').filter(Boolean).map(async (date, index) => {
+      // The land catalog is shared by all dates for the selected unit.
+      const [refs, tasks] = await Promise.all([
+        dailyReportsApi.context(date, Number(unit) || undefined, controller.signal, !!unit && index === 0),
+        dailyReportsApi.assignments(date, controller.signal),
+      ]);
+      if (!controller.signal.aborted) setTasksByDate(current => ({ ...current, [date]: tasks.filter(task => !unit || task.managementUnitId === Number(unit)) }));
+      return [date, refs] as const;
+    }))
+      .then(results => {
+        if (controller.signal.aborted) return;
+        setByDate(Object.fromEntries(results));
+        setContext(results[0]?.[1] || emptyContext);
+      })
       .catch(e => { if (!controller.signal.aborted) { setContext(emptyContext); setError(apiErrorMessage(e)); } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -122,7 +135,7 @@ export function DailyReportCreatePage() {
     });
   };
   const append = (source?: DailyForm) => {
-    const row = source ? { ...newDailyForm(month, unit), activity: source.activity, activityReason: source.activityReason, assignmentId: source.assignmentId, assignmentVersion: source.assignmentVersion, meterChangeId: source.meterChangeId, assetKey: source.assetKey, supplementalAssetKey: source.supplementalAssetKey, jobId: source.jobId, operatorName: source.operatorName, operatorEmployeeId: source.operatorEmployeeId, teamLeaderEmployeeId: source.teamLeaderEmployeeId, workLocation: source.workLocation, meterType: source.meterType, outputUnit: source.outputUnit, fuelRate: source.fuelRate, meterStart: source.meterEnd } : newDailyForm(month, unit);
+    const row = source ? { ...newDailyForm(month, unit), activity: source.activity, activityReason: source.activityReason, assignmentId: source.assignmentId, assignmentVersion: source.assignmentVersion, meterChangeId: source.meterChangeId, assetKey: source.assetKey, supplementalAssetKey: source.supplementalAssetKey, jobId: source.jobId, operatorName: source.operatorName, operatorEmployeeId: source.operatorEmployeeId, teamLeaderEmployeeId: source.teamLeaderEmployeeId, workLocation: source.workLocation, workLocationId: source.workLocationId, meterType: source.meterType, outputUnit: source.outputUnit, fuelRate: source.fuelRate, meterStart: source.meterEnd } : newDailyForm(month, unit);
     if (source) {
       row.reportDate = source.reportDate;
       const index = rows.findIndex(item => item.clientRequestId === source.clientRequestId), next = rows[index + 1];
@@ -149,7 +162,7 @@ export function DailyReportCreatePage() {
       const selectedLeader = refs.teamLeaders?.find(leader => String(leader.id) === row.teamLeaderEmployeeId);
       const times = dailyWorkTimes(scheduledWorkTimes(task.startAt, task.endAt, row.reportDate));
       const hours = defaultDiaryHours(times.workStartTime, times.workEndTime, refs.restPeriod);
-      patch(row.clientRequestId, { ...change, ...times, idleHours: String(hours.idleHours), actualHours: hours.actualHours == null ? '' : String(hours.actualHours), assignmentId: value, assignmentVersion: String(task.version), assetKey, supplementalAssetKey: task.snapshotJson.supplementalAssetKey === assetKey ? '' : task.snapshotJson.supplementalAssetKey || '', jobId: task.jobId, operatorName: task.snapshotJson.driverName || '', operatorEmployeeId: '', workLocation: task.workLocation, outputUnit: task.outputUnit || '', teamLeaderEmployeeId: String(assignedLeader?.id ?? selectedLeader?.id ?? ''), fuelRate: String(task.fuelRates[change?.meterType || row.meterType] ?? '') });
+      patch(row.clientRequestId, { ...change, ...times, idleHours: String(hours.idleHours), actualHours: hours.actualHours == null ? '' : String(hours.actualHours), assignmentId: value, assignmentVersion: String(task.version), assetKey, supplementalAssetKey: task.snapshotJson.supplementalAssetKey === assetKey ? '' : task.snapshotJson.supplementalAssetKey || '', jobId: task.jobId, operatorName: task.snapshotJson.driverName || '', operatorEmployeeId: '', workLocation: task.workLocation, workLocationId: task.workLocationId || '', outputUnit: task.outputUnit || '', teamLeaderEmployeeId: String(assignedLeader?.id ?? selectedLeader?.id ?? ''), fuelRate: String(task.fuelRates[change?.meterType || row.meterType] ?? '') });
     } catch (error) { setError(apiErrorMessage(error)); }
   };
   useEffect(() => {
@@ -252,10 +265,9 @@ export function DailyReportCreatePage() {
       disabled={rowLocked || !accessible} value={row.operatorEmployeeId} emptyValue="" placeholder="Chọn người làm thực tế"
       options={(refs.operatorEmployees || []).map(person => ({ value: String(person.id), label: person.fullName, subLabel: person.empCode }))}
       onChange={value => patch(row.clientRequestId, { operatorEmployeeId: value, operatorName: refs.operatorEmployees?.find(person => String(person.id) === value)?.fullName || '' })} />;
-    if (key === 'workLocation') return <SearchableSelect appearance="cell" allowCustomInput ariaLabel={ariaLabel} heightClass="h-7"
-      disabled={rowLocked || !unit} value={row.workLocation} emptyValue="" placeholder=""
-      options={(refs.workLocations || []).map(location => ({ value: location.name, label: location.name, subLabel: location.address || '' }))}
-      onChange={value => patch(row.clientRequestId, { workLocation: value })} />;
+    if (key === 'workLocation') return <DiaryLocationField cell label={ariaLabel} disabled={rowLocked || !accessible}
+      value={row.workLocation} locationId={row.workLocationId} choices={context.workLocationChoices} recent={refs.workLocations}
+      onChange={location => patch(row.clientRequestId, location)} />;
     if (key === 'meterStart' || key === 'meterEnd') {
       const invalid = row.meterStart !== '' && row.meterEnd !== '' && Number(row.meterStart) >= Number(row.meterEnd);
       return <><DiaryMeterInput aria-label={ariaLabel} disabled={rowLocked || !unit} className={input + (invalid ? ' !bg-rose-50' : '')}

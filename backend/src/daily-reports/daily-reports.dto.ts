@@ -3,6 +3,7 @@ import { WorkRecordFilterDto } from '../common/dto/work-record-filter.dto';
 import { DailyVersionDto } from '../fleet-operations/fleet-operations.dto';
 import { dailyReopenLimit } from '../common/utils/daily-diary-workflow';
 import { PickType } from '@nestjs/swagger';
+import { WorkLocationInputDto } from '../operational-locations/work-location.dto';
 import { SaveFleetWorkDto } from '../fleet-work/fleet-work.dto';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDefined, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, IsNumber, ValidateIf, ValidateNested } from 'class-validator';
 
@@ -27,7 +28,7 @@ export class DailyReportFilterDto extends WorkRecordFilterDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit = 30;
 }
 
-export class SaveDailyReportDto {
+export class SaveDailyReportDto extends WorkLocationInputDto {
   @IsOptional() @IsString() @MaxLength(5) workStartTime?: string | null;
   @IsOptional() @IsString() @MaxLength(5) workEndTime?: string | null;
   @IsOptional() @IsString() @MaxLength(100) workFenceId?: string | null;
@@ -51,7 +52,6 @@ export class SaveDailyReportDto {
   @IsOptional() @IsInt() @Min(1) operatorEmployeeId?: number;
   @IsOptional() @IsInt() @Min(1) teamLeaderEmployeeId?: number | null;
   @ValidateIf(row => !row.activity || row.activity === 'WORKING') @IsString() @MaxLength(1000) workLocation: string;
-  @IsOptional() @IsBoolean() proposeWorkLocation?: boolean;
   @IsOptional() @IsNumber() @Min(0) meterStart?: number | null;
   @IsOptional() @IsNumber() @Min(0) meterEnd?: number | null;
   @IsOptional() @IsNumber() @Min(0) actualOutput?: number | null;
@@ -87,6 +87,7 @@ export class CorrectDailyReportDto extends DailyReportTransitionDto {
   @IsOptional() @IsIn(['HOURS', 'KM']) meterType?: 'HOURS' | 'KM';
   @IsOptional() @IsNumber() @Min(0) fuelRate?: number;
   @IsOptional() @IsString() @MaxLength(1000) workLocation?: string;
+  @IsOptional() @IsString() @MaxLength(191) workLocationId?: string;
   @IsOptional() @IsString() @MaxLength(2000) lateEntryReason?: string;
   @IsOptional() @IsInt() @Min(1) teamLeaderEmployeeId?: number;
   @IsOptional() @IsString() @MaxLength(5) workStartTime?: string | null;

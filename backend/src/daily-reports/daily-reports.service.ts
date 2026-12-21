@@ -33,7 +33,7 @@ import { createHash } from 'node:crypto';
 import type { ScheduledDiaryRowDto } from './daily-reports.dto';
 
 import { WorkExceptionsService } from '../fleet-operations/work-exceptions.service';
-import { resolveWorkLocation, unitLocationChoices } from '../operational-locations/work-locations';
+import { locationKey, matchingLocationChoices, resolveWorkLocation, unitLocationChoices, WorkLocationChoice } from '../operational-locations/work-locations';
 import { excelChoiceKey } from '../common/utils/work-plan-excel-columns';
 
 const people = { createdBy: { select: { id: true, fullName: true } }, updatedBy: { select: { id: true, fullName: true } }, confirmedBy: { select: { id: true, fullName: true } } };
@@ -514,7 +514,7 @@ export class DailyReportsService {
         tx.fleetVehicleDayReport.findMany({ where: { id: { in: refs.filter(row => row.kind === 'ACTIVITY').map(row => row.id) } }, include: { createdBy: people.createdBy, confirmedBy: people.confirmedBy } }),
         scheduledIds.length ? tx.fleetWorkAssignment.findMany({
           where: { id: { in: scheduledIds } },
-          select: { id: true, createdAt: true, startAt: true, endAt: true, schedules: true, job: { select: { metadataJson: true } }, title: true, managementUnitId: true, workLocation: true, outputUnit: true, snapshotJson: true,
+          select: { id: true, createdAt: true, startAt: true, endAt: true, schedules: true, job: { select: { metadataJson: true } }, title: true, managementUnitId: true, workLocation: true, workLocationId: true, outputUnit: true, snapshotJson: true,
             version: true, jobId: true, vehicleId: true, implementId: true },
         }) : [],
       ]);
@@ -566,7 +566,7 @@ export class DailyReportsService {
           } } : {}),
           valuesJson: {
             ...times, ...defaultDiaryHours(times.scheduledStartTime, times.scheduledEndTime, workRestPeriod(row.job?.metadataJson)), workDate: ref.reportDate, assignmentTitle: row.title, equipmentName: info.assetName, equipmentCode: info.assetCode, operatorName: info.driverName,
-            unitName: info.unitName, teamLeaderName: info.teamLeaderName, workLocation: row.workLocation,
+            unitName: info.unitName, teamLeaderName: info.teamLeaderName, workLocation: row.workLocation, workLocationId: row.workLocationId,
             jobCode: info.jobCode, jobName: info.jobName, outputUnit: row.outputUnit,
             supplementalAssetKey: info.supplementalAssetKey, supplementalAssetCode: info.supplementalAssetCode, supplementalAssetName: info.supplementalAssetName,
           },
@@ -657,6 +657,7 @@ export class DailyReportsService {
     if (!row.assignmentId && !input.downtimeSourceAssignmentId && (input.operatorEmployeeId ?? null) !== (row.operatorEmployeeId ?? null)) return false;
     if (importSource === 'EXTERNAL_EXCEL' && excelChoiceKey(String(saved.operatorName || '')) !== excelChoiceKey(input.operatorName)) return false;
     if (input.meterChangeId !== undefined && input.meterChangeId !== row.meterChangeId) return false;
+    if (input.workLocationId && input.workLocationId !== saved.workLocationId) return false;
     if (input.workFenceId !== undefined && (input.workFenceId || null) !== (saved.workFenceId || null)) return false;
     if (saved.requestedFuelRate !== undefined && saved.requestedFuelRate !== (input.fuelRate ?? null)) return false;
     const fuelRate = saved.requestedFuelRate !== undefined ? saved.fuelRate as number | null
@@ -673,7 +674,7 @@ export class DailyReportsService {
     const query = { where: { id }, include: { vehicleType: groupDetails.vehicleType } };
     return type === 'VEHICLE' ? tx.vehicle.findUnique(query) : tx.agriculturalImplement.findUnique(query);
   }
-  private async saveRow(tx: Prisma.TransactionClient, dto: ScheduledDiaryRowDto, actor: OperationalActor, id?: number, locked = false, correctionReason?: string, importSource?: 'EXTERNAL_EXCEL', createdTogether = false) {
+  private async saveRow(tx: Prisma.TransactionClient, dto: ScheduledDiaryRowDto, actor: OperationalActor, id?: number, locked = false, correctionReason?: string, importSource?: 'EXTERNAL_EXCEL', createdTogether = false, locations = new Map<number, WorkLocationChoice[]>()) {
       if (!DAILY_DIARY_WORKFLOW.driverEntry && actor.role === Role.DRIVER) throw new ForbiddenException('Giai đoạn hiện tại nhật ký do đơn vị nhập.');
       const planner = diaryEntryDraftOnly(actor.permissionGroup?.code);
       if (planner) requireOperation(actor, 'dailyReports', id ? 'edit' : 'create');
@@ -865,7 +866,7 @@ export class DailyReportsService {
       if (replacingSubmission && typeof values.actualOutput === 'number') values.reportedOutput = values.actualOutput;
       else if (typeof prior?.reportedOutput === 'number') values.reportedOutput = prior.reportedOutput;
       else if (correcting && typeof prior?.actualOutput === 'number') values.reportedOutput = prior.actualOutput;
-      const editedFields = ['workStartTime', 'workEndTime', 'meterStart', 'meterEnd', 'actualOutput', 'receivedFuel', 'actualHours', 'idleHours', 'notes'];
+      const editedFields = ['workStartTime', 'workEndTime', 'meterStart', 'meterEnd', 'actualOutput', 'receivedFuel', 'actualHours', 'idleHours', 'notes', 'workLocation'];
       if (old && (correcting || editedFields.some(key => values[key] !== (key === 'notes' ? storedDiaryUserNotes(prior!, old.clientRequestId) : prior?.[key] ?? null)))) {
         Object.assign(values, { lastEditorId: actor.id, lastEditorName: actor.fullName || null, lastEditedAt: new Date().toISOString() });
       } else if (prior?.lastEditorId) {
@@ -918,8 +919,21 @@ export class DailyReportsService {
       if (externalExcel) {
         const workLocationId = await resolveWorkLocation(tx, actor, dto, 'Nhật ký Excel · ' + dto.reportDate);
         if (workLocationId) values.workLocationId = workLocationId;
-      } else if (prior?.workLocationId && prior.workLocation === values.workLocation) {
-        values.workLocationId = prior.workLocationId;
+      } else {
+        // Preserve historical references only in their original unit and with the same label.
+        const previous = old?.managementUnitId === unit.id && prior?.workLocation === values.workLocation ? prior.workLocationId : null;
+        const inherited = basis?.workLocation?.trim() === values.workLocation ? basis.workLocationId : null;
+        const reference = previous || inherited;
+        if (reference && (!dto.workLocationId || dto.workLocationId === reference)) {
+          values.workLocationId = reference;
+        } else if (dto.workLocationId || actor.role !== Role.DRIVER) {
+          if (!locations.has(unit.id)) locations.set(unit.id, await unitLocationChoices(tx, unit.id));
+          const matches = matchingLocationChoices(locations.get(unit.id)!, locationKey(dto.workLocation));
+          const selected = dto.workLocationId ? matches.find(place => place.id === dto.workLocationId) : matches.length === 1 ? matches[0] : undefined;
+          if (dto.workLocationId && !selected) throw new BadRequestException('Vị trí không khớp tên hoặc không thuộc đơn vị đã chọn. Chọn lại vị trí.');
+          if (!selected && matches.length > 1) throw new BadRequestException('Chọn Lô/Thửa thuộc trang trại tương ứng trong danh sách gợi ý.');
+          if (selected) values.workLocationId = selected.id;
+        }
       }
       const data = { meterChangeId: epoch.id, assignmentId: assignment?.id ?? null, operatorEmployeeId, reportDate: date, managementUnitId: unit.id, vehicleId: dto.vehicleId || null, implementId: dto.implementId || null, jobId: job.id, meterType: dto.meterType, valuesJson: values as Prisma.InputJsonObject, updatedById: actor.id, ...(dto.submit && !replacingSubmission && (!correcting || directCompletion || old?.status === 'REVISION_REQUESTED') ? { status: savedDiaryStatus(dto.submit), submittedAt: new Date(), ...(directCompletion ? { confirmedAt: new Date(), confirmedById: actor.id } : {}) } : {}) };
       if (old) {
@@ -1018,6 +1032,7 @@ export class DailyReportsService {
         if (!same) throw new ConflictException('Yêu cầu đã lưu với nội dung khác. Kiểm tra danh sách trước khi tạo tiếp.');
         return this.diaryCodes(tx, rows.map(input => byRequest.get(input.clientRequestId)!));
       }
+      const locations = new Map<number, WorkLocationChoice[]>();
       const result: Array<FleetDailyReport | ReturnType<typeof activityEntry>> = [];
       for (const [index, input] of rows.entries()) {
         try {
@@ -1029,7 +1044,7 @@ export class DailyReportsService {
           }
           result.push(activityRow(input) ? activityEntry(await this.controls.saveDayRow(tx, { ...input,
             assetKey: `${input.vehicleId ? 'VEHICLE' : 'IMPLEMENT'}:${input.vehicleId || input.implementId}`, activity: input.activity!, reason: input.activityReason || '',
-          }, actor, input.reportId)) : await this.saveRow(tx, input, actor, input.reportId, true, undefined, importSource));
+          }, actor, input.reportId)) : await this.saveRow(tx, input, actor, input.reportId, true, undefined, importSource, false, locations));
         }
         catch (error) {
           if (!(error instanceof HttpException)) throw error;
@@ -1066,7 +1081,7 @@ export class DailyReportsService {
         implementId: dto.implementId ?? (dto.vehicleId ? undefined : old.implementId ?? undefined), meterChangeId: old.meterChangeId, jobId: old.jobId,
         meterType: dto.meterType ?? old.meterType as SaveDailyReportDto['meterType'],
         fuelRate: dto.fuelRate, operatorName: String(saved.operatorName || ''),
-        workLocation: dto.workLocation ?? String(saved.workLocation || ''), outputUnit: String(saved.outputUnit || ''),
+        workLocation: dto.workLocation ?? String(saved.workLocation || ''), workLocationId: dto.workLocationId, outputUnit: String(saved.outputUnit || ''),
         teamLeaderEmployeeId: dto.teamLeaderEmployeeId ?? (typeof saved.teamLeaderEmployeeId === 'number' ? saved.teamLeaderEmployeeId : undefined),
         lateEntryReason: dto.lateEntryReason ?? String(saved.lateEntryReason || ''), notes: dto.notes ?? storedDiaryUserNotes(saved, old.clientRequestId),
         meterStart: change('meterStart'), meterEnd: change('meterEnd'), actualOutput: change('actualOutput'),

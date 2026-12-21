@@ -7,6 +7,7 @@ import { apiErrorMessage } from '../../api/apiError';
 import { dailyReportsApi } from '../../api/dailyReportsApi';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
+import { DiaryLocationField } from './DiaryLocationField';
 import { DiaryProductionSheet, diaryProductionValues } from './DiaryProductionSheet';
 import { canCorrectDiary, diaryRecordPath } from './DiaryRowTools';
 import { useAppStore } from '../../store/useAppStore';
@@ -60,18 +61,21 @@ export function DiaryRecordAction({ id, onDone }: {
   const [formError, setFormError] = useState('');
   const [assetChoice, setAssetChoice] = useState('');
   const [editContext, setEditContext] = useState<DailyContext>();
-  useEffect(() => { setAssetChoice(''); }, [id]);
+  const [location, setLocation] = useState<{ workLocation: string; workLocationId: string }>();
+  useEffect(() => { setAssetChoice(''); setLocation(undefined); setEditContext(undefined); }, [id]);
   useEffect(() => {
     if (!row) return;
     const controller = new AbortController();
-    dailyReportsApi.context(row.reportDate.slice(0, 10), row.managementUnitId, controller.signal)
-      .then(setEditContext).catch(error => { if (!controller.signal.aborted) setFormError(apiErrorMessage(error)); });
+    dailyReportsApi.context(row.reportDate.slice(0, 10), row.managementUnitId, controller.signal, true)
+      .then(refs => { if (!controller.signal.aborted) setEditContext(refs); }).catch(error => { if (!controller.signal.aborted) setFormError(apiErrorMessage(error)); });
     return () => controller.abort();
   }, [row?.id, row?.managementUnitId, row?.reportDate]);
   const close = () => { if (!busy) onDone(); };
   const heading = 'Chỉnh sửa nhật ký';
   if (!row) return <Modal isOpen title={heading} onClose={close}><p role={error ? 'alert' : 'status'}>{error || 'Đang tải nhật ký…'}</p></Modal>;
   if (!canCorrectDiary(row, role, group)) return <Modal isOpen title={heading} onClose={close}><p role="alert">Nhật ký hiện không thể chỉnh sửa.</p></Modal>;
+  const workLocation = location?.workLocation ?? String(row.valuesJson.workLocation || '');
+  const workLocationId = location?.workLocationId ?? String(row.valuesJson.workLocationId || '');
   const savedAssetKey = `${row.vehicleId ? 'VEHICLE' : 'IMPLEMENT'}:${row.vehicleId || row.implementId}`;
   const selectedAssetKey = assetChoice || savedAssetKey;
   const assetChanged = selectedAssetKey !== savedAssetKey;
@@ -87,7 +91,9 @@ export function DiaryRecordAction({ id, onDone }: {
       const values: Record<string, unknown> = { notes: String(fields.get('notes') || ''),
         ...(kind === 'VEHICLE' ? { vehicleId: Number(assetId) } : { implementId: Number(assetId) }),
         meterType };
-      for (const key of ['workLocation', 'lateEntryReason', 'workStartTime', 'workEndTime']) {
+      values.workLocation = workLocation;
+      if (workLocationId) values.workLocationId = workLocationId;
+      for (const key of ['lateEntryReason', 'workStartTime', 'workEndTime']) {
         if (fields.has(key)) values[key] = String(fields.get(key) || '');
       }
       for (const key of ['fuelRate', 'teamLeaderEmployeeId', ...entries.map(([key]) => key)]) {
@@ -108,7 +114,8 @@ export function DiaryRecordAction({ id, onDone }: {
       {editContext?.assets.map(asset => <option key={`${asset.type}:${asset.id}`} value={`${asset.type}:${asset.id}`}>{asset.name} · {asset.code}</option>)}
     </SelectText>],
     ['equipmentCode', selectedAsset?.code || row.valuesJson.equipmentCode],
-    ['workLocation', <input aria-label="Vị trí làm việc" name="workLocation" maxLength={1000} defaultValue={String(row.valuesJson.workLocation || '')} />],
+    ['workLocation', <DiaryLocationField cell label="Vị trí làm việc" value={workLocation} locationId={workLocationId}
+      choices={editContext?.workLocationChoices} recent={editContext?.workLocations} disabled={busy || !editContext} onChange={setLocation} />],
     ['workStartTime', <input aria-label="Từ giờ" name="workStartTime" type="time" defaultValue={String(row.valuesJson.workStartTime || '')} />],
     ['workEndTime', <input aria-label="Đến giờ" name="workEndTime" type="time" defaultValue={String(row.valuesJson.workEndTime || '')} />],
     ['lateEntryReason', <textarea aria-label="Nguyên nhân nhập bù" name="lateEntryReason" maxLength={2000} defaultValue={String(row.valuesJson.lateEntryReason || '')} />],
