@@ -76,11 +76,8 @@ it('selects A06 and replaces any prior unit selection with complex scope', async
   chooseSelect(dialog.getByRole('combobox', { name: 'Khu liên hợp tài khoản' }), 'KOUN_MOM');
   fireEvent.click(dialog.getByRole('checkbox', { name: 'KLH B' }));
   fireEvent.click(submit);
-  expect(apiClient.post).not.toHaveBeenCalled();
-  fireEvent.change(dialog.getByLabelText('Mật khẩu Fleet khởi tạo'), { target: { value: 'Example-Password-42' } });
-  fireEvent.click(submit);
   await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts/73/sso-approve', expect.objectContaining({
-    password: 'Example-Password-42', groupId: 18, complexCode: 'KOUN_MOM', complexes: ['KOUN_MOM','KLH_B'], scopeLevel: 'COMPLEX', managementUnitIds: [],
+    useInitialPassword: true, groupId: 18, complexCode: 'KOUN_MOM', complexes: ['KOUN_MOM','KLH_B'], scopeLevel: 'COMPLEX', managementUnitIds: [],
   })));
 });
 

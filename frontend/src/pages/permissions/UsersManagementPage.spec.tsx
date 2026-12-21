@@ -303,7 +303,7 @@ describe('Account creation permissions and real data', () => {
     fireEvent.change(screen.getByLabelText('Tên đăng nhập'), { target: { value: 'driver.ui' } });
     expect(screen.queryByRole('checkbox', { name: /Phạm vi xe/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Lưu tài khoản' }));
-    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts', expect.objectContaining({ role: 'DRIVER', groupId: 28, managementUnitIds: [], employeeRecordId: driver.id })));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/permission-groups/accounts', expect.objectContaining({ role: 'DRIVER', useInitialPassword: true, groupId: 28, managementUnitIds: [], employeeRecordId: driver.id })));
   });
   it('searches Vietnamese unit names and preserves multiple explicit scopes for other groups', async () => {
     vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups' ? [{ id: 16, code: 'A03', name: 'Chuyên viên', isActive: true }]
@@ -362,7 +362,7 @@ describe('Account creation permissions and real data', () => {
     expect(screen.getByRole('button', { name: 'Tạo tài khoản' })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('Đang tải dữ liệu...')).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }));
-    expect(screen.getByLabelText('Mật khẩu khởi tạo')).toHaveValue('Thaco@123');
+    expect(screen.getByLabelText('Mật khẩu khởi tạo')).toHaveValue('');
   });
   it('only changes a password after Admin explicitly submits the Permissions form', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [{ id: 10, code: 'QLTH-CG-010', username: 'cg.test', fullName: 'Quản lý CG', isActive: true }] } });

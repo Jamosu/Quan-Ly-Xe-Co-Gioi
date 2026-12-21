@@ -25,6 +25,25 @@ describe('Workspace SSO access requests', () => {
     service = new PermissionGroupsService(db);
   });
 
+  it('uses the configured initial password only at approval and never for sign-in', async () => {
+    const previous = process.env.FLEET_INITIAL_PASSWORD;
+    const dto = { complexCode: 'KOUN_MOM', groupId: 15, scopeLevel: 'COMPLEX' as const, useInitialPassword: true };
+    try {
+      delete process.env.FLEET_INITIAL_PASSWORD;
+      await expect(service.approveSsoRequest(73, dto, 1)).rejects.toThrow('Chưa cấu hình');
+      expect(db.user.update).not.toHaveBeenCalled();
+      process.env.FLEET_INITIAL_PASSWORD = 'Example-Initial-42';
+      await expect(service.approveSsoRequest(73, { ...dto, password: 'Example-Other-42' }, 1)).rejects.toThrow('Chỉ chọn');
+      await service.approveSsoRequest(73, dto, 1);
+      const hash = db.user.update.mock.calls.find(([q]: any[]) => q.data.isActive)[0].data.passwordHash;
+      expect(await bcrypt.compare('Example-Initial-42', hash)).toBe(true);
+      expect(JSON.stringify(db.operationalAuditLog.create.mock.calls)).not.toContain('Example-Initial-42');
+    } finally {
+      if (previous === undefined) delete process.env.FLEET_INITIAL_PASSWORD;
+      else process.env.FLEET_INITIAL_PASSWORD = previous;
+    }
+  });
+
   it('links the chosen employee, grants the group and the whole complex, then activates the account', async () => {
     await service.approveSsoRequest(73, { password: 'Example-Password-42', employeeRecordId: 30, groupId: 15, scopeLevel: 'COMPLEX' }, 1);
     expect(db.user.update).toHaveBeenNthCalledWith(1, { where: { id: 73 }, data: { employeeRecordId: 30, fullName: 'Nhân viên B', phone: '0900', unit: 'KOUN_MOM' } });

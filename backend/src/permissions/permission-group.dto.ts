@@ -1,4 +1,5 @@
 import {
+  ValidateIf,
   ArrayNotEmpty,
   ArrayMaxSize,
   ArrayUnique,
@@ -50,7 +51,9 @@ export class AssignPermissionGroupDto {
 }
 /** Approve a Workspace SSO access request: employee (when not linked yet), group and area in one step. */
 export class ApproveSsoRequestDto {
-  @IsString() @MinLength(6) @MaxLength(128) @Matches(/\S/) password: string;
+  @IsOptional() @IsBoolean() useInitialPassword?: boolean;
+  @ValidateIf((dto, value) => dto.useInitialPassword !== true || value !== undefined)
+  @IsString() @MinLength(6) @MaxLength(128) @Matches(/\S/) password?: string;
   @IsOptional() @IsArray() @ArrayNotEmpty() @ArrayUnique() @Matches(/^[\w-]{1,100}$/, { each: true }) complexes?: string[];
   @IsOptional() @IsInt() @Min(1) employeeRecordId?: number;
   /** Without an employee record: the KLH of the account and, optionally, a corrected display name. */
@@ -71,7 +74,9 @@ export class CreateEntryAccountDto {
   @IsOptional() @IsIn(['FARM_MANAGER','WORKSHOP_MANAGER','DRIVER']) role?: 'FARM_MANAGER'|'WORKSHOP_MANAGER'|'DRIVER';
   @IsString() @MaxLength(191) @Matches(/^(?:[a-zA-Z0-9._-]{3,100}|[^\s@]+@[^\s@]+\.[^\s@]+)$/) username: string;
   @IsString() @IsNotEmpty() @MaxLength(191) fullName: string;
-  @IsString() @MinLength(6) @MaxLength(128) @Matches(/\S/) password: string;
+  @IsOptional() @IsBoolean() useInitialPassword?: boolean;
+  @ValidateIf((dto, value) => dto.useInitialPassword !== true || value !== undefined)
+  @IsString() @MinLength(6) @MaxLength(128) @Matches(/\S/) password?: string;
   @IsInt() @Min(1) groupId: number;
   @IsArray()
   @ArrayNotEmpty()

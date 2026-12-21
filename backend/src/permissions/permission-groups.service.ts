@@ -34,6 +34,15 @@ import { isMechanicalRoleDelegator, MECHANICAL_PERSONNEL_ROLES, withMechanicalRo
 
 @Injectable()
 export class PermissionGroupsService {
+  private async initialPasswordHash(dto: { password?: string; useInitialPassword?: boolean }) {
+    if (dto.useInitialPassword && dto.password !== undefined)
+      throw new BadRequestException('Chỉ chọn một cách cấp mật khẩu.');
+    const password = dto.useInitialPassword ? process.env.FLEET_INITIAL_PASSWORD : dto.password;
+    if (!password?.trim() || password.length < 6 || password.length > 128)
+      throw new BadRequestException('Chưa cấu hình mật khẩu khởi tạo. Hãy nhập mật khẩu riêng cho tài khoản.');
+    return bcrypt.hash(password, 10);
+  }
+
   constructor(private readonly db: PrismaService) {}
   private validate(permissions: Record<string, string[]>, code: string, previous?: Prisma.JsonValue, adminEditor = false) {
     const stored = previous && typeof previous === 'object' && !Array.isArray(previous) ? previous : {};
@@ -441,7 +450,7 @@ export class PermissionGroupsService {
       throw new BadRequestException('Chọn hồ sơ nhân sự. Phân công xí nghiệp tại Cơ cấu đơn vị.');
     if (account.employeeRecordId && dto.employeeRecordId && dto.employeeRecordId !== account.employeeRecordId)
       throw new BadRequestException('Yêu cầu đã liên kết với một nhân viên khác.');
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const passwordHash = await this.initialPasswordHash(dto);
     // The employee record is optional: without one the account is identified by its Workspace email.
     const employee = await this.db.$transaction(async tx => {
       for (const code of dto.complexes ?? []) await requireActiveComplex(tx, code);
@@ -543,7 +552,7 @@ export class PermissionGroupsService {
       if (group.code === 'A05' && units.some(unit => unit.complexCode !== enterprise.complexCode)) throw new BadRequestException('Phạm vi xe phải cùng KLH với Xí nghiệp của tài khoản.');
     }
     if (role === Role.DRIVER && !dto.employeeRecordId) throw new BadRequestException('Chọn hồ sơ tài xế cho tài khoản tài xế.');
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const passwordHash = await this.initialPasswordHash(dto);
     return this.db.$transaction(async (tx) => {
       const employee = fixed ? await this.syncAccountEmployee(tx, dto.employeeRecordId!, group.code, grantedById, dto.expectedSoftwareRole)
         : dto.employeeRecordId ? await accountEmployee(tx, dto.employeeRecordId, role === Role.DRIVER) : null;

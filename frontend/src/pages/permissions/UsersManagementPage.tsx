@@ -35,7 +35,7 @@ interface Account {
   employeeCode?: string;
   driverManagementScopes?: { complexCode?: string; managementUnitId?: number | null; managementUnit?: { name: string } | null }[];
 }
-const empty = { username: '', fullName: '', password: 'Thaco@123', unit: '', employeeRecordId: null as number | null, role: 'FARM_MANAGER' as 'DRIVER' | 'FARM_MANAGER', groupId: 0, enterpriseId: undefined as string | undefined, managementUnitIds: [] as number[], workspaceEmail: false };
+const empty = { username: '', fullName: '', password: '', unit: '', employeeRecordId: null as number | null, role: 'FARM_MANAGER' as 'DRIVER' | 'FARM_MANAGER', groupId: 0, enterpriseId: undefined as string | undefined, managementUnitIds: [] as number[], workspaceEmail: false };
 export function UsersManagementPage() {
   const current = useAppStore(state => state.currentUser);
   const admin = isCatalogAdmin(current);
@@ -190,7 +190,7 @@ export function UsersManagementPage() {
     try {
       if (!form.groupId) { setModalError('Chọn Nhóm quyền cho tài khoản.'); return; }
       if (itCreate && !createComplexes.length) { setModalError('Chọn ít nhất một KLH được cấp.'); return; }
-      await apiClient.post('/permission-groups/accounts', { username: driverCreate ? selectedEmployee!.empCode.trim() : form.username.trim(), fullName: form.fullName.trim(), password: form.password, employeeRecordId: driverCreate || fixedCreate ? form.employeeRecordId : undefined, ...(fixedCreate && { expectedSoftwareRole: selectedEmployee?.softwareRole }), role: repairCreate ? 'WORKSHOP_MANAGER' : form.role, groupId: form.groupId, enterpriseId: createEnterpriseId || undefined, complexes: itCreate ? createComplexes : [form.unit], managementUnitIds: itCreate || fixedCreate || repairCreate || form.role === 'DRIVER' ? [] : form.managementUnitIds });
+      await apiClient.post('/permission-groups/accounts', { username: driverCreate ? selectedEmployee!.empCode.trim() : form.username.trim(), fullName: form.fullName.trim(), ...(form.password ? { password: form.password } : { useInitialPassword: true }), employeeRecordId: driverCreate || fixedCreate ? form.employeeRecordId : undefined, ...(fixedCreate && { expectedSoftwareRole: selectedEmployee?.softwareRole }), role: repairCreate ? 'WORKSHOP_MANAGER' : form.role, groupId: form.groupId, enterpriseId: createEnterpriseId || undefined, complexes: itCreate ? createComplexes : [form.unit], managementUnitIds: itCreate || fixedCreate || repairCreate || form.role === 'DRIVER' ? [] : form.managementUnitIds });
       setCreate(false); setForm(empty); setCreateComplexes([]); await load();
     } catch (err: any) { setModalError(String(err?.response?.data?.message || 'Không tạo được tài khoản.')); }
     finally { setSaving(false); }
@@ -339,8 +339,7 @@ export function UsersManagementPage() {
           <label className="block text-sm font-semibold">Nhóm quyền *<SelectText aria-label="Nhóm quyền tạo tài khoản" required className={createInput} value={form.groupId || ''} onChange={value => {
             const code = groups.find(group => group.id === Number(value))?.code;
             setSelectedEmployee(null);
-            setForm({ ...form, employeeRecordId: null, username: '', fullName: '', enterpriseId: undefined, groupId: Number(value), role: code === 'DRIVER' ? 'DRIVER' : 'FARM_MANAGER', managementUnitIds: [],
-              password: code === 'A05' && form.password === empty.password ? '' : form.password });
+            setForm({ ...form, employeeRecordId: null, username: '', fullName: '', enterpriseId: undefined, groupId: Number(value), role: code === 'DRIVER' ? 'DRIVER' : 'FARM_MANAGER', managementUnitIds: [] });
           }}><option value="">Chọn chức danh / Nhóm quyền</option>{groups.filter(group => group.isActive && (!itAdmin || group.code !== IT_GROUP)).map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}</SelectText></label>
           {form.role === 'DRIVER' || fixedCreate ? <>
             <AccountEmployeeSelect groupCode={createGroupCode} value={form.employeeRecordId} onChange={employee => {
@@ -354,12 +353,12 @@ export function UsersManagementPage() {
             <label className="block text-sm font-semibold">Họ và tên *<input required aria-label="Họ và tên" placeholder="Nhập họ và tên" maxLength={191} className={createInput} value={form.fullName} onChange={e => setForm({ ...form, fullName: e.target.value })} /></label>
           </>}
           {form.role !== 'DRIVER' && <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2.5">
-            <input type="checkbox" className="h-4 w-4 shrink-0 accent-emerald-700" aria-label="Dùng email Workspace" checked={form.workspaceEmail} onChange={e => setForm({ ...form, workspaceEmail: e.target.checked, password: "", ...(fixedCreate && { username: (e.target.checked ? selectedEmployee?.email : selectedEmployee?.empCode) || '' }) })} />
+            <input type="checkbox" className="h-4 w-4 shrink-0 accent-emerald-700" aria-label="Dùng email Workspace" checked={form.workspaceEmail} onChange={e => setForm({ ...form, workspaceEmail: e.target.checked, ...(fixedCreate && { username: (e.target.checked ? selectedEmployee?.email : selectedEmployee?.empCode) || '' }) })} />
             <span className="text-sm font-semibold">Dùng email Workspace
               <span className="block text-xs font-normal text-slate-600">Đăng nhập qua Workspace hoặc dùng email và mật khẩu Fleet.</span>
             </span>
           </label>}
-          <label className="block text-sm font-semibold">Mật khẩu khởi tạo *<input required minLength={6} maxLength={128} type="password" autoComplete="new-password" aria-label="Mật khẩu khởi tạo" className={createInput} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label>
+          <label className="block text-sm font-semibold">Mật khẩu khởi tạo<input placeholder="Để trống để dùng mật khẩu mặc định" minLength={6} maxLength={128} type="password" autoComplete="new-password" aria-label="Mật khẩu khởi tạo" className={createInput} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label>
         </section>
         <section className="min-w-0 space-y-3 border-t border-slate-200 pt-4 md:border-l md:border-t-0 md:pl-5 md:pt-0">
           <h4 className="flex items-center gap-2 text-base font-bold text-emerald-900"><Building2 size={19} />Đơn vị và phạm vi dữ liệu</h4>
