@@ -13,6 +13,7 @@ vi.mock('../components/filters/KlhHeaderFilter', () => ({ KlhHeaderFilter: () =>
 vi.mock('../components/filters/RegionHeaderFilter', () => ({ RegionHeaderFilter: () => null }));
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.removeItem('thaco_notices_collapsed:207');
   useAppStore.setState({ currentUser: { id: 207, username: 'demo.a01', fullName: 'Demo', role: 'FARM_MANAGER', permissionGroupId: 13 }, systemAlerts: [] });
   usePermissions.setState({ userId: '207', access: { groupId: 13, isActive: true, permissions: { fleet: ['view'] }, screens: [], actions: {} } });
   vi.mocked(apiClient.get).mockResolvedValue({ data: { data: { items: [] } } });
@@ -67,6 +68,33 @@ it('loads borrowing reminders without alert-center access and stops after revoca
   act(() => { window.dispatchEvent(new Event('thaco_alerts_refresh')); });
   expect(apiClient.get).toHaveBeenCalledTimes(count);
 });
+it.each(['A01', 'A02', 'A03', 'A04', 'A05', 'A06', 'Admin'])('keeps the floating panel choice per account for %s with an eligible reminder', async groupCode => {
+  const admin = groupCode === 'Admin';
+  const access = usePermissions.getState().access!;
+  const current = useAppStore.getState().currentUser!;
+  const switchAccount = (id: number) => act(() => {
+    useAppStore.setState({ currentUser: { ...current, id, role: admin ? 'SUPER_ADMIN' : 'FARM_MANAGER', permissionGroupId: admin ? null : 13 } });
+    usePermissions.setState({ userId: String(id), access: { ...access, groupId: admin ? null : 13, groupCode: admin ? undefined : groupCode,
+      permissions: admin ? null : { borrowing: ['view'] },
+      screens: [{ key: 'borrowing', group: 'Phân bổ & Mượn', name: 'Mượn xe', paths: ['^/doi-xe/tiep-nhan'], actions: ['view'] }] } });
+  });
+  switchAccount(207);
+  vi.mocked(apiClient.get).mockImplementation(async path => ({ data: { data: { items: path === '/fleet-borrowings/reminders' ? [{
+    id: 'BORROWING:91:date:PENDING_LENDER', sourceType: 'FLEET_BORROWING_REMINDER', sourceId: '91', severity: 'INFO',
+    title: 'Phiếu PM-91', message: 'DP2 → DP1', targetUrl: '/doi-xe/tiep-nhan?borrowingId=91', createdAt: '2026-12-15',
+  }] : [] } } }));
+  render(<MemoryRouter><NotificationProvider><Topbar /></NotificationProvider></MemoryRouter>);
+  fireEvent.click(await screen.findByTitle('Ẩn thông báo cho đến khi bấm dấu +'));
+  expect(screen.queryByLabelText('Thông báo công việc')).toBeNull();
+  expect(screen.getByTitle('Thông báo chưa đọc (1)')).toBeVisible();
+  switchAccount(208);
+  expect(await screen.findByLabelText('Thông báo công việc')).toBeVisible();
+  switchAccount(207);
+  fireEvent.click(await screen.findByTitle('Mở rộng thông báo'));
+  expect(screen.getByText('Phiếu PM-91')).toBeVisible();
+  expect(apiClient.patch).not.toHaveBeenCalled();
+});
+
 it('opens the exact new borrowing request, then shows another request without treating other stages as new', async () => {
   sessionStorage.clear();
   const access = usePermissions.getState().access!;
@@ -91,7 +119,14 @@ it('opens the exact new borrowing request, then shows another request without tr
   fireEvent(window, new Event('focus'));
   const popup = await screen.findByRole('region', { name: 'Yêu cầu mượn xe mới' });
   expect(within(popup).getByText('Phiếu PM-81')).toBeVisible();
-  fireEvent.click(within(popup).getByRole('button', { name: 'Xem phiếu' }));
+  fireEvent.click(screen.getByTitle('Ẩn thông báo cho đến khi bấm dấu +'));
+  expect(screen.queryByLabelText('Thông báo công việc')).toBeNull();
+  expect(screen.getByTitle('Thông báo chưa đọc (3)')).toBeVisible();
+  expect(localStorage.getItem('thaco_notices_collapsed:207')).toBe('1');
+  fireEvent.click(screen.getByTitle('Mở rộng thông báo'));
+  expect(localStorage.getItem('thaco_notices_collapsed:207')).toBeNull();
+  const reopened = screen.getByRole('region', { name: 'Yêu cầu mượn xe mới' });
+  fireEvent.click(within(reopened).getByRole('button', { name: 'Xem phiếu' }));
   expect(await screen.findByText('/doi-xe/tiep-nhan?borrowingId=81')).toBeVisible();
   expect(within(await screen.findByRole('region', { name: 'Yêu cầu mượn xe mới' })).getByText('Phiếu PM-82')).toBeVisible();
   expect(apiClient.patch).not.toHaveBeenCalled();
@@ -192,7 +227,31 @@ it.each(['A02','A03'])('reminds %s of viewed reviews until the server clears the
   const clock = vi.spyOn(Date, 'now');
   const now = Date.now();
   try {
-    render(<MemoryRouter><NotificationProvider><Topbar /></NotificationProvider><LocationProbe /></MemoryRouter>);
+    const app = <MemoryRouter><NotificationProvider><Topbar /></NotificationProvider><LocationProbe /></MemoryRouter>;
+    const first = render(app);
+    fireEvent.click(await screen.findByTitle('Ẩn thông báo cho đến khi bấm dấu +'));
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { data: { items: [] } } });
+    fireEvent(window, new Event('thaco_alerts_refresh'));
+    await waitFor(() => expect(screen.queryByTitle('Mở rộng thông báo')).toBeNull());
+    clock.mockReturnValue(now + 16 * 60000);
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { data: { items: [review] } } });
+    fireEvent.focus(window);
+    expect(await screen.findByTitle('Mở rộng thông báo')).toBeVisible();
+    first.unmount();
+    render(app);
+    await screen.findByTitle('Mở rộng thông báo');
+    expect(screen.queryByRole('button', { name: 'Nhắc lại sau 15 phút' })).toBeNull();
+    expect(screen.queryByLabelText('Thông báo công việc')).toBeNull();
+    const restore = screen.getByRole('button', { name: 'Mở rộng thông báo (1)' });
+    const bell = screen.getByRole('button', { name: 'Thông báo' });
+    expect(restore.nextElementSibling).toBe(bell);
+    fireEvent.click(bell);
+    fireEvent.click(await screen.findByRole('button', { name: 'Đóng biểu mẫu' }));
+    expect(screen.queryByLabelText('Thông báo công việc')).toBeNull();
+    fireEvent.click(restore);
+    expect(screen.queryByTitle('Mở rộng thông báo')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Nhắc lại sau 15 phút' })).toBeVisible();
+    expect(screen.getByTitle('Thông báo chưa đọc (1)')).toBeVisible();
     fireEvent.click(await screen.findByRole('button', { name: /Xem tất cả/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Đã xem tất cả' }));
     await screen.findByRole('button', { name: /Đã xem 1/ });
@@ -200,7 +259,7 @@ it.each(['A02','A03'])('reminds %s of viewed reviews until the server clears the
     fireEvent.click(screen.getByRole('button', { name: 'Đóng biểu mẫu' }));
     expect(screen.queryByRole('button', { name: 'Xem và duyệt' })).toBeNull();
     expect(screen.getByTitle('Còn việc cần xử lý')).toBeInTheDocument();
-    clock.mockReturnValue(now + 16 * 60000);
+    clock.mockReturnValue(now + 32 * 60000);
     fireEvent.focus(window);
     expect(await screen.findByText('Nhắc lại')).toBeVisible();
     vi.mocked(apiClient.get).mockResolvedValue({ data: { data: { items: [] } } });

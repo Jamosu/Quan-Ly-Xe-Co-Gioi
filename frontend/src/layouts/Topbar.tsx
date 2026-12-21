@@ -5,6 +5,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
+  Plus,
   ChevronDown,
   User,
   Shield,
@@ -64,6 +65,20 @@ export const Topbar: React.FC = () => {
   const unread = workflowAlerts.filter(item => !item.isRead).length;
   const pendingCount = workflowAlerts.filter(requiresFollowUp).length;
   const [inboxOpen, toggleInbox] = useState(false);
+  const collapseKey = `thaco_notices_collapsed:${currentUser?.id}`;
+  const [collapseChoice, setCollapseChoice] = useState<{ key: string; collapsed: boolean }>();
+  const noticesCollapsed = React.useMemo(() => {
+    if (collapseChoice?.key === collapseKey) return collapseChoice.collapsed;
+    try { return localStorage.getItem(collapseKey) === '1'; }
+    catch { return false; }
+  }, [collapseKey, collapseChoice]);
+  const setNoticesCollapsed = (collapsed: boolean) => {
+    setCollapseChoice({ key: collapseKey, collapsed });
+    try {
+      if (collapsed) localStorage.setItem(collapseKey, '1');
+      else localStorage.removeItem(collapseKey);
+    } catch { /* Keep the choice in memory when browser storage is unavailable. */ }
+  };
   useEffect(() => { toggleInbox(false); }, [location.pathname, location.search, currentUser?.id]);
   const [overdueDetailsId, setOverdueDetailsId] = useState<AlertItem['id']>();
   const overdueDetails = workflowAlerts.find(alert => alert.id === overdueDetailsId && alert.overdueDiary && !alert.overdueDiary.canExplain);
@@ -325,6 +340,14 @@ export const Topbar: React.FC = () => {
       <div className="flex items-center gap-1 md:gap-2.5 shrink-0">
 
         {feed?.workflow && <>
+          {noticesCollapsed && notices.length > 0 && (
+            <button type="button" title="Mở rộng thông báo" aria-label={`Mở rộng thông báo (${notices.length})`}
+              onClick={() => setNoticesCollapsed(false)}
+              className="flex h-11 shrink-0 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2 text-sm font-semibold tabular-nums text-emerald-800 hover:bg-emerald-100 md:h-9">
+              <Plus size={16} /><span className="hidden xl:inline">Thông báo</span>
+              <span>{notices.length}</span>
+            </button>
+          )}
           <button type="button" aria-label="Thông báo" aria-haspopup="dialog" aria-expanded={inboxOpen}
             title={unread ? 'Thông báo chưa đọc (' + unread + ')' : pendingCount ? pendingCount + ' việc chờ xử lý' : 'Thông báo'} onClick={() => toggleInbox(!inboxOpen)}
             className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 md:h-9 md:w-9">
@@ -399,7 +422,8 @@ export const Topbar: React.FC = () => {
         </div>
       </div>
 
-      {!inboxOpen && !overdueDetails && notices.length > 0 && <WorkflowNotice
+      {!noticesCollapsed && !inboxOpen && !overdueDetails && notices.length > 0 && <WorkflowNotice
+        onCollapse={() => setNoticesCollapsed(true)}
         notices={notices} onClose={items => feed?.defer(items)} onOpen={alert => void openAlert(alert)}
         onInbox={() => toggleInbox(true)} />}
       {overdueDetails && <OverdueDiaryNoticeDetails key={overdueDetails.id} notice={overdueDetails} onClose={() => {

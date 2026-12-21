@@ -5,6 +5,7 @@ export const borrowing: Topics = {
     task('Mở yêu cầu mượn xe từ thông báo', [
       'Khi hộp thông báo mượn xe hiện ra, đọc mã phiếu, thông tin xe và đơn vị yêu cầu.',
       'Chọn **Xem phiếu** để mở đúng hồ sơ. Nếu chưa xử lý ngay, chọn **Đóng** để ẩn thông báo. Đóng thông báo không từ chối phiếu.',
+      'Bấm **−** cạnh **Xem tất cả** để ẩn cả bảng thông báo. Bấm **+** bên trái chuông để mở lại. Trình duyệt ghi nhớ lựa chọn theo tài khoản. Thao tác ẩn giữ nguyên số thông báo chưa đọc.',
       'Trong chi tiết, kiểm tra thời gian, đơn vị mượn và bước đang chờ. Nếu đã đóng thông báo, tìm lại mã phiếu trong danh sách.'
     ], 'Mở xem phiếu chưa phải là đồng ý cho mượn. Kiểm tra phần xác nhận của đơn vị trước khi xử lý.'),
     task('Tìm phiếu cần xử lý và kiểm tra quá hạn', [

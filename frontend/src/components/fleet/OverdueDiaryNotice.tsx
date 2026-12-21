@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bell, Clock3 } from 'lucide-react';
+import { Bell, Clock3, Minus } from 'lucide-react';
 import { ALERT_PURPOSE_LABELS, alertPurpose, workflowActionLabel, workflowItemKey } from '../../utils/alertNavigation';
 import { AlertItem } from '../../store/useAppStore';
 import { exceptionExplanationsApi, OverdueDiarySource } from '../../api/exceptionExplanationsApi';
@@ -9,11 +9,12 @@ import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
 import { OverdueDiarySources } from './OverdueDiarySources';
 
-export function WorkflowNotice({ notices, onClose, onOpen, onInbox }: {
+export function WorkflowNotice({ notices, onClose, onOpen, onInbox, onCollapse }: {
   notices: AlertItem[];
   onClose: (items: AlertItem[]) => void;
   onOpen: (alert: AlertItem) => void;
   onInbox: () => void;
+  onCollapse: () => void;
 }) {
   // Show one card per type so a batch of requests cannot crowd out diary reminders.
   const groups = new Map<string, AlertItem[]>();
@@ -25,12 +26,16 @@ export function WorkflowNotice({ notices, onClose, onOpen, onInbox }: {
     groups.set(type, group);
   }
   return createPortal(
-    <aside aria-label="Thông báo công việc" aria-live="polite" className="fixed inset-x-3 bottom-3 z-40 max-h-[70dvh] overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xl sm:bottom-auto sm:left-auto sm:right-6 sm:top-20 sm:w-96">
-      <div className="sticky top-0 flex items-center justify-between gap-2 border-b bg-white px-4 py-3">
-        <h2 className="flex items-center gap-2 font-bold text-slate-900"><Bell size={17} className="text-emerald-700" />Thông báo</h2>
-        <button type="button" onClick={onInbox} className="py-1 text-sm font-semibold text-emerald-700">Xem tất cả ({notices.length})</button>
+    <aside aria-label="Thông báo công việc" aria-live="polite" className="fixed inset-x-3 bottom-3 z-40 flex max-h-[70dvh] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl sm:bottom-auto sm:left-auto sm:right-6 sm:top-20 sm:w-96">
+      <div className="flex shrink-0 items-center gap-1 border-b bg-white py-2 pl-3 pr-2">
+        <h2 className="mr-auto flex items-center gap-2 text-sm font-bold text-slate-900 sm:text-base"><Bell size={17} className="hidden text-emerald-700 min-[360px]:block" />Thông báo</h2>
+        <button type="button" onClick={onInbox} className="min-h-9 text-sm font-semibold text-emerald-700">Xem tất cả ({notices.length})</button>
+        <button type="button" title="Ẩn thông báo cho đến khi bấm dấu +" onClick={onCollapse}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-emerald-50 hover:text-emerald-800">
+          <Minus size={18} />
+        </button>
       </div>
-      <div className="divide-y divide-slate-100">
+      <div className="min-h-0 divide-y divide-slate-100 overflow-y-auto overscroll-contain">
         {[...groups.values()].slice(0, 3).map(group => {
           const item = group[0];
           const late = item.overdueDiary;
@@ -58,7 +63,7 @@ export function WorkflowNotice({ notices, onClose, onOpen, onInbox }: {
           </section>;
         })}
       </div>
-      <button type="button" onClick={() => onClose(notices)} className="flex min-h-11 w-full items-center justify-center gap-2 border-t bg-slate-50 text-sm font-semibold text-slate-700 hover:bg-slate-100">
+      <button type="button" onClick={() => onClose(notices)} className="flex min-h-11 w-full shrink-0 items-center justify-center gap-2 border-t bg-slate-50 text-sm font-semibold text-slate-700 hover:bg-slate-100">
         <Clock3 size={15} /> Nhắc lại sau 15 phút
       </button>
     </aside>, document.body,
