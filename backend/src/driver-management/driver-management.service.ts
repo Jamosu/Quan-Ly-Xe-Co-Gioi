@@ -6,6 +6,7 @@ import { assertPlannerUnit, employed, setUnitDepots, setUnitPersonnel } from '..
 import { IT_GROUP, permits, usesFixedUnitScope } from '../permissions/permission-catalog';
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
+import { personnelUnits, usesUnitPersonnel } from '../common/utils/unit-operations-scope';
 import { assertManagementUnitAccess, descendantManagementUnitIds, scopedManagementUnitIds } from '../common/utils/management-scope';
 import { liquidatedVehicleWhere } from '../common/utils/vehicle-lifecycle';
 import { CatalogsService } from '../catalogs/catalogs.service';
@@ -73,7 +74,8 @@ export class DriverManagementService {
 
   async findUnits(filter: DriverManagementUnitFilterDto, actor: OperationalActor) {
     const now = new Date();
-    const rawScopes = await this.scopes(actor);
+    const assigned = usesUnitPersonnel(actor) ? await personnelUnits(this.prisma, actor) : null;
+    const rawScopes = assigned ? assigned.map(unit => ({ managementUnitId: unit.id, complexCode: unit.complexCode, isManagerProjection: false })) : await this.scopes(actor);
     const groupCode = actor.permissionGroup?.code;
     const actorScopes = usesFixedUnitScope(groupCode) ? (rawScopes || []).filter(scope => scope.managementUnitId != null)
       : groupCode === IT_GROUP ? (rawScopes || []).filter(scope => scope.managementUnitId == null && !scope.isManagerProjection) : rawScopes;
@@ -83,7 +85,8 @@ export class DriverManagementService {
       throw new ForbiddenException('Không được xem danh mục ngoài phạm vi được cấp.');
     }
     const search = filter.search?.trim();
-    const scopedVisibility = actorScopes || actor.application === 'UNIT_DISPATCH' ? await scopedManagementUnitIds(this.prisma, actor) : null;
+    const scopedVisibility = assigned ? assigned.map(unit => unit.id)
+      : actorScopes || actor.application === 'UNIT_DISPATCH' ? await scopedManagementUnitIds(this.prisma, actor) : null;
     const loadedUnits = await this.prisma.driverManagementUnit.findMany({
       where: {
         ...(scopedVisibility ? { id: { in: scopedVisibility } } : {}),

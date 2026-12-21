@@ -7,7 +7,7 @@ jest.mock('../common/utils/management-scope', () => ({ scopedManagementUnitIds: 
 const admin = { id: 1, role: Role.SUPER_ADMIN, unit: Unit.TOAN_KLH };
 const plan = { id: 1, createdById: 2, extractionStatus: 'DRAFT', version: 1, managementUnitId: 8, requestingUnitId: 8, requestingEnterpriseId: null, title: 'Kế hoạch CGLĐ' };
 const headEmployee = { id: 41, status: 'Đang làm việc' };
-const planner = { id: 2, role: Role.FARM_MANAGER, unit: Unit.KOUN_MOM, permissionGroup: { code: 'A05', isActive: true, permissions: { workPlans: ['view', 'create', 'edit'] } } };
+const planner = { id: 2, employeeRecordId: 42, role: Role.FARM_MANAGER, unit: Unit.KOUN_MOM, permissionGroup: { code: 'A05', isActive: true, permissions: { workPlans: ['view', 'create', 'edit'] } } };
 const head = { ...planner, id: 3, employeeRecordId: headEmployee.id, permissionGroup: { ...planner.permissionGroup, code: 'A04' } };
 const body = { clientRequestId: '25fef37b-7c03-401d-bae2-a1d05eed9b8f', title: plan.title, managementUnitId: '8', mode: 'manual' };
 const item = { key: body.clientRequestId, title: 'Ủi đường', workLocation: 'Lô 1', workLocationId: 'plot-1', outputUnit: 'Km', targetQuantity: 13.75, startDate: '2026-11-01', expectedEndDate: '2026-12-01', jobId: 'UI-DUONG', notes: 'Ưu tiên đoạn đầu' };
@@ -30,7 +30,11 @@ function setup() {
     operationalLocation: { findMany: jest.fn().mockResolvedValue([]) },
     workLocationProposal: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue(null) },
     driverManagementUnit: { findMany: jest.fn().mockResolvedValue([unit]), findUnique: jest.fn().mockResolvedValue(unit), findUniqueOrThrow: jest.fn().mockResolvedValue(unit) },
-    driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([{ managementUnitId: 8 }]) },
+    driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([{ managementUnitId: 9 }]) },
+    employeeRecord: { findUnique: jest.fn().mockImplementation(({ where }) => Promise.resolve({
+      complex: unit.complexCode, status: headEmployee.status, softwareRole: where.id === headEmployee.id ? 'A04' : 'A05',
+      responsibleUnits: [unit], responsibilityHistory: [{ managementUnit: unit }],
+    })) },
     user: { findFirst: jest.fn().mockResolvedValue(head) },
     fleetWorkPlan: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockImplementation(({ data }) => ({ id: 1, ...data })), update: jest.fn().mockImplementation(({ data }) => ({ ...plan, ...data })) },
     fleetWorkBatch: { findMany: jest.fn(), create: jest.fn().mockResolvedValue({ id: 9 }) },
@@ -68,12 +72,25 @@ it('restricts linked locations and requires consent for unknown free text', asyn
   expect(db.fleetWorkPlan.update).not.toHaveBeenCalled();
 });
 
+it('withdraws draft, location and import access as soon as a planner leaves the unit', async () => {
+  const { db, service } = setup();
+  db.fleetWorkPlan.findUnique.mockResolvedValue(plan);
+  await expect(service.detail(1, planner)).resolves.toMatchObject({ canEditDraft: true });
+  db.employeeRecord.findUnique.mockResolvedValue({ complex: unit.complexCode, status: headEmployee.status, softwareRole: 'A05', responsibilityHistory: [] });
+  await expect(service.locations(8, planner)).rejects.toThrow('ngoài phạm vi');
+  await expect(service.template(8, planner)).rejects.toThrow('ngoài phạm vi');
+  await expect(service.preview(undefined, planner)).rejects.toThrow('Chưa được phân công');
+  await expect(service.saveItems(1, { expectedVersion: 1, items: [item] }, planner, true)).rejects.toThrow('không thuộc');
+  expect(db.fleetWorkPlan.update).not.toHaveBeenCalled();
+  expect(db.driverManagementAccessScope.findMany).not.toHaveBeenCalled();
+});
+
 it('requires the assignment to be granted, the correct file mode and permission', async () => {
   const { db, service } = setup();
   await expect(service.upload({ ...body, mode: 'file' }, undefined, admin)).rejects.toThrow('Excel .xlsx');
   await expect(service.upload({ ...body, sourceUrl: 'https://drive.google.com/' }, undefined, admin)).rejects.toThrow('Excel .xlsx');
   await expect(service.upload(body, undefined, { ...planner, permissionGroup: { ...planner.permissionGroup, permissions: { workPlans: ['view'] } } })).rejects.toThrow('Chưa được cấp quyền');
-  db.driverManagementAccessScope.findMany.mockResolvedValue([]);
+  db.employeeRecord.findUnique.mockResolvedValue(null);
   await expect(service.upload(body, undefined, planner)).rejects.toThrow('ngoài phạm vi');
 });
 
@@ -131,7 +148,8 @@ it('keeps the draft and its source private even from other users in scope', asyn
 it('preserves access to legacy enterprise sources without exposing their storage path in detail', async () => {
   const { db, service } = setup();
   db.fleetWorkPlan.findUnique.mockResolvedValue({ ...plan, requestingEnterpriseId: 'DP1', extractionStatus: 'SUBMITTED', managementUnitId: 9, sourceFilePath: 'internal-file' });
-  const detail = await service.detail(1, { ...planner, enterpriseId: 'DP1' });
+  const detail = await service.detail(1, { ...planner, permissionGroup: { ...planner.permissionGroup, code: 'A03' }, enterpriseId: 'DP1' });
+  await expect(service.detail(1, { ...planner, enterpriseId: 'DP1' })).rejects.toThrow('không thuộc');
   expect(detail).not.toHaveProperty('sourceFilePath');
   await expect(service.detail(1, planner)).rejects.toThrow('không thuộc');
 });
@@ -184,7 +202,6 @@ it('adds unit-scoped reference sheets and excludes unknown units before loading 
   expect(book.getWorksheet('Vị trí')!.getColumn(2).hidden).toBe(true);
   expect(book.getWorksheet('Vị trí')!.getColumn(2).values).toContain('LO-1');
   expect(book.getWorksheet('Vị trí')!.getColumn(2).values).not.toContain('TH-2');
-  jest.mocked(assertManagementUnitAccess).mockRejectedValueOnce(new Error('ngoài phạm vi'));
   await expect(service.template(9, planner)).rejects.toThrow('ngoài phạm vi');
 });
 

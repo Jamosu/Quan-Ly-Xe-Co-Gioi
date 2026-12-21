@@ -19,7 +19,7 @@ import { DetachImplementDto } from './dto/detach-implement.dto';
 import { ImplementFilterDto } from './dto/implement-filter.dto';
 import { UpdateImplementDto } from './dto/update-implement.dto';
 import { hasGlobalOperationalAccess, OperationalActor } from '../common/utils/operational-access';
-import { scopedManagementUnitIds } from '../common/utils/management-scope';
+import { scopedManagementUnitIds } from '../common/utils/unit-operations-scope';
 import { canonicalizeMasterDataValues } from '../common/utils/master-data-normalization';
 import { canonicalFleetAttributes, recordOwnershipStatusAudit } from '../common/utils/fleet-catalog-attributes';
 import { resolveAssetClassification, validateFleetGroup } from '../common/utils/fleet-groups';

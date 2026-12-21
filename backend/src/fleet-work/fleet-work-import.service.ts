@@ -2,7 +2,7 @@ import { excelChoiceCode, excelChoiceKey, excelChoiceLabel, excelAssetKind } fro
 import { BadRequestException, ConflictException, HttpException, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { withFleetCode, withPlanCode, withWorkCode } from '../common/utils/fleet-record-code';
-import { assertManagementUnitAccess } from '../common/utils/management-scope';
+import { assertManagementUnitAccess } from '../common/utils/unit-operations-scope';
 import { fleetLocalDay, oldestFleetDay, workBackdateDays } from '../common/utils/fleet-record-code';
 import { OperationalActor } from '../common/utils/operational-access';
 import { requireOperation } from '../fleet-operations/technical-standards.service';

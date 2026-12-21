@@ -5,7 +5,7 @@ import { FleetVehicleDayReport, Prisma, Role } from '@prisma/client';
 import { activityEntry } from '../daily-reports/daily-report-activity';
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
-import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/management-scope';
+import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/unit-operations-scope';
 import { requiresDiaryAllocation } from '../common/utils/allocation-effective';
 import { assertBorrowingResourceUse, borrowingResourceScope, lockBorrowingAsset } from '../common/utils/fleet-borrowing';
 import { assertDiaryDate, reportDay, ReportValues } from '../daily-reports/daily-report-values';

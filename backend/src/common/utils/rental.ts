@@ -5,7 +5,7 @@ import { OperationalActor } from './operational-access';
 import { PrismaService } from '../../prisma/prisma.service';
 import { createHash } from 'crypto';
 import { normalizeMasterDataKey } from './master-data-normalization';
-import { scopedManagementUnitIds } from './management-scope';
+import { scopedManagementUnitIds } from './unit-operations-scope';
 
 export type RentalAssetKind = 'VEHICLE' | 'IMPLEMENT';
 export type RentalFilter = { ownership?: 'KLH' | 'THUÊ'; rentalStatus?: 'ACTIVE' | 'EXPIRED' | 'MISSING_DATES' | 'PAUSED' };

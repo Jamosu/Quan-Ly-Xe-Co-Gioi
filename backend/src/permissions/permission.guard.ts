@@ -34,7 +34,7 @@ import { catalogGrant, checkDelegation } from './administration';
 import { AUDIT_VISIT_PATH } from '../audit/audit-activity';
 import { PrismaService } from "../prisma/prisma.service";
 import { rentalOwnership } from "../common/utils/rental";
-import { scopedManagementUnitIds } from '../common/utils/management-scope';
+import { personnelUnits, scopedManagementUnitIds, usesUnitPersonnel } from '../common/utils/unit-operations-scope';
 import { httpsDocumentUrl } from '../common/utils/document-url';
 import { canReadLinkedFleetProfile } from '../vehicles/fleet-profile-history-access';
 
@@ -325,10 +325,12 @@ export class FleetPermissionGuard implements CanActivate {
         throw new ForbiddenException("Chưa có quyền chuyển nguồn sở hữu.");
       const targetComplex = req.body?.complexCode || req.body?.unit;
       if (targetComplex) {
-        const scopes = await this.db.driverManagementAccessScope.findMany({
-          where: { userId: req.user.id, complexCode: targetComplex },
-          select: { id: true },
-        });
+        const scopes = usesUnitPersonnel(req.user)
+          ? (await personnelUnits(this.db, req.user)).filter(unit => unit.complexCode === targetComplex)
+          : await this.db.driverManagementAccessScope.findMany({
+            where: { userId: req.user.id, complexCode: targetComplex },
+            select: { id: true },
+          });
         if (!scopes.length)
           throw new ForbiddenException("KLH ngoài phạm vi tài khoản.");
       }

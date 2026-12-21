@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
-import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/management-scope';
+import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/unit-operations-scope';
 import { headerViewScope } from '../common/utils/header-view-scope';
 import { organizationCatalogSelect, organizationCatalogTree, organizationCatalogTypes } from '../common/utils/organization-catalog-tree';
 import { isWorkLocationLead, PermissionAction, permits, withWorkLocationPermissions, WORKSITES } from '../permissions/permission-catalog';

@@ -16,7 +16,7 @@ import { permits } from '../permissions/permission-catalog';
 import { activityEntry } from './daily-report-activity';
 import { PrismaService } from '../prisma/prisma.service';
 import { hasGlobalOperationalAccess, OperationalActor } from '../common/utils/operational-access';
-import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/management-scope';
+import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/unit-operations-scope';
 import { requiresDiaryAllocation } from '../common/utils/allocation-effective';
 import { assertBorrowingResourceUse, borrowingResourceScope, lockBorrowingAsset } from '../common/utils/fleet-borrowing';
 import { CorrectDailyReportDto, CreateUnplannedDiaryDto, DailyReopenBatchDto, DailyReportFilterDto, DailyReportTransitionDto, SaveDailyReportDto, SaveDailyReportBatchDto } from './daily-reports.dto';

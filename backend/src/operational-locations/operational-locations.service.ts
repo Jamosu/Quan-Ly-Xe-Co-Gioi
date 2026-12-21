@@ -1,4 +1,4 @@
-import { scopedManagementUnitIds } from '../common/utils/management-scope';
+import { scopedManagementUnitIds } from '../common/utils/unit-operations-scope';
 import { assertWorkLocationUnit, canUseWorkLocation, proposeWorkLocation, requireWorkLocationPermission, workLocationConflict, workLocationScope } from './work-locations';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { OperationalLocationType, Prisma, Role, Unit } from '@prisma/client';
@@ -104,7 +104,7 @@ export class OperationalLocationsService {
     if (!unitEditor(actor) || !units.length) return units;
     const [regionOf, assigned] = await Promise.all([
       worksiteRegions(this.prisma, [...new Set(units.map(unit => unit.complexCode))]),
-      headerViewScope.exit(() => this.prisma.driverManagementAccessScope.findMany({
+      isScopedWorksiteHead(actor) ? units.map(unit => ({ managementUnitId: unit.id, complexCode: unit.complexCode })) : headerViewScope.exit(() => this.prisma.driverManagementAccessScope.findMany({
         where: { userId: actor.id, isManagerProjection: false }, select: { managementUnitId: true, complexCode: true },
       })),
     ]);

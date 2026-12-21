@@ -17,6 +17,7 @@ import { hasGlobalOperationalAccess, OperationalActor } from '../common/utils/op
 import { headerViewScope } from '../common/utils/header-view-scope';
 import { organizationCatalogSelect, organizationCatalogTree, organizationCatalogTypes } from '../common/utils/organization-catalog-tree';
 import { scopedManagementUnitIds } from '../common/utils/management-scope';
+import { personnelUnits, scopedManagementUnitIds as operationalUnitIds, usesUnitPersonnel } from '../common/utils/unit-operations-scope';
 import { workDriverMatches } from '../fleet-work/fleet-work.service';
 import { IT_GROUP, mechanicalRoleChoices, permits, permitsMechanicalRoleAssignment, usesFixedUnitScope } from '../permissions/permission-catalog';
 import { entryComplexes } from '../permissions/entry-scope';
@@ -319,8 +320,8 @@ export class CatalogsService {
     return headerViewScope.exit(async () => {
       if (hasGlobalOperationalAccess(actor) && actor.permissionGroup?.code !== IT_GROUP) return null;
       const [allowedUnits, grants, units, items] = await Promise.all([
-        scopedManagementUnitIds(this.prisma, actor),
-        this.prisma.driverManagementAccessScope.findMany({
+        operationalUnitIds(this.prisma, actor),
+        usesUnitPersonnel(actor) ? [] : this.prisma.driverManagementAccessScope.findMany({
           where: { userId: actor.id, managementUnitId: null, isManagerProjection: false }, select: { complexCode: true },
         }),
         this.prisma.driverManagementUnit.findMany({
@@ -335,7 +336,7 @@ export class CatalogsService {
       const broad = fixed ? [] : grants.map(row => row.complexCode);
       if (!broad.length && !actor.permissionGroupId && !actor.permissionGroup && !actor.enterpriseId &&
           actor.role !== Role.FARM_MANAGER && actor.role !== Role.DRIVER) broad.push(actor.unit);
-      return organizationCatalogTree(items).branchIds(units, allowedUnits ?? [], broad, actor.enterpriseId || undefined);
+      return organizationCatalogTree(items).branchIds(units, allowedUnits ?? [], broad, usesUnitPersonnel(actor) ? undefined : actor.enterpriseId || undefined);
     });
   }
 
@@ -347,7 +348,7 @@ export class CatalogsService {
     const profileOnly = !type && groupCode === IT_GROUP;
     if (profileOnly) where.type = { in: Object.values(CatalogType).filter(value => vehicleReferenceTypes.includes(value)) };
     if (actor && (usesFixedUnitScope(groupCode) || ['A01', 'A02', 'A03', IT_GROUP].includes(groupCode || '')) && (type === 'COMPLEX' || type === 'REGION')) {
-      const scopes = await this.prisma.driverManagementAccessScope.findMany({
+      const scopes = usesUnitPersonnel(actor) ? await personnelUnits(this.prisma, actor) : await this.prisma.driverManagementAccessScope.findMany({
         where: { userId: actor.id, ...(groupCode === IT_GROUP ? { managementUnitId: null, isManagerProjection: false }
           : usesFixedUnitScope(groupCode) ? { managementUnitId: { not: null } } : {}) },
         select: { complexCode: true },

@@ -22,7 +22,7 @@ const fixture = () => {
     driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([]) },
     vehicle: { findUnique: jest.fn(async () => asset), findMany: jest.fn().mockResolvedValue([asset]), update: jest.fn() },
     agriculturalImplement: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
-    employeeRecord: { findUnique: jest.fn().mockResolvedValue({ id: 5, fullName: 'Đội trưởng tài xế', empCode: 'TX-5', position: 'Tài xế', isFleetDriver: true, isTeamLeader: true, complex: 'KOUN_MOM', team: 'XN Chuối LP1', status: 'Đang làm việc' }), findMany: jest.fn().mockResolvedValue([]) },
+    employeeRecord: { findUnique: jest.fn().mockResolvedValue({ id: 5, softwareRole: 'A04', responsibleUnits: [unit], fullName: 'Đội trưởng tài xế', empCode: 'TX-5', position: 'Tài xế', isFleetDriver: true, isTeamLeader: true, complex: 'KOUN_MOM', team: 'XN Chuối LP1', status: 'Đang làm việc' }), findMany: jest.fn().mockResolvedValue([]) },
     catalogItem: { findUnique: jest.fn(async () => job), findMany: jest.fn().mockResolvedValue([job]) },
     gpsGeofence: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null) },
     vehicleType: { findUnique: jest.fn().mockResolvedValue({ allowedWorkItems: [{ id: 'job-1' }] }) },
@@ -236,7 +236,7 @@ it('rejects a foreign or mismatched location and keeps historical references onl
 });
 
 it('marks A04 proxy entry with the authenticated name and keeps the real operator and batch retries', async () => {
-  const f = fixture(), proxyActor = { ...actor, fullName: 'Nguyễn Văn A', permissionGroup: { code: 'A04', isActive: true, permissions: {} } };
+  const f = fixture(), proxyActor = { ...actor, role: Role.FARM_MANAGER, employeeRecordId: 5, fullName: 'Nguyễn Văn A', permissionGroup: { code: 'A04', isActive: true, permissions: {} } };
   const request = { month: '2026-11', rows: [{ ...dto(), notes: 'Làm đường lô 7' }] };
   const saved = await f.service.saveBatch(request, proxyActor);
   expect(saved[0].valuesJson).toMatchObject({ operatorName: 'Người vận hành', notes: 'Làm đường lô 7', entryMode: 'ON_BEHALF', proxyEnteredByName: 'Nguyễn Văn A', proxyEnteredById: actor.id });
@@ -247,7 +247,7 @@ it('marks A04 proxy entry with the authenticated name and keeps the real operato
   expect(f.audit).toHaveLength(1);
 });
 it('keeps proxy metadata without adding text to notes, including blank and full-length notes', async () => {
-  const f = fixture(), proxyActor = { ...actor, fullName: 'Nguyễn Văn A', permissionGroup: { code: 'A04', isActive: true, permissions: {} } };
+  const f = fixture(), proxyActor = { ...actor, role: Role.FARM_MANAGER, employeeRecordId: 5, fullName: 'Nguyễn Văn A', permissionGroup: { code: 'A04', isActive: true, permissions: {} } };
   await f.service.save({ ...dto(), notes: '' }, proxyActor);
   expect(f.row().valuesJson.notes).toBe('');
   await f.service.save({ ...dto(), expectedVersion: 1, notes: 'Nguyễn Văn A Nhập Hộ. Ghi chú bổ sung' }, proxyActor, 1);
@@ -260,7 +260,7 @@ it('keeps proxy metadata without adding text to notes, including blank and full-
 });
 
 it('replays a legacy proxy request without changing its original notes or creating another diary', async () => {
-  const f = fixture(), proxyActor = { ...actor, fullName: 'Nguyễn Văn A', permissionGroup: { code: 'A04', isActive: true, permissions: {} } };
+  const f = fixture(), proxyActor = { ...actor, role: Role.FARM_MANAGER, employeeRecordId: 5, fullName: 'Nguyễn Văn A', permissionGroup: { code: 'A04', isActive: true, permissions: {} } };
   const request = { month: '2026-11', rows: [{ ...dto(), notes: 'Ghi chú gốc' }] };
   await f.service.saveBatch(request, proxyActor);
   delete f.row().valuesJson.notesEnteredByUser;

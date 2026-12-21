@@ -55,8 +55,9 @@ it('retains the stored location snapshot while continuing an existing referenced
 });
 it('checks old and new enterprise when editing own land', async () => {
   const db = database();
-  const actor = { ...admin, role: 'FARM_MANAGER', permissionGroupId: 1, permissionGroup: { code: 'A05', isActive: true, permissions: { ownLandCatalogs: ['view', 'create', 'edit'] } } };
-  Object.assign(db, { driverManagementAccessScope: { findMany: async () => [{ managementUnitId: 10, complexCode: 'KM', isManagerProjection: false }] } });
+  const actor = { ...admin, role: 'FARM_MANAGER', employeeRecordId: 5, permissionGroupId: 1, permissionGroup: { code: 'A05', isActive: true, permissions: { ownLandCatalogs: ['view', 'create', 'edit'] } } };
+  Object.assign(db, { employeeRecord: { findUnique: async () => ({ status: 'Đang làm việc', softwareRole: 'A05', complex: 'KM',
+    responsibilityHistory: [{ managementUnit: { id: 10, complexCode: 'KM' } }] }) } });
   await expect(assertOwnLandWrite(db as never, actor as never, rows.find(row => row.id === 'P1') as never, { parentCode: 'F3', metadataJson: { organizationParentId: 'F3' } })).rejects.toBeInstanceOf(ForbiddenException);
   await expect(assertOwnLandWrite(db as never, actor as never, rows.find(row => row.id === 'P3') as never, { parentCode: 'F1', metadataJson: { organizationParentId: 'F1' } })).rejects.toBeInstanceOf(ForbiddenException);
 });

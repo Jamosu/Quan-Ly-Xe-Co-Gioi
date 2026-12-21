@@ -3,7 +3,7 @@ import { BadRequestException, Body, ConflictException, Controller, ForbiddenExce
 import { Prisma } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { OperationalActor } from '../common/utils/operational-access';
-import { assertManagementUnitAccess } from '../common/utils/management-scope';
+import { assertManagementUnitAccess } from '../common/utils/unit-operations-scope';
 import { headerViewScope } from '../common/utils/header-view-scope';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProposeWorkLocationDto, ResubmitWorkLocationDto, ReviewWorkLocationDto, WorkLocationQueryDto } from './work-location.dto';

@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
-import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/management-scope';
+import { assertManagementUnitAccess, scopedManagementUnitIds, usesUnitPersonnel } from '../common/utils/unit-operations-scope';
 import { reportDay, ReportValues } from '../daily-reports/daily-report-values';
 import { permits } from '../permissions/permission-catalog';
 import { WorkPlanFilterDto, ReturnPlanDto, ReviewPlanDto } from './fleet-operations.dto';
@@ -88,9 +88,9 @@ async function withPlanStatus<T extends { id: number; extractionStatus: string; 
 export class WorkPlansService {
   constructor(private readonly db: PrismaService) {}
   private async requesterIds(db: PrismaService | Prisma.TransactionClient, actor: OperationalActor) {
+    if (usesUnitPersonnel(actor)) return [];
     const enterprises = await enterpriseCatalogs(db);
     if (actor.enterpriseId) return enterprises.filter(row => row.id === actor.enterpriseId);
-    if (actor.permissionGroup?.code === 'A05') return [];
     const scope = await scopedManagementUnitIds(db, actor);
     if (!scope) return enterprises;
     const broad = await db.driverManagementAccessScope.findMany({ where: { userId: actor.id, managementUnitId: null, isManagerProjection: false }, select: { complexCode: true } });
@@ -107,20 +107,9 @@ export class WorkPlansService {
     if (!(side === 'executor' ? executor : side === 'requester' ? requester : executor || requester)) throw new ForbiddenException('Kế hoạch không thuộc xí nghiệp gửi hoặc đơn vị thực hiện của mình.');
     return plan;
   }
-  private async creationScope(db: PrismaService | Prisma.TransactionClient, actor: OperationalActor) {
-    if (actor.permissionGroup?.code === 'A05') {
-      const rows = await db.driverManagementAccessScope.findMany({
-        where: { userId: actor.id, managementUnitId: { not: null }, isManagerProjection: false },
-        select: { managementUnitId: true },
-      });
-      return rows.flatMap(row => row.managementUnitId ?? []);
-    }
-    return scopedManagementUnitIds(db, actor);
-  }
-
   private async canPrepare(db: PrismaService | Prisma.TransactionClient, plan: { managementUnitId: number; requestingEnterpriseId: string | null; extractionStatus: string }, actor: OperationalActor, creationUnits?: number[] | null) {
-    if (plan.requestingEnterpriseId || !['DRAFT', 'SUBMITTED', 'READY'].includes(plan.extractionStatus)) return true;
-    const scope = creationUnits === undefined ? await this.creationScope(db, actor) : creationUnits;
+    if (!usesUnitPersonnel(actor) && (plan.requestingEnterpriseId || !['DRAFT', 'SUBMITTED', 'READY'].includes(plan.extractionStatus))) return true;
+    const scope = creationUnits === undefined ? await scopedManagementUnitIds(db, actor) : creationUnits;
     return !scope || scope.includes(plan.managementUnitId);
   }
 
@@ -155,11 +144,11 @@ export class WorkPlansService {
     const scope = await scopedManagementUnitIds(this.db, actor);
     const own = await this.db.driverManagementUnit.findMany({ where: { status: 'ACTIVE', ...(scope ? { id: { in: scope } } : {}) }, select: { id: true, code: true, name: true, complexCode: true } });
     const complexes = [...new Set([...own.map(row => row.complexCode), ...requestingEnterprises.map(row => row.complexCode)])];
-    const executors = await this.db.driverManagementUnit.findMany({ where: { status: 'ACTIVE', ...(scope ? { complexCode: { in: complexes } } : {}) }, select: { id: true, code: true, name: true, level: true, complexCode: true } });
+    const executorScope = scope && usesUnitPersonnel(actor) ? { id: { in: scope } } : scope ? { complexCode: { in: complexes } } : {};
+    const executors = await this.db.driverManagementUnit.findMany({ where: { status: 'ACTIVE', ...executorScope }, select: { id: true, code: true, name: true, level: true, complexCode: true } });
     const jobs = await this.db.catalogItem.findMany({ where: { type: 'DISPATCH_JOB_ITEM', status: 'HOAT_DONG', metadataJson: { path: '$.usage', equals: 'WORK' } }, select: { id: true, name: true, code: true, parentCode: true, parentName: true, metadataJson: true } });
-    const creationScope = await this.creationScope(this.db, actor);
     const units = await this.db.driverManagementUnit.findMany({
-      where: { status: 'ACTIVE', level: 'TEAM', ...(creationScope ? { id: { in: creationScope } } : {}) },
+      where: { status: 'ACTIVE', level: 'TEAM', ...(scope ? { id: { in: scope } } : {}) },
       select: planUnitSelect, orderBy: [{ complexCode: 'asc' }, { name: 'asc' }],
     });
     return { requestingEnterprises, requestingUnits: own, executingUnits: mechanicalUnitOptions(executors), jobs,
@@ -203,14 +192,14 @@ export class WorkPlansService {
     ] }, include: planOverview, orderBy: { id: 'desc' }, take: includeUnfinished ? undefined : 200 });
     const plans = (await withPlanStatus(this.db, rows)).filter(plan =>
       !includeUnfinished || plan.createdAt >= first! || plan.displayStatus !== 'COMPLETED');
-    const creationUnits = plans.some(plan => isDraft(plan.extractionStatus)) ? await this.creationScope(this.db, actor) : null;
     return Promise.all(plans.map(async plan => ({
       ...plan,
-      canEditDraft: isDraft(plan.extractionStatus) && plan.createdById === actor.id && await this.canPrepare(this.db, plan, actor, creationUnits),
+      canEditDraft: isDraft(plan.extractionStatus) && plan.createdById === actor.id && await this.canPrepare(this.db, plan, actor, scope),
     })));
   }
   async preview(file: Express.Multer.File | undefined, actor: OperationalActor) {
     requireOperation(actor, 'workPlans', 'create');
+    if (usesUnitPersonnel(actor) && !(await scopedManagementUnitIds(this.db, actor))?.length) throw new ForbiddenException('Chưa được phân công trong Cơ cấu đơn vị.');
     const result = inspectPlanWorkbook(file);
     await this.resolveJobChoices(this.db, result.items as unknown as ReviewPlanDto['items'], false);
     return result;
@@ -221,10 +210,9 @@ export class WorkPlansService {
     if (typeof body.clientRequestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.clientRequestId) || typeof body.title !== 'string' || !body.title.trim() || body.title.length > 191) throw new BadRequestException('Nhập tên kế hoạch và mã yêu cầu hợp lệ.');
     const managementUnitId = Number(body.managementUnitId);
     if (!Number.isSafeInteger(managementUnitId) || managementUnitId < 1) throw new BadRequestException('Chọn đơn vị lập và thực hiện.');
-    const scope = await this.creationScope(this.db, actor);
+    const scope = await scopedManagementUnitIds(this.db, actor);
     if (scope && !scope.includes(managementUnitId)) throw new ForbiddenException('Đơn vị lập kế hoạch nằm ngoài phạm vi được cấp.');
-    await assertManagementUnitAccess(this.db, actor, managementUnitId);
-    const unit = await this.db.driverManagementUnit.findUnique({ where: { id: managementUnitId }, select: { level: true, code: true, name: true, complexCode: true } });
+    const unit = await assertManagementUnitAccess(this.db, actor, managementUnitId);
     if (unit?.level !== 'TEAM') throw new BadRequestException('Chọn xí nghiệp hoặc đơn vị cơ giới đang hoạt động.');
     if (body.sourceUrl || body.mode !== undefined && !['file', 'manual'].includes(body.mode)) throw new BadRequestException('Chọn Excel .xlsx hoặc nhập bảng thủ công.');
     const manual = body.mode === 'manual';
@@ -253,6 +241,7 @@ export class WorkPlansService {
     if (manual && !edited) throw new BadRequestException('Nhập ít nhất một hạng mục từ danh mục công việc.');
     try {
       return await this.db.$transaction(async tx => {
+        if (usesUnitPersonnel(actor)) await assertManagementUnitAccess(tx, actor, managementUnitId);
         const items = edited?.items ?? imported as unknown as ReviewPlanDto['items'];
         await this.resolveJobChoices(tx, items, true, !manual);
         await this.validateItems(tx, items, true, true);
@@ -297,7 +286,7 @@ export class WorkPlansService {
         const head = unit.responsibleEmployee;
         const recipient = head && employed(head.status) ? await tx.user.findFirst({
           where: { employeeRecordId: head.id, application: 'FLEET', isActive: true, role: { in: ['FARM_MANAGER', 'DISPATCHER', 'FUEL_STOREKEEPER', 'SUPER_ADMIN'] } },
-          select: { id: true, role: true, unit: true, permissionGroup: { select: { code: true, permissions: true, isActive: true } }, permissionGroupId: true },
+          select: { id: true, employeeRecordId: true, role: true, unit: true, permissionGroup: { select: { code: true, permissions: true, isActive: true } }, permissionGroupId: true },
         }) : null;
         if (!recipient || !(recipient.role === Role.SUPER_ADMIN || recipient.permissionGroup?.isActive &&
           permits(recipient.permissionGroup.permissions, 'workPlans', 'view') && permits(recipient.permissionGroup.permissions, 'workPlans', 'edit'))) {

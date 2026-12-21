@@ -6,7 +6,7 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpExcepti
 import { FleetDailyReport, FleetWorkAssignment, Prisma, Role, VehicleStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
-import { assertManagementUnitAccess, resourceManagementUnitIds, scopedManagementUnitIds } from '../common/utils/management-scope';
+import { assertManagementUnitAccess, resourceManagementUnitIds, scopedManagementUnitIds } from '../common/utils/unit-operations-scope';
 import { assertBorrowingResourceUse, borrowingResourceScope, lockBorrowingAsset } from '../common/utils/fleet-borrowing';
 import { employeeIsDriver, employed } from '../common/utils/unit-personnel';
 import { isLiquidatedAssignedUnit } from '../common/utils/vehicle-lifecycle';

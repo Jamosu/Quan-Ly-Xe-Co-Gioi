@@ -1,7 +1,7 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { OperationalActor } from '../common/utils/operational-access';
-import { assertManagementUnitAccess, resourceManagementUnitIds } from '../common/utils/management-scope';
+import { assertManagementUnitAccess, resourceManagementUnitIds } from '../common/utils/unit-operations-scope';
 import { borrowingResourceScope } from '../common/utils/fleet-borrowing';
 import { workDriverMatches } from '../fleet-work/fleet-work.service';
 import { attachedWorkGroup, otherWorkGroups, primaryWorkGroups, workAssetGroup } from '../fleet-work/fleet-work-assets';

@@ -25,9 +25,10 @@ it('protects referenced depots even when their foreign keys allow SetNull', asyn
 });
 
 it.each(['A03','A04'])('requires both existing and destination units for %s and denies retyping', async code => {
-  const actor = { id: 4, application: 'FLEET', role:'FARM_MANAGER', permissionGroup:{ code, isActive:true, permissions:{ worksites:['view','create','edit','delete'] } } } as any;
+  const actor = { id: 4, application: 'FLEET', role:'FARM_MANAGER', employeeRecordId: 4, permissionGroup:{ code, isActive:true, permissions:{ worksites:['view','create','edit','delete'] } } } as any;
   const location = { id:1, type:'DEPOT', complexCode:'KM', enterpriseCode:'XN', _count:{} };
   const db: any = {
+    employeeRecord: { findUnique: jest.fn().mockResolvedValue({ status: 'Đang làm việc', softwareRole: code, complex: 'KM', responsibleUnits: [{ id: 1, complexCode: 'KM' }] }) },
     driverManagementUnit: { findMany: jest.fn(({ where }) => where.code ? [{id:where.code === 'XN' ? 1 : 2}] : [{id:1, code:'XN', complexCode:'KM'}]) },
     driverManagementAccessScope: { findMany: jest.fn().mockResolvedValue([{ managementUnitId:1, complexCode:'KM' }]) },
     operationalLocation: { findUnique: jest.fn().mockResolvedValue(location), findFirst: jest.fn().mockResolvedValue(location), delete:jest.fn() },

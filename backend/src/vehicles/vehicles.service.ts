@@ -45,7 +45,7 @@ import { receivedLoanProfileScope } from './fleet-profile-history-access';
 import { FLEET_MAINTENANCE_STANDARDS_ENABLED, permits, WORKSHOP_TICKET_TRACKING_ENABLED } from '../permissions/permission-catalog';
 import { MaintenanceService } from '../maintenance/maintenance.service';
 import { hasGlobalOperationalAccess, OperationalActor } from '../common/utils/operational-access';
-import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/management-scope';
+import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/unit-operations-scope';
 import { canonicalizeMasterDataValues } from '../common/utils/master-data-normalization';
 import { normalizeMasterDataKey } from '../common/utils/master-data-normalization';
 import { canonicalPurchaseCondition } from '../common/utils/purchase-condition';

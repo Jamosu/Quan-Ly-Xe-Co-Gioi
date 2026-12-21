@@ -7,7 +7,7 @@ import { permits } from '../permissions/permission-catalog';
 import { FleetWorkAssignment, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { OperationalActor } from '../common/utils/operational-access';
-import { assertManagementUnitAccess, scopedManagementUnitIds } from '../common/utils/management-scope';
+import { assertManagementUnitAccess, scopedManagementUnitIds, usesUnitPersonnel } from '../common/utils/unit-operations-scope';
 import { CloseFleetWorkBatchDto, FleetWorkBatchFilterDto, RescheduleFleetWorkDto, SaveFleetWorkBatchDto, SaveFleetWorkDto } from './fleet-work.dto';
 import { FleetWorkService, workPeople } from './fleet-work.service';
 import { reportDay, ReportValues, withDiaryUserNotes } from '../daily-reports/daily-report-values';
@@ -62,12 +62,13 @@ export class FleetWorkBatchesService {
     const until = query.toDate ? workDayWindow(query.toDate).end : undefined;
     if (from && until && from >= until) throw new BadRequestException('Đến ngày phải từ ngày bắt đầu.');
     const carryFrom = query.includeUnfinished === '1' ? from : undefined;
-    if (query.managementUnitId && !actor.enterpriseId) await assertManagementUnitAccess(this.db, actor, query.managementUnitId);
+    const enterpriseId = usesUnitPersonnel(actor) ? null : actor.enterpriseId;
+    if (query.managementUnitId && !enterpriseId) await assertManagementUnitAccess(this.db, actor, query.managementUnitId);
     const scope = await scopedManagementUnitIds(this.db, actor);
     const batches = await this.db.fleetWorkBatch.findMany({
       where: {
         ...(batchIds ? { id: { in: batchIds } } : {}),
-        ...(scope ? { OR: [{ managementUnitId: { in: scope } }, ...(actor.enterpriseId ? [{ plan: { requestingEnterpriseId: actor.enterpriseId } }] : [])] } : {}),
+        ...(scope ? { OR: [{ managementUnitId: { in: scope } }, ...(enterpriseId ? [{ plan: { requestingEnterpriseId: enterpriseId } }] : [])] } : {}),
         managementUnitId: query.managementUnitId,
         planId: query.planId,
         ...(from || until ? { createdAt: { gte: carryFrom ? undefined : from, lt: until } } : {}),
