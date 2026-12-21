@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { usePermissions } from '../../store/usePermissions';
 import { MemoryRouter } from 'react-router-dom';
 import { UsersManagementPage } from './UsersManagementPage';
 import { useAppStore } from '../../store/useAppStore';
@@ -121,6 +122,30 @@ describe('Account creation permissions and real data', () => {
     vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups/accounts' ? accounts : url === '/permission-groups' ? groups : url === '/driver-management/units' ? units : [] } }));
     useAppStore.setState({ currentUser: { id: 1, username: 'admin', fullName: 'Admin', role: 'SUPER_ADMIN', code: 'ADMIN-001' } });
   };
+  it('allows A06 to open a driver deletion confirmation but protects A06 and keeps cancel read-only', async () => {
+    const groups = [{ id: 20, code: 'DRIVER', name: 'Tài xế', isActive: true }, { id: 6, code: 'A06', name: 'Quản trị hệ thống', isActive: true }];
+    const rows = groups.map((group, index) => ({ id: 81 + index, username: 'test-' + index, fullName: group.name, role: index ? 'FARM_MANAGER' : 'DRIVER', isActive: true, unit: 'KOUN_MOM', permissionGroup: group, permissionGroupId: group.id }));
+    vi.mocked(apiClient.get).mockImplementation(async url => ({ data: { data: url === '/permission-groups/accounts' ? rows : url === '/permission-groups' ? groups : [] } }));
+    const actions = ['view', 'delete', 'assign', 'status'];
+    const path = '/phan-quyen/nguoi-dung';
+    const previous = window.location.pathname;
+    window.history.replaceState({}, '', path);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      useAppStore.setState({ currentUser: { id: 7, username: 'it', fullName: 'IT', role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 6 } });
+      usePermissions.setState({ userId: '7', access: { groupId: 6, groupCode: 'A06', isActive: true, permissions: { menuAdminUsers: actions }, actions: {}, screens: [{ key: 'menuAdminUsers', name: 'Users', group: 'Admin', paths: [path], actions }] } });
+      render(<MemoryRouter initialEntries={[path]}><UsersManagementPage /></MemoryRouter>);
+      const remove = await screen.findByTitle('Xóa tài khoản');
+      expect(remove.closest('tr')).toHaveTextContent('test-0');
+      fireEvent.click(remove);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(apiClient.delete).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+      usePermissions.setState({ userId: '', access: null });
+      window.history.replaceState({}, '', previous);
+    }
+  });
   it('edits a driver and offers a planner role without a per-account vehicle grant', async () => {
     const groups = [{ id: 20, code: 'DRIVER', name: 'Tài xế', isActive: true }, { id: 17, code: 'A05', name: 'Kế hoạch', isActive: true }];
     const row = { id: 81, username: 'TX-285', fullName: driver.fullName, role: 'DRIVER', isActive: true, unit: 'KOUN_MOM', employeeRecord: driver, permissionGroupId: 20, permissionGroup: groups[0] };
