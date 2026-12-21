@@ -278,7 +278,11 @@ it.each([false, true])('imports Excel from Create and issues a diary ID with a n
   expect(screen.queryByRole('button', { name: 'Nhập theo việc' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Công việc phát sinh' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Nhập Excel' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Tạo nhật ký' }));
+  const create = screen.getByRole('button', { name: 'Tạo nhật ký' });
+  expect(create).toBeDisabled();
+  await waitFor(() => expect(create).toBeEnabled());
+  fireEvent.click(create);
+  await waitFor(() => expect(screen.getByLabelText('Đơn vị nhập báo cáo')).toHaveValue(refs.units[0].name));
   const importButton = await screen.findByRole('button', { name: 'Nhập Excel' });
   await waitFor(() => expect(importButton).toBeEnabled());
   fireEvent.click(importButton);

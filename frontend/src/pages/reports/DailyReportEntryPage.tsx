@@ -362,7 +362,7 @@ function DailyReportMonthPage({ writer, canCreate, canEdit, canConfirm, canRevie
       actions={<>
         {day && <Button variant="outline" onClick={() => changeFilter('day', '')}>Xem cả tháng</Button>}
         {!pendingOnly && canUseScreen('dailyReports', 'export') && <ExcelExportProgressButton variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100" icon={<FileSpreadsheet className="h-4 w-4" />} phase={exporting} disabled={loading || invalidRange} onClick={() => void exportRows()} />}
-        {canCreate && <Button icon={<Plus className="size-4" aria-hidden="true" />} onClick={() => openCreatePage()}>Tạo nhật ký</Button>}
+        {canCreate && <Button icon={<Plus className="size-4" aria-hidden="true" />} disabled={loading} onClick={() => openCreatePage()}>Tạo nhật ký</Button>}
         {canCreate && <Button variant="outline" icon={<BookOpen className="size-4" aria-hidden="true" />} disabled={invalidRange} onClick={openBatchEntry}>Nhập nhật ký</Button>}
         {canSelectReopen && <>
           <Button variant="outline" disabled={!eligibleReopen.length || !allFiltered && !allPageSelected && selectedReopen.length >= dailyReopenLimit}
