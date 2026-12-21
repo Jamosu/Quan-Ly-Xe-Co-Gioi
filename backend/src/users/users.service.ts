@@ -25,7 +25,8 @@ import { AlertsService } from '../alerts/alerts.service';
 import { REPAIR_STAFF_GROUP } from '../permissions/permission-catalog';
 import { accountEmployee, accountEmployeeFields } from '../common/utils/account-employee';
 import { employeeIsDriver } from '../common/utils/unit-personnel';
-import { canDeleteFleetAccount } from '../permissions/permission-catalog';
+import { accountScope, adminComplexes } from '../permissions/administration';
+import { delegatedAdministration, canDeleteFleetAccount } from '../permissions/permission-catalog';
 import { isPendingSsoRequest } from '../permissions/sso-access-request';
 import { ARCHIVED_SAMPLE_ACCOUNT_PREFIX, DELETED_ACCOUNT_PREFIX, visibleAccount } from '../common/utils/organization-sample-archive';
 
@@ -1178,11 +1179,13 @@ export class UsersService {
   }
 
   async remove(id: number, actor: OperationalActor & { username: string; code: string }) {
-    if (!canDeleteFleetAccount(actor) || actor.id === id)
-      throw new ForbiddenException('Chỉ tài khoản admin được xóa tài khoản khác.');
+    const delegated = actor.permissionGroup?.code === 'A06' && actor.role === 'FARM_MANAGER' && delegatedAdministration(actor, 'menuAdminUsers', 'delete');
+    if ((!canDeleteFleetAccount(actor) && !delegated) || actor.id === id)
+      throw new ForbiddenException('Chỉ tài khoản admin hoặc A06 trong KLH được giao mới được xóa tài khoản khác.');
+    const codes = delegated ? await adminComplexes(this.prisma, actor) : null;
     return this.prisma.$transaction(async tx => {
       const target = await tx.user.findFirst({
-        where: { id, application: 'FLEET', AND: [visibleAccount] },
+        where: { id, application: 'FLEET', AND: [visibleAccount, ...(codes ? [accountScope(codes), { NOT: { permissionGroup: { code: 'A06' } } }] : [])] },
         select: { username: true, role: true, code: true, notes: true, updatedAt: true, isActive: true, permissionGroupId: true },
       });
       if (!target) throw new NotFoundException('Không tìm thấy tài khoản.');

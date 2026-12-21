@@ -72,7 +72,7 @@ export const usePermissions = create<PermissionState>((set) => ({
 export function canUseScreen(screen: string, action = "view") {
   const current = useAppStore.getState().currentUser;
   if (isFleetAdmin(current)) return screen !== 'workplace' || action === 'view';
-  if (blockedCatalogAction(usePermissions.getState().access?.groupCode, screen, action) || adminOnlyGrant(screen, action) || ADMIN_GPS_MENUS.has(screen)) return false;
+  if (blockedCatalogAction(usePermissions.getState().access?.groupCode, screen, action) || adminOnlyGrant(screen, action, usePermissions.getState().access?.groupCode) || ADMIN_GPS_MENUS.has(screen)) return false;
   if (current?.code?.startsWith('QLTH-') && (screen.startsWith('menuAdmin') || screen === 'employeeHrmSync')) return false;
   if (current?.application === 'FLEET' && !current.permissionGroupId && !usePermissions.getState().access?.groupId) return false;
   if (["exceptionExplanations", "diaryCompliance"].includes(screen) && current?.role !== "SUPER_ADMIN" && !current?.permissionGroupId) return false;

@@ -32,12 +32,30 @@ describe("Custom permission groups", () => {
     const user = { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 18,
       permissionGroup: { code: 'A06', isActive: true, permissions } };
     await expect(check(permissions, '/api/permission-groups/accounts', 'POST',
-      { user, body: { complexes: ['KOUN_MOM', 'NAM_LAO'] } }).result).rejects.toThrow('Chỉ Admin');
+      { user, body: { complexes: ['KOUN_MOM', 'NAM_LAO'] } }).result).rejects.toThrow('ngoài KLH');
     await expect(check(permissions, '/api/users/181', 'PATCH',
       { user, body: { password: 'example' } }).result).rejects.toThrow('ngoài KLH');
     expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       id: 181, driverManagementScopes: { every: { complexCode: { in: ['KOUN_MOM'] } } },
     }) }));
+  });
+  it('allows A06 account operations inside granted complexes only, without peer or group administration', async () => {
+    const permissions = effectivePermissions({ id: 18, code: 'A06', permissions: {} });
+    const user = { id: 180, role: 'FARM_MANAGER', application: 'FLEET', permissionGroupId: 18, permissionGroup: { code: 'A06', isActive: true, permissions } };
+    const run = (path: string, method: string, body = {}) => check(permissions, '/api' + path, method, { user, body }).result;
+    const group = { code: 'DRIVER', id: 20, permissions: {} };
+    db.fleetPermissionGroup.findUnique.mockResolvedValue(group);
+    db.user.findUnique.mockResolvedValue({ role: 'DRIVER', application: 'FLEET', permissionGroup: group });
+    await expect(run('/permission-groups/accounts', 'POST', { complexes: ['KOUN_MOM'], groupId: 20 })).resolves.toBe(true);
+    for (const [path, method, data] of [['/permission-groups/accounts/19/group', 'PATCH', {groupId:20}], ['/users/19','DELETE',{}], ['/users/19','PATCH',{isActive:false}]] as const) {
+      db.user.findFirst.mockResolvedValueOnce({id:19});
+      await expect(run(path, method, data)).resolves.toBe(true);
+      await expect(run(path, method, data)).rejects.toThrow('ngoài KLH');
+    }
+    db.user.findFirst.mockResolvedValueOnce({id:19});
+    db.user.findUnique.mockResolvedValueOnce({ role: 'FARM_MANAGER', application: 'FLEET', permissionGroup: { code: 'A06' } });
+    await expect(run('/users/19','DELETE')).rejects.toThrow('A06');
+    await expect(run('/permission-groups/19','DELETE')).rejects.toThrow(ForbiddenException);
   });
   it('limits A06 lookups to allocation references and preserves grant checks', async () => {
     await expect(itCheck('/catalogs')).resolves.toBe(true);
@@ -208,7 +226,8 @@ describe("Custom permission groups", () => {
     ]) expect(requestPermission(path, method)).toEqual({ screens: ['reports'], action: 'export' });
   });
   const db = {
-    user: { findFirst: jest.fn() },
+    user: { findFirst: jest.fn(), findUnique: jest.fn() },
+    fleetPermissionGroup: { findUnique: jest.fn() },
     driverManagementUnit: { findUnique: jest.fn() },
     vehicle: { findUnique: jest.fn(), findFirst: jest.fn() },
     agriculturalImplement: { findUnique: jest.fn() },
@@ -246,7 +265,7 @@ describe("Custom permission groups", () => {
     };
   };
   beforeEach(() => jest.clearAllMocks());
-  it.each(['A01', 'A02', 'A03', 'A04', 'A05', 'A06', 'DRIVER', 'CUSTOM'])('reserves grants for Admin despite stale %s permissions', async code => {
+  it.each(['A01', 'A02', 'A03', 'A04', 'A05', 'DRIVER', 'CUSTOM'])('reserves grants for Admin despite stale %s permissions', async code => {
     const permissions = { menuAdminUsers: ['view','create','assign'], menuAdminGroups: ['view','edit','individual','assign'], menuCatalogUnits: ['view','edit','assign'] };
     const user = { id: 180, application: 'FLEET', role: code === 'DRIVER' ? 'DRIVER' : 'FARM_MANAGER',
       permissionGroupId: 1, permissionGroup: { code, isActive: true, permissions } };

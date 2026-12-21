@@ -84,7 +84,7 @@ export class PermissionGroupsController {
     @Body() dto: AssignPermissionGroupDto,
     @CurrentUser("id") actorId: number,
   ) {
-    return this.service.assign(id, dto.groupId, dto.enterpriseId, dto.managementUnitIds, actorId, dto.scopeLevel, dto.complexes);
+    return this.service.assign(id, dto.groupId, dto.enterpriseId, dto.managementUnitIds, actorId, dto.scopeLevel, dto.complexes, dto);
   }
   @Post("accounts/:id/sso-approve") @CatalogWrite("delete") approveSsoRequest(
     @Param("id", ParseIntPipe) id: number,

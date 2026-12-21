@@ -3,11 +3,10 @@ import type { PermissionMap as FleetGrants } from '../../../../backend/src/permi
 import { OUTSIDE_WEB_MENU, permissionMenu } from './permissionMenu';
 import { adminAccounts } from './adminAccounts';
 import { useScopeCatalog } from '../../hooks/useScopeCatalog';
-import { AccountEmployee, AccountEmployeeSelect, accountEmployeeEnterpriseId } from '../../components/permissions/AccountEmployeeSelect';
+import { AccountEmployee } from '../../components/permissions/AccountEmployeeSelect';
+import { useNavigate } from 'react-router-dom';
 import { SelectText } from '../../components/common/SelectText';
-import { ManagementUnitTree } from '../../components/permissions/ManagementUnitTree';
-import { ComplexScopePicker } from '../../components/permissions/ComplexScopePicker';
-import { blockedCatalogAction, adminOnlyGrant, canAssignFleetGroup, showsDailyWorkMenu, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, isMechanicalRoleDelegator, isWorkLocationLead, IT_GROUP, REPAIR_STAFF_GROUP, MECHANICAL_PERSONNEL_ROLES, allowsVehicleRequestAction, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
+import { blockedCatalogAction, adminOnlyGrant, showsDailyWorkMenu, GPS_KMZ_UPLOAD, isGpsKmzUploadGroup, isMechanicalRoleDelegator, isWorkLocationLead, IT_GROUP, REPAIR_STAFF_GROUP, MECHANICAL_PERSONNEL_ROLES, allowsVehicleRequestAction, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
 import { useEffect, useState } from "react";
 import { CheckCheck, ChevronDown, Plus, Power, Search, ShieldCheck, Undo2, UserPlus, Users } from "lucide-react";
 import { apiClient } from "../../api/client";
@@ -23,7 +22,6 @@ import { TableRowActions } from "../../components/common/TableRowActions";
 import {
   driverManagementApi,
   DriverManagementUnit,
-  isRegionalManagementUnit,
 } from "../../api/driverManagementApi";
 import { writeExcelRows } from "../../utils/excelFile";
 
@@ -40,7 +38,6 @@ interface Group {
   updatedBy: string;
   _count: { users: number };
 }
-interface Enterprise { id: string; code: string; name: string; complexCode: string }
 interface Account {
   unit?: string;
   enterpriseId?: string | null;
@@ -71,6 +68,7 @@ const input = "w-full rounded-lg border border-slate-200 px-3 py-2 text-sm";
 const message = (e: any) =>
   String(e?.response?.data?.message || "Không lưu được. Vui lòng thử lại.");
 export function PermissionGroupsPage() {
+  const navigate = useNavigate();
   const admin = isCatalogAdmin(useAppStore((s) => s.currentUser));
   const allowed = (action: string) => admin || canUseScreen('menuAdminGroups', action);
   const canCreateAccount = admin || canUseScreen('menuAdminUsers', 'create');
@@ -85,11 +83,6 @@ export function PermissionGroupsPage() {
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [modalError, setModalError] = useState("");
-  const [enterprises, setEnterprises] = useState<Enterprise[]>([]);
-  const [assignedEnterprise, setAssignedEnterprise] = useState('');
-  const [assignedUnits, setAssignedUnits] = useState<number[]>([]);
-  const [assignedComplexes, setAssignedComplexes] = useState<string[]>([]);
-  const [scopeLevel, setScopeLevel] = useState<'UNIT' | 'REGION'>('UNIT');
   const [tab, setTab] = useState<"groups" | "accounts">("groups");
   const [showAllGroups, setShowAllGroups] = useState(false);
   const [status, setStatus] = useState("ALL"),
@@ -103,29 +96,14 @@ export function PermissionGroupsPage() {
   const [module, setModule] = useState("ALL");
   const [permissionSearch, setPermissionSearch] = useState('');
   const [beforeSelectAll, setBeforeSelectAll] = useState<typeof blank.permissions | null>(null);
-  const [selectedAccountEmployee, setSelectedAccountEmployee] = useState<AccountEmployee | null>(null);
-  const [accountForm, setAccountForm] = useState<{
-    enterpriseId?: string;
-    employeeRecordId?: number;
-    role?: 'FARM_MANAGER'|'WORKSHOP_MANAGER';
-    username: string;
-    fullName: string;
-    password: string;
-    groupId: number;
-    complexes: string[];
-    managementUnitIds: number[];
-  } | null>(null);
-  const [assign, setAssign] = useState<Account | null>(null),
-    [groupId, setGroupId] = useState(0);
   const load = async () => {
     setLoading(true);
     setError("");
     try {
-      const [g, a, u, enterprises, managers] = await Promise.all([
+      const [g, a, u, managers] = await Promise.all([
         apiClient.get("/permission-groups"),
         apiClient.get("/permission-groups/accounts"),
         driverManagementApi.getUnits({ status: "ACTIVE" }),
-        apiClient.get("/permission-groups/enterprises"),
         admin ? apiClient.get('/users', { params: { role: 'SUPER_ADMIN' } }) : null,
       ]);
       const groups: Group[] = g.data.data;
@@ -139,7 +117,6 @@ export function PermissionGroupsPage() {
       }));
       setAccounts([...admins, ...accounts]);
       setUnits(u);
-      setEnterprises(enterprises.data.data);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -374,7 +351,11 @@ export function PermissionGroupsPage() {
     {
       key: "scope",
       title: "Phạm vi",
-      render: (r) => r.role === 'SUPER_ADMIN' ? 'Toàn hệ thống' : (
+      render: (r) => r.role === 'SUPER_ADMIN' ? 'Toàn hệ thống' : usesFixedUnitScope(r.permissionGroup?.code)
+        ? units.filter(unit => r.employeeRecord?.id && unit.level === 'TEAM' && (r.permissionGroup?.code === 'A04'
+          ? unit.responsibleEmployeeId === r.employeeRecord.id : unit.planningPersonnel?.some(person => person.id === r.employeeRecord?.id)))
+          .map(unit => unit.name).join(' · ') || 'Chưa phân công tại Cơ cấu đơn vị'
+        : (
         <span className="text-xs">
           {r.enterprise?.name && <span className="block font-semibold">Xí nghiệp: {r.enterprise.name}</span>}
           <span className="block text-slate-500">Cơ giới / phạm vi xe:</span>
@@ -421,13 +402,7 @@ export function PermissionGroupsPage() {
         {canAssign && <Button
           size="sm"
           variant="outline"
-          onClick={() => {
-            setAssign(r); setAssignedEnterprise(r.enterpriseId || '');
-            setAssignedUnits(r.driverManagementScopes.flatMap(scope => scope.managementUnitId ?? []));
-            setAssignedComplexes([...new Set(r.driverManagementScopes.filter(scope => !scope.managementUnitId).map(scope => scope.complexCode))]);
-            setGroupId(r.permissionGroupId || 0);
-            setModalError("");
-          }}
+          onClick={() => navigate('/phan-quyen/nguoi-dung?edit=' + r.id)}
         >
           Gán nhóm
         </Button>}
@@ -440,21 +415,6 @@ export function PermissionGroupsPage() {
   const otherCount = groups.length - personnelGroups.length;
   const listedGroups = showAllGroups || !personnelGroups.length ? groups : personnelGroups;
   const scopedActions = access?.scopedGroupActions?.[form.code];
-  const assignedGroupCode = groups.find(group => group.id === groupId)?.code;
-  const itAssign = assignedGroupCode === IT_GROUP;
-  const repairAssign = assignedGroupCode === REPAIR_STAFF_GROUP;
-  const createGroupCode = groups.find(group => group.id === accountForm?.groupId)?.code;
-  const itCreate = createGroupCode === IT_GROUP;
-  const repairCreate = createGroupCode === REPAIR_STAFF_GROUP;
-  const plannerCreate = groups.find(group => group.id === accountForm?.groupId)?.code === 'A05';
-  const regionalCreate = groups.find(group => group.id === accountForm?.groupId)?.code === 'A04' && scopeLevel === 'REGION';
-  const accountEmployee = selectedAccountEmployee?.id === accountForm?.employeeRecordId ? selectedAccountEmployee : null;
-  const showEnterprise = accountForm?.role !== 'WORKSHOP_MANAGER' && (createGroupCode === 'DRIVER' || usesFixedUnitScope(createGroupCode) && !regionalCreate);
-  const createEnterpriseId = !showEnterprise ? '' : accountForm?.enterpriseId ??
-    (accountEmployee?.complex && accountForm?.complexes.includes(accountEmployee.complex) ? accountEmployeeEnterpriseId(accountEmployee, enterprises) : '');
-  const fixedAssignedScope = usesFixedUnitScope(assignedGroupCode);
-  const assignedComplex = enterprises.find(row => row.id === assignedEnterprise)?.complexCode;
-  const currentAssignedGroupCode = groups.find(group => group.id === assign?.permissionGroupId)?.code;
   const screens = permissionMenu(edit ? access?.screens || [] : []).flatMap(screen => {
     screen = { ...screen, actions: screen.actions.filter(action => !adminOnlyGrant(screen.key, action) && !blockedCatalogAction(form.code, screen.key, action)) };
     if (screen.viewAnyOf) return [screen];
@@ -600,18 +560,7 @@ export function PermissionGroupsPage() {
           {canCreateAccount && <Button
             variant="outline"
             icon={<UserPlus size={16} />}
-            onClick={() => {
-              setScopeLevel('UNIT');
-              setAccountForm({
-                username: "",
-                fullName: "",
-                password: "Thaco@123",
-                groupId: 0,
-                complexes: [],
-                managementUnitIds: [],
-              });
-              setModalError("");
-            }}
+            onClick={() => navigate('/phan-quyen/nguoi-dung?create=1')}
           >
             Tạo tài khoản nhập liệu
           </Button>}
@@ -659,18 +608,7 @@ export function PermissionGroupsPage() {
           {canCreateAccount && <Button
             variant="outline"
             icon={<UserPlus size={16} />}
-            onClick={() => {
-              setScopeLevel('UNIT');
-              setAccountForm({
-                username: "",
-                fullName: "",
-                password: "Thaco@123",
-                groupId: 0,
-                complexes: [],
-                managementUnitIds: [],
-              });
-              setModalError("");
-            }}
+            onClick={() => navigate('/phan-quyen/nguoi-dung?create=1')}
           >
             Tạo tài khoản nhập liệu
           </Button>}
@@ -888,235 +826,6 @@ export function PermissionGroupsPage() {
                 {modalError}
               </p>
             )}
-          </form>
-        </Modal>
-      )}
-      {assign && (
-        <Modal
-          isOpen
-          title={`Gán nhóm: ${assign.fullName}`}
-          onClose={() => {
-            if (!busy) setAssign(null);
-          }}
-        >
-          <form
-            className="space-y-4"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setBusy(true);
-              setModalError("");
-              try {
-                await apiClient.patch(
-                  `/permission-groups/accounts/${assign.id}/group`,
-                  itAssign ? { groupId, scopeLevel: 'COMPLEX', complexes: assignedComplexes }
-                    : repairAssign ? { groupId } : { groupId, enterpriseId: assignedEnterprise, ...(fixedAssignedScope ? { managementUnitIds: assignedUnits } : {}) },
-                );
-                setAssign(null);
-                await load();
-              } catch (e) {
-                setModalError(message(e));
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <SelectText
-              aria-label="Nhóm quyền"
-              required
-              className={input}
-              value={groupId}
-              onChange={value => { setGroupId(Number(value)); setAssignedUnits([]); }}
-            >
-              <option value={0} disabled>
-                Chọn nhóm quyền
-              </option>
-              {groups
-                .filter(g => g.isActive && canAssignFleetGroup(assign.role, currentAssignedGroupCode, g.code)
-                  && (g.code !== REPAIR_STAFF_GROUP || assign.employeeRecord?.softwareRole === REPAIR_STAFF_GROUP))
-                .map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-            </SelectText>
-            {itAssign ? <ComplexScopePicker options={complexes.map(([code, name]) => ({ code, name }))} value={assignedComplexes} onChange={setAssignedComplexes} /> : repairAssign
-              ? <p className="text-sm text-slate-600">Khu liên hợp được cấp: {complexes.find(([code]) => code === assign.unit)?.[1] || assign.unit}</p>
-              : <>
-            <label className="block text-sm">Xí nghiệp của tài khoản (Cơ cấu công ty)<SelectText aria-label="Xí nghiệp tài khoản" className={input} value={assignedEnterprise} onChange={value => { setAssignedEnterprise(value); setAssignedUnits([]); }}><option value="">Không gán xí nghiệp</option>{enterprises.filter(row => row.complexCode === assign.unit || assign.driverManagementScopes.some(scope => scope.complexCode === row.complexCode) || row.id === assign.enterpriseId).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</SelectText></label>
-            {fixedAssignedScope ? <fieldset className="space-y-2 rounded-xl border p-3">
-              <legend className="px-1 text-sm font-semibold">Đơn vị cơ giới / Phạm vi xe *</legend>
-              <p className="text-xs text-slate-500">{assignedGroupCode === 'A05' ? 'Chọn một đơn vị cơ giới cho nhân sự kế hoạch.' : 'Chọn đúng đơn vị hoặc khu vực được giao phụ trách.'}</p>
-              <ManagementUnitTree ariaLabel="Phạm vi xe tài khoản"
-                units={units.filter(unit => assignedComplex
-                  ? unit.complexCode === assignedComplex
-                  : [assign.unit, ...assign.driverManagementScopes.map(scope => scope.complexCode)].includes(unit.complexCode))}
-                selectableIds={assignedGroupCode === 'A05' ? units.filter(unit => !isRegionalManagementUnit(unit)).map(unit => unit.id) : undefined}
-                multiple={assignedGroupCode !== 'A05'} value={assignedUnits} onChange={setAssignedUnits} />
-            </fieldset> : <p className="text-xs text-slate-500">{assign.role === 'DRIVER' ? 'Tài xế xem công việc và nhật ký của mình.' : 'Giữ nguyên phạm vi KLH/đơn vị của tài khoản khi thay nhóm quyền.'}</p>}
-            </>}
-            {modalError && (
-              <p role="alert" className="text-red-700">
-                {modalError}
-              </p>
-            )}
-            <Button type="submit" disabled={busy || !groupId || (itAssign ? !assignedComplexes.length : fixedAssignedScope && !assignedUnits.length)}>
-              Lưu phân quyền
-            </Button>
-          </form>
-        </Modal>
-      )}
-      {accountForm && (
-        <Modal
-          isOpen
-          title="Tạo tài khoản nhân sự nhập liệu"
-          size="lg"
-          onClose={() => {
-            if (!busy) setAccountForm(null);
-          }}
-        >
-          <form
-            className="space-y-4"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!itCreate && !repairCreate && !usesFixedUnitScope(createGroupCode) && createGroupCode !== 'DRIVER'
-                  && accountForm.role !== 'WORKSHOP_MANAGER' && accountForm.complexes.some(code => {
-                    const members = units.filter(unit => unit.complexCode === code);
-                    return members.length && !members.some(unit => accountForm.managementUnitIds.includes(unit.id));
-                  })) {
-                setModalError('Chọn ít nhất một đơn vị hoặc chọn tất cả trong từng khu liên hợp.'); return;
-              }
-              setBusy(true);
-              setModalError("");
-              try {
-                await apiClient.post(
-                  "/permission-groups/accounts",
-                  itCreate ? { ...accountForm, role: 'FARM_MANAGER', enterpriseId: undefined, managementUnitIds: [] }
-                    : repairCreate ? { ...accountForm, role: 'WORKSHOP_MANAGER', enterpriseId: undefined, managementUnitIds: [] }
-                    : { ...accountForm, username: accountEmployee?.empCode.trim(), enterpriseId: createEnterpriseId || undefined },
-                );
-                setAccountForm(null);
-                setTab("accounts");
-                await load();
-              } catch (e) {
-                setModalError(message(e));
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <div className="grid gap-3 md:grid-cols-2">
-              <AccountEmployeeSelect groupCode={createGroupCode} value={accountForm.employeeRecordId ?? null} onChange={employee => {
-                setSelectedAccountEmployee(employee);
-                setAccountForm({ ...accountForm, employeeRecordId: employee?.id, username: employee?.empCode || '', fullName: employee?.fullName || '',
-                  complexes: employee?.complex ? [employee.complex] : [], managementUnitIds: [], enterpriseId: undefined });
-              }} />
-              <label className="text-sm">
-                Tên đăng nhập
-                <input
-                  readOnly
-                  aria-label="Tên đăng nhập nhập liệu"
-                  className={input}
-                  value={accountEmployee?.empCode || ''}
-                />
-              </label>
-            </div>
-              {!itCreate && !repairCreate && <label className="block text-sm">Nghiệp vụ nhập liệu<SelectText aria-label="Nghiệp vụ nhập liệu" className={input} value={accountForm.role||'FARM_MANAGER'} onChange={value => setAccountForm({...accountForm,role:value as 'FARM_MANAGER'|'WORKSHOP_MANAGER',complexes:[],managementUnitIds:[],enterpriseId:''})}><option value="FARM_MANAGER">Hồ sơ Xe/MMTB & Phân bổ ban đầu</option><option value="WORKSHOP_MANAGER">Nghiệp vụ xưởng, sửa chữa & kiểm định</option></SelectText></label>}
-              <label className="block text-sm">
-                Mật khẩu khởi tạo
-              <input
-                type="password"
-                required
-                minLength={6}
-                className={input}
-                value={accountForm.password}
-                onChange={(e) =>
-                  setAccountForm({ ...accountForm, password: e.target.value })
-                }
-              />
-            </label>
-            <label className="block text-sm">
-              Nhóm quyền
-              <SelectText
-                aria-label="Nhóm quyền nhập liệu"
-                required
-                className={input}
-                value={accountForm.groupId}
-                onChange={value => setAccountForm({
-                    ...accountForm,
-                    enterpriseId: undefined,
-                    groupId: Number(value),
-                    complexes: groups.find(group => group.id === Number(value))?.code === REPAIR_STAFF_GROUP
-                      ? (accountEmployee?.complex ? [accountEmployee.complex] : []) : accountForm.complexes,
-                    password: groups.find(group => group.id === Number(value))?.code === 'A05' && accountForm.password === 'Thaco@123' ? '' : accountForm.password,
-                    managementUnitIds: [],
-                  })
-                }
-              >
-                <option value={0} disabled>
-                  Chọn nhóm
-                </option>
-                {groups
-                  .filter((g) => g.isActive)
-                  .map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-              </SelectText>
-            </label>
-            {itCreate ? <ComplexScopePicker options={complexes.map(([code, name]) => ({ code, name }))} value={accountForm.complexes} onChange={values => setAccountForm({ ...accountForm, complexes: values })} /> : <>
-            {groups.find(group => group.id === accountForm.groupId)?.code === 'A04' && <label className="block text-sm">Cấp quản lý *<SelectText aria-label="Cấp quản lý tài khoản" className={input} value={scopeLevel} onChange={value => { setScopeLevel(value as 'UNIT' | 'REGION'); setAccountForm({ ...accountForm, enterpriseId: '', managementUnitIds: [] }); }}><option value="UNIT">Đơn vị / Xí nghiệp</option><option value="REGION">Toàn khu vực và các đơn vị trực thuộc</option></SelectText></label>}
-            {showEnterprise && <label className="block text-sm">Xí nghiệp của tài khoản (nếu có)<SelectText aria-label="Xí nghiệp tạo tài khoản" className={input} disabled={accountForm.role === 'WORKSHOP_MANAGER'} value={createEnterpriseId} onChange={value => setAccountForm({ ...accountForm, enterpriseId: value })}><option value="">Không gán xí nghiệp</option>{enterprises.filter(row => accountForm.complexes.includes(row.complexCode)).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</SelectText><span className="text-xs text-slate-500">Kế hoạch mới sử dụng đơn vị cơ giới được cấp.</span></label>}
-            <fieldset>
-              <legend className="text-sm font-semibold">KLH được cấp</legend>
-              <div className="mt-2 flex gap-4">
-                {complexes.map(([code, name]) => (
-                  <label key={code} className="flex gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={accountForm.complexes.includes(code)}
-                      onChange={(e) => {
-                        const next = e.target.checked
-                          ? (repairCreate || accountForm.role === 'WORKSHOP_MANAGER') ? [code]:[...accountForm.complexes, code]
-                          : accountForm.complexes.filter((c) => c !== code);
-                        setAccountForm({
-                          ...accountForm,
-                          complexes: next,
-                          managementUnitIds:
-                            accountForm.managementUnitIds.filter((id) =>
-                              units.some(
-                                (u) =>
-                                  u.id === id && next.includes(u.complexCode),
-                              ),
-                            ),
-                        });
-                      }}
-                    />
-                    {name}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            {!repairCreate && createGroupCode !== 'DRIVER' && <fieldset>
-              <legend className="text-sm font-semibold">
-                {groups.find(group => group.id === accountForm.groupId)?.code === 'A05' ? 'Đơn vị cơ giới * (bắt buộc)' : createEnterpriseId ? 'Đơn vị cơ giới / Phạm vi xe được cấp' : 'Chọn đơn vị trong từng KLH'}
-              </legend>
-              <ManagementUnitTree ariaLabel="Phạm vi xe tạo tài khoản" allowWholeComplex={!!createGroupCode && !usesFixedUnitScope(createGroupCode) && accountForm.role !== 'WORKSHOP_MANAGER'} units={units.filter(unit => accountForm.complexes.includes(unit.complexCode))} selectableIds={units.filter(unit => groups.find(group => group.id === accountForm.groupId)?.code === 'A04' ? isRegionalManagementUnit(unit) === (scopeLevel === 'REGION') : groups.find(group => group.id === accountForm.groupId)?.code !== 'A05' || !isRegionalManagementUnit(unit)).map(unit => unit.id)} multiple={groups.find(group => group.id === accountForm.groupId)?.code !== 'A05'} disabled={accountForm.role === 'WORKSHOP_MANAGER'} value={accountForm.managementUnitIds} onChange={ids => setAccountForm({ ...accountForm, managementUnitIds: ids })} />
-            </fieldset>}
-            </>}
-            {modalError && (
-              <p role="alert" className="text-red-700">
-                {modalError}
-              </p>
-            )}
-            <Button
-              type="submit"
-              disabled={
-                busy || !accountForm.groupId || !accountForm.complexes.length || !accountForm.employeeRecordId || !accountEmployee?.email
-              }
-            >
-              Tạo tài khoản
-            </Button>
           </form>
         </Modal>
       )}

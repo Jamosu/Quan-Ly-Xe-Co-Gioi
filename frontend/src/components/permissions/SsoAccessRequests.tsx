@@ -6,7 +6,7 @@ import { canAssignFleetGroup, DRIVER_GROUP, IT_GROUP, REPAIR_STAFF_GROUP, usesFi
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
 import { SelectText } from '../common/SelectText';
-import { AccountEmployee } from './AccountEmployeeSelect';
+import { AccountEmployee, AccountEmployeeSelect } from './AccountEmployeeSelect';
 import { ComplexScopePicker } from './ComplexScopePicker';
 import { ManagementUnitTree } from './ManagementUnitTree';
 
@@ -34,6 +34,7 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
   const [filterComplex, setFilterComplex] = useState('');
   const [approving, setApproving] = useState<SsoRequest | null>(null);
   const [rejecting, setRejecting] = useState<SsoRequest | null>(null);
+  const [linked, setLinked] = useState<AccountEmployee | null>(null);
   const [groupId, setGroupId] = useState(0);
   const [level, setLevel] = useState<'COMPLEX' | 'UNIT'>('COMPLEX');
   const [unitIds, setUnitIds] = useState<number[]>([]);
@@ -45,7 +46,7 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
   const [error, setError] = useState('');
 
   const openApprove = (request: SsoRequest) => {
-    setApproving(request); setGroupId(0); setLevel('COMPLEX'); setUnitIds([]); setError('');
+    setLinked(null); setApproving(request); setGroupId(0); setLevel('COMPLEX'); setUnitIds([]); setError('');
     setComplexCode(''); setAdditional([]); setFullName(request.fullName);
   };
   useEffect(() => {
@@ -69,20 +70,20 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
   const groupCode = groups.find(group => group.id === groupId)?.code;
   const fixedUnits = usesFixedUnitScope(groupCode);
   const scopeLevel = groupCode === IT_GROUP ? 'COMPLEX' : fixedUnits ? 'UNIT' : level;
-  const employee = approving?.employeeRecord ?? null;
+  const employee = approving?.employeeRecord ?? (fixedUnits ? linked : null);
   const complex = employee ? employee.complex || '' : complexCode;
   const complexUnits = units.filter(unit => unit.complexCode === complex);
-  const missing = !complex ? (employee ? 'Hồ sơ liên kết chưa có Khu liên hợp.' : 'Chọn Khu liên hợp của tài khoản.')
+  const missing = fixedUnits && employee?.softwareRole !== groupCode ? 'Chọn nhân sự đã có vai trò trùng với nhóm quyền.' : !complex ? (employee ? 'Hồ sơ liên kết chưa có Khu liên hợp.' : 'Chọn Khu liên hợp của tài khoản.')
     : !employee && !fullName.trim() ? 'Nhập họ và tên.'
       : !groupId ? 'Chọn nhóm quyền.'
-        : scopeLevel === 'UNIT' && !unitIds.length ? 'Chọn khu vực / đơn vị được cấp.' : '';
+        : !fixedUnits && scopeLevel === 'UNIT' && !unitIds.length ? 'Chọn khu vực / đơn vị được cấp.' : '';
 
   const approve = async (event: React.FormEvent) => {
     event.preventDefault(); if (!approving || missing) return;
     setSaving(true); setError('');
     try {
       await apiClient.post(`/permission-groups/accounts/${approving.id}/sso-approve`, {
-        ...(employee ? {} : { complexCode, fullName: fullName.trim() }),
+        ...(fixedUnits && linked ? { employeeRecordId: linked.id } : employee ? {} : { complexCode, fullName: fullName.trim() }),
         ...(groupCode === IT_GROUP && additional.length ? { complexes: [complex, ...additional] } : {}),
         groupId, scopeLevel, managementUnitIds: scopeLevel === 'UNIT' ? unitIds : [],
       });
@@ -147,14 +148,14 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
     {approving && <Modal isOpen onClose={() => !saving && setApproving(null)} title={`Duyệt yêu cầu — ${approving.username}`} size="md"><form onSubmit={approve} className="space-y-4">
       {approving.employeeRecord
         ? <p className="rounded-lg bg-slate-50 p-3 text-sm">Nhân viên: <b>{approving.employeeRecord.empCode} · {approving.employeeRecord.fullName}</b><br />Khu liên hợp: {complexes.find(row => row.code === complex)?.name || complex || 'Chưa có'}</p>
-        : <>
+        : fixedUnits ? <AccountEmployeeSelect key={groupCode} value={linked?.id ?? null} onChange={setLinked} groupCode={groupCode} initialEmail={approving.username} /> : <>
             <label className="block text-sm">Họ và tên<input aria-label="Họ và tên tài khoản" maxLength={191} className={input} value={fullName} onChange={event => setFullName(event.target.value)} /></label>
             <label className="block text-sm">Khu liên hợp<SelectText aria-label="Khu liên hợp tài khoản" className={input} value={complexCode} onChange={value => { setComplexCode(value); setAdditional([]); setUnitIds([]); }}>
               <option value="">Chọn Khu liên hợp</option>
               {complexes.map(row => <option key={row.code} value={row.code}>{row.name}</option>)}
             </SelectText></label>
         </>}
-      <label className="block text-sm">Nhóm quyền<SelectText aria-label="Nhóm quyền duyệt" className={input} value={groupId} onChange={value => { setGroupId(Number(value)); setAdditional([]); setUnitIds([]); }}>
+      <label className="block text-sm">Nhóm quyền<SelectText aria-label="Nhóm quyền duyệt" className={input} value={groupId} onChange={value => { setGroupId(Number(value)); setLinked(null); setAdditional([]); setUnitIds([]); }}>
         {!groupId && <option value={0}>Chọn nhóm quyền</option>}
         {options.map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}
       </SelectText></label>
@@ -164,9 +165,9 @@ export function SsoAccessRequests({ requests, groups, units, complexes, focusId,
         <option value="COMPLEX">Toàn bộ đơn vị trong Khu liên hợp</option>
         <option value="UNIT">Chọn khu vực / đơn vị cụ thể</option>
       </SelectText></label>}
-      {scopeLevel === 'UNIT' && complex && <ManagementUnitTree ariaLabel="Khu vực duyệt" units={complexUnits} value={unitIds} onChange={setUnitIds}
+      {!fixedUnits && scopeLevel === 'UNIT' && complex && <ManagementUnitTree ariaLabel="Khu vực duyệt" units={complexUnits} value={unitIds} onChange={setUnitIds}
         multiple={groupCode !== 'A05'} selectableIds={groupCode === 'A05' ? complexUnits.filter(unit => !isRegionalManagementUnit(unit)).map(unit => unit.id) : undefined} />}
-      <p className="text-xs text-slate-500">{groupCode === IT_GROUP ? 'A06 áp dụng các quyền của nhóm trong KLH chính và các KLH được chọn thêm.' : groupCode === 'A05' ? 'Nhân sự kế hoạch được cấp một đơn vị cơ giới.' : groupCode === 'A04' ? 'Trưởng cơ giới cần khu vực hoặc đơn vị cụ thể.' : 'Quyền thao tác theo Nhóm quyền, dữ liệu theo khu vực được cấp.'} Tài xế và nhân sự sửa chữa được tạo tại Tạo tài khoản.</p>
+      <p className="text-xs text-slate-500">{groupCode === IT_GROUP ? 'A06 áp dụng các quyền của nhóm trong KLH chính và các KLH được chọn thêm.' : fixedUnits ? 'Phân công xí nghiệp tại Cơ cấu đơn vị sau khi duyệt.' : 'Quyền thao tác theo Nhóm quyền, dữ liệu theo khu vực được cấp.'} Tài xế và nhân sự sửa chữa được tạo tại Tạo tài khoản.</p>
       {(error || missing) && <p role="alert" className={`text-sm ${error ? 'text-red-700' : 'text-slate-500'}`}>{error || missing}</p>}
       <Button type="submit" disabled={saving || !!missing}>{saving ? 'Đang duyệt...' : 'Duyệt và kích hoạt'}</Button>
     </form></Modal>}

@@ -11,10 +11,10 @@ describe("Permission group lifecycle", () => {
     },
     user: { findUnique: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
     employeeRecord: { findUnique: jest.fn(), update: jest.fn() },
-    driverManagementUnit: { findMany: jest.fn() },
+    driverManagementUnit: { findMany: jest.fn(), updateMany: jest.fn() },
     driverManagementAccessScope: { deleteMany: jest.fn(), createMany: jest.fn() },
     operationalAuditLog: { create: jest.fn() },
-    unitPersonnelAssignment: { findFirst: jest.fn() },
+    unitPersonnelAssignment: { findFirst: jest.fn(), updateMany: jest.fn() },
     $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
@@ -63,15 +63,11 @@ describe("Permission group lifecycle", () => {
     await expect(service.update(28, { permissions: { ...permissions, alerts: ['view', 'edit'] } }, 'admin'))
       .rejects.toThrow('Nhóm Tài xế chỉ xem');
   });
-  it('lets Admin grant a concrete regional scope to a TCG account while keeping operational privileges separate', async () => {
+  it('rejects stale explicit regional account grants for A04', async () => {
     db.user.findUnique.mockResolvedValue({ id: 7, role: 'FARM_MANAGER', application: 'FLEET', unit: 'KOUN_MOM', permissionGroupId: 4, permissionGroup: { code: 'A04' }, driverManagementScopes: [] });
     db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 4, code: 'A04', isActive: true });
-    db.driverManagementUnit.findMany.mockResolvedValue([{ id: 64, complexCode: 'KOUN_MOM', level: 'OWNER' }]);
-    await service.assign(7, 4, undefined, [64], 1);
-    expect(db.driverManagementUnit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ complexCode: { in: ['KOUN_MOM'] }, status: 'ACTIVE' }) }));
-    expect(db.driverManagementAccessScope.createMany).toHaveBeenCalledWith({ data: [{ userId: 7, complexCode: 'KOUN_MOM', managementUnitId: 64, canManageCatalog: false, canAssignDrivers: false, grantedById: 1 }] });
-    db.driverManagementUnit.findMany.mockResolvedValue([]);
-    await expect(service.assign(7, 4, undefined, [99], 1)).rejects.toThrow('đang hoạt động');
+    await expect(service.assign(7, 4, undefined, [64], 1)).rejects.toThrow('Cơ cấu đơn vị');
+    expect(db.driverManagementAccessScope.createMany).not.toHaveBeenCalled();
   });
   const setupA03Scope = () => {
     db.user.findUnique.mockResolvedValue({ id: 7, role: 'FARM_MANAGER', application: 'FLEET', unit: 'KOUN_MOM', permissionGroupId: 3, permissionGroup: { code: 'A03' }, driverManagementScopes: [{ complexCode: 'KOUN_MOM', managementUnitId: null }] });
@@ -145,59 +141,47 @@ describe("Permission group lifecycle", () => {
     expect(db.fleetPermissionGroup.delete).not.toHaveBeenCalled();
   });
   const setupA05 = () => {
+    db.catalogItem.findFirst.mockResolvedValue({ code: 'KOUN_MOM' });
     db.user.findUnique.mockResolvedValue({ id: 227, role: 'FARM_MANAGER', unit: 'KOUN_MOM', application: 'FLEET', enterpriseId: 'BE01', permissionGroupId: 17, permissionGroup: { code: 'A05' }, driverManagementScopes: [] });
     db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 17, code: 'A05', isActive: true });
     db.catalogItem.findMany.mockResolvedValue([{ id: 'KM', code: 'KOUN_MOM', type: 'COMPLEX' }, { id: 'BE01', code: 'DP1', type: 'ENTERPRISE', metadataJson: { organizationParentId: 'KM' } }]);
     db.driverManagementUnit.findMany.mockResolvedValue([{ id: 138, complexCode: 'KOUN_MOM', level: 'TEAM' }]);
   };
-  it('refuses A05 assignment with no vehicle scope, a broad scope or several XN roots', async () => {
+  const employee = { id: 284, empCode: 'NV-284', email: 'plan@fleet.test', fullName: 'Kế hoạch', status: 'Đang làm việc', complex: 'KOUN_MOM', softwareRole: 'A05' };
+  const account = { employeeRecordId: 284, username: 'NV-284', fullName: 'Kế hoạch', password: 'Example-Password-42', groupId: 17, complexes: ['KOUN_MOM'] };
+  it('rejects manual A05 unit grants and unlinked accounts', async () => {
     setupA05();
-    await expect(service.assign(227, 17, 'BE01')).rejects.toThrow('một đơn vị');
-    await expect(service.assign(227, 17, 'BE01', [], 1)).rejects.toThrow('một đơn vị');
-    await expect(service.assign(227, 17, 'BE01', [138, 139], 1)).rejects.toThrow('một đơn vị');
-    expect(db.user.update).not.toHaveBeenCalled();
+    await expect(service.assign(227, 17, 'BE01', [138], 1)).rejects.toThrow('Cơ cấu đơn vị');
+    await expect(service.assign(227, 17, undefined, undefined, 1)).rejects.toThrow('nhân sự');
+    await expect(service.createAccount({ ...account, managementUnitIds: [138] }, 1)).rejects.toThrow('Cơ cấu đơn vị');
+    expect(db.driverManagementAccessScope.createMany).not.toHaveBeenCalled();
   });
-  it('saves A05 group and explicit unit atomically, with no catalog/driver powers and an audit', async () => {
+  it.each(['A04', 'A05'])('links an existing %s employee without an account grant', async code => {
     setupA05();
-    await service.assign(227, 17, 'BE01', [138], 1);
-    expect(db.driverManagementAccessScope.createMany).toHaveBeenCalledWith({ data: [{ userId: 227, complexCode: 'KOUN_MOM', managementUnitId: 138, canManageCatalog: false, canAssignDrivers: false, grantedById: 1 }] });
-    expect(db.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: { permissionGroupId: 17, enterpriseId: 'BE01' } }));
-    expect(db.operationalAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ actorId: 1, action: 'ACCOUNT_GROUP_SCOPE_ASSIGN' }) }));
-  });
-  it('rejects a selected unit outside the active enterprise complex', async () => {
-    setupA05(); db.driverManagementUnit.findMany.mockResolvedValue([]);
-    await expect(service.assign(227, 17, 'BE01', [138], 1)).rejects.toThrow('đang hoạt động');
-    expect(db.driverManagementAccessScope.deleteMany).not.toHaveBeenCalled();
-  });
-  it('keeps the existing scope when an A05 employee is still assigned to a different unit', async () => {
-    setupA05();
-    db.user.findUnique.mockResolvedValue({ id: 227, role: 'FARM_MANAGER', unit: 'KOUN_MOM', application: 'FLEET', employeeRecordId: 284, enterpriseId: 'BE01', permissionGroup: { code: 'A05' }, driverManagementScopes: [{ managementUnitId: 138, complexCode: 'KOUN_MOM' }] });
-    db.driverManagementUnit.findMany.mockResolvedValue([{ id: 139, complexCode: 'KOUN_MOM', level: 'TEAM' }]);
-    db.unitPersonnelAssignment.findFirst.mockResolvedValue({ employeeName: 'Kế hoạch', managementUnit: { name: 'XN Chuối DP1' } });
-    await expect(service.assign(227, 17, undefined, [139], 1)).rejects.toThrow('XN Chuối DP1');
-    expect(db.driverManagementAccessScope.deleteMany).not.toHaveBeenCalled();
-    expect(db.user.update).not.toHaveBeenCalled();
-  });
-  it('does not create a new A05 account without an explicit XN vehicle scope', async () => {
-    setupA05(); db.user.findUnique.mockResolvedValue(null); db.driverManagementUnit.findMany.mockResolvedValue([]);
-    db.catalogItem.findFirst.mockResolvedValue({ code: 'KOUN_MOM' });
-    await expect(service.createAccount({ employeeRecordId: 284, username: 'a05.new', fullName: 'Kế hoạch', password: 'sample', groupId: 17, complexes: ['KOUN_MOM'], enterpriseId: 'BE01' }, 1)).rejects.toThrow('một đơn vị');
-    expect(db.$transaction).not.toHaveBeenCalled();
-  });
-  it.each([['a05.new', 'plan@fleet.test'], ['nv-284', 'NV-284']])('supports %s for a new A05 account while limiting it to the assigned unit', async (username, expectedUsername) => {
-    setupA05();
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 17, code, isActive: true });
     db.user.findUnique.mockResolvedValue(null);
-    db.catalogItem.findFirst.mockResolvedValue({ code: 'KOUN_MOM' });
-    db.employeeRecord.findUnique.mockResolvedValue({ id: 284, empCode: 'NV-284', email: ' Plan@Fleet.Test ', fullName: 'Kế hoạch', status: 'Đang làm việc', complex: 'KOUN_MOM', softwareRole: 'A05' });
+    db.employeeRecord.findUnique.mockResolvedValue({ ...employee, softwareRole: code });
     db.user.create.mockResolvedValue({ id: 227 });
-    const dto = { employeeRecordId: 284, username, fullName: 'Kế hoạch', password: 'Example-Password-42', groupId: 17, complexes: ['KOUN_MOM'], managementUnitIds: [138], enterpriseId: 'BE01' };
-    db.unitPersonnelAssignment.findFirst.mockResolvedValueOnce({ employeeName: 'Kế hoạch', managementUnit: { name: 'XN hiện tại' } });
-    await expect(service.createAccount(dto, 1)).rejects.toThrow('đã được phân công tại XN hiện tại');
-    expect(db.user.create).not.toHaveBeenCalled();
-    await service.createAccount(dto, 1);
-    expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ username: expectedUsername, employeeRecordId: 284, enterpriseId: 'BE01' }) }));
-    expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { application: 'FLEET', employeeRecord: { email: 'plan@fleet.test' } } }));
-    expect(db.driverManagementAccessScope.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ managementUnitId: 138 })] });
+    await service.createAccount(account, 1);
+    expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ username: 'NV-284', employeeRecordId: 284, enterpriseId: null }) }));
+    expect(db.employeeRecord.update).not.toHaveBeenCalled();
+    expect(db.driverManagementAccessScope.createMany).not.toHaveBeenCalled();
+  });
+  it.each([['DRIVER','A05'],['A05','DRIVER'],['A04','A05'],['A05','A04']])('synchronizes %s to %s and closes incompatible assignments', async (from, to) => {
+    setupA05();
+    const before = from === 'DRIVER' ? 'EMPLOYEE' : from, after = to === 'DRIVER' ? 'EMPLOYEE' : to;
+    db.user.findUnique.mockResolvedValue({ id: 227, application: 'FLEET', role: from === 'DRIVER' ? 'DRIVER' : 'FARM_MANAGER', unit: 'KOUN_MOM',
+      employeeRecordId: employee.id, permissionGroup: { code: from }, permissionGroupId: 12, driverManagementScopes: [] });
+    db.fleetPermissionGroup.findUnique.mockResolvedValue({ id: 17, code: to, isActive: true });
+    db.employeeRecord.findUnique.mockResolvedValue({ ...employee, softwareRole: before });
+    db.employeeRecord.update.mockResolvedValue({ ...employee, softwareRole: after, isFleetDriver: to === 'DRIVER' });
+    db.driverManagementUnit.findMany.mockResolvedValue([]);
+    await service.assign(227, 17, undefined, undefined, 1, undefined, undefined, { groupId: 17, expectedSoftwareRole: before, username: 'changed' });
+    expect(db.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ ...(to === 'DRIVER' ? { role: 'DRIVER' } : from === 'DRIVER' ? { role: 'FARM_MANAGER' } : {}), username: 'changed' }) }));
+    expect(db.employeeRecord.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ softwareRole: after }) }));
+    expect(db.unitPersonnelAssignment.updateMany).toHaveBeenCalled();
+    expect(db.driverManagementAccessScope.createMany).not.toHaveBeenCalled();
+    expect(db.operationalAuditLog.create).toHaveBeenCalledTimes(2);
   });
   it('keeps the driver group limited to viewing and acknowledging assignments', async () => {
     await expect(service.create({ code: 'DRIVER', name: 'Tài xế', permissions: { fleet: ['view'] } }, 'admin')).rejects.toThrow('Nhóm Tài xế');

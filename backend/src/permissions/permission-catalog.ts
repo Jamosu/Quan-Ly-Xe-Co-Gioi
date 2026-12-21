@@ -61,9 +61,9 @@ export const isFleetAdmin = (actor?: { application?: string; role?: string; code
   actor?.application === 'FLEET' && actor.role === 'SUPER_ADMIN' && !actor.code?.startsWith('QLTH-');
 
 // Account and group grants cannot be delegated, even by a legacy personal override.
-export const adminOnlyGrant = (key: string, action: string) =>
+export const adminOnlyGrant = (key: string, action: string, code?: string) =>
   key === 'menuAdminGroups' && !['view', 'export'].includes(action)
-  || key === 'menuAdminUsers' && ['create', 'assign'].includes(action)
+  || key === 'menuAdminUsers' && code !== IT_GROUP && ['create', 'assign', 'delete'].includes(action)
   || key === 'menuCatalogUnits' && action === 'assign';
 
 export const canDeleteFleetAccount = (actor?: { application?: string; role?: string; username?: string; code?: string } | null) =>
@@ -133,15 +133,15 @@ export const FLEET_MAINTENANCE_STANDARDS_ENABLED = false;
 export const isWorkshopTicketPath = (path: string) => /^\/xuong-btsc\/(sua-chua|bao-duong|tai-san-hu-hong|ke-hoach|yeu-cau|phieu-sua-chua|tien-do)(?:\/|$)/.test(path);
 export const REPAIR_STAFF_ACTIONS: PermissionMap = { repairs: ['view', 'edit'] };
 export function canAssignFleetGroup(role: string | undefined, currentCode: string | undefined, targetCode: string) {
-  if (role === 'DRIVER') return targetCode === DRIVER_GROUP;
-  if (targetCode === DRIVER_GROUP || (usesFixedUnitScope(targetCode) || targetCode === IT_GROUP) && role !== 'FARM_MANAGER') return false;
-  return currentCode !== TCG_UNIT_GROUP || targetCode === TCG_UNIT_GROUP;
+  if (role === 'DRIVER') return targetCode !== REPAIR_STAFF_GROUP;
+  if (role === 'FARM_MANAGER') return currentCode !== REPAIR_STAFF_GROUP || targetCode !== DRIVER_GROUP;
+  return !usesFixedUnitScope(targetCode) && targetCode !== IT_GROUP && targetCode !== DRIVER_GROUP;
 }
 export const DRIVER_GROUP_ACTIONS: PermissionMap = { driverDailyReports: ['view', 'confirm'], alerts: ['view'], menuAlertsOpen: ['view'] };
 // A06 inherits scoped operations. Shared system configuration stays with global administrators.
 const scopedAdminLimits: PermissionMap = {
   menuAdminGroups: ['view', 'export'],
-  menuAdminUsers: ['view', 'status', 'password'],
+  menuAdminUsers: ['view', 'create', 'assign', 'status', 'password', 'delete'],
   menuAdminAudit: ['view', 'export'],
   catalogs: ['view'], menuCatalogUnits: ['view'],
   employeeHrmSync: ['view', 'create', 'edit', 'delete', 'export'], [MECHANICAL_PERSONNEL_ROLES]: [],
@@ -273,7 +273,7 @@ export const PERMISSION_MENUS: readonly PermissionScreenDefinition[] = [
   { "key": "menuAlertsOpen", "parent": "alerts", "group": "Cảnh báo", "name": "Tra cứu cảnh báo đang mở qua API", "paths": [], "actions": ["view"] },
   { "key": "menuAlertsHistory", "parent": "alerts", "group": "Cảnh báo", "name": "Lịch sử xử lý", "paths": ["^/canh-bao/lich-su(/|$)"], "actions": ["view"] },
   { key: 'menuAdminUsers', group: 'Quản trị hệ thống', name: 'Người dùng & Tài khoản', paths: ['^/phan-quyen/(nguoi-dung|vai-tro|don-vi)(/|$)'],
-    actions: ['view', 'create', 'assign', 'status', 'password'], administrative: true },
+    actions: ['view', 'create', 'assign', 'status', 'password', 'delete'], administrative: true },
   { key: 'menuAdminGroups', group: 'Quản trị hệ thống', name: 'Nhóm quyền & Nhân sự nhập liệu', paths: ['^/phan-quyen/nhom-quyen(/|$)'],
     actions: ['view', 'create', 'edit', 'delete', 'export', 'status', 'assign', 'individual'], administrative: true,
     operationNote: 'Chỉ Admin hệ thống được thay đổi nhóm và cấp quyền cho tài khoản.' },
@@ -503,6 +503,7 @@ export function administrationRequest(path: string, method: string, body: Record
     if (method === 'DELETE') return required(groups, 'delete');
     if (method === 'PATCH') return required(groups, Object.keys(body).every(k => k === 'isActive') ? 'status' : 'edit');
   }
+  if (/^\/users\/\d+$/.test(path) && method === 'DELETE') return required(users, 'delete');
   if (path === '/permission-groups/accounts' && method === 'POST') return required(users, 'create');
   if (/^\/permission-groups\/accounts\/\d+\/group$/.test(path) && method === 'PATCH')
     return required([...groups, ...users], 'assign');
@@ -529,9 +530,9 @@ export function administrationRequest(path: string, method: string, body: Record
 
 export function delegatedAdministration(actor: {
   application?: string; role?: string; code?: string; permissionGroupId?: number | null;
-  permissionGroup?: { isActive: boolean; permissions: unknown } | null;
+  permissionGroup?: { code?: string; isActive: boolean; permissions: unknown } | null;
 } | undefined, screen: string, action: PermissionAction) {
-  return !adminOnlyGrant(screen, action) && actor?.application === 'FLEET' && actor.role !== 'DRIVER' && !actor.code?.startsWith('QLTH-')
+  return !adminOnlyGrant(screen, action, actor?.permissionGroup?.code) && actor?.application === 'FLEET' && actor.role !== 'DRIVER' && !actor.code?.startsWith('QLTH-')
     && !!actor.permissionGroupId && !!actor.permissionGroup?.isActive && permits(actor.permissionGroup.permissions, screen, action);
 }
 

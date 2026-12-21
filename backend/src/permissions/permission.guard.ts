@@ -80,7 +80,9 @@ export class FleetPermissionGuard implements CanActivate {
       if ([req.body?.complexCode, req.body?.unit].some(code => code && !codes?.includes(code)))
         throw new ForbiddenException('Ngoài KLH được giao.');
     }
-    if (!read && /^\/permission-groups(?:\/|$)/i.test(path))
+    const scopedAccounts = group.code === IT_GROUP && (req.method === 'POST' && path === '/permission-groups/accounts'
+      || req.method === 'PATCH' && /^\/permission-groups\/accounts\/\d+\/group$/.test(path));
+    if (!read && !scopedAccounts && /^\/permission-groups(?:\/|$)/i.test(path))
       throw new ForbiddenException('Chỉ Admin hệ thống được cấp hoặc thay đổi quyền tài khoản.');
     const admin = administrationRequest(path, req.method, req.body || {});
     if (admin && (!admin.screens.includes('gpsRuleCatalog') || permits(group.permissions, 'gpsRuleCatalog', 'view'))) {

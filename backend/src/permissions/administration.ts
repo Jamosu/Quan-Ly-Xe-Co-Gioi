@@ -56,7 +56,10 @@ async function checkAdminTarget(db: PrismaService, codes: string[], path: string
 // A delegated administrator may only pass on permissions they hold.
 export async function checkDelegation(db: PrismaService, actor: Actor, path: string, method: string, body: Record<string, unknown>) {
   const codes = await adminComplexes(db, actor);
-  if (codes) await checkAdminTarget(db, codes, path, body);
+  if (codes) {
+    if (/^\/permission-groups\/units\//.test(path)) throw new ForbiddenException('Không cấp quyền đơn vị từ tài khoản.');
+    await checkAdminTarget(db, codes, path, body);
+  }
   if (['GET', 'HEAD'].includes(method)) return;
   const held = effectivePermissions({ ...actor.permissionGroup, code: actor.permissionGroup.code || '', id: actor.permissionGroupId });
   const check = (permissions: unknown) => {
@@ -71,7 +74,9 @@ export async function checkDelegation(db: PrismaService, actor: Actor, path: str
       select: { role: true, application: true, permissionGroup: true, personalAccess: true } });
     if (!target || targetId === actor.id || target.application !== 'FLEET' || target.role === 'SUPER_ADMIN')
       throw new ForbiddenException('Tài khoản nằm ngoài phạm vi ủy quyền.');
-    if (target.permissionGroup) check(effectivePermissions(target.permissionGroup, target.personalAccess));
+    if (codes && target.permissionGroup?.code === IT_GROUP) throw new ForbiddenException('Chỉ Admin hệ thống quản lý tài khoản A06.');
+    if (target.permissionGroup && !(codes && ['DRIVER','A01','A02','A03','A04','A05'].includes(target.permissionGroup.code)))
+      check(effectivePermissions(target.permissionGroup, target.personalAccess));
   }
   const editId = Number(path.match(/^\/permission-groups\/(\d+)$/)?.[1]);
   const groupId = editId || Number(body.groupId);
@@ -81,7 +86,8 @@ export async function checkDelegation(db: PrismaService, actor: Actor, path: str
       throw new ForbiddenException('Không được sửa nhóm của mình hoặc thay đổi mã nhóm.');
     if (editId && 'isActive' in body && body.isActive !== group.isActive && !permits(held, 'menuAdminGroups', 'status'))
       throw new ForbiddenException('Chưa có quyền thay đổi trạng thái nhóm.');
-    check(effectivePermissions(group));
+    if (codes && group.code === IT_GROUP) throw new ForbiddenException('Chỉ Admin hệ thống được cấp nhóm A06.');
+    if (!(codes && ['DRIVER','A01','A02','A03','A04','A05'].includes(group.code))) check(effectivePermissions(group));
   }
   if (body.permissions) check(body.permissions);
 }

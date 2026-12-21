@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiClient } from '../../api/client';
-import { REPAIR_STAFF_GROUP } from '../../../../backend/src/permissions/permission-catalog';
+import { REPAIR_STAFF_GROUP, usesFixedUnitScope } from '../../../../backend/src/permissions/permission-catalog';
 import { EMPLOYEE_ACTORS, isEmployeeDriver, softwareRoleLabel } from '../../config/employeeActors';
 import { normalizeMasterDataKey } from '../../utils/masterDataNormalization';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -56,7 +56,7 @@ export function AccountEmployeeSelect({ value, onChange, groupCode, initialEmail
     return () => { active = false; };
   }, []);
   const employee = employees.find(row => row.id === value);
-  const eligible = employees.filter(row => ['Hoạt động', 'Đang làm việc'].includes(row.status) && (row.softwareRole === REPAIR_STAFF_GROUP
+  const eligible = employees.filter(row => ['Hoạt động', 'Đang làm việc'].includes(row.status) && (usesFixedUnitScope(groupCode) ? row.softwareRole !== REPAIR_STAFF_GROUP && !!row.complex : row.softwareRole === REPAIR_STAFF_GROUP
     ? !groupCode || groupCode === REPAIR_STAFF_GROUP
     : groupCode !== REPAIR_STAFF_GROUP && (EMPLOYEE_ACTORS.some(role => role.code === row.softwareRole) || isEmployeeDriver(row))));
   const typedEmail = emailQuery.trim().toLowerCase();
