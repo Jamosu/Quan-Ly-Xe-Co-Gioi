@@ -103,7 +103,7 @@ Users & Accounts lists pending requests above the account table. **Approve** (`P
 
 - DOCUMENTED BEHAVIOR — Trước đây có thể tạo tài khoản chỉ dùng SSO. Khi duyệt yêu cầu, mật khẩu ngẫu nhiên của bản ghi chờ vẫn được giữ.
 - GAP — Đăng nhập trực tiếp bằng email Workspace và mật khẩu Fleet chưa được cấp sẽ bị từ chối.
-- IMPLEMENTED BEHAVIOR — Tạo tài khoản bằng email Workspace và duyệt yêu cầu đều cần trường password từ 6 đến 128 ký tự, có ít nhất một ký tự khác khoảng trắng. Đã bỏ tùy chọn ssoOnly. Mật khẩu được băm bằng bcrypt. Bản ghi chờ vẫn bị khóa, chỉ kích hoạt cùng mật khẩu mới khi Admin duyệt. Không thay đổi xác thực SSO hoặc đặt lại mật khẩu hàng loạt.
+- IMPLEMENTED BEHAVIOR — Khi tạo tài khoản qua Người dùng & Tài khoản hoặc duyệt Workspace, có thể nhập mật khẩu Fleet riêng từ 6 đến 128 ký tự. Nếu bỏ trống, giao diện gửi useInitialPassword và backend dùng FLEET_INITIAL_PASSWORD trong cấu hình riêng của máy chủ. Khi gỡ cấu hình, phải nhập mật khẩu riêng. Tùy chọn này chỉ áp dụng lúc cấp tài khoản. Đăng nhập luôn xác thực bằng mật khẩu đã lưu của từng tài khoản hoặc phiên SSO hợp lệ. Đã bỏ tùy chọn ssoOnly. Mật khẩu được băm bằng bcrypt. Bản ghi chờ vẫn bị khóa, chỉ kích hoạt cùng mật khẩu mới khi Admin duyệt. Không thay đổi xác thực SSO hoặc đặt lại mật khẩu hàng loạt.
 - RECOMMENDED CHANGE — Đối với tài khoản đã cấp trước đây, Admin có thể mở Người dùng & Tài khoản, chọn Xem tài khoản và đặt mật khẩu Fleet riêng. Không dùng mật khẩu Workspace hay chia sẻ một mật khẩu giữa các tài khoản.
 
 ### Gap
