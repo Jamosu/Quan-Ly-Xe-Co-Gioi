@@ -1,10 +1,12 @@
 import { AxiosError } from 'axios';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
+import { useAppStore } from '../../store/useAppStore';
 import { LoginPage } from './LoginPage';
-import { apiClient, setSessionAuth } from '../../api/client';
+import { apiClient, getSessionToken, setSessionAuth } from '../../api/client';
 
-vi.mock('../../api/client', () => ({ apiClient: { post: vi.fn() }, setSessionAuth: vi.fn() }));
+vi.mock('../../api/client', () => ({ apiClient: { post: vi.fn() }, setSessionAuth: vi.fn(), getSessionToken: vi.fn() }));
 
 const demoAccounts = [
   { name: 'Lãnh đạo Demo', role: 'A01', username: 'test.a01' },
@@ -34,12 +36,44 @@ it.each(demoAccounts)('starts the correct demo session for $name', async ({ name
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/dashboard" element={<h1>Dashboard</h1>} />
+      <Route path="/mobile/driver" element={<h1>Công việc tài xế</h1>} />
     </Routes>
   </MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: new RegExp(name) }));
-  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: user.role === 'DRIVER' ? 'Công việc tài xế' : 'Dashboard' })).toBeInTheDocument();
   expect(apiClient.post).toHaveBeenCalledWith('/presentation-demo/login', { username });
   expect(setSessionAuth).toHaveBeenCalledWith('test-token', user);
+});
+
+it('opens driver work directly after a password login', async () => {
+  const user = { username: 'test.driver', role: 'DRIVER' };
+  vi.mocked(apiClient.post).mockResolvedValue({ data: { data: { accessToken: 'test-token', user } } });
+  render(<MemoryRouter initialEntries={['/login']}><Routes>
+    <Route path="/login" element={<LoginPage />} />
+    <Route path="/mobile/driver" element={<h1>Công việc tài xế</h1>} />
+  </Routes></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText('Tài khoản'), { target: { value: user.username } });
+  fireEvent.change(screen.getByLabelText('Mật khẩu', { exact: true }), { target: { value: 'test-password' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Đăng nhập$/ }));
+  expect(await screen.findByRole('heading', { name: 'Công việc tài xế' })).toBeVisible();
+  expect(setSessionAuth).toHaveBeenCalledWith('test-token', user);
+});
+
+it.each(['/dashboard', '/', '/doi-xe'])('redirects a restored driver session on %s before rendering Fleet', async path => {
+  const previous = useAppStore.getState().currentUser;
+  vi.mocked(getSessionToken).mockReturnValue('test-token');
+  useAppStore.setState({ currentUser: { id: 7, username: 'test.driver', fullName: 'Driver', role: 'DRIVER' } });
+  try {
+    render(<MemoryRouter initialEntries={[path]}><Routes>
+      <Route path={path} element={<ProtectedRoute><h1>Dashboard</h1></ProtectedRoute>} />
+      <Route path="/mobile/driver" element={<h1>Công việc tài xế</h1>} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: 'Công việc tài xế' })).toBeVisible();
+    expect(screen.queryByText('Dashboard')).toBeNull();
+  } finally {
+    useAppStore.setState({ currentUser: previous });
+    vi.mocked(getSessionToken).mockReset();
+  }
 });
 
 it('shows the login error when the demo service rejects the account', async () => {

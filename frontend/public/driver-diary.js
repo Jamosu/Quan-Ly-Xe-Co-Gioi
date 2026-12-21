@@ -81,6 +81,7 @@ async function api(path, data) {
 }
 
 async function showApp(user) {
+  $('restoring').hidden = true;
   $('login').hidden = true;
   $('app').hidden = false;
   renderProfile(user);
@@ -343,15 +344,18 @@ document.addEventListener('visibilitychange', () => {
   try {
     if (location.protocol === 'file:') throw new Error(t('openOnServer'));
     const stored = JSON.parse(sessionStorage.getItem(USER_KEY) || 'null');
-    if (stored?.role !== 'DRIVER') return;
-    token = sessionStorage.getItem(TOKEN_KEY) || '';
-    setCountry();
-    if (!token) return;
+    if (stored?.role === 'DRIVER') token = sessionStorage.getItem(TOKEN_KEY) || '';
+    if (!token) {
+      $('login').hidden = false;
+      return;
+    }
     const user = await api('/auth/profile');
     if (user.role !== 'DRIVER') throw new Error(t('driverOnly'));
     await showApp(user);
   } catch (error) {
     showLogin();
     message('login-error', error.message);
+  } finally {
+    $('restoring').hidden = true;
   }
 })();

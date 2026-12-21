@@ -82,7 +82,7 @@ export const LoginPage: React.FC = () => {
       setSessionAuth(data.accessToken, data.user);
       setSelectedKLH(data.user?.role === 'SUPER_ADMIN' ? 'ALL' : data.user?.complexCode || 'ALL');
 
-      navigate('/dashboard', { replace: true });
+      navigate(data.user?.role === 'DRIVER' ? '/mobile/driver' : '/dashboard', { replace: true });
     } catch (error) {
       const message = apiErrorMessage(error);
       if (isAxiosError(error) && error.response?.data?.error?.code === 'LOGIN_HELP') {
