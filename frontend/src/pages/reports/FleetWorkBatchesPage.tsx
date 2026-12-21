@@ -302,7 +302,10 @@ export function FleetWorkBatchesPage() {
       unit={unit} planId={planId} onClose={() => setChoosingWork(false)} onManual={openCreate} />}
     <Modal isOpen={!!form} onClose={() => { if (!busy) setForm(null); }} title="Tạo đợt công việc" size="xl" footer={<div className="flex justify-end gap-2"><Button variant="outline" disabled={busy} onClick={() => setForm(null)}>Đóng</Button><Button disabled={busy} onClick={() => void create()}>Lưu đợt công việc</Button></div>}>
       {form && <div className="space-y-3">{formError && <p role="alert" className="text-rose-800">{formError}</p>}<div className="grid gap-3 sm:grid-cols-2">
-        <label>Đơn vị thực hiện<SearchableSelect ariaLabel="Đơn vị tạo đợt" value={form.managementUnitId} emptyValue="" options={refs.units.map(row => ({ value: String(row.id), label: row.name }))} onChange={value => setForm({ ...form, managementUnitId: value })} /></label>
+        <label>Đơn vị thực hiện<SearchableSelect ariaLabel="Đơn vị tạo đợt" value={form.managementUnitId} emptyValue="" options={refs.units.map(row => ({ value: String(row.id), label: row.name }))} onChange={value => {
+          if (value === form.managementUnitId) return;
+          setForm({ ...form, managementUnitId: value, workLocation: '', workLocationId: undefined, proposeWorkLocation: false });
+        }} /></label>
         <label>Tên đợt<input aria-label="Tên đợt" className={input} maxLength={191} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></label>
         <label>Căn cứ kế hoạch / Hạng mục<input aria-label="Căn cứ kế hoạch" className={input} maxLength={500} placeholder="Số kế hoạch, tên hạng mục; bỏ trống nếu tạo trực tiếp" value={form.planReference} onChange={e => setForm({ ...form, planReference: e.target.value })} /></label>
         <label>Công việc danh mục<SearchableSelect ariaLabel="Công việc của đợt" value={form.jobId} emptyValue="" options={workJobOptions(refs.jobs, 'both')} onChange={value => { const job = refs.jobs.find(row => row.id === value); setForm({ ...form, jobId: value, outputUnit: job?.metadataJson?.targetUnit || '' }); }} /></label>

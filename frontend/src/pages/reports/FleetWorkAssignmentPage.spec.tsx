@@ -329,6 +329,28 @@ it('ẩn hậu tố và mã Demo của nhân sự mẫu mà không thay dữ li�
   expect(screen.queryByText('Nguyễn Văn An Demo')).not.toBeInTheDocument();
 });
 
+it('clears the chosen site on changing the execution unit in an outside-plan assignment', async () => {
+  vi.mocked(fleetWorkApi.context).mockResolvedValue({ ...refs, units: [{ id: 10, code: 'DP1', name: 'XN DP1', complexCode: 'KOUN_MOM' },
+    { id: 11, code: 'DP2', name: 'XN DP2', complexCode: 'KOUN_MOM' }] } as never);
+  show('/giao-cong-viec/ngoai-ke-hoach');
+  const unit = await screen.findByLabelText('Đơn vị thực hiện · dòng 1');
+  const location = screen.getByLabelText('Vị trí · dòng 1');
+  const pick = (input: HTMLElement, value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+  };
+  pick(unit, 'XN DP1');
+  await waitFor(() => expect(workLocationsApi.locations).toHaveBeenCalledWith(10, expect.any(AbortSignal)));
+  await waitFor(() => expect(location).toHaveAttribute('placeholder', 'Chọn khu vực, lô/thửa hoặc nhập vị trí'));
+  pick(location, 'Lô 1');
+  expect(location).toHaveValue('Lô 1');
+  pick(unit, 'XN DP2');
+  await waitFor(() => expect(workLocationsApi.locations).toHaveBeenCalledWith(11, expect.any(AbortSignal)));
+  expect(unit).toHaveValue('XN DP2');
+  expect(location).toHaveValue('');
+});
+
 it('opens outside-plan assignments with five rows and hides unused row numbers until scheduling starts', async () => {
   show('/giao-cong-viec/ngoai-ke-hoach');
   const table = await screen.findByRole('table', { name: 'Bảng giao việc ngoài kế hoạch' });

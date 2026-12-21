@@ -1,3 +1,4 @@
+import { workLocationsApi } from '../../api/workLocationsApi';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { FleetWorkBatchesPage } from './FleetWorkBatchesPage';
@@ -6,6 +7,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { canUseScreen } from '../../store/usePermissions';
 
 vi.mock('../../api/fleetWorkApi', () => ({ fleetWorkApi: { batches: vi.fn(), context: vi.fn(), createBatch: vi.fn() } }));
+vi.mock('../../api/workLocationsApi', async original => ({ ...await original<Record<string, unknown>>(), workLocationsApi: { locations: vi.fn() } }));
 vi.mock('../../hooks/useScopeCatalog', () => ({ useScopeCatalog: () => [] }));
 vi.mock('../../store/usePermissions', async original => ({ ...await original<Record<string, unknown>>(), canUseScreen: vi.fn(() => true), useHeaderUnitFilterOnly: () => false }));
 
@@ -45,6 +47,32 @@ it('keeps manual creation available when no plan work remains', async () => {
   fireEvent.click(screen.getByText('Tạo đợt ngoài kế hoạch'));
   expect(screen.getByLabelText('Tên đợt')).toBeVisible();
 });
+it('clears the location when a manual batch moves to another unit', async () => {
+  vi.mocked(fleetWorkApi.context).mockResolvedValue({ jobs: [], drivers: [], assets: [], units: [{ id: 10, code: 'DP1', name: 'XN DP1', complexCode: 'KOUN_MOM' },
+    { id: 11, code: 'DP2', name: 'XN DP2', complexCode: 'KOUN_MOM' }] });
+  vi.mocked(workLocationsApi.locations).mockResolvedValue([{ id: 'SITE:1', code: 'VT1', name: 'Lô 1', label: 'Lô 1', farmName: 'Vị trí làm việc' }]);
+  show();
+  fireEvent.click(screen.getByRole('button', { name: 'Tạo đợt công việc' }));
+  await screen.findByText(/Không có công việc từ kế hoạch/);
+  fireEvent.click(screen.getByText('Tạo đợt ngoài kế hoạch'));
+  const unit = screen.getByLabelText('Đơn vị tạo đợt');
+  const location = screen.getByLabelText('Địa điểm đợt');
+  const pick = (input: HTMLElement, value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+  };
+  pick(unit, 'XN DP1');
+  await waitFor(() => expect(workLocationsApi.locations).toHaveBeenCalledWith(10, expect.any(AbortSignal)));
+  await waitFor(() => expect(location).toHaveAttribute('placeholder', 'Chọn khu vực, lô/thửa hoặc nhập vị trí'));
+  pick(location, 'Lô 1');
+  expect(location).toHaveValue('Lô 1');
+  pick(unit, 'XN DP2');
+  await waitFor(() => expect(workLocationsApi.locations).toHaveBeenCalledWith(11, expect.any(AbortSignal)));
+  expect(unit).toHaveValue('XN DP2');
+  expect(location).toHaveValue('');
+});
+
 it('does not offer creation to a viewer', async () => {
   vi.mocked(canUseScreen).mockImplementation((_, action) => action !== 'create');
   show();

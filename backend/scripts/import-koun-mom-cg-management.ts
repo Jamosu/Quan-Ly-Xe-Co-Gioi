@@ -4,6 +4,7 @@ import {
   DriverManagementUnit,
   ManagementUnitManagerType,
   OperationalLocationType,
+  Prisma,
   PrismaClient,
   Role,
   Unit,
@@ -127,6 +128,36 @@ async function loadResolution(rows: CgManagementSourceRow[]) {
   return { units, users, vehicles, resolvedRows, rowByUnitName, unmatchedVehicleUnits };
 }
 
+export async function resolveDepot(tx: Prisma.TransactionClient, unit: Pick<ExistingUnit, 'id' | 'code'>, name: string) {
+  const key = { name, complexCode: COMPLEX_CODE, enterpriseCode: unit.code };
+  const existing = await tx.operationalLocation.findUnique({ where: { name_complexCode_enterpriseCode: key } });
+  if (existing) {
+    if (existing.type !== OperationalLocationType.DEPOT) {
+      throw new Error('Vị trí trùng tên nhưng không phải bãi xe: ' + unit.code + ' / ' + name);
+    }
+    return tx.operationalLocation.update({
+      where: { id: existing.id }, data: { unit: Unit.KOUN_MOM, active: true, address: name },
+    });
+  }
+
+  // Reuse legacy shared depots only when already assigned to this unit.
+  const linked = await tx.operationalLocation.findMany({
+    where: {
+      name, complexCode: COMPLEX_CODE, enterpriseCode: null, type: OperationalLocationType.DEPOT, active: true,
+      OR: [{ managementUnits: { some: { id: unit.id } } }, { unitDepots: { some: { managementUnitId: unit.id } } }],
+    },
+    take: 2,
+  });
+  if (linked.length > 1) throw new Error('Có nhiều bãi xe trùng tên: ' + unit.code + ' / ' + name);
+  if (linked.length) return linked[0];
+  return tx.operationalLocation.create({
+    data: {
+      ...key, code: businessCode('DEPOT-KM-' + unit.id, name), type: OperationalLocationType.DEPOT,
+      unit: Unit.KOUN_MOM, address: name, active: true,
+    },
+  });
+}
+
 async function applyImport(rows: CgManagementSourceRow[]) {
   const resolution = await loadResolution(rows);
   const admin = await prisma.user.findFirst({ where: { role: Role.SUPER_ADMIN, isActive: true }, select: { id: true } });
@@ -149,32 +180,14 @@ async function applyImport(rows: CgManagementSourceRow[]) {
   };
 
   await prisma.$transaction(async (tx) => {
-    const depotByName = new Map<string, number>();
+    const depotByUnit = new Map<number, number>();
     for (const item of resolution.resolvedRows) {
       const { row, unit } = item;
       let depotId: number | null = null;
       if (row.location) {
-        const existing = await tx.operationalLocation.findUnique({
-          where: { name_complexCode: { name: row.location, complexCode: COMPLEX_CODE } },
-        });
-        const depot = existing
-          ? await tx.operationalLocation.update({
-              where: { id: existing.id },
-              data: { type: OperationalLocationType.DEPOT, unit: Unit.KOUN_MOM, active: true, address: row.location },
-            })
-          : await tx.operationalLocation.create({
-              data: {
-                code: businessCode('DEPOT-KM', row.location),
-                name: row.location,
-                type: OperationalLocationType.DEPOT,
-                unit: Unit.KOUN_MOM,
-                complexCode: COMPLEX_CODE,
-                address: row.location,
-                active: true,
-              },
-            });
+        const depot = await resolveDepot(tx, unit, row.location);
         depotId = depot.id;
-        depotByName.set(normalize(row.location), depot.id);
+        depotByUnit.set(unit.id, depot.id);
       }
       await tx.driverManagementUnit.update({ where: { id: unit.id }, data: { mainDepotId: depotId } });
 
@@ -227,7 +240,7 @@ async function applyImport(rows: CgManagementSourceRow[]) {
     for (const vehicle of resolution.vehicles) {
       const source = resolution.rowByUnitName.get(normalize(vehicle.assignedUnitCode));
       if (!source) continue;
-      const homeDepotId = source.row.location ? depotByName.get(normalize(source.row.location)) ?? null : null;
+      const homeDepotId = depotByUnit.get(source.unit.id) ?? null;
       await tx.vehicle.update({
         where: { id: vehicle.id },
         data: {

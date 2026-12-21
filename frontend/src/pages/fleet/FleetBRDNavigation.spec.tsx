@@ -50,7 +50,7 @@ it.each(['/doi-xe', '/doi-xe/mmtb', '/doi-xe/ho-so-xe', '/doi-xe/thiet-bi', '/do
   render(<MemoryRouter initialEntries={[path]}><Sidebar /></MemoryRouter>);
   const link = screen.getByRole('link', { name: 'Quản lý Xe & MMTB' });
   expect(link.getAttribute('href')).toBe('/doi-xe');
-  expect(link.className).toContain('text-[#B8D83D]');
+  expect(link).toHaveClass('font-bold');
   expect(screen.queryByRole('link', { name: 'Danh sách MMTB' })).toBeNull();
 });
 
@@ -59,9 +59,10 @@ it('opens and highlights the separate rental page without marking the KLH menu a
   render(<MemoryRouter initialEntries={['/doi-xe/xe-thue']}><Sidebar /></MemoryRouter>);
   const rental = screen.getByRole('link', { name: 'Quản lý Xe & MMTB thuê' });
   expect(rental).toHaveAttribute('href', '/doi-xe/xe-thue');
-  expect(rental.className).toContain('text-[#B8D83D]');
+  expect(rental).toHaveAttribute('aria-current', 'page');
+  expect(rental).toHaveClass('font-bold');
   const klh = screen.getByRole('link', { name: 'Quản lý Xe & MMTB' });
-  expect(klh.className).not.toContain('text-[#B8D83D]');
+  expect(klh).not.toHaveClass('font-bold');
   expect(klh).not.toHaveAttribute('aria-current');
 });
 

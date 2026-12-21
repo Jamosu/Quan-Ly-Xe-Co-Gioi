@@ -33,6 +33,7 @@ const STATUS_PRIORITY: Record<VehicleStatus, number> = {
   TAM_DUNG: 2,
   BAO_DUONG: 3,
   SUA_CHUA: 4,
+  DANG_XU_LY_XUONG: 4, // Keep source priority between repair and workshop records.
 };
 
 function recordValues(record: NormalizedVehicleRecord): Record<string, unknown> {

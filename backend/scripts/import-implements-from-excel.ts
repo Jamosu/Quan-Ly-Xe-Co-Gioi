@@ -3,9 +3,8 @@ import * as XLSX from 'xlsx';
 import {
   EquipmentUsageMode,
   ImplementCategory,
-  ImplementStatus,
+  VehicleStatus,
   PrismaClient,
-  TechnicalCondition,
   Unit,
   VehicleCategory,
 } from '@prisma/client';
@@ -156,13 +155,11 @@ export function readImplementWorkbook(workbookPath: string) {
   return { sourceRows: parsed.length, rows: deduplicateImplements(parsed), contacts };
 }
 
-function conditionFor(raw: ExcelImplementRow) {
-  const text = `${raw.condition} ${raw.notes}`.toLowerCase();
-  const needsRepair = /hỏng|hỏng|^hư|\shư|xsc|xưởng sc/.test(text);
-  return {
-    status: needsRepair ? ImplementStatus.MAINTENANCE : ImplementStatus.IN_DEPOT,
-    technicalCondition: needsRepair ? TechnicalCondition.NEED_REPAIR : TechnicalCondition.GOOD,
-  };
+export function initialImplementStatus(raw: ExcelImplementRow, liquidated: boolean): VehicleStatus {
+  if (liquidated) return VehicleStatus.TAM_DUNG;
+  const text = `${raw.condition} ${raw.notes}`.normalize('NFC').toLowerCase();
+  const needsRepair = /hỏng|^hư|\shư|xsc|xưởng sc/.test(text);
+  return needsRepair ? VehicleStatus.SUA_CHUA : VehicleStatus.CHO_PHAN_CONG;
 }
 
 function purposeFor(raw: ExcelImplementRow) {
@@ -231,7 +228,6 @@ async function main() {
           .filter((type) => type.category && compatibleCategories(row, usageMode).includes(type.category))
           .map((type) => type.id);
         const contact = workbook.contacts.get(row.code);
-        const initialCondition = conditionFor(row);
         const liquidated = resolution.kind === 'LIQUIDATED';
         const staticData = {
           name: row.name,
@@ -251,15 +247,14 @@ async function main() {
           create: {
             code: row.code,
             ...staticData,
-            status: liquidated ? ImplementStatus.MAINTENANCE : initialCondition.status,
-            technicalCondition: liquidated ? TechnicalCondition.WORN_OUT : initialCondition.technicalCondition,
+            status: initialImplementStatus(row, liquidated),
             compatibleVehicleTypes: compatibilityIds.length
               ? { create: compatibilityIds.map((vehicleTypeId) => ({ vehicleTypeId, source: 'WORKBOOK_RULE' })) }
               : undefined,
           },
           update: {
             ...staticData,
-            ...(liquidated ? { status: ImplementStatus.MAINTENANCE, technicalCondition: TechnicalCondition.WORN_OUT } : {}),
+            ...(liquidated ? { status: VehicleStatus.TAM_DUNG } : {}),
             compatibleVehicleTypes: {
               deleteMany: {},
               ...(compatibilityIds.length ? { create: compatibilityIds.map((vehicleTypeId) => ({ vehicleTypeId, source: 'WORKBOOK_RULE' })) } : {}),

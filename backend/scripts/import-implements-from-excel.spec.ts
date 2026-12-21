@@ -4,6 +4,7 @@ import {
   deduplicateImplements,
   ExcelImplementRow,
   inferUsageMode,
+  initialImplementStatus,
 } from './import-implements-from-excel';
 
 const row = (code: string, name: string): ExcelImplementRow => ({
@@ -24,6 +25,12 @@ const row = (code: string, name: string): ExcelImplementRow => ({
 });
 
 describe('workbook implement classification', () => {
+  it('maps new implements to the fleet lifecycle and prioritizes liquidation', () => {
+    const machine = row('TB-01', 'Bơm nước');
+    expect(initialImplementStatus(machine, false)).toBe('CHO_PHAN_CONG');
+    expect(initialImplementStatus({ ...machine, condition: 'Hư hỏng'.normalize('NFD') }, false)).toBe('SUA_CHUA');
+    expect(initialImplementStatus({ ...machine, notes: 'XSC' }, true)).toBe('TAM_DUNG');
+  });
   it('maps construction attachments to the correct vehicle type', () => {
     const input = row('CHT-CNA-001', 'Bộ bánh xích gắn máy ủi');
     const mode = inferUsageMode(input);

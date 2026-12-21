@@ -2,6 +2,7 @@ import { readdirSync } from 'fs';
 import { resolve } from 'path';
 import { readImplementWorkbook } from '../import-implements-from-excel';
 import { partitionVehicleCandidates } from '../import-vehicles-from-excel';
+import { inferVehicleStatus } from './normalization';
 import { resolveVehicleIdentities } from './identity-resolution';
 import { classifyWorkbookSources, readVehicleWorkbook } from './workbook-reader';
 
@@ -11,6 +12,16 @@ describe('vehicle/equipment workbook classification', () => {
     expect(classifyWorkbookSources(['02.1 NHÓM XE MÁY'])).toBe('VEHICLE');
     expect(classifyWorkbookSources(['03.1 NHÓM TB', '02.1 NHÓM XE MÁY'])).toBe('CONFLICT');
     expect(classifyWorkbookSources(['DANH MỤC'])).toBe('GENERAL');
+  });
+
+  it('keeps a workshop status when merging duplicate available vehicles', () => {
+    const base = { sheet: 'Xe', sourcePriority: 1, code: 'XE-01', category: 'MAY_DAO', vehicleTypeCode: 'MD',
+      assetGroup: 'MAY_CONG_TRINH', unit: 'KOUN_MOM', complexCode: 'KOUN_MOM', fuelQuotaUnit: 'L_PER_HOUR' } as const;
+    const result = resolveVehicleIdentities([
+      { ...base, row: 1, status: 'CHO_PHAN_CONG' },
+      { ...base, row: 2, status: inferVehicleStatus('Đang xử lý xưởng') },
+    ]);
+    expect(result.vehicles).toMatchObject([{ code: 'XE-01', status: 'DANG_XU_LY_XUONG' }]);
   });
 
   it('excludes workbook implements from vehicles and stays idempotent', () => {

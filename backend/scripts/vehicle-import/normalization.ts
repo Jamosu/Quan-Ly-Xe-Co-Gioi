@@ -312,6 +312,7 @@ export function inferUnit(value?: unknown): Unit {
 
 export function inferVehicleStatus(condition?: unknown): VehicleStatus {
   const text = foldText(condition);
+  if (/DANG[ _]+XU[ _]+LY[ _]+XUONG/.test(text)) return 'DANG_XU_LY_XUONG';
   if (/HU HONG|HONG|CHO SUA|SUA CHUA/.test(text)) return 'SUA_CHUA';
   if (/KHONG CON|NGUNG|THANH LY|TAM DUNG/.test(text)) return 'TAM_DUNG';
   if (/BAO DUONG/.test(text)) return 'BAO_DUONG';

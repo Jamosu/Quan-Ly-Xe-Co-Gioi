@@ -189,7 +189,11 @@ function WorkEntryRow({ row, rows, dayState, revision, index, options, assignOnl
     onChange={event => update(key, { end: event.target.value, availability: undefined })} />;
   const unitPick = <SelectText className="w-full" aria-label={label('Đơn vị thực hiện')} required={required} value={unit}
     placeholder={assignOnly ? '' : undefined} menuMinWidth={assignOnly ? 200 : undefined}
-    onChange={value => update(key, { unit: value, workLocationId: undefined, proposeWorkLocation: false, availability: undefined, asset: '', other: '', driver: '', leader: '', meterChangeId: '', workFenceId: '' })}>
+    onChange={value => {
+      if (value === unit) return;
+      update(key, { unit: value, location: '', workLocationId: undefined, proposeWorkLocation: false,
+        availability: undefined, asset: '', other: '', driver: '', leader: '', meterChangeId: '', workFenceId: '' });
+    }}>
     {options.units.map(unit => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
   </SelectText>;
   const chooseJob = (value: string) => {

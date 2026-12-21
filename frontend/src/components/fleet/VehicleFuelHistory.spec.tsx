@@ -18,7 +18,8 @@ it('shows previous and new fuel rates, actor, reason and attached proof in read-
 it('opens Drive evidence directly from the scoped history while keeping file evidence supported', async () => {
  vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [{ id: 4, createdAt: '2026-11-13T01:00:00Z', actor: { fullName: 'A03', username: 'a03' }, reason: 'Kiểm tra', oldValue: { hour: 17 }, newValue: { hour: 18, document: { name: 'Biên bản trực tuyến', url: 'https://drive.google.com/file/d/test/view' } } }] } });
  render(<VehicleFuelHistory vehicleId={7} />);
- const link = await screen.findByRole('link', { name: 'Mở biên bản / Drive' });
+ const link = await screen.findByRole('link', { name: 'Mở biên bản' });
+ expect(link).toHaveAttribute('target', '_blank');
  expect(link).toHaveAttribute('href', 'https://drive.google.com/file/d/test/view');
  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
 });
