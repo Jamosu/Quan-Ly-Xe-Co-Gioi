@@ -119,6 +119,7 @@ it('opens the exact new borrowing request, then shows another request without tr
   fireEvent(window, new Event('focus'));
   const popup = await screen.findByRole('region', { name: 'Yêu cầu mượn xe mới' });
   expect(within(popup).getByText('Phiếu PM-81')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Xem tất cả thông báo (3)' })).toHaveTextContent('+ (3)');
   fireEvent.click(screen.getByTitle('Ẩn thông báo cho đến khi bấm dấu +'));
   expect(screen.queryByLabelText('Thông báo công việc')).toBeNull();
   expect(screen.getByTitle('Thông báo chưa đọc (3)')).toBeVisible();
@@ -252,7 +253,9 @@ it.each(['A02','A03'])('reminds %s of viewed reviews until the server clears the
     expect(screen.queryByTitle('Mở rộng thông báo')).toBeNull();
     expect(screen.getByRole('button', { name: 'Nhắc lại sau 15 phút' })).toBeVisible();
     expect(screen.getByTitle('Thông báo chưa đọc (1)')).toBeVisible();
-    fireEvent.click(await screen.findByRole('button', { name: /Xem tất cả/ }));
+    const inbox = await screen.findByRole('button', { name: 'Xem tất cả thông báo (1)' });
+    expect(inbox).toHaveTextContent('+ (1)');
+    fireEvent.click(inbox);
     fireEvent.click(await screen.findByRole('button', { name: 'Đã xem tất cả' }));
     await screen.findByRole('button', { name: /Đã xem 1/ });
     expect(screen.getByRole('button', { name: /Chờ xử lý 1/ })).toBeVisible();

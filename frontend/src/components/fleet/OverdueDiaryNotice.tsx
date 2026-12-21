@@ -29,7 +29,10 @@ export function WorkflowNotice({ notices, onClose, onOpen, onInbox, onCollapse }
     <aside aria-label="Thông báo công việc" aria-live="polite" className="fixed inset-x-3 bottom-3 z-40 flex max-h-[70dvh] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl sm:bottom-auto sm:left-auto sm:right-6 sm:top-20 sm:w-96">
       <div className="flex shrink-0 items-center gap-1 border-b bg-white py-2 pl-3 pr-2">
         <h2 className="mr-auto flex items-center gap-2 text-sm font-bold text-slate-900 sm:text-base"><Bell size={17} className="hidden text-emerald-700 min-[360px]:block" />Thông báo</h2>
-        <button type="button" onClick={onInbox} className="min-h-9 text-sm font-semibold text-emerald-700">Xem tất cả ({notices.length})</button>
+        <button type="button" onClick={onInbox} title="Xem tất cả thông báo" aria-label={`Xem tất cả thông báo (${notices.length})`}
+          className="min-h-9 min-w-11 rounded-lg px-2 text-base font-semibold tabular-nums text-emerald-700 hover:bg-emerald-50">
+          + ({notices.length})
+        </button>
         <button type="button" title="Ẩn thông báo cho đến khi bấm dấu +" onClick={onCollapse}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-emerald-50 hover:text-emerald-800">
           <Minus size={18} />
