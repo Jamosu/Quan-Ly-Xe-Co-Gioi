@@ -19,6 +19,9 @@ import { assertFleetDriverEmployee } from '../common/utils/fleet-driver-access';
 import { REPAIR_STAFF_GROUP } from '../permissions/permission-catalog';
 import { isPendingSsoRequest, isSsoRejected, SSO_ACCESS_REQUEST, SSO_REQUEST_PREFIX, ssoRequestAlertKey } from '../permissions/sso-access-request';
 
+// Renew on use, without a fixed lifetime from the original password login.
+export const REMEMBER_COOKIE_MS = 400 * 24 * 60 * 60 * 1000;
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -83,7 +86,7 @@ export class AuthService {
     throw new UnauthorizedException(message);
   }
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, onRemember?: (value: string) => void) {
     const key = this.loginKey(dto.username, dto.application);
     assertBackendApplication(dto.application);
     if (dto.application === 'UNIT_DISPATCH') {
@@ -136,8 +139,80 @@ export class AuthService {
       this.invalidLogin(key, 'Tên đăng nhập hoặc mật khẩu không chính xác.');
     }
     const session = await this.fleetSession(user);
+    if (dto.rememberMe && onRemember) {
+      const value = this.createRefreshToken();
+      const address = identifier.includes('@') ? identifier : user.username.toLowerCase();
+      await this.prisma.mobileSession.create({ data: {
+        driverId: user.id,
+        deviceId: this.deviceBinding(user, value) + this.hashToken(address),
+        refreshTokenHash: this.webTokenHash(value),
+        expiresAt: new Date(Date.now() + REMEMBER_COOKIE_MS),
+      } });
+      onRemember(value);
+    }
     this.failures.delete(key);
     return session;
+  }
+
+  // Web and mobile share the session store, but their lookup keys cannot overlap.
+  private webTokenHash(value: string) {
+    return 'fleet-web:' + this.hashToken(value);
+  }
+
+  private deviceBinding(user: User, value: string) {
+    return 'web:' + this.hashToken(JSON.stringify([value, user.id, user.passwordHash, user.updatedAt, user.role, user.permissionGroupId])) + ':';
+  }
+
+  async forgetBrowser(value?: string, exceptUser?: number) {
+    if (!value) return;
+    await this.prisma.mobileSession.deleteMany({ where: {
+      refreshTokenHash: this.webTokenHash(value),
+      ...(exceptUser ? { driverId: { not: exceptUser } } : {}),
+    } });
+  }
+
+  async rememberedLogin(value: string | undefined, workplaceToken: string | undefined, onRotate: (device: string) => void) {
+    assertBackendApplication('FLEET');
+    if (!value || !/^[A-Za-z0-9_-]{64}$/.test(value)) return null;
+    const refreshTokenHash = this.webTokenHash(value);
+    const session = await this.prisma.mobileSession.findUnique({
+      where: { refreshTokenHash },
+      include: { driver: { include: {
+        permissionGroup: { select: { code: true, isActive: true } },
+        employeeRecord: { select: { email: true } },
+      } } },
+    });
+    if (!session || session.revokedAt || session.expiresAt <= new Date()) return null;
+    const user = session.driver;
+    const binding = this.deviceBinding(user, value);
+    if (!user.isActive || user.application !== 'FLEET' || user.permissionGroup?.isActive === false ||
+        !session.deviceId.startsWith(binding)) {
+      await this.forgetBrowser(value);
+      return null;
+    }
+    // Only the device credential authenticates. An unverified hint can veto reuse
+    // on a shared browser, never select a user or grant a session on its own.
+    if (workplaceToken !== undefined) {
+      const hint = this.jwtService.decode<Record<string, unknown>>(workplaceToken);
+      const email = String(hint?.[process.env.SSO_EMAIL_CLAIM || 'username'] ?? hint?.email ?? '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+$/.test(email) ||
+          (session.deviceId !== binding + this.hashToken(email) && user.username.toLowerCase() !== email &&
+            user.employeeRecord?.email?.trim().toLowerCase() !== email)) return null;
+    }
+    const result = await this.fleetSession(user);
+    const next = this.createRefreshToken();
+    const now = new Date();
+    const updated = await this.prisma.mobileSession.updateMany({
+      where: { id: session.id, refreshTokenHash, revokedAt: null, expiresAt: { gt: now } },
+      data: {
+        refreshTokenHash: this.webTokenHash(next),
+        deviceId: this.deviceBinding(user, next) + session.deviceId.slice(binding.length),
+        lastUsedAt: now, expiresAt: new Date(now.getTime() + REMEMBER_COOKIE_MS),
+      },
+    });
+    if (updated.count !== 1) return null;
+    onRotate(next);
+    return result;
   }
 
   // Pin the algorithm and verification key on the server. Never select a key from the JWT.

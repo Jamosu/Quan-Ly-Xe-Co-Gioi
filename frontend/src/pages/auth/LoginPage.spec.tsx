@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
 import { useAppStore } from '../../store/useAppStore';
 import { LoginPage } from './LoginPage';
+import { rememberAccount, rememberedAccount } from './rememberedLogin';
 import { apiClient, getSessionToken, setSessionAuth } from '../../api/client';
 
 vi.mock('../../api/client', () => ({ apiClient: { post: vi.fn() }, setSessionAuth: vi.fn(), getSessionToken: vi.fn() }));
@@ -25,8 +26,35 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  rememberAccount();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+it('sends the personal-device choice only when checked and stores no credential in the preference', async () => {
+  vi.stubEnv('VITE_FLEET_PRESENTATION_DEMO', '0');
+  vi.mocked(apiClient.post).mockResolvedValueOnce({ data: { data: { accessToken: 'fresh', user: { id: 7, role: 'FARM_MANAGER' } } } });
+  render(<MemoryRouter><LoginPage /></MemoryRouter>);
+  const checkbox = screen.getByLabelText('Ghi nhớ trên máy cá nhân');
+  expect(checkbox).not.toBeChecked();
+  fireEvent.click(checkbox);
+  fireEvent.change(screen.getByLabelText('Tài khoản'), { target: { value: 'test@example.org' } });
+  fireEvent.change(screen.getByLabelText('Mật khẩu', { exact: true }), { target: { value: 'test-password' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Đăng nhập$/ }));
+  await waitFor(() => expect(rememberedAccount()).toBe('7'));
+  expect(apiClient.post).toHaveBeenCalledWith('/auth/login', { username: 'test@example.org', password: 'test-password', rememberMe: true });
+});
+
+it('opens Fleet in a new tab after the server confirms the remembered account', async () => {
+  vi.stubEnv('VITE_FLEET_PRESENTATION_DEMO', '0');
+  rememberAccount(7);
+  vi.mocked(apiClient.post).mockResolvedValueOnce({ data: { data: { accessToken: 'fresh', user: { id: 7, role: 'FARM_MANAGER' } } } });
+  render(<MemoryRouter initialEntries={['/login']}><Routes>
+    <Route path="/login" element={<LoginPage />} />
+    <Route path="/dashboard" element={<h1>Dashboard</h1>} />
+  </Routes></MemoryRouter>);
+  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  expect(apiClient.post).toHaveBeenCalledTimes(1);
 });
 
 it.each(demoAccounts)('starts the correct demo session for $name', async ({ name, username, icon }) => {

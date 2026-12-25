@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAppStore, HeaderAlert, AlertItem } from '../store/useAppStore';
 import { apiClient } from '../api/client';
+import { rememberAccount } from '../pages/auth/rememberedLogin';
 import { canUsePath, usePermissions } from '../store/usePermissions';
 import { REPAIR_STAFF_GROUP, usesFixedUnitScope } from '../../../backend/src/permissions/permission-catalog';
 import { compareOperationalAlerts, requiresFollowUp, resolveAlertTarget } from '../utils/alertNavigation';
@@ -135,13 +136,14 @@ export const Topbar: React.FC = () => {
 
   const handleLogout = async () => {
     setShowUserMenu(false);
+    rememberAccount();
     try {
       await apiClient.post('/auth/logout', {}, { timeout: 3000 });
     } catch {
       // Leave the local session even if the server cannot be reached.
     } finally {
       logout();
-      navigate('/login');
+      navigate('/login', { replace: true, state: { manualLogin: true } });
     }
   };
 

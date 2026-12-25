@@ -5,6 +5,7 @@ import { Loader2, AlertCircle, Clock } from 'lucide-react';
 import { apiClient, setSessionAuth } from '../../api/client';
 import { apiErrorMessage } from '../../api/apiError';
 import { useAppStore } from '../../store/useAppStore';
+import { rememberAccount, rememberedAccount, restoreAccount } from './rememberedLogin';
 
 /** Workspace THACO opens /sso/{token}; the token is exchanged once and removed from the address bar. */
 export const SsoLoginPage: React.FC = () => {
@@ -25,12 +26,21 @@ export const SsoLoginPage: React.FC = () => {
       return;
     }
     apiClient.post('/auth/sso', { token })
+      .catch(async err => {
+        const code = isAxiosError(err) ? err.response?.data?.error?.code : undefined;
+        if (code === 'SSO_INVALID' || code === 'SSO_CONFIG') {
+          const restored = await restoreAccount(token);
+          if (restored) return { data: restored };
+        }
+        throw err;
+      })
       .then((res) => {
         const data = res.data?.data || res.data;
         if (!data?.accessToken) throw new Error('Máy chủ không trả về token xác thực.');
+        if (rememberedAccount() && rememberedAccount() !== String(data.user?.id)) rememberAccount();
         setSessionAuth(data.accessToken, data.user);
         setSelectedKLH(data.user?.role === 'SUPER_ADMIN' ? 'ALL' : data.user?.complexCode || 'ALL');
-        navigate('/dashboard', { replace: true });
+        navigate(data.user?.role === 'DRIVER' ? '/mobile/driver' : '/dashboard', { replace: true });
       })
       .catch((err) => {
         const code = isAxiosError(err) ? String(err.response?.data?.error?.code || '') : '';
@@ -54,7 +64,7 @@ export const SsoLoginPage: React.FC = () => {
               : <AlertCircle className="w-8 h-8 text-red-600 mx-auto mt-6" aria-hidden />}
             <h1 className="mt-3 text-lg font-bold text-slate-900">{status === 'SSO_PENDING' ? 'Đã gửi yêu cầu cấp tài khoản' : status === 'SSO_REJECTED' ? 'Yêu cầu cấp tài khoản bị từ chối' : status === 'SSO_INACTIVE' ? 'Tài khoản đang ngưng hoạt động' : 'Không đăng nhập được bằng Workspace'}</h1>
             <p role="alert" className="mt-2 text-sm text-slate-600">{error}</p>
-            <Link to="/login" replace className="mt-6 inline-block rounded-lg bg-[#007A33] px-4 py-2 text-sm font-semibold text-white">
+            <Link to="/login" state={{ manualLogin: true }} replace className="mt-6 inline-block rounded-lg bg-[#007A33] px-4 py-2 text-sm font-semibold text-white">
               Đăng nhập bằng tài khoản Fleet
             </Link>
           </>

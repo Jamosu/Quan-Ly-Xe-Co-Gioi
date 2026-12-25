@@ -5,24 +5,29 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
-import { Response } from 'express';
+import { Request, Response } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AllowAnonymous } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { AuthService } from './auth.service';
+import { AuthService, REMEMBER_COOKIE_MS } from './auth.service';
 import { UserPresenceService } from '../users/user-presence.service';
-import { LoginDto } from './dto/login.dto';
+import { LoginDto, RememberedLoginDto } from './dto/login.dto';
 import { CatalogWrite } from '../common/guards/catalog-write.guard';
 import { RegisterDto } from './dto/register.dto';
 import { MobileLoginDto, MobileRefreshDto } from './dto/mobile-session.dto';
 import { SsoLoginDto } from './dto/sso-login.dto';
 
+const deviceCookie = 'fleet_remember';
+const deviceOptions = {
+  path: '/api/auth', httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' as const,
+};
 const setSessionCookie = (response: Response, name: string, token: string) => {
   response.cookie(name, token, {
     httpOnly: true,
@@ -56,9 +61,16 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'Đăng nhập thành công' })
   async login(
     @Body() dto: LoginDto,
+    @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const result = await this.authService.login(dto);
+    let device: string | undefined;
+    const result = await this.authService.login(dto, value => { device = value; });
+    if (result.user.application === 'FLEET') {
+      await this.authService.forgetBrowser(request.cookies?.[deviceCookie]);
+      if (device) response.cookie(deviceCookie, device, { ...deviceOptions, maxAge: REMEMBER_COOKIE_MS });
+      else response.clearCookie(deviceCookie, deviceOptions);
+    }
 
     if (result?.user?.id) {
       this.userPresenceService.recordActivity(result.user.id, 'WEB');
@@ -71,6 +83,25 @@ export class AuthController {
   }
 
   @AllowAnonymous()
+  @Post('remembered')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Khôi phục tài khoản Fleet trên thiết bị cá nhân đã ghi nhớ' })
+  async remembered(
+    @Body() dto: RememberedLoginDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const device = request.cookies?.[deviceCookie];
+    const result = await this.authService.rememberedLogin(device, dto.workplaceToken, next => {
+      response.cookie(deviceCookie, next, { ...deviceOptions, maxAge: REMEMBER_COOKIE_MS });
+    });
+    if (!result) return { restored: false };
+    this.userPresenceService.recordActivity(result.user.id, 'WEB');
+    setSessionCookie(response, 'access_token', result.accessToken);
+    return result;
+  }
+
+  @AllowAnonymous()
   @Post('sso')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Đăng nhập bằng token Workspace THACO (SSO)' })
@@ -78,8 +109,10 @@ export class AuthController {
   async ssoLogin(
     @Body() dto: SsoLoginDto,
     @Res({ passthrough: true }) response: Response,
+    @Req() request: Request,
   ) {
     const result = await this.authService.ssoLogin(dto.token);
+    await this.authService.forgetBrowser(request.cookies?.[deviceCookie], result.user.id);
     this.userPresenceService.recordActivity(result.user.id, 'WEB');
     setSessionCookie(response, 'access_token', result.accessToken);
     return result;
@@ -127,9 +160,14 @@ export class AuthController {
     @CurrentUser('id') userId: number,
     @CurrentUser('application') application: string,
     @Res({ passthrough: true }) response: Response,
+    @Req() request: Request,
   ) {
     if (userId) {
       this.userPresenceService.setOffline(userId);
+    }
+    if (application === 'FLEET') {
+      await this.authService.forgetBrowser(request.cookies?.[deviceCookie]);
+      response.clearCookie(deviceCookie, deviceOptions);
     }
     response.clearCookie(application === 'UNIT_DISPATCH' ? 'unit_dispatch_token' : 'access_token');
     return { message: 'Đăng xuất thành công' };

@@ -22,7 +22,7 @@ export class LoggingInterceptor implements NestInterceptor {
       /^\/auth\/(?:refresh|presence|heartbeat|mobile-refresh)$/.test(route)) return;
 
     const payload = result?.data ?? result;
-    const login = method === 'POST' && /^\/auth\/(?:login|mobile-login)$/.test(route);
+    const login = method === 'POST' && /^\/auth\/(?:login|mobile-login|remembered)$/.test(route);
     const person = login ? (status < 400 ? payload?.user : undefined) : request.user;
     if (!Number.isSafeInteger(person?.id) || person.id <= 0) return;
 

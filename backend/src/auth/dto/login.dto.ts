@@ -1,10 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Application } from '@prisma/client';
-import { IsEnum, IsOptional, IsNotEmpty, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsOptional, IsNotEmpty, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class LoginDto {
   @IsOptional() @IsEnum(Application)
   application?: Application;
+  @IsOptional() @IsBoolean()
+  rememberMe?: boolean;
   @ApiProperty({ example: 'admin', description: 'Tên đăng nhập' })
   @IsNotEmpty({ message: 'Tên đăng nhập không được để trống' })
   @IsString()
@@ -15,4 +17,9 @@ export class LoginDto {
   @IsString()
   @MinLength(3, { message: 'Mật khẩu phải có ít nhất 3 ký tự' })
   password: string;
+}
+
+export class RememberedLoginDto {
+  @IsOptional() @IsString() @MaxLength(8192)
+  workplaceToken?: string;
 }

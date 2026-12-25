@@ -26,6 +26,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { Modal } from '../../components/common/Modal';
 import { COMMON_SYSTEM_ERRORS } from '../../utils/errorCatalog';
 import { apiErrorMessage } from '../../api/apiError';
+import { rememberAccount, rememberedAccount, restoreAccount } from './rememberedLogin';
 
 interface QuickLoginAccount {
   name: string;
@@ -37,7 +38,8 @@ interface QuickLoginAccount {
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const workplaceUnavailable = useLocation().state?.workplaceUnavailable === true;
+  const location = useLocation();
+  const workplaceUnavailable = location.state?.workplaceUnavailable === true;
   const setSelectedKLH = useAppStore((s) => s.setSelectedKLH);
 
   const usernameField = useRef<HTMLInputElement>(null);
@@ -58,7 +60,23 @@ export const LoginPage: React.FC = () => {
     return () => controller.abort();
   }, [accountListUrl]);
   const accountListTitle = inDemo ? 'Tài khoản Demo' : 'Gợi ý tài khoản DP1 / DP2';
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
+  const [restoring, setRestoring] = useState(() =>
+    !inDemo && !workplaceUnavailable && !location.state?.manualLogin && Boolean(rememberedAccount()));
+  const restoreRequest = useRef<ReturnType<typeof restoreAccount>>();
+  useEffect(() => {
+    if (!restoring) return;
+    let active = true;
+    restoreRequest.current ??= restoreAccount();
+    void restoreRequest.current.then(data => {
+      if (!active) return;
+      if (!data) { setRestoring(false); return; }
+      setSessionAuth(data.accessToken, data.user);
+      setSelectedKLH(data.user.role === 'SUPER_ADMIN' ? 'ALL' : data.user.complexCode || 'ALL');
+      navigate(data.user.role === 'DRIVER' ? '/mobile/driver' : '/dashboard', { replace: true });
+    });
+    return () => { active = false; };
+  }, [restoring, navigate, setSelectedKLH]);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -73,13 +91,14 @@ export const LoginPage: React.FC = () => {
     try {
       const res = loginPass === undefined
         ? await apiClient.post('/presentation-demo/login', { username: loginUser })
-        : await apiClient.post('/auth/login', { username: loginUser.trim(), password: loginPass });
+        : await apiClient.post('/auth/login', { username: loginUser.trim(), password: loginPass, ...(rememberMe && { rememberMe: true }) });
 
       const data = res.data?.data || res.data;
       if (!data?.accessToken) {
         throw new Error('Máy chủ không trả về token xác thực.');
       }
 
+      rememberAccount(rememberMe && loginPass !== undefined ? data.user?.id : undefined);
       setSessionAuth(data.accessToken, data.user);
       setSelectedKLH(data.user?.role === 'SUPER_ADMIN' ? 'ALL' : data.user?.complexCode || 'ALL');
 
@@ -116,6 +135,7 @@ export const LoginPage: React.FC = () => {
     passwordInput.focus();
   };
 
+  if (restoring) return <div role="status" className="min-h-screen grid place-items-center">Đang mở lại phiên Fleet…</div>;
   return (
     <div className="login-page min-h-screen w-full flex flex-col lg:flex-row bg-white select-none font-sans">
       {/* Left Full-Height Banner Column */}
@@ -285,7 +305,7 @@ export const LoginPage: React.FC = () => {
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-2">
               {workplaceUnavailable
-                ? 'Fleet chưa xác minh được đăng nhập từ Workplace. Hãy dùng email hoặc tên tài khoản và mật khẩu Fleet.'
+                ? 'Fleet chưa xác minh được đăng nhập từ Workplace. Hãy nhập email Workplace và mật khẩu Fleet.'
                 : 'Nhập mã nhân viên hoặc tên tài khoản hệ thống cùng mật khẩu đã cấp.'}
             </p>
           </div>
@@ -373,7 +393,7 @@ export const LoginPage: React.FC = () => {
                   className="w-4 h-4 rounded text-[#007A33] focus:ring-[#007A33] border-slate-300"
                 />
                 <span className="text-xs sm:text-sm font-medium text-slate-600">
-                  Ghi nhớ đăng nhập
+                  Ghi nhớ trên máy cá nhân
                 </span>
               </label>
 
@@ -387,6 +407,9 @@ export const LoginPage: React.FC = () => {
                 Quên mật khẩu?
               </button>
             </div>
+            {rememberMe && <p className="text-xs leading-5 text-slate-600">
+              Fleet sẽ tự mở lại trên trình duyệt này. Để quên thiết bị, hãy đăng xuất trong Fleet. Không dùng trên máy chung.
+            </p>}
 
             {/* Submit Button */}
             <button
