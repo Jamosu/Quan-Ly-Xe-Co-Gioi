@@ -67,8 +67,9 @@ function getOrderDate(order: LocalOrder): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
-export function HomeScreen({ navigation }: NativeStackScreenProps<TasksStackParams, 'Tasks'>) {
+export function HomeScreen({ navigation, route }: NativeStackScreenProps<TasksStackParams, 'Tasks'>) {
   const [tab, setTab] = useState<'today' | 'upcoming'>('today');
+  React.useEffect(()=>{ if(route.params?.today)setTab('today'); },[route.params?.today]);
   const [upcomingMode, setUpcomingMode] = useState<PeriodMode>('WEEK');
   const [upcomingWeekOffset, setUpcomingWeekOffset] = useState<number>(0);
 

@@ -1,5 +1,5 @@
 export type TasksStackParams = {
-  Tasks: undefined;
+  Tasks: {today?: number} | undefined;
   TaskDetail: { localKey: string };
   SyncCenter: undefined;
 };

@@ -36,3 +36,9 @@ Kiểm tra chữ ký và cài bản thử từ `android/app/build/outputs/apk/re
 ## Máy chủ riêng
 
 Các profile còn lại dùng `EXPO_PUBLIC_API_BASE_URL` theo [hướng dẫn HTTPS](../DEPLOY_DOCKER.md). Khi đổi máy chủ, tạo lại dự án native trong bản clone sạch để không dùng nhầm cấu hình, CA hoặc dữ liệu lưu tại máy.
+
+## Nhắc việc trên Android
+
+Trong trang cá nhân, chọn giờ theo dạng HH:mm (giờ Việt Nam) rồi nhấn Bật thông báo. Ứng dụng dùng expo-notifications để đặt nhắc cục bộ cho tối đa 7 ngày từ các lệnh điều xe và vận chuyển của tài xế đang đăng nhập. Đồng bộ thành công sẽ tính lại lịch, kể cả khi Android cho phép đồng bộ nền. Sau đăng xuất, ứng dụng hủy lịch nhắc. Chạm thông báo để về Hôm nay.
+
+Cần cài bản Android đã build lại với module mới. Nếu máy chưa đồng bộ, lịch đã lưu có thể thiếu thay đổi mới. Tính năng này không dùng Firebase và không thay thế Web Push của Nhật ký tài xế Cơ giới. Kiểm thử trên thiết bị thật sau khi build.

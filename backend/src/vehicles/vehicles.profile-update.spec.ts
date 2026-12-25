@@ -23,7 +23,7 @@ it.each([
   const current = { id: 1, code: 'CHT-MĐA-001', status, conditionStatus: 'Hư hỏng', complexCode: 'KOUN_MOM', maintenanceHourStandardId: 6 };
   const db: any = {
     vehicle: { update: jest.fn(async ({ data }) => ({ ...current, ...data })) },
-    workshopRequest: { findMany: jest.fn().mockResolvedValue([{ type: 'REPAIR' }]) },
+    workshopRequest: { findMany: jest.fn().mockResolvedValue([{ type: 'REPAIR' }]), findFirst: jest.fn().mockResolvedValue(null) },
     repairTicket: { findFirst: jest.fn() }, maintenanceRecord: { findFirst: jest.fn() }, vehicleUnavailability: { findFirst: jest.fn() },
     catalogItem: { findMany: jest.fn().mockResolvedValue([]) },
     operationalAuditLog: { create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
@@ -44,6 +44,20 @@ it.each([
   await expect(service.update(1, dto, admin)).rejects.toThrow('Xe đang tạm giữ');
   expect(db.vehicle.update).not.toHaveBeenCalled();
   db.workshopRequest.findMany.mockClear();
+  const previous = process.env.QLSC_ENABLED;
+  try {
+    process.env.QLSC_ENABLED = '1';
+    db.workshopRequest.findFirst.mockResolvedValueOnce({ id: 42 });
+    await expect(service.update(1, dto, admin)).rejects.toThrow('Cập nhật tiến độ tại xưởng');
+    expect(db.workshopRequest.findFirst).toHaveBeenCalledWith({
+      where: { vehicleId: 1, code: { startsWith: 'QLSC-' }, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+      select: { id: true },
+    });
+    expect(db.vehicle.update).not.toHaveBeenCalled();
+  } finally {
+    if (previous === undefined) delete process.env.QLSC_ENABLED;
+    else process.env.QLSC_ENABLED = previous;
+  }
   expect(await service.update(1, dto, admin)).toMatchObject({ status: target, conditionStatus: condition });
   expect(db.workshopRequest.findMany).not.toHaveBeenCalled();
   expect(db.operationalAuditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'VEHICLE_STATUS_UPDATED', reason: dto.statusChangeReason }) });

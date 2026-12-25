@@ -134,7 +134,7 @@ export class FleetWorkService {
     return row;
   }
 
-  async mine(date: string, actor: OperationalActor) {
+  async mine(date: string, actor: OperationalActor, remindersOnly = false) {
     const { start, end } = workDayWindow(date);
     const driverEmployeeId = this.driverEmployeeId(actor);
     const permissions = await this.driverWorkPermissions(actor);
@@ -146,9 +146,14 @@ export class FleetWorkService {
       select: driverWorkSelect,
       orderBy: [{ startAt: 'asc' }, { id: 'asc' }],
     });
-    const events = tasks.length ? await this.acknowledgements(this.db, tasks.map(task => task.id)) : [];
+    // Historical schedules remain reportable even after withdrawal or batch closure.
+    const visible = remindersOnly ? tasks.filter(task =>
+      !task.batch?.closedAt && !workStop(task.snapshotJson) &&
+      task.schedules.some(slot => slot.active && slot.reportable && slot.startAt < end && slot.endAt > start)
+    ) : tasks;
+    const events = visible.length && !remindersOnly ? await this.acknowledgements(this.db, visible.map(task => task.id)) : [];
     const canConfirm = permits(permissions, 'driverDailyReports', 'confirm');
-    return tasks.map(task => {
+    return visible.map(task => {
       const slot = workStop(task.snapshotJson)?.beforeStart
         ? { startAt: task.startAt, endAt: task.endAt, scheduleActive: false }
         : scheduledForDay(task, date);
@@ -583,6 +588,22 @@ export class FleetWorkService {
         if (!old || workStop(old.snapshotJson) || rescheduling || old.startAt.getTime() !== startAt.getTime() || old.endAt.getTime() !== endAt.getTime()) {
           if (old) await tx.fleetWorkSchedule.updateMany({ where: { assignmentId: row.id, active: true }, data: { active: false, ...(!rescheduling ? { reportable: false } : {}) } });
           await tx.fleetWorkSchedule.create({ data: { assignmentId: row.id, startAt, endAt, createdById: actor.id } });
+          if (row.vehicleId && process.env.QLSC_ENABLED === '1') {
+            const plans = await tx.alertEvent.findMany({
+              where: { vehicleId: row.vehicleId, alertType: 'QLSC_PLAN', status: { in: ['OPEN', 'IN_PROGRESS'] } },
+              select: { id: true, message: true, metadataJson: true },
+            });
+            for (const plan of plans) {
+              const booking = plan.metadataJson as { appointment?: number; eta?: number } | null;
+              if (!booking?.appointment || booking.appointment >= +endAt || (booking.eta || booking.appointment + 1) <= +startAt) continue;
+              const dedupeKey = `QLSC_CONFLICT_${plan.id}_${row.id}_${row.version}`;
+              await tx.alertEvent.upsert({ where: { dedupeKey }, update: {}, create: {
+                dedupeKey, vehicleId: row.vehicleId, managementUnitId: row.managementUnitId, sourceType: 'FleetWorkAssignment',
+                sourceId: String(row.id), category: 'MAINTENANCE', alertType: 'QLSC_CONFLICT', severity: 'WARNING',
+                title: 'Giao việc trùng lịch bảo dưỡng', message: plan.message,
+              } });
+            }
+          }
         }
         await tx.operationalAuditLog.create({ data: { entityType: row.vehicleId ? 'VEHICLE' : 'IMPLEMENT', entityId: row.vehicleId || row.implementId, actorId: actor.id, action: old ? 'FLEET_WORK_UPDATE' : 'FLEET_WORK_CREATE', oldValue: old ? snapshot(old) : Prisma.DbNull, newValue: snapshot(row) } });
         return row;

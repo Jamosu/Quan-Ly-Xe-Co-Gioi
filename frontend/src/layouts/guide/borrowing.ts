@@ -48,6 +48,9 @@ export const borrowing: Topics = {
     task('Giải trình sai khác khi trả xe', ['Đọc sai khác do bên cho mượn ghi nhận. Đối chiếu biên bản giao và trả.', 'Chọn **Giải trình sai khác**, ghi nguyên nhân từng chênh lệch và bổ sung chứng từ.', 'Bấm **Ghi nhận** rồi kiểm tra lịch sử xác nhận.'], 'Chờ đánh giá trách nhiệm trước khi đóng phiếu.', 'borrowing.confirm'),
     task('Xác định trách nhiệm và xử lý sai khác', ['Mở phiếu có sai khác, xem hiện trạng hai thời điểm và giải trình.', 'Chọn **Xác định trách nhiệm và xử lý**. Nhập trách nhiệm và hướng xử lý theo kết quả đối chiếu.', 'Ghi nội dung xác nhận, bấm **Ghi nhận** và kiểm tra lại trạng thái sai khác.'], 'Bên nhận lại xe kiểm tra trước khi đóng phiếu.', 'borrowing.approve')
   ],
+  '/xuong-btsc/theo-doi': [
+    task('Theo dõi phiếu của xưởng', ['Chọn **Sửa chữa** hoặc **Bảo dưỡng** để lọc theo nghiệp vụ.', 'Tìm mã xe hoặc mã phiếu. Đối chiếu xưởng, tiến độ và giờ dự kiến.', 'Chọn **Đã bàn giao** để kiểm tra thời gian hoàn thành và kết quả.'], 'Xưởng cập nhật phiếu trên phần mềm sửa chữa. Cơ giới tự tải lại danh sách sau mỗi 15 giây.'),
+  ],
   '/xuong-btsc/dang-kiem': [
     task('Tìm xe cần đăng kiểm', ['Mở bộ lọc, đặt **Khoảng theo dõi sắp hết hạn** theo số ngày cần chuẩn bị.', 'Chọn **Tới hạn / Quá hạn**, **Sắp hết hạn** hoặc **Chưa có thời hạn**. Nhập biển số, mã tài sản hoặc đơn vị.', 'Mở hồ sơ và đối chiếu ngày kiểm định, hạn kiểm định, lịch dự kiến cùng chứng từ.'], 'Xe chưa có hạn cần kiểm tra hồ sơ trước khi kết luận quá hạn.'),
     task('Gắn hoặc cập nhật đăng kiểm', ['Chọn **Gắn đăng kiểm** nếu chưa gắn hoặc **Cập nhật đăng kiểm** với hồ sơ đã có.', 'Chọn loại đăng kiểm/kiểm định. Nhập ngày kiểm định, hạn sau ngày kiểm định và lịch dự kiến tiếp theo.', 'Dán liên kết HTTPS của chứng từ đã chia sẻ quyền xem. Bấm **Lưu đăng kiểm** rồi tìm lại xe.'], 'Kiểm tra hạn mới và thẻ cảnh báo tương ứng.', () => !['A04','A06'].includes(group() || '') && allowed('inspection','edit'))

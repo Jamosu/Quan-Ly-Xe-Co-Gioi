@@ -72,6 +72,7 @@ const FleetBorrowingPage = lazy(() => import('./pages/fleet/FleetBorrowingPage')
 const GPSSensorsPage = lazy(() => import('./pages/fleet/GPSSensorsPage').then(m => ({ default: m.GPSSensorsPage })));
 const FleetHistoryPage = lazy(() => import('./pages/fleet/FleetHistoryPage').then(m => ({ default: m.FleetHistoryPage })));
 const InspectionInsurancePage = lazy(() => import('./pages/workshop/InspectionInsurancePage').then(m => ({ default: m.InspectionInsurancePage })));
+const WorkshopProgress = lazy(() => import('./pages/workshop/WorkshopProgress'));
 const WorkshopRequestsPage = lazy(() => import('./pages/workshop/WorkshopRequestsPage'));
 const DamagedAssetsPage = lazy(() => import('./pages/workshop/DamagedAssetsPage').then(m => ({ default: m.DamagedAssetsPage })));
 const MaintenancePlanPage = lazy(() => import('./pages/workshop/MaintenancePlanPage').then(m => ({ default: m.MaintenancePlanPage })));
@@ -215,8 +216,9 @@ export const App: React.FC = () => {
           {/* Module E: Workshop & Maintenance */}
           <Route path={WORKSHOP_ROUTES.root} element={<Navigate to={WORKSHOP_ROUTES.inspection} replace />} />
           <Route path={WORKSHOP_ROUTES.inspection} element={<InspectionInsurancePage />} />
-          <Route path={WORKSHOP_ROUTES.repairTracking} element={<WorkshopRequestsPage domain="REPAIR" />} />
-          <Route path={WORKSHOP_ROUTES.maintenanceTracking} element={<WorkshopRequestsPage domain="MAINTENANCE" />} />
+          <Route path={WORKSHOP_ROUTES.progress} element={<WorkshopProgress />} />
+          <Route path={WORKSHOP_ROUTES.repairTracking} element={<Navigate to={WORKSHOP_ROUTES.progress} replace />} />
+          <Route path={WORKSHOP_ROUTES.maintenanceTracking} element={<Navigate to={WORKSHOP_ROUTES.progress} replace />} />
           <Route path={WORKSHOP_ROUTES.requests} element={<WorkshopRequestsPage />} />
           <Route path={WORKSHOP_ROUTES.damagedAssets} element={<DamagedAssetsPage />} />
           <Route path={WORKSHOP_ROUTES.maintenancePlan} element={<MaintenancePlanPage />} />

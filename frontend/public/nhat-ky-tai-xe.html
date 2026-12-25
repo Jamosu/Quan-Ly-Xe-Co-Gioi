@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0d4939">
+  <link rel="manifest" href="/driver.webmanifest">
+  <link rel="apple-touch-icon" href="/favicon.png">
   <title>Công việc của tài xế · THACO AGRI</title>
   <link rel="stylesheet" href="./driver-diary.css?login">
   <link rel="stylesheet" href="./field-controls.css">
@@ -97,7 +99,17 @@
       <section id="profile" hidden>
         <h1 data-i18n="profile"></h1>
         <div id="profile-info" class="card"></div>
-        <button id="logout" type="button" data-i18n="signOut"></button>
+        <div class="card phone-settings">
+          <strong data-i18n="phoneTitle">Nhắc việc trên điện thoại</strong>
+          <label><span data-i18n="phoneTime">Công việc hôm nay · UTC+7</span>
+            <input id="push-hour" type="time" value="06:00" required>
+          </label>
+          <div><button id="push-on" type="button" data-i18n="phoneEnable">Bật thông báo</button>
+          <button id="push-test" type="button" hidden data-i18n="phoneTest">Gửi thử sau 15 giây</button>
+          <button id="push-off" type="button" hidden data-i18n="phoneDisable">Tắt thông báo</button></div>
+          <p id="push-result" role="status" hidden></p>
+        </div>
+        <button id="logout"  type="button" data-i18n="signOut"></button>
       </section>
       <p id="page-error" class="error" role="alert" hidden></p>
       <nav>
@@ -108,6 +120,6 @@
       </nav>
     </section>
   </main>
-  <script type="module" src="./driver-diary.js?driver-session"></script>
+  <script type="module" src="./driver-diary.js?phone"></script>
 </body>
 </html>

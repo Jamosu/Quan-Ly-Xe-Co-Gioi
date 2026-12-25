@@ -10,7 +10,7 @@ import {
   Database,
   ShieldCheck,
 } from 'lucide-react';
-import { WORKSHOP_TICKET_TRACKING_ENABLED } from '../../../backend/src/permissions/permission-catalog';
+
 import { MECHANICAL_PERSONNEL_PATH, WORK_BATCH_ACCESS } from '../store/usePermissions';
 import { fleetCatalogLinks } from './fleetCatalogs';
 import { WORKSHOP_ROUTES } from './workshopRoutes';
@@ -74,10 +74,7 @@ export function fleetNavigation(canUsePath: (path: string) => boolean): NavGroup
     {
       id: 'workshop', icon: <Wrench className="w-4 h-4" />, title: 'Theo dõi trạng thái xe', children: [
         { label: 'Đăng kiểm', path: WORKSHOP_ROUTES.inspection, permissionKey: 'inspection' },
-        ...(WORKSHOP_TICKET_TRACKING_ENABLED ? [
-          { label: 'Sửa chữa', path: WORKSHOP_ROUTES.repairTracking, permissionKey: 'repairs' },
-          { label: 'Bảo dưỡng', path: WORKSHOP_ROUTES.maintenanceTracking, permissionKey: 'maintenance' },
-        ] : []),
+        { label: 'Sửa chữa & bảo dưỡng', path: WORKSHOP_ROUTES.progress, viewAnyOf: ['fleet', 'rental'] },
       ]
     },
     {

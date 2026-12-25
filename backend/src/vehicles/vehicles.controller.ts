@@ -76,6 +76,11 @@ export class VehiclesController {
     return this.vehiclesService.findAll(filter, actor);
   }
 
+  @Get('workshop-progress')
+  workshopProgress(@Query('ownership') ownership: string, @CurrentUser() actor: OperationalActor) {
+    return this.vehiclesService.workshopProgress(ownership, actor);
+  }
+
   @Get('assignments')
   @Roles(Role.SUPER_ADMIN, Role.DISPATCHER)
   @ApiOperation({ summary: 'Lấy danh sách xe rút gọn phục vụ phân bổ theo đơn vị' })

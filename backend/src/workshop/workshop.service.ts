@@ -136,6 +136,10 @@ export class WorkshopService {
 
   async create(dto: CreateWorkshopRequestDto, actor: OperationalActor) {
     this.assertSingleAsset(dto.vehicleId, dto.implementId);
+    if (process.env.QLSC_ENABLED === '1' && dto.vehicleId && actor.role !== Role.DRIVER &&
+      (dto.type === WorkshopRequestType.REPAIR || dto.type === WorkshopRequestType.MAINTENANCE)) {
+      throw new ForbiddenException('Lập phiếu xe tại phần mềm Quản lý sửa chữa.');
+    }
     if (!dto.issueDescription.trim()) throw new BadRequestException('Nhập nội dung yêu cầu.');
     if (dto.type === WorkshopRequestType.INSPECTION && (dto.implementId || dto.maintenanceOccurrenceId || dto.sosAlertId)) throw new BadRequestException('Phiếu kiểm định hiện áp dụng cho xe/máy có hồ sơ kiểm định, không dùng kỳ bảo dưỡng hoặc SOS.');
     this.validateDates(dto.plannedStartAt, dto.plannedEndAt);
@@ -684,8 +688,13 @@ export class WorkshopService {
     return { created, skipped };
   }
 
+  private assertEditableInFleet(code: string) {
+    if (code?.startsWith('QLSC-')) throw new ForbiddenException('Cập nhật phiếu và biểu mẫu tại phần mềm Quản lý sửa chữa.');
+  }
+
   async update(id: number, dto: UpdateWorkshopRequestDto, actor: OperationalActor) {
     const current = await this.findOne(id, actor);
+    this.assertEditableInFleet(current.code);
     await this.prisma.$transaction(async (tx) => {
       if (current.vehicleId) await tx.$queryRaw`SELECT id FROM vehicles WHERE id = ${current.vehicleId} FOR UPDATE`;
       if (current.implementId) await tx.$queryRaw`SELECT id FROM agricultural_implements WHERE id = ${current.implementId} FOR UPDATE`;
@@ -796,6 +805,7 @@ export class WorkshopService {
 
   async updateDocument(id: number, type: WorkshopDocumentType, dto: UpdateWorkshopDocumentDto, actor: OperationalActor) {
     const current = await this.findOne(id, actor);
+    this.assertEditableInFleet(current.code);
     const repairStaff = actor.permissionGroup?.code === REPAIR_STAFF_GROUP;
     if (repairStaff && type === WorkshopDocumentType.BM12_ACCEPTANCE)
       throw new ForbiddenException('Biểu mẫu nghiệm thu cần quyền xác nhận.');

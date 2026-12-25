@@ -52,6 +52,7 @@ const pictures = new Set([
   'phan-quyen-audit',
   'phan-quyen-nguoi-dung',
   'phan-quyen-nhom-quyen',
+  'xuong-btsc-theo-doi',
   'xuong-btsc-dang-kiem'
 ]);
 export function guideImage(path: string) {

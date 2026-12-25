@@ -31,8 +31,8 @@ export class ApplicationGuard implements CanActivate {
       }
       if (req.user?.role === Role.DRIVER) {
         const driverRoute = read
-          ? ['/auth/profile', '/fleet-work/mine', DASHBOARD_ASSETS_PATH].includes(path)
-          : req.method === 'POST' && (/^\/auth\/(heartbeat|logout)$/.test(path) || /^\/fleet-work\/\d+\/acknowledge$/.test(path));
+          ? ['/auth/profile', '/fleet-work/mine', '/fleet-work/push', DASHBOARD_ASSETS_PATH].includes(path)
+          : req.method === 'POST' && (path === '/fleet-work/push' || /^\/auth\/(heartbeat|logout)$/.test(path) || /^\/fleet-work\/\d+\/acknowledge$/.test(path));
         if (!driverRoute) throw new ForbiddenException('Tài xế chỉ được xem và xác nhận đã nhận công việc được giao.');
         return true;
       }

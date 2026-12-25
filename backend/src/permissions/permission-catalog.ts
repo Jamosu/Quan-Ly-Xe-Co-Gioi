@@ -658,6 +658,7 @@ export function requestPermission(
     return { screens: [...profileScreens, path === '/fleet-transfers' ? 'allocation' : 'borrowing', 'reports'], action: 'view' as const };
   if (method === 'PATCH' && /^\/fleet-transfers\/\d+$/.test(path))
     return { screens: ['allocation'], action: (body.action === 'handover' || body.action === 'receive' ? 'confirm' : 'edit') as PermissionAction };
+  if (path === '/fleet-work/push' && (read || method === 'POST')) return { screens: ['driverDailyReports'], action: 'view' as const };
   if (read && path === '/fleet-work/mine') return { screens: ['driverDailyReports'], action: 'view' as const };
   if (method === 'POST' && /^\/fleet-work\/\d+\/acknowledge$/.test(path)) return { screens: ['driverDailyReports'], action: 'confirm' as const };
   if (method === 'POST' && /^\/fleet-work\/\d+\/acknowledge-on-behalf$/.test(path)) return { screens: ['workAssignments'], action: 'confirm' as const };

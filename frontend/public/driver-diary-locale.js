@@ -2,6 +2,15 @@
 const countries = { VN: 'vi', KH: 'km', US: 'en' };
 const locales = { vi: 'vi-VN', km: 'km-KH', en: 'en-US' };
 const messages = {
+  phoneTitle: ['Nhắc việc trên điện thoại','Phone notifications','ការជូនដំណឹងតាមទូរស័ព្ទ'],
+  phoneTime: ['Công việc hôm nay · UTC+7','Today’s work · UTC+7','ការងារថ្ងៃនេះ · UTC+7'],
+  phoneEnable: ['Bật thông báo','Enable notifications','បើកការជូនដំណឹង'],
+  phoneDisable: ['Tắt thông báo','Disable notifications','បិទការជូនដំណឹង'],
+  phoneTest: ['Gửi thử sau 15 giây','Test in 15 seconds','សាកល្បងក្នុងរយៈពេល ១៥ វិនាទី'],
+  phoneQueued: ['Đóng trang ngay. Máy chủ sẽ gửi thử sau 15 giây.','Close the page now. A test will be sent in 15 seconds.','បិទទំព័រឥឡូវនេះ។ ការសាកល្បងនឹងផ្ញើក្នុងរយៈពេល ១៥ វិនាទី។'],
+  phoneSave: ['Lưu giờ nhắc','Save time','រក្សាទុកម៉ោង'],
+  phoneOn: ['Đã bật nhắc việc trên máy này.','Reminders enabled on this device.','បានបើកការជូនដំណឹង។'],
+  phoneOff: ['Đã tắt thông báo.','Reminders disabled.','បានបិទការជូនដំណឹង។'],
   hello: ['Xin chào,', 'Hello,', 'សួស្តី'],
   todayWork: ['Công việc hôm nay', 'Today’s work', 'ការងារថ្ងៃនេះ'],
   upcoming: ['Sắp tới', 'Upcoming', 'ខាងមុខ'],

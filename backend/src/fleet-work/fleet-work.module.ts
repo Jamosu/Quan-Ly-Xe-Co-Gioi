@@ -1,3 +1,4 @@
+import { DriverPushService, DriverPushController } from './driver-push.service';
 import { Body, Controller, Get, Module, Param, ParseIntPipe, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -59,5 +60,5 @@ export class FleetWorkController {
   @Post() create(@Body() dto: SaveFleetWorkDto, @CurrentUser() actor: OperationalActor) { return this.service.save(dto, actor); }
   @Put(':id') update(@Param('id', ParseIntPipe) id: number, @Body() dto: SaveFleetWorkDto, @CurrentUser() actor: OperationalActor) { return this.service.save(dto, actor, id); }
 }
-@Module({ controllers: [FleetWorkController], providers: [FleetWorkService, FleetWorkBatchesService, FleetWorkImportService], exports: [FleetWorkService] })
+@Module({ controllers: [DriverPushController, FleetWorkController], providers: [DriverPushService, FleetWorkService, FleetWorkBatchesService, FleetWorkImportService], exports: [FleetWorkService] })
 export class FleetWorkModule {}

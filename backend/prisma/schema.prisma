@@ -822,6 +822,7 @@ model User {
   workCompletionReports                OperationalWorkOrder[]            @relation("WorkCompletionReporter")
   workCompletionApprovals              OperationalWorkOrder[]            @relation("WorkCompletionApprover")
   mobileSessions                       MobileSession[]
+  driverPushDevices                    DriverPushDevice[]
   mobileSyncEvents                     MobileSyncEvent[]
   driverManagementAssignmentsMade      DriverManagementAssignment[]      @relation("DriverManagementAssignmentActor")
   driverManagementScopes               DriverManagementAccessScope[]     @relation("DriverManagementScopeUser")
@@ -1796,6 +1797,22 @@ model OperationalAuditLog {
   @@index([actorId, createdAt])
   @@index([createdAt, id])
   @@map("operational_audit_logs")
+}
+
+/// Web Push đăng ký riêng theo thiết bị và tài xế.
+model DriverPushDevice {
+  id          String   @id @db.Char(64)
+  driverId    Int
+  driver      User     @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  employeeId  Int
+  subscription Json
+  minute      Int
+  sentDay     String? @db.Char(10)
+  signature   String? @db.Char(64)
+  leaseUntil  DateTime?
+  updatedAt   DateTime @updatedAt
+  @@index([driverId])
+  @@map("driver_push_devices")
 }
 
 /// Mobile refresh sessions are device-bound. The refresh token itself is never persisted.

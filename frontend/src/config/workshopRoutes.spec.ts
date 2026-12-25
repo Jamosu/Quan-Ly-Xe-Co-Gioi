@@ -7,6 +7,7 @@ describe('workshop routes', () => {
     path: '/',
     children: [
       { path: WORKSHOP_ROUTES.maintenancePlan },
+      { path: WORKSHOP_ROUTES.progress },
       { path: `${WORKSHOP_ROUTES.damagedAssets}/*` },
     ],
   }];
@@ -14,6 +15,10 @@ describe('workshop routes', () => {
   it('matches the damaged-assets link instead of falling through to the dashboard fallback', () => {
     const matches = matchRoutes(routes, WORKSHOP_ROUTES.damagedAssets);
     expect(matches?.at(-1)?.route.path).toBe(`${WORKSHOP_ROUTES.damagedAssets}/*`);
+  });
+
+  it('opens the joint repair and maintenance list', () => {
+    expect(matchRoutes(routes, '/xuong-btsc/theo-doi')?.at(-1)?.route.path).toBe(WORKSHOP_ROUTES.progress);
   });
 
   it('matches the maintenance-plan URL', () => {

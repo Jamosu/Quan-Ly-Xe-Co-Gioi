@@ -43,6 +43,9 @@ describe('Danh mục nhóm nhân sự và chọn quyền hàng loạt', () => {
     const menuTitles = Array.from(screen.getByRole('dialog').querySelectorAll('section[aria-label] h3'), title => title.textContent);
     const navTitles = fleetNavigation(() => true).flatMap(group => group.path ? [group.title] : (group.children ?? []).map(item => item.label));
     expect(menuTitles.filter(title => title && navTitles.includes(title))).toEqual(navTitles);
+    const tracking = screen.getByRole('region', {name:'Sửa chữa & bảo dưỡng', hidden:true});
+    expect(tracking).toHaveTextContent(/Dùng chung quyền Xem của .+ hoặc .+/);
+    expect(within(tracking).queryByRole('checkbox',{hidden:true})).toBeNull();
   });
 
   it('counts Fleet Admin with A06 and keeps its membership read-only', async () => {

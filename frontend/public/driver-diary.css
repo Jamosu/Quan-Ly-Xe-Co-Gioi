@@ -151,3 +151,8 @@ nav button { border: none; display: grid; justify-items: center; align-content: 
 nav svg { width: 3.3rem; height: 1.85rem; padding: .22rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
 nav button[aria-current="page"] { color: #10663d; }
 nav button[aria-current="page"] svg { background: #dcf4df; border-radius: 2rem; }
+
+.phone-settings {display:grid;gap:.7rem;margin:1rem 0;padding:1rem}
+.phone-settings label {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem}
+.phone-settings p {margin:0;font-size:.875rem}
+#push-on {background:var(--brand);color:white}

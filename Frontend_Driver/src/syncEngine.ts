@@ -1,3 +1,4 @@
+import { refreshReminders } from './dailyReminders';
 import NetInfo from '@react-native-community/netinfo';
 import { api, uploadImage } from './api';
 import {
@@ -38,6 +39,7 @@ async function runSync() {
     const lastSyncAt = await getMeta('last_sync_at');
     const pulled = await api.get('/mobile/sync/pull', { params: lastSyncAt ? { since: lastSyncAt } : undefined }) as any;
     await applyPull(pulled);
+    await refreshReminders(pulled).catch(()=>{});
     if (Array.isArray(pulled?.alerts)) {
       const { useAppStore } = require('./store');
       useAppStore.getState().setUnreadAlertsCount(pulled.alerts.filter((a: any) => !a.read).length);
@@ -75,6 +77,7 @@ export async function initialPull() {
   try {
     const payload = await api.get('/mobile/sync/pull') as any;
     await applyPull(payload);
+    await refreshReminders(payload).catch(()=>{});
     if (Array.isArray(payload?.alerts)) {
       const { useAppStore } = require('./store');
       useAppStore.getState().setUnreadAlertsCount(payload.alerts.filter((a: any) => !a.read).length);

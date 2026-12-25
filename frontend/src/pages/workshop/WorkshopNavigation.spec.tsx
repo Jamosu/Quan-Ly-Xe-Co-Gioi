@@ -25,9 +25,10 @@ const openInspection = (path = '/xuong-btsc/dang-kiem?section=expiry') => {
   return render(<MemoryRouter initialEntries={[path]}><InspectionInsurancePage /></MemoryRouter>);
 };
 
-it('keeps inspection visible while temporarily hiding repair and maintenance navigation', () => {
+it('shows a single read-only repair and maintenance link next to inspection', () => {
   render(<MemoryRouter initialEntries={['/xuong-btsc/dang-kiem']}><Sidebar /></MemoryRouter>);
   const nav = screen.getByRole('navigation');
+  expect(within(nav).getByRole('link', { name: 'Sửa chữa & bảo dưỡng' }).getAttribute('href')).toBe('/xuong-btsc/theo-doi');
   expect(within(nav).queryByRole('link', { name: /^Bảo dưỡng$/ })).toBeNull();
   expect(within(nav).queryByRole('link', { name: /^Sửa chữa$/ })).toBeNull();
   expect(within(nav).getByRole('link', { name: 'Đăng kiểm' }).getAttribute('href')).toBe('/xuong-btsc/dang-kiem');

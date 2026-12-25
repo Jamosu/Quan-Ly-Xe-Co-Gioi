@@ -4,8 +4,31 @@ import { validateWorkshopProgress } from './workshop-progress';
 import { WorkshopService } from './workshop.service';
 
 describe('WorkshopService', () => {
+  // Legacy Fleet workflows are available only when the external workshop is disabled.
+  const originalFlag = process.env.QLSC_ENABLED;
+  beforeEach(() => { process.env.QLSC_ENABLED = '0'; });
+  afterEach(() => {
+    if (originalFlag === undefined) delete process.env.QLSC_ENABLED;
+    else process.env.QLSC_ENABLED = originalFlag;
+  });
   const actor = { id: 1, role: Role.SUPER_ADMIN, unit: Unit.TOAN_KLH };
   const service = new WorkshopService({} as any, {} as any);
+
+  it('keeps synchronized vehicle requests and their documents read-only in Fleet', async () => {
+    const synced = new WorkshopService({ workshopRequest: { findFirst: async () => ({ code: 'QLSC-test' }) } } as any, {} as any);
+    await expect(synced.update(1, {} as any, actor)).rejects.toThrow('Quản lý sửa chữa');
+    await expect(synced.updateDocument(1, 'BM12_ACCEPTANCE' as any, {} as any, actor)).rejects.toThrow('Quản lý sửa chữa');
+    const previous = process.env.QLSC_ENABLED;
+    try {
+      process.env.QLSC_ENABLED = '1';
+      for (const type of [WorkshopRequestType.REPAIR, WorkshopRequestType.MAINTENANCE]) {
+        await expect(service.create({ vehicleId: 1, type, issueDescription: 'Xe' }, actor)).rejects.toThrow('Quản lý sửa chữa');
+      }
+    } finally {
+      if (previous === undefined) delete process.env.QLSC_ENABLED;
+      else process.env.QLSC_ENABLED = previous;
+    }
+  });
 
   it('requires exactly one asset when creating a request', async () => {
     await expect(service.create({ type: WorkshopRequestType.REPAIR, issueDescription: 'Hỏng động cơ' }, actor))

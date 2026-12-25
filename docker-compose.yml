@@ -47,6 +47,8 @@ services:
     env_file: ./backend/.env
     environment:
       NODE_ENV: production
+      VAPID_KEY_DIR: /app/var/driver-push
+      VAPID_SUBJECT: https://cogioi.thacoagri.com.vn
       PORT: "3001"
       # Overrides any DATABASE_URL in backend/.env: always the compose MySQL.
       # Keep MYSQL_PASSWORD alphanumeric (it is placed in a URL).
@@ -62,6 +64,7 @@ services:
       - "127.0.0.1:${API_PORT:-3001}:3001"
     volumes:
       - uploads:/app/uploads
+      - driver_push_keys:/app/var/driver-push
     depends_on:
       mysql:
         condition: service_healthy
@@ -84,3 +87,4 @@ services:
 volumes:
   mysql_data:
   uploads:
+  driver_push_keys:

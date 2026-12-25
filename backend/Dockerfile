@@ -57,6 +57,7 @@ COPY FileTemplate_mau ./FileTemplate_mau
 COPY prisma/schema.prisma ./prisma/schema.prisma
 COPY prisma/migrations ./prisma/migrations
 # Evidence photos are written to process.cwd()/uploads (mount a volume here)
+RUN mkdir -p /app/var/driver-push && chown node:node /app/var/driver-push && chmod 700 /app/var/driver-push
 RUN mkdir -p uploads/mobile-evidence uploads/work-evidence \
  && chown -R node:node /app/uploads
 # ... compiled code last (changes on every release)

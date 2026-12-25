@@ -1,11 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { allowReminders, disableReminders, refreshReminders, reminderMinute } from '../dailyReminders';
+import { api } from '../api';
+import type { Orders } from '../dailyReminderPlan';
 import {
   Alert,
   Image,
   ScrollView,
   StyleSheet,
-  Text,
+  Text, TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -23,6 +26,34 @@ export function ProfileScreen({ navigation }: any) {
   const driverCode = user?.code || 'NV0234';
   const klhName = 'KLH KOUN MOM';
 
+  const [time,setTime]=useState('06:00');
+  const [busy,setBusy]=useState(false);
+  const [enabled,setEnabled]=useState(false);
+  useEffect(()=>{
+    if(!user)return;
+    void reminderMinute(user.id).then(value=>{
+      setEnabled(value!==null);
+      if(value!==null)setTime(String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0'));
+    }).catch(()=>{});
+  },[user?.id]);
+  async function save(on:boolean){
+    if(!user)return;
+    if(on&&!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time))return Alert.alert('Nhập giờ theo mẫu 06:00');
+    setBusy(true);
+    try{
+      if(on){
+        await allowReminders();
+        const orders=await api.get('/mobile/sync/pull') as unknown as Orders;
+        if(!Array.isArray(orders.activeOrderKeys))throw Error('Chưa đọc được lịch.');
+        const [hour,min]=time.split(':').map(Number);
+        await refreshReminders(orders,{driver:user.id,minute:hour*60+min});
+      }else await disableReminders();
+      setEnabled(on);
+      Alert.alert(on?'Đã bật nhắc việc lúc '+time:'Đã tắt nhắc việc');
+    }catch{
+      Alert.alert('Chưa lưu được','Kiểm tra quyền thông báo và kết nối đồng bộ công việc.');
+    }finally{setBusy(false)}
+  }
   const logout = () => {
     Alert.alert(
       'Đăng xuất khỏi thiết bị?',
@@ -34,6 +65,7 @@ export function ProfileScreen({ navigation }: any) {
           style: 'destructive',
           onPress: async () => {
             await clearSession();
+            await disableReminders().catch(()=>{});
             await setSession(null);
           },
         },
@@ -107,6 +139,15 @@ export function ProfileScreen({ navigation }: any) {
         </TouchableOpacity>
 
         {/* Logout Button */}
+        <View style={styles.details}>
+          <Text style={styles.syncTitle}>Công việc hôm nay · giờ Việt Nam</Text>
+          <Text style={styles.syncSub}>Nhắc theo lịch đã đồng bộ trong 7 ngày tới.</Text>
+          <TextInput value={time} onChangeText={setTime} accessibilityLabel="Giờ nhắc việc" maxLength={5} style={styles.value} />
+          <View style={styles.badgeRow}>
+            <TouchableOpacity disabled={busy} onPress={()=>save(true)}><Text style={styles.syncTitle}>{busy?'Đang lưu…':enabled?'Lưu giờ nhắc':'Bật thông báo'}</Text></TouchableOpacity>
+            {enabled&&<TouchableOpacity disabled={busy} onPress={()=>save(false)}><Text style={styles.logoutText}>Tắt nhắc việc</Text></TouchableOpacity>}
+          </View>
+        </View>
         <TouchableOpacity style={styles.logout} onPress={logout} activeOpacity={0.8}>
           <Ionicons name="log-out-outline" size={20} color={colors.danger} />
           <Text style={styles.logoutText}>Đăng xuất tài khoản</Text>

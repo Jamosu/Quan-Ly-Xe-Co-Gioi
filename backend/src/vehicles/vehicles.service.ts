@@ -266,6 +266,41 @@ export class VehiclesService {
     return (await withVehicleFuelQuotas(this.prisma, [profile ?? created]))[0];
   }
 
+  async workshopProgress(ownership: string, actor: OperationalActor) {
+    if (ownership !== 'KLH' && ownership !== 'THUÊ') throw new BadRequestException('Chọn nguồn xe.');
+    const scope = await this.vehicleScope(actor, true);
+    const vehicle = { is: { AND: [scope, rentalFilterWhere({ ownership })] } };
+    const select = {
+      code: true, name: true, plate: true, inspectionExpiryDate: true,
+      complexCode: true, regionCode: true, managementUnitId: true,
+    } as const;
+    // Appointments are alerts until the workshop actually receives the vehicle.
+    const [tickets, plans] = await this.prisma.$transaction([
+      this.prisma.workshopRequest.findMany({
+        where: { code: { startsWith: 'QLSC-' }, type: { in: ['REPAIR', 'MAINTENANCE'] }, vehicle },
+        orderBy: [{ lastProcessedAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true, type: true, status: true, incidentLocation: true, issueDescription: true,
+          createdAt: true, startedAt: true, plannedEndAt: true, completedAt: true, lastProcessedAt: true,
+          resolution: true, vehicle: { select },
+        },
+      }),
+      this.prisma.alertEvent.findMany({
+        where: { alertType: 'QLSC_PLAN', sourceType: 'WorkshopAppointment', status: { in: ['OPEN', 'IN_PROGRESS'] }, vehicle },
+        select: { id: true, message: true, location: true, createdAt: true, updatedAt: true, metadataJson: true, vehicle: { select } },
+      }),
+    ]);
+    return [...tickets, ...plans.map(p => {
+      const meta = p.metadataJson as { appointment?: number; eta?: number } | null;
+      return {
+        id: -p.id, type: 'MAINTENANCE', status: 'PLANNED', incidentLocation: p.location,
+        issueDescription: p.message, createdAt: p.createdAt, lastProcessedAt: p.updatedAt,
+        appointmentAt: meta?.appointment ? new Date(meta.appointment) : null,
+        plannedEndAt: meta?.eta ? new Date(meta.eta) : null, vehicle: p.vehicle,
+      };
+    })];
+  }
+
   async findAll(filter: VehicleFilterDto, actor: OperationalActor) {
     const {
       page = 1,
@@ -1372,6 +1407,10 @@ export class VehiclesService {
     const updated = await this.prisma.$transaction(async (tx) => {
     await this.assertVehicleIdentity(tx, dto, current);
     const statusTime = new Date();
+    if (changesStatus && process.env.QLSC_ENABLED === '1' && await tx.workshopRequest.findFirst({
+      where: { vehicleId: id, code: { startsWith: 'QLSC-' }, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+      select: { id: true },
+    })) throw new BadRequestException('Xe đang có phiếu trên Quản lý sửa chữa. Cập nhật tiến độ tại xưởng.');
     const changesWorkshopStatus = changesStatus && (dto.status === VehicleStatus.DANG_XU_LY_XUONG || current.status === VehicleStatus.DANG_XU_LY_XUONG);
     if (restore || changesWorkshopStatus) {
       if (manageStatusInProfile) {

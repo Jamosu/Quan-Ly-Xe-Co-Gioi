@@ -902,13 +902,34 @@ export const VehiclesPage: React.FC<VehiclesPageProps> = ({ groups = [], assetSc
     setDetailTab('identity');
     setMaintenanceProfile(null);
     setSelectedVehicle(vehicle);
-    const vehicleId = Number(String(vehicle.id).replace(/^V/, ''));
-    if (vehicleId) {
-      void apiClient.get(`/maintenance/vehicles/${vehicleId}/profile`).then((response) => {
-        setMaintenanceProfile(response.data?.data || response.data);
-      }).catch(() => setMaintenanceProfile({ error: 'Không tải được hồ sơ bảo dưỡng. Vui lòng mở lại xe.' }));
-    }
   };
+
+  useEffect(() => {
+    const vehicleId = Number(String(selectedVehicle?.id ?? '').replace(/^V/, ''));
+    if (!vehicleId) return;
+    let active = true;
+    let loading = false;
+    const refresh = async () => {
+      if (loading || document.visibilityState === 'hidden') return;
+      loading = true;
+      try {
+        const response = await apiClient.get(`/maintenance/vehicles/${vehicleId}/profile`);
+        if (active) setMaintenanceProfile(response.data?.data || response.data);
+      } catch {
+        if (active) setMaintenanceProfile({ error: 'Không tải được tiến độ xưởng. Kiểm tra lại kết nối.' });
+      } finally {
+        loading = false;
+      }
+    };
+    void refresh();
+    const timer = detailTab === 'maintenance' ? window.setInterval(refresh, 15000) : undefined;
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [selectedVehicle?.id, detailTab === 'maintenance']);
 
   const handleEditVehicle = (vehicle: VehicleProfile) => {
     setEditingVehicle(vehicle);
@@ -2540,6 +2561,21 @@ export const VehiclesPage: React.FC<VehiclesPageProps> = ({ groups = [], assetSc
                     <div className="py-16 text-center text-slate-400">Đang tải hồ sơ bảo dưỡng...</div>
                   ) : (
                     <>
+                      {maintenanceProfile.alerts?.filter((item: { alertType: string }) => item.alertType === 'QLSC_PLAN')
+                        .map((item: { id: number; message: string }) => <p key={item.id} className="rounded-lg bg-amber-50 p-3 font-semibold text-amber-900">{item.message}</p>)}
+                      {maintenanceProfile.records?.filter((item: { code: string }) => item.code?.startsWith('QLSC-'))
+                        .map((item: { id: number; issueDescription: string; createdAt: string; startedAt?: string; lastProcessedAt?: string; completedAt?: string; cancelledAt?: string; resolution?: string }) => (
+                          <section key={item.id} className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                            <h4 className="mb-1 font-bold text-emerald-900">{item.completedAt ? 'Đã bàn giao' : item.cancelledAt ? 'Đã hủy' : 'Tiến độ tại xưởng'}</h4>
+                            <p className="break-words">{item.issueDescription}</p>
+                            <p className="mt-2 text-slate-600">
+                              Lập phiếu {new Date(item.createdAt).toLocaleString('vi-VN')}
+                              {item.startedAt && <> · Tiếp nhận {new Date(item.startedAt).toLocaleString('vi-VN')}</>}
+                              {item.lastProcessedAt && <> · Cập nhật {new Date(item.lastProcessedAt).toLocaleString('vi-VN')}</>}
+                            </p>
+                            {item.resolution && <p className="mt-1 break-words">{item.resolution}</p>}
+                          </section>
+                        ))}
                       {FLEET_MAINTENANCE_STANDARDS_ENABLED && <>
                       <VehicleMaintenanceStandards vehicleId={Number(String(selectedVehicle.id).replace(/^V/, ''))} profile={maintenanceProfile} onSaved={setMaintenanceProfile} />
                       <DetailSection title="Thông tin định mức bảo dưỡng">

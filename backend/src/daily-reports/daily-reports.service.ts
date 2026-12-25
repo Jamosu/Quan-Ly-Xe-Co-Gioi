@@ -692,6 +692,9 @@ export class DailyReportsService {
       if (old && (old.version !== dto.expectedVersion || !editableStatuses.includes(old.status) && !replacingSubmission)) {
         throw new ConflictException('Báo cáo đã gửi/khóa hoặc đã có người sửa. Làm mới trước khi chỉnh sửa.');
       }
+      if (old && (old.valuesJson as ReportValues)?.workshopCode) {
+        throw new ConflictException('Dòng nghỉ được đồng bộ từ Quản lý sửa chữa. Cập nhật phiếu tại xưởng.');
+      }
       if (replacingSubmission) dto = { ...dto, submit: true };
       if (old && (old.assignmentId ?? null) !== (dto.assignmentId ?? null)) throw new ConflictException('Không đổi hoặc bỏ công việc đã liên kết với nhật ký.');
       if (old?.assignmentId && (old.vehicleId !== (dto.vehicleId || null) || old.implementId !== (dto.implementId || null))) {

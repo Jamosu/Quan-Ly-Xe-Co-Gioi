@@ -42,6 +42,7 @@ describe('fleet vehicle-only scope', () => {
 
   it.each([
     ['GET', '/dashboard/assets'], ['GET', '/auth/profile'], ['GET', '/fleet-work/mine?date=2026-12-09'],
+    ['GET', '/fleet-work/push'], ['POST', '/fleet-work/push'],
     ['POST', '/fleet-work/1/acknowledge'], ['POST', '/auth/logout'],
   ])('admits driver assignment and session requests %s %s', (method, path) => {
     expect(guard.canActivate(context(method, path, Application.FLEET, Role.DRIVER))).toBe(true);

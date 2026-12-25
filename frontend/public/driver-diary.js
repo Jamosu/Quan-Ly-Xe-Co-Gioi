@@ -1,5 +1,6 @@
-import { apiMessage, locale, storedCountry, t, useCountry, workName } from './driver-diary-locale.js?work-stop';
+import { apiMessage, locale, storedCountry, t, useCountry, workName } from './driver-diary-locale.js?phone';
 import './fleet-date-picker.js';
+import { phoneDevice,checkPhone,enablePhone,stopPhone } from './driver-push.js';
 
 const $ = id => document.getElementById(id);
 const TOKEN_KEY = 'thaco_agri_jwt_token';
@@ -80,7 +81,39 @@ async function api(path, data) {
   return body.data ?? body;
 }
 
+const pushPost = body => api('/fleet-work/push',body);
+function pushState({enabled,minute=360}) {
+  $('push-on').textContent=t(enabled?'phoneSave':'phoneEnable');
+  $('push-test').hidden=$('push-off').hidden=!enabled;
+  $('push-hour').value=String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
+}
+async function changePhone(on) {
+  if(on&&!$('push-hour').reportValidity())return;
+  const [hour,minute]=$('push-hour').value.split(':').map(Number);
+  $('push-on').disabled=$('push-off').disabled=true;
+  try {
+    if(on)pushState(await enablePhone(()=>api('/fleet-work/push'),pushPost,'/driver-sw.js',hour*60+minute));
+    else {await stopPhone(pushPost);pushState({enabled:false});}
+    message('push-result',t(on?'phoneOn':'phoneOff'));
+  } catch(error) {message('push-result',error.message);}
+  finally {$('push-on').disabled=$('push-off').disabled=false;}
+}
+$('push-test').onclick=async()=>{
+  $('push-test').disabled=true;
+  try {
+    const sub=await phoneDevice();
+    if (!sub) {pushState({enabled:false});message('push-result',t('phoneEnable'));return;}
+    await pushPost({mode:'test',subscription:sub.toJSON()});
+    message('push-result',t('phoneQueued'));
+  }catch(error){message('push-result',error.message);}
+  finally{$('push-test').disabled=false;}
+};
+$('push-on').onclick=()=>changePhone(true);
+$('push-off').onclick=()=>changePhone(false);
 async function showApp(user) {
+  pushState({enabled:false});
+  message('push-result','');
+  void checkPhone(pushPost).then(pushState).catch(()=>{});
   $('restoring').hidden = true;
   $('login').hidden = true;
   $('app').hidden = false;
@@ -296,6 +329,7 @@ $('login-form').onsubmit = async event => {
 };
 $('logout').onclick = async () => {
   try {
+    await stopPhone(pushPost).catch(()=>{});
     await api('/auth/logout', {});
     showLogin();
   } catch (error) {
@@ -330,6 +364,9 @@ $('refresh').onclick = () => void openTab(activeTab);
 $('date').onchange = () => selectDate($('date').value || today());
 $('day-before').onclick = () => selectDate(shiftDay($('date').value, -1));
 $('day-after').onclick = () => selectDate(shiftDay($('date').value, 1));
+navigator.serviceWorker?.addEventListener('message', event => {
+  if (event.data?.type === 'show-driver-today' && !$('app').hidden) void openTab('today');
+});
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && !$('app').hidden && activeTab === 'today' && $('date').value !== today()) {
     void openTab('today');

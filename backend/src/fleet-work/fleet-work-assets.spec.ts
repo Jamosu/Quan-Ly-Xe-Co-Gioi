@@ -31,11 +31,35 @@ function fixture() {
       findUnique: jest.fn(async () => stored || null), findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(async ({ data }) => stored = { ...data, id: 1, version: 1 }),
     },
+    alertEvent: { findMany: jest.fn().mockResolvedValue([]), upsert: jest.fn() },
     fleetWorkSchedule: { create: jest.fn() }, operationalAuditLog: { create: jest.fn() },
   };
   db.$transaction = jest.fn(body => body(db));
   return { db, assets, service: new FleetWorkService(db) };
 }
+
+it('alerts on an overlapping QLSC appointment without blocking dispatch before receipt', async () => {
+  const previous = process.env.QLSC_ENABLED;
+  process.env.QLSC_ENABLED = '1';
+  try {
+    const f = fixture();
+    f.db.alertEvent.findMany.mockResolvedValue([{ id: 5, message: 'Bảo dưỡng', metadataJson: { appointment: Date.parse(input.startAt) } }]);
+    await expect(f.service.save(input, actor)).resolves.toMatchObject({ vehicleId: 31 });
+    expect(f.db.alertEvent.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ vehicleId: 31, alertType: 'QLSC_CONFLICT' }),
+    }));
+  } finally {
+    if (previous === undefined) delete process.env.QLSC_ENABLED;
+    else process.env.QLSC_ENABLED = previous;
+  }
+});
+
+it.each(['SUA_CHUA', 'BAO_DUONG'])('blocks dispatch after actual receipt for %s', async status => {
+  const f = fixture();
+  f.assets[0].status = status;
+  await expect(f.service.save(input, actor)).rejects.toThrow('bảo dưỡng hoặc sửa chữa');
+  expect(f.db.fleetWorkAssignment.create).not.toHaveBeenCalled();
+});
 
 it('splits the context by catalog group instead of database entity or asset name', async () => {
   const f = fixture();

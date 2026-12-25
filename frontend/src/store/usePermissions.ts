@@ -147,6 +147,7 @@ export function notificationAccess() {
 export function canUsePath(path: string, action = "view") {
   const cleanPath = path.split('?')[0];
   const user = useAppStore.getState().currentUser;
+  if (cleanPath === '/xuong-btsc/theo-doi') return action === 'view' && (canUseScreen('fleet') || canUseScreen('rental'));
   if (/^\/dashboard\/?$/i.test(cleanPath)) return user?.application === 'FLEET' && action === 'view';
   const admin = user?.role === 'SUPER_ADMIN' && !String(user.code || '').startsWith('QLTH-');
   if (/^\/gps\/(speed-alert|offline-logs)(\/|$)/i.test(cleanPath)) return isFleetAdmin(user);

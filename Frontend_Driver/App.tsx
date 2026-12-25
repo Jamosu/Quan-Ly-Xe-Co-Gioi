@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import NetInfo from '@react-native-community/netinfo';
-import { NavigationContainer } from '@react-navigation/native';
+import * as Notifications from 'expo-notifications';
+import { NavigationContainer, createNavigationContainerRef, CommonActions } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
@@ -133,6 +134,19 @@ export default function App() {
   const previousOnline = useRef<boolean | null>(null);
 
   // Reconnect banner states
+  const nav = useRef(createNavigationContainerRef()).current;
+  useEffect(()=>{
+    if(!session||!offlineUnlocked)return;
+    const open=()=>{
+      const data=Notifications.getLastNotificationResponse()?.notification.request.content.data;
+      if(data?.kind!=='daily-work'||data.driver!==session.user.id||!nav.isReady())return;
+      nav.dispatch(CommonActions.navigate({name:'TasksTab',params:{screen:'Tasks',params:{today:Date.now()}}}));
+      Notifications.clearLastNotificationResponse();
+    };
+    const listener=Notifications.addNotificationResponseReceivedListener(open);
+    open();
+    return ()=>listener.remove();
+  },[session,offlineUnlocked,nav]);
   const [reconnectVisible, setReconnectVisible] = useState(false);
   const [reconnectSyncing, setReconnectSyncing] = useState(false);
 
@@ -242,7 +256,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style={authenticated ? 'dark' : 'light'} />
-      <NavigationContainer>
+      <NavigationContainer ref={nav}>
         {authenticated ? (
           <View style={styles.flex}>
             <ReconnectBanner visible={reconnectVisible} syncing={reconnectSyncing} />
