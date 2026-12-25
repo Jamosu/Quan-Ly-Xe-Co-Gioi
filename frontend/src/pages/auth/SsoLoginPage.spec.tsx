@@ -38,7 +38,8 @@ it('does not retry without the Workplace context if the device cannot be restore
   vi.mocked(apiClient.post).mockRejectedValueOnce(new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', undefined, undefined, response as any))
     .mockResolvedValueOnce({ data: { data: { restored: false } } });
   renderAt('/sso/other-account');
-  expect(await screen.findByText(/Fleet chưa xác minh/)).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent('không xác minh được');
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(apiClient.post).toHaveBeenCalledTimes(2);
   expect(setSessionAuth).not.toHaveBeenCalled();
 });
@@ -53,12 +54,13 @@ it.each(['SSO_PENDING', 'SSO_REJECTED', 'SSO_INACTIVE', 'SSO_EXPIRED'])('does no
   expect(setSessionAuth).not.toHaveBeenCalled();
 });
 
-it.each(['SSO_INVALID', 'SSO_CONFIG'])('opens the Fleet password form for %s without using unverified identity', async code => {
+it.each(['SSO_INVALID', 'SSO_CONFIG'])('stays on the SSO page for %s and offers manual login only on request', async code => {
   const response = { status: code === 'SSO_CONFIG' ? 503 : 401, data: { error: { code } } };
   vi.mocked(apiClient.post).mockRejectedValue(new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', undefined, undefined, response as any));
   renderAt('/sso/workspace-token');
-  expect(await screen.findByText(/Fleet chưa xác minh được đăng nhập từ Workplace/)).toBeInTheDocument();
-  expect(screen.getByRole('textbox')).toHaveValue('');
+  expect(await screen.findByRole('alert')).toHaveTextContent(code === 'SSO_CONFIG' ? 'chưa đầy đủ' : 'không xác minh được');
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Đăng nhập bằng tài khoản Fleet' })).toHaveAttribute('href', '/login');
   expect(setSessionAuth).not.toHaveBeenCalled();
   expect(apiClient.post).toHaveBeenCalledTimes(1);
 });
@@ -71,10 +73,12 @@ it('keeps the reopen instruction for an expired token', async () => {
   expect(setSessionAuth).not.toHaveBeenCalled();
 });
 
-it('exchanges the Workspace token once and opens the dashboard', async () => {
+it('opens the dashboard directly on the first verified Workplace launch without a remembered browser', async () => {
   const user = { id: 7, username: 'nv.a', role: 'FARM_MANAGER', complexCode: 'KOUN_MOM' };
   vi.mocked(apiClient.post).mockResolvedValue({ data: { data: { accessToken: 'fleet-token', user } } });
+  expect(localStorage.getItem('fleet_remember_browser')).toBeNull();
   renderAt('/sso/workspace-token');
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
   expect(apiClient.post).toHaveBeenCalledTimes(1);
   expect(apiClient.post).toHaveBeenCalledWith('/auth/sso', { token: 'workspace-token' });

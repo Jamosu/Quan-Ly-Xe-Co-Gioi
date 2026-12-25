@@ -39,7 +39,6 @@ interface QuickLoginAccount {
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const workplaceUnavailable = location.state?.workplaceUnavailable === true;
   const setSelectedKLH = useAppStore((s) => s.setSelectedKLH);
 
   const usernameField = useRef<HTMLInputElement>(null);
@@ -62,7 +61,7 @@ export const LoginPage: React.FC = () => {
   const accountListTitle = inDemo ? 'Tài khoản Demo' : 'Gợi ý tài khoản DP1 / DP2';
   const [rememberMe, setRememberMe] = useState(false);
   const [restoring, setRestoring] = useState(() =>
-    !inDemo && !workplaceUnavailable && !location.state?.manualLogin && Boolean(rememberedAccount()));
+    !inDemo && !location.state?.manualLogin && Boolean(rememberedAccount()));
   const restoreRequest = useRef<ReturnType<typeof restoreAccount>>();
   useEffect(() => {
     if (!restoring) return;
@@ -304,9 +303,7 @@ export const LoginPage: React.FC = () => {
               Đăng nhập
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-2">
-              {workplaceUnavailable
-                ? 'Fleet chưa xác minh được đăng nhập từ Workplace. Hãy nhập email Workplace và mật khẩu Fleet.'
-                : 'Nhập mã nhân viên hoặc tên tài khoản hệ thống cùng mật khẩu đã cấp.'}
+              Nhập mã nhân viên hoặc tên tài khoản hệ thống cùng mật khẩu đã cấp.
             </p>
           </div>
 

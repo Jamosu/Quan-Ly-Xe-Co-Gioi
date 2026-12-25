@@ -44,12 +44,14 @@ export const SsoLoginPage: React.FC = () => {
       })
       .catch((err) => {
         const code = isAxiosError(err) ? String(err.response?.data?.error?.code || '') : '';
-        if (code === 'SSO_INVALID' || code === 'SSO_CONFIG') {
-          navigate('/login', { replace: true, state: { workplaceUnavailable: true } });
-          return;
-        }
         setStatus(code);
-        setError(apiErrorMessage(err));
+        if (code === 'SSO_INVALID') {
+          setError('Fleet không xác minh được mã đăng nhập từ Workplace. Vui lòng liên hệ quản trị viên để kiểm tra cấu hình SSO.');
+        } else if (code === 'SSO_CONFIG') {
+          setError('Cấu hình đăng nhập Workplace trên Fleet chưa đầy đủ. Vui lòng liên hệ quản trị viên.');
+        } else {
+          setError(apiErrorMessage(err));
+        }
       });
   }, [navigate, pathToken, setSelectedKLH]);
 
@@ -62,7 +64,7 @@ export const SsoLoginPage: React.FC = () => {
             {status === 'SSO_PENDING'
               ? <Clock className="w-8 h-8 text-amber-600 mx-auto mt-6" aria-hidden />
               : <AlertCircle className="w-8 h-8 text-red-600 mx-auto mt-6" aria-hidden />}
-            <h1 className="mt-3 text-lg font-bold text-slate-900">{status === 'SSO_PENDING' ? 'Đã gửi yêu cầu cấp tài khoản' : status === 'SSO_REJECTED' ? 'Yêu cầu cấp tài khoản bị từ chối' : status === 'SSO_INACTIVE' ? 'Tài khoản đang ngưng hoạt động' : 'Không đăng nhập được bằng Workspace'}</h1>
+            <h1 className="mt-3 text-lg font-bold text-slate-900">{status === 'SSO_PENDING' ? 'Đã gửi yêu cầu cấp tài khoản' : status === 'SSO_REJECTED' ? 'Yêu cầu cấp tài khoản bị từ chối' : status === 'SSO_INACTIVE' ? 'Tài khoản đang ngưng hoạt động' : 'Không đăng nhập được bằng Workplace'}</h1>
             <p role="alert" className="mt-2 text-sm text-slate-600">{error}</p>
             <Link to="/login" state={{ manualLogin: true }} replace className="mt-6 inline-block rounded-lg bg-[#007A33] px-4 py-2 text-sm font-semibold text-white">
               Đăng nhập bằng tài khoản Fleet
