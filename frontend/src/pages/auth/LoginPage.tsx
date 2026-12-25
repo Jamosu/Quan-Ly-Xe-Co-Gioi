@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios';
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Lock,
   UserPlus,
@@ -37,6 +37,7 @@ interface QuickLoginAccount {
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
+  const workplaceUnavailable = useLocation().state?.workplaceUnavailable === true;
   const setSelectedKLH = useAppStore((s) => s.setSelectedKLH);
 
   const usernameField = useRef<HTMLInputElement>(null);
@@ -283,7 +284,9 @@ export const LoginPage: React.FC = () => {
               Đăng nhập
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-2">
-              Nhập mã nhân viên hoặc tên tài khoản hệ thống cùng mật khẩu đã cấp.
+              {workplaceUnavailable
+                ? 'Fleet chưa xác minh được đăng nhập từ Workplace. Hãy dùng email hoặc tên tài khoản và mật khẩu Fleet.'
+                : 'Nhập mã nhân viên hoặc tên tài khoản hệ thống cùng mật khẩu đã cấp.'}
             </p>
           </div>
 

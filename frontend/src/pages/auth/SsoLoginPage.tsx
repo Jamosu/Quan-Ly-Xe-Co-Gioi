@@ -33,7 +33,12 @@ export const SsoLoginPage: React.FC = () => {
         navigate('/dashboard', { replace: true });
       })
       .catch((err) => {
-        setStatus(isAxiosError(err) ? String(err.response?.data?.error?.code || '') : '');
+        const code = isAxiosError(err) ? String(err.response?.data?.error?.code || '') : '';
+        if (code === 'SSO_INVALID' || code === 'SSO_CONFIG') {
+          navigate('/login', { replace: true, state: { workplaceUnavailable: true } });
+          return;
+        }
+        setStatus(code);
         setError(apiErrorMessage(err));
       });
   }, [navigate, pathToken, setSelectedKLH]);

@@ -5,6 +5,20 @@ import { apiClient } from './client';
 afterEach(() => { vi.useRealTimers(); });
 const offline: AxiosAdapter = async config => { throw new AxiosError('Network Error', 'ERR_NETWORK', config); };
 
+it('does not clear a valid Fleet tab session when a separate Workplace exchange fails', async () => {
+  const key = 'thaco_agri_jwt_token';
+  const adapter: AxiosAdapter = async config => {
+    throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, undefined, {
+      status: 401, statusText: 'Unauthorized', config, headers: {}, data: { error: { code: 'SSO_INVALID' } },
+    });
+  };
+  try {
+    sessionStorage.setItem(key, 'existing-test-session');
+    await expect(apiClient.post('/auth/sso', {}, { adapter })).rejects.toBeDefined();
+    expect(sessionStorage.getItem(key)).toBe('existing-test-session');
+  } finally { sessionStorage.removeItem(key); }
+});
+
 it.each(['post', 'patch', 'put', 'delete'])('never replays %s after a lost response', async method => {
   const adapter = vi.fn(offline);
   await expect(apiClient.request({ url: '/test', method, adapter })).rejects.toBeDefined();

@@ -2,6 +2,7 @@ import { ForbiddenException, ServiceUnavailableException, UnauthorizedException 
 import { JwtService } from '@nestjs/jwt';
 import { Role, Unit } from '@prisma/client';
 import { sign } from 'jsonwebtoken';
+import { generateKeyPairSync } from 'crypto';
 import { AuthService } from './auth.service';
 
 describe('Workspace THACO single sign-on', () => {
@@ -13,6 +14,10 @@ describe('Workspace THACO single sign-on', () => {
   const workspaceToken = (claims: object, secret = key, options: object = { expiresIn: '5m' }) => sign(claims, secret, options);
 
   beforeEach(() => {
+    delete process.env.SSO_JWT_ALGORITHM;
+    delete process.env.SSO_RS256_PUBLIC_KEY;
+    delete process.env.SSO_ISSUER;
+    delete process.env.SSO_AUDIENCE;
     process.env.SSO_JWT_KEY = key;
     process.env.BACKEND_APPLICATION = 'FLEET';
     delete process.env.SSO_EMAIL_CLAIM;
@@ -48,6 +53,51 @@ describe('Workspace THACO single sign-on', () => {
     delete process.env.SSO_JWT_KEY;
     await expect(auth.ssoLogin(workspaceToken({ username: 'nv.a@thagrico.vn' }))).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(db.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes failed verification from a signed but expired token', async () => {
+    const claims = { username: 'test@example.org' };
+    await expect(auth.ssoLogin(workspaceToken(claims, 'different'))).rejects.toMatchObject({ response: { code: 'SSO_INVALID' } });
+    await expect(auth.ssoLogin(workspaceToken(claims, key, { expiresIn: -1 }))).rejects.toMatchObject({ response: { code: 'SSO_EXPIRED' } });
+    await expect(auth.ssoLogin(workspaceToken({ ...claims, iat: Math.floor(Date.now() / 1000) + 3600 }, key, {}))).rejects.toMatchObject({ response: { code: 'SSO_INVALID' } });
+    expect(db.user.findMany).not.toHaveBeenCalled();
+  });
+
+  describe('Workplace RS256', () => {
+    const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const pem = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const claims = { username: 'test@example.org', iss: 'https://issuer.example.org', aud: 'fleet', exp: Math.floor(Date.now() / 1000) + 300 };
+    const issue = (payload: object = claims) => sign(payload, pair.privateKey, { algorithm: 'RS256' });
+
+    beforeEach(() => {
+      process.env.SSO_JWT_ALGORITHM = 'RS256';
+      process.env.SSO_RS256_PUBLIC_KEY = pem.replace(/\n/g, '\\n');
+      process.env.SSO_ISSUER = claims.iss;
+      process.env.SSO_AUDIENCE = claims.aud;
+    });
+
+    it('verifies the pinned issuer and signs the session with the independent Fleet secret', async () => {
+      delete process.env.SSO_JWT_KEY;
+      const result = await auth.ssoLogin(issue());
+      expect(new JwtService({ secret: 'fleet-internal-secret' }).verify(result.accessToken)).toMatchObject({ sub: 7 });
+    });
+
+    it.each([
+      ['HS256', () => workspaceToken(claims, key, {})],
+      ['other issuer', () => issue({ ...claims, iss: 'other' })],
+      ['other app', () => issue({ ...claims, aud: 'other' })],
+      ['missing expiry', () => issue({ username: claims.username, iss: claims.iss, aud: claims.aud })],
+      ['other signer', () => sign(claims, generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey, { algorithm: 'RS256' })],
+    ] as const)('rejects %s before account lookup', async (_, token) => {
+      await expect(auth.ssoLogin(token())).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(db.user.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each(['SSO_ISSUER', 'SSO_AUDIENCE', 'SSO_RS256_PUBLIC_KEY', 'SSO_JWT_ALGORITHM'])('fails closed for invalid %s', async variable => {
+      process.env[variable] = variable === 'SSO_JWT_ALGORITHM' ? 'unknown' : '';
+      await expect(auth.ssoLogin(issue())).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(db.user.findMany).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

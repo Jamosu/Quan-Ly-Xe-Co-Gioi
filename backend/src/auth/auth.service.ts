@@ -6,9 +6,9 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
+import { JwtService, JwtVerifyOptions } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { createHash, randomBytes } from 'crypto';
+import { createHash, createPublicKey, randomBytes } from 'crypto';
 import { Prisma, Role, Unit, User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
@@ -140,29 +140,58 @@ export class AuthService {
     return session;
   }
 
-  /**
-   * Workspace THACO opens Fleet with a short-lived JWT signed by the key it issued to this application.
-   * The JWT only names the person; their Fleet account and permissions still decide what they may do.
-   */
+  // Pin the algorithm and verification key on the server. Never select a key from the JWT.
+  private workspaceVerification(): JwtVerifyOptions {
+    const algorithm = process.env.SSO_JWT_ALGORITHM || 'HS256';
+    const unavailable = new ServiceUnavailableException({
+      statusCode: 503, code: 'SSO_CONFIG', message: 'Máy chủ chưa cấu hình đầy đủ xác thực Workplace.',
+    });
+    if (algorithm === 'HS256') {
+      const secret = process.env.SSO_JWT_KEY;
+      if (!secret?.trim() || secret.includes('-----BEGIN ')) throw unavailable;
+      return { secret, algorithms: ['HS256'] };
+    }
+    const pem = process.env.SSO_RS256_PUBLIC_KEY?.replace(/\\n/g, '\n').trim();
+    const issuer = process.env.SSO_ISSUER?.trim();
+    const audience = process.env.SSO_AUDIENCE?.trim();
+    if (algorithm !== 'RS256' || !issuer || !audience || !pem?.startsWith('-----BEGIN PUBLIC KEY-----')) throw unavailable;
+    try {
+      const key = createPublicKey(pem);
+      if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) throw unavailable;
+      // JwtService otherwise prefers the Fleet session secret over options.publicKey.
+      return { secret: pem, algorithms: ['RS256'], issuer, audience };
+    } catch {
+      throw unavailable;
+    }
+  }
+
   async ssoLogin(token: string) {
-    const secret = process.env.SSO_JWT_KEY;
-    if (!secret) throw new ServiceUnavailableException('Đăng nhập SSO chưa được cấu hình trên máy chủ.');
     assertBackendApplication('FLEET');
-    const rejected = 'Phiên đăng nhập từ Workspace không hợp lệ hoặc đã hết hạn. Hãy mở lại ứng dụng từ Workspace.';
+    const options = this.workspaceVerification();
+    const expired = () => new UnauthorizedException({
+      statusCode: 401, code: 'SSO_EXPIRED', message: 'Mã đăng nhập đã hết hạn. Hãy mở lại ứng dụng từ Workplace.',
+    });
+    const invalid = () => new UnauthorizedException({
+      statusCode: 401, code: 'SSO_INVALID', message: 'Fleet không xác minh được mã đăng nhập từ Workplace.',
+    });
     let claims: Record<string, unknown>;
     try {
-      claims = this.jwtService.verify(token, { secret, algorithms: ['HS256'] });
-    } catch {
-      throw new UnauthorizedException(rejected);
+      claims = this.jwtService.verify(token, options);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'TokenExpiredError') throw expired();
+      throw invalid();
     }
     const maxAge = Number(process.env.SSO_MAX_AGE_SECONDS || 600);
     const issuedAt = typeof claims.iat === 'number' ? claims.iat : undefined;
-    if (typeof claims.exp !== 'number' && (issuedAt === undefined || Date.now() / 1000 - issuedAt > maxAge)) {
-      throw new UnauthorizedException(rejected);
+    const now = Date.now() / 1000;
+    if (issuedAt !== undefined && issuedAt > now + 60) throw invalid();
+    if (typeof claims.exp !== 'number') {
+      if (options.algorithms[0] === 'RS256' || issuedAt === undefined || !Number.isFinite(maxAge) || maxAge <= 0) throw invalid();
+      if (now - issuedAt > maxAge) throw expired();
     }
     const claimName = process.env.SSO_EMAIL_CLAIM || 'username';
     const email = String(claims[claimName] ?? claims.email ?? '').trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new UnauthorizedException(rejected);
+    if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw invalid();
 
     const accounts = await this.prisma.user.findMany({
       where: { application: 'FLEET', OR: [{ username: email }, { employeeRecord: { email } }] },

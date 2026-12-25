@@ -93,7 +93,14 @@ Some production driver personnel codes still imply Snoul or Nam Lao while their 
 
 ### Implemented behavior
 
-Workspace opens `/sso/{token}`. `POST /api/auth/sso` verifies the token with `SSO_JWT_KEY` (HS256; it must carry `exp`, or an `iat` no older than `SSO_MAX_AGE_SECONDS`) and reads the email from `SSO_EMAIL_CLAIM` (default `username`, fallback `email`). SSO only identifies the person: the account is the one Fleet account whose username or linked employee email equals that email, and the session is issued exactly as for a password login, so the employee software-role, driver and repair-staff rules and the Fleet permission group decide access. SSO never asks for the Fleet password. It is off while `SSO_JWT_KEY` is empty.
+Workplace opens `/sso/{token}`. Fleet removes the token from the address bar and exchanges it at `POST /api/auth/sso`. The frontend Nginx location for this page disables access logging and referrers. External proxies must also avoid recording launch URLs.
+
+Set `SSO_JWT_ALGORITHM` in the root Compose environment. The server selects one verifier and never falls back to another algorithm on failure.
+
+- HS256 is the default. Set `SSO_JWT_KEY` to the shared signing secret prescribed for the Fleet login token. An API bearer credential alone cannot establish this trust. Tokens require `exp` or an `iat` within `SSO_MAX_AGE_SECONDS` (default 600).
+- Enable RS256 only once Workplace issues RS256 login tokens. Obtain its signing public key, issuer and Fleet audience through a trusted channel. Set `SSO_RS256_PUBLIC_KEY` to the RSA public key in SPKI PEM format (at least 2048 bits, literal `\n` accepted), `SSO_ISSUER` to the expected `iss` and `SSO_AUDIENCE` to the expected `aud`. Tokens must include `exp`. Fleet never needs the issuer's private key. Registering a Fleet public key for requests signed by Fleet does not authenticate a token issued by Workplace.
+
+Invalid configuration or failed verification opens the regular Fleet password form without taking any identity from the rejected token. Expired tokens prompt a fresh launch. After successful verification Fleet reads `SSO_EMAIL_CLAIM` (default `username`, fallback `email`) and checks the matching account, activity, permission group and existing role rules. No automatic approval or password reset is performed.
 
 When no account matches, the sign-in becomes an **access request**: a locked `FARM_MANAGER` account (username = email, code `SSO-…`, no permission group, no scope, unusable random password). If the email matches exactly one employee that is not resigned, merged or archived and has a KLH, the request is linked to it (unit = that KLH); otherwise it is unlinked and the Admin chooses the employee while approving. Drivers and repair staff are refused and keep their dedicated creation flow. The request is audited (`ACCOUNT_SSO_REQUEST_CREATE`) and raises a `SYSTEM` alert `SSO_ACCESS_REQUEST` that only account approvers see: the system administrator (not `QLTH-` accounts) and delegated administrators holding Users → `assign`. The person sees "Đã gửi yêu cầu cấp tài khoản".
 

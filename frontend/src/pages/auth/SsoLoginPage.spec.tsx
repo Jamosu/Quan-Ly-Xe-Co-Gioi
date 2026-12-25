@@ -2,12 +2,14 @@ import { AxiosError } from 'axios';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SsoLoginPage } from './SsoLoginPage';
+import { LoginPage } from './LoginPage';
 import { apiClient, setSessionAuth } from '../../api/client';
 
 vi.mock('../../api/client', () => ({ apiClient: { post: vi.fn() }, setSessionAuth: vi.fn() }));
 
 const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}>
   <Routes>
+    <Route path="/login" element={<LoginPage />} />
     <Route path="/sso" element={<SsoLoginPage />} />
     <Route path="/sso/:token" element={<SsoLoginPage />} />
     <Route path="/dashboard" element={<h1>Dashboard</h1>} />
@@ -15,6 +17,24 @@ const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}>
 </MemoryRouter>);
 
 beforeEach(() => { vi.clearAllMocks(); });
+
+it.each(['SSO_INVALID', 'SSO_CONFIG'])('opens the Fleet password form for %s without using unverified identity', async code => {
+  const response = { status: code === 'SSO_CONFIG' ? 503 : 401, data: { error: { code } } };
+  vi.mocked(apiClient.post).mockRejectedValue(new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', undefined, undefined, response as any));
+  renderAt('/sso/workspace-token');
+  expect(await screen.findByText(/Fleet chưa xác minh được đăng nhập từ Workplace/)).toBeInTheDocument();
+  expect(screen.getByRole('textbox')).toHaveValue('');
+  expect(setSessionAuth).not.toHaveBeenCalled();
+  expect(apiClient.post).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the reopen instruction for an expired token', async () => {
+  const response = { status: 401, data: { message: 'Mã đăng nhập đã hết hạn.', error: { code: 'SSO_EXPIRED' } } };
+  vi.mocked(apiClient.post).mockRejectedValue(new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', undefined, undefined, response as any));
+  renderAt('/sso/workspace-token');
+  expect(await screen.findByRole('alert')).toHaveTextContent('đã hết hạn');
+  expect(setSessionAuth).not.toHaveBeenCalled();
+});
 
 it('exchanges the Workspace token once and opens the dashboard', async () => {
   const user = { id: 7, username: 'nv.a', role: 'FARM_MANAGER', complexCode: 'KOUN_MOM' };

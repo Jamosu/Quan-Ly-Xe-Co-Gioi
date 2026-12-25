@@ -147,7 +147,8 @@ apiClient.interceptors.response.use(
       return apiClient(originalRequest);
     }
 
-    if (error.response?.status === 401) {
+    // A failed Workplace exchange does not invalidate an existing Fleet session.
+    if (error.response?.status === 401 && error.config?.url !== '/auth/sso') {
       clearSessionAuth();
       // The SSO page explains its own failure instead of bouncing to the password form.
       if (typeof window !== 'undefined' && !window.location.pathname.includes('/login') && !/^\/sso(?:\/|$)/.test(window.location.pathname)) {
